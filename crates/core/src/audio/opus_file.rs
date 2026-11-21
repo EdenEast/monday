@@ -1,0 +1,354 @@
+//! Ogg Opus track files (D10, D14).
+//!
+//! Tracks are encoded at 48 kHz (Opus's native rate) with the device's
+//! channels, mono or stereo. An Ogg page is closed and flushed to the OS
+//! every second, and every page is self-delimiting and checksummed. So a
+//! killed recorder leaves a file that decodes up to its last full page, and
+//! [`read`] treats a torn last page as the end of the file.
+//!
+//! The encoder is libopus (the `opus` crate, which builds the reference C
+//! library). There is no mature pure-Rust Opus encoder yet.
+
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Write};
+use std::path::Path;
+
+use ogg::{PacketReader, PacketWriteEndInfo, PacketWriter};
+
+/// Opus always runs at 48 kHz internally; tracks are stored at this rate.
+pub const RATE: u32 = 48_000;
+/// 20 ms, Opus's usual frame.
+const FRAME: usize = 960;
+/// Packets per Ogg page: one page per second.
+const PAGE_PACKETS: u32 = 50;
+/// Per channel. About 15 MB per hour for a mono track, as D10 plans.
+const BITRATE_PER_CHANNEL: i32 = 32_000;
+const SERIAL: u32 = 0x4d6f_6e64; // "Mond"
+const MAX_PACKET: usize = 4_000;
+
+fn opus_error(error: &opus::Error) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+fn ogg_error(error: &ogg::OggReadError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+fn channel_layout(channels: u16) -> io::Result<opus::Channels> {
+    match channels {
+        1 => Ok(opus::Channels::Mono),
+        2 => Ok(opus::Channels::Stereo),
+        other => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Opus tracks are mono or stereo, not {other} channels"),
+        )),
+    }
+}
+
+/// Writes one track incrementally.
+pub struct OpusWriter {
+    encoder: opus::Encoder,
+    ogg: PacketWriter<'static, BufWriter<File>>,
+    channels: usize,
+    pre_skip: u64,
+    /// Interleaved samples not yet encoded (less than one frame).
+    pending: Vec<f32>,
+    /// Frames (per channel) handed to the writer, padding excluded.
+    frames: u64,
+    /// Frames encoded so far, padding included.
+    encoded: u64,
+    packets_in_page: u32,
+    packet: Vec<u8>,
+}
+
+impl OpusWriter {
+    /// Creates the file and writes its headers, flushed at once, so even a
+    /// track that never receives audio is a valid, empty file.
+    pub fn create(path: &Path, channels: u16) -> io::Result<Self> {
+        let layout = channel_layout(channels)?;
+        let mut encoder =
+            opus::Encoder::new(RATE, layout, opus::Application::Audio).map_err(|e| opus_error(&e))?;
+        encoder
+            .set_bitrate(opus::Bitrate::Bits(
+                BITRATE_PER_CHANNEL * i32::from(channels),
+            ))
+            .map_err(|e| opus_error(&e))?;
+        let pre_skip = u16::try_from(encoder.get_lookahead().map_err(|e| opus_error(&e))?).unwrap_or(312);
+
+        let mut ogg = PacketWriter::new(BufWriter::new(File::create(path)?));
+        // RFC 7845 identification header.
+        let mut head = Vec::with_capacity(19);
+        head.extend_from_slice(b"OpusHead");
+        head.push(1); // version
+        head.push(u8::try_from(channels).unwrap_or(1));
+        head.extend_from_slice(&pre_skip.to_le_bytes());
+        head.extend_from_slice(&RATE.to_le_bytes());
+        head.extend_from_slice(&0i16.to_le_bytes()); // output gain
+        head.push(0); // mapping family: mono or stereo
+        ogg.write_packet(head, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
+        let vendor = b"monday";
+        let mut tags = Vec::new();
+        tags.extend_from_slice(b"OpusTags");
+        tags.extend_from_slice(&u32::try_from(vendor.len()).unwrap_or(0).to_le_bytes());
+        tags.extend_from_slice(vendor);
+        tags.extend_from_slice(&0u32.to_le_bytes()); // no comments
+        ogg.write_packet(tags, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
+        ogg.inner_mut().flush()?;
+
+        Ok(Self {
+            encoder,
+            ogg,
+            channels: usize::from(channels),
+            pre_skip: u64::from(pre_skip),
+            pending: Vec::with_capacity(FRAME * 2),
+            frames: 0,
+            encoded: 0,
+            packets_in_page: 0,
+            packet: vec![0; MAX_PACKET],
+        })
+    }
+
+    /// Frames written so far, per channel.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Appends interleaved samples at 48 kHz.
+    pub fn write(&mut self, interleaved: &[f32]) -> io::Result<()> {
+        self.push(interleaved)?;
+        self.frames += (interleaved.len() / self.channels) as u64;
+        Ok(())
+    }
+
+    /// Encodes samples without counting them as track frames.
+    fn push(&mut self, interleaved: &[f32]) -> io::Result<()> {
+        let frame_len = FRAME * self.channels;
+        let mut rest = interleaved;
+        while !rest.is_empty() {
+            let take = (frame_len - self.pending.len()).min(rest.len());
+            self.pending.extend_from_slice(&rest[..take]);
+            rest = &rest[take..];
+            if self.pending.len() == frame_len {
+                self.encode_pending(PacketWriteEndInfo::NormalPacket)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Appends `frames` frames of silence.
+    pub fn write_silence(&mut self, frames: u64) -> io::Result<()> {
+        let block = vec![0f32; FRAME * self.channels];
+        let mut left = frames;
+        while left > 0 {
+            let n = usize::try_from(left.min(FRAME as u64)).unwrap_or(FRAME);
+            self.write(&block[..n * self.channels])?;
+            left -= n as u64;
+        }
+        Ok(())
+    }
+
+    /// Encodes what is left, marks the end of the stream and flushes.
+    /// Returns the track length in frames.
+    pub fn finish(mut self) -> io::Result<u64> {
+        // The encoder holds back `pre_skip` frames of look-ahead. Push them
+        // out with silence, then pad the last packet to a whole frame.
+        let lookahead = vec![0f32; usize::try_from(self.pre_skip).unwrap_or(0) * self.channels];
+        self.push(&lookahead)?;
+        self.pending.resize(FRAME * self.channels, 0.0);
+        self.encode_pending(PacketWriteEndInfo::EndStream)?;
+        let mut file = self.ogg.into_inner();
+        file.flush()?;
+        file.get_ref().sync_all()?;
+        Ok(self.frames)
+    }
+
+    fn encode_pending(&mut self, mut end: PacketWriteEndInfo) -> io::Result<()> {
+        let len = self
+            .encoder
+            .encode_float(&self.pending, &mut self.packet)
+            .map_err(|e| opus_error(&e))?;
+        self.pending.clear();
+        self.encoded += FRAME as u64;
+        self.packets_in_page += 1;
+        if end == PacketWriteEndInfo::NormalPacket && self.packets_in_page >= PAGE_PACKETS {
+            end = PacketWriteEndInfo::EndPage;
+        }
+        // The final page's granule counts real frames only, so decoders
+        // trim the padding (RFC 7845 end trimming).
+        let granule = self.pre_skip
+            + if end == PacketWriteEndInfo::EndStream {
+                self.frames
+            } else {
+                self.encoded
+            };
+        self.ogg
+            .write_packet(self.packet[..len].to_vec(), SERIAL, end, granule)?;
+        if end != PacketWriteEndInfo::NormalPacket {
+            self.packets_in_page = 0;
+            self.ogg.inner_mut().flush()?;
+        }
+        Ok(())
+    }
+}
+
+/// A decoded track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decoded {
+    pub channels: u16,
+    /// Interleaved samples at 48 kHz.
+    pub samples: Vec<f32>,
+}
+
+/// Decodes a whole track, calling `sink` with interleaved 48 kHz samples as
+/// they are decoded, so a long track need not fit in memory. Returns the
+/// channel count. A torn final page (the recorder was killed) ends the
+/// track quietly.
+pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32])) -> io::Result<u16> {
+    let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
+    let head = reader
+        .read_packet()
+        .map_err(|e| ogg_error(&e))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "empty Opus file"))?;
+    if head.data.len() < 19 || &head.data[..8] != b"OpusHead" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not an Ogg Opus file",
+        ));
+    }
+    let channels = u16::from(head.data[9]);
+    let mut skip = usize::from(u16::from_le_bytes([head.data[10], head.data[11]]));
+    let mut decoder = opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
+    let width = usize::from(channels);
+    let mut out = vec![0f32; 5_760 * width]; // 120 ms, the longest Opus packet
+    let mut produced: u64 = 0;
+    let mut first = true;
+    loop {
+        let packet = match reader.read_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            // A torn or missing last page: the recorder stopped mid-write.
+            Err(_) if !first => break,
+            Err(error) => return Err(ogg_error(&error)),
+        };
+        if first {
+            // The comment header.
+            first = false;
+            continue;
+        }
+        let frames = decoder
+            .decode_float(&packet.data, &mut out, false)
+            .map_err(|e| opus_error(&e))?;
+        let mut start = skip.min(frames);
+        skip -= start;
+        let mut end = frames;
+        if packet.last_in_stream() {
+            // End trimming: the final granule counts real frames only.
+            let total = packet
+                .absgp_page()
+                .saturating_sub(u64::from(u16::from_le_bytes([
+                    head.data[10],
+                    head.data[11],
+                ])));
+            let keep = usize::try_from(total.saturating_sub(produced)).unwrap_or(frames);
+            end = (start + keep).min(frames);
+            start = start.min(end);
+        }
+        produced += (end - start) as u64;
+        sink(&out[start * width..end * width]);
+        if packet.last_in_stream() {
+            break;
+        }
+    }
+    Ok(channels)
+}
+
+/// Decodes a whole track into memory. For short tracks and tests.
+pub fn read_all(path: &Path) -> io::Result<Decoded> {
+    let mut samples = Vec::new();
+    let channels = read(path, &mut |chunk| samples.extend_from_slice(chunk))?;
+    Ok(Decoded { channels, samples })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    reason = "test signal arithmetic on small numbers"
+)]
+mod tests {
+    use super::*;
+
+    fn tone(frames: usize, channels: usize) -> Vec<f32> {
+        (0..frames)
+            .flat_map(|i| {
+                let s = (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 48_000.0).sin() * 0.5;
+                std::iter::repeat_n(s, channels)
+            })
+            .collect()
+    }
+
+    /// Opus's look-ahead at 48 kHz is 312 frames (6.5 ms).
+    fn within_lookahead(len: usize, expected: usize) -> bool {
+        (expected - 400..=expected).contains(&len)
+    }
+
+    #[test]
+    fn round_trips_length_and_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 2).unwrap();
+        // An awkward length: not a whole number of Opus frames.
+        let input = tone(48_000 + 123, 2);
+        writer.write(&input[..1_000]).unwrap();
+        writer.write(&input[1_000..]).unwrap();
+        writer.write_silence(4_800).unwrap();
+        assert_eq!(writer.finish().unwrap(), 48_123 + 4_800);
+
+        let decoded = read_all(&path).unwrap();
+        assert_eq!(decoded.channels, 2);
+        assert_eq!(decoded.samples.len(), (48_123 + 4_800) * 2);
+        let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+        let level = rms(&decoded.samples[10_000..90_000]);
+        assert!((level - 0.354).abs() < 0.02, "rms {level}");
+        assert!(rms(&decoded.samples[(48_200 * 2)..]) < 0.01);
+    }
+
+    #[test]
+    fn a_killed_writer_leaves_every_flushed_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 1).unwrap();
+        writer.write(&tone(48_000 * 3 + 5_000, 1)).unwrap();
+        // Simulate a kill: the process dies without finishing. Dropping the
+        // writer does not flush its buffered last page.
+        std::mem::forget(writer);
+        let decoded = read_all(&path).unwrap();
+        // Three flushed pages, less the encoder's look-ahead (pre-skip).
+        assert!(within_lookahead(decoded.samples.len(), 48_000 * 3));
+    }
+
+    #[test]
+    fn a_torn_last_page_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 1).unwrap();
+        writer.write(&tone(48_000 * 2, 1)).unwrap();
+        writer.finish().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        // Cut the file in the middle of the second page of audio.
+        std::fs::write(&path, &bytes[..bytes.len() - 500]).unwrap();
+        let decoded = read_all(&path).unwrap();
+        assert!(within_lookahead(decoded.samples.len(), 48_000));
+    }
+
+    #[test]
+    fn a_track_that_never_got_audio_is_valid_and_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let writer = OpusWriter::create(&path, 2).unwrap();
+        std::mem::forget(writer);
+        assert_eq!(read_all(&path).unwrap().samples, []);
+    }
+}
