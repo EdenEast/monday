@@ -11,11 +11,14 @@
 //! `MONDAY_TEST_MODELS` holds the files of `models::MANIFEST` (for example
 //! after `monday-cli models download`). `MONDAY_TEST_PAIR` is spike S3's
 //! synthetic call: `mic.wav` ("Me"), `system.wav` (three remote speakers)
-//! and `turns.csv` (who spoke when; speaker 0 is "Me").
+//! and `turns.csv` (who spoke when; speaker 0 is "Me"). The diarization
+//! tests also need `MONDAY_TEST_CALLS`, the folder holding S3's
+//! `call-15m.wav` and `call-60m.wav` with their `.turns.csv` files.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
+    clippy::needless_range_loop,
     reason = "measurements on small numbers"
 )]
 
@@ -24,6 +27,7 @@ use std::time::Duration;
 
 use monday_core::asr::{Parakeet, Transcriber};
 use monday_core::audio::wav::Wav;
+use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{Source, Span};
 use monday_core::models;
 use monday_core::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
@@ -211,4 +215,198 @@ fn parakeet_transcribes_both_tracks_accurately_with_word_times() {
             }
         }
     }
+}
+
+/// Reference turns of a synthetic call: (start, end, speaker) in seconds.
+fn call_truth(name: &str) -> Vec<(f64, f64, usize)> {
+    std::fs::read_to_string(env_dir("MONDAY_TEST_CALLS").join(format!("{name}.turns.csv")))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let f: Vec<&str> = line.splitn(4, ',').collect();
+            (
+                f[0].parse().unwrap(),
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// Streams a 16 kHz mono WAV in ten-second blocks, without loading it all.
+fn stream_call(name: &str, sink: &mut dyn FnMut(&[f32])) {
+    let path = env_dir("MONDAY_TEST_CALLS").join(format!("{name}.wav"));
+    let mut reader = hound::WavReader::open(path).unwrap();
+    assert_eq!(
+        (reader.spec().sample_rate, reader.spec().channels),
+        (16_000, 1)
+    );
+    let mut block = Vec::with_capacity(160_000);
+    let mut samples = reader.samples::<f32>();
+    loop {
+        block.clear();
+        block.extend(samples.by_ref().take(160_000).map(Result::unwrap));
+        if block.is_empty() {
+            break;
+        }
+        sink(&block);
+    }
+}
+
+/// Diarization error with a 0.25 s collar, and its confusion part, after
+/// mapping each found speaker to the reference speaker it overlaps most.
+fn der(reference: &[(f64, f64, usize)], turns: &[diarize::Turn]) -> (f64, f64) {
+    let hypothesis: Vec<(f64, f64, usize)> = turns
+        .iter()
+        .map(|t| {
+            (
+                t.span.start.as_secs_f64(),
+                t.span.end().as_secs_f64(),
+                t.speaker.get() as usize - 1,
+            )
+        })
+        .collect();
+    let frame = 0.01;
+    let end = reference
+        .iter()
+        .chain(&hypothesis)
+        .map(|t| t.1)
+        .fold(0.0, f64::max);
+    let n = (end / frame).ceil() as usize + 1;
+    let masks = |turns: &[(f64, f64, usize)]| {
+        let mut m = vec![0u16; n];
+        for &(a, b, k) in turns {
+            let (lo, hi) = (
+                (a / frame).round() as usize,
+                ((b / frame).round() as usize).min(n),
+            );
+            m[lo.min(hi)..hi].iter_mut().for_each(|f| *f |= 1 << k);
+        }
+        m
+    };
+    let (r, h) = (masks(reference), masks(&hypothesis));
+    let mut scored = vec![true; n];
+    for &(a, b, _) in reference {
+        for edge in [a, b] {
+            let lo = ((edge - 0.25) / frame).max(0.0).round() as usize;
+            let hi = (((edge + 0.25) / frame).round() as usize).min(n);
+            scored[lo..hi].iter_mut().for_each(|s| *s = false);
+        }
+    }
+    // Greedy one-to-one mapping by overlap.
+    let mut overlap = [[0u64; 16]; 16];
+    for f in (0..n).filter(|&f| scored[f]) {
+        for i in 0..16 {
+            for j in 0..16 {
+                if r[f] >> i & 1 == 1 && h[f] >> j & 1 == 1 {
+                    overlap[i][j] += 1;
+                }
+            }
+        }
+    }
+    let mut map = [None; 16];
+    let mut used = [false; 16];
+    let mut pairs: Vec<(u64, usize, usize)> = (0..16)
+        .flat_map(|i| (0..16).map(move |j| (i, j)))
+        .map(|(i, j)| (overlap[i][j], i, j))
+        .filter(|p| p.0 > 0)
+        .collect();
+    pairs.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, i, j) in pairs {
+        if map[i].is_none() && !used[j] {
+            map[i] = Some(j);
+            used[j] = true;
+        }
+    }
+    let (mut total, mut error, mut confusion) = (0.0, 0.0, 0.0);
+    for f in (0..n).filter(|&f| scored[f]) {
+        let (nr, nh) = (f64::from(r[f].count_ones()), f64::from(h[f].count_ones()));
+        let correct = (0..16)
+            .filter(|&i| r[f] >> i & 1 == 1 && map[i].is_some_and(|j| h[f] >> j & 1 == 1))
+            .count() as f64;
+        total += nr;
+        let matched = nr.min(nh);
+        error += (nr - nh).abs() + (matched - correct);
+        confusion += matched - correct;
+    }
+    (error / total, confusion / total)
+}
+
+fn speakers(turns: &[diarize::Turn]) -> usize {
+    let mut found: Vec<u32> = turns.iter().map(|t| t.speaker.get()).collect();
+    found.sort_unstable();
+    found.dedup();
+    found.len()
+}
+
+#[test]
+#[ignore = "needs models and test audio"]
+fn sortformer_streaming_keeps_labels_stable_and_matches_one_shot() {
+    let reference = call_truth("call-15m");
+    let mut whole = Vec::new();
+    stream_call("call-15m", &mut |block| whole.extend_from_slice(block));
+
+    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let started = std::time::Instant::now();
+    let one_shot = model.diarize_all(&whole).unwrap();
+    let one_shot_time = started.elapsed();
+
+    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let started = std::time::Instant::now();
+    let mut streamed = Vec::new();
+    for block in whole.chunks(160_000) {
+        streamed.extend(model.feed(block).unwrap());
+    }
+    streamed.extend(model.flush().unwrap());
+    let streamed = diarize::merge_turns(streamed);
+    let stream_time = started.elapsed();
+
+    let (der_one, conf_one) = der(&reference, &one_shot);
+    let (der_stream, conf_stream) = der(&reference, &streamed);
+    println!(
+        "one-shot: {} speakers, DER {:.2}%, confusion {:.2}%, {:.1} s",
+        speakers(&one_shot),
+        der_one * 100.0,
+        conf_one * 100.0,
+        one_shot_time.as_secs_f64()
+    );
+    println!(
+        "streamed: {} speakers, DER {:.2}%, confusion {:.2}%, {:.1} s, {} turns",
+        speakers(&streamed),
+        der_stream * 100.0,
+        conf_stream * 100.0,
+        stream_time.as_secs_f64(),
+        streamed.len()
+    );
+    assert_eq!(speakers(&streamed), 4);
+    assert!(der_stream <= 0.10, "streamed DER {der_stream}");
+    assert!(
+        conf_stream <= 0.02,
+        "labels drifted: confusion {conf_stream}"
+    );
+}
+
+/// Run alone to read peak memory from outside, for example with
+/// `Get-Process` on the test binary.
+#[test]
+#[ignore = "needs models and test audio; takes about two minutes"]
+fn sortformer_streams_an_hour_long_call() {
+    let reference = call_truth("call-60m");
+    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let mut turns = Vec::new();
+    stream_call("call-60m", &mut |block| {
+        turns.extend(model.feed(block).unwrap());
+    });
+    turns.extend(model.flush().unwrap());
+    let turns = diarize::merge_turns(turns);
+    let (der, confusion) = der(&reference, &turns);
+    println!(
+        "60 min streamed: {} speakers, DER {:.2}%, confusion {:.2}%",
+        speakers(&turns),
+        der * 100.0,
+        confusion * 100.0
+    );
+    assert_eq!(speakers(&turns), 5);
+    assert!(der <= 0.10 && confusion <= 0.02);
 }
