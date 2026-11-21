@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/desktop", "crates/cli"]
 
 [workspace.package]
 version = "0.0.0"
@@ -10,6 +10,20 @@ publish = false
 
 [workspace.dependencies]
 monday-core = { path = "crates/core" }
+
+# GPUI has no stable releases, so both crates are pinned to one Zed rev
+# (Zed main at 2026-11-20, proven by spike S1). On every bump, re-copy Zed's
+# `[patch.crates-io]` entries below.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "852edce6f804961f6f6176be3a62665b9df00504" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "852edce6f804961f6f6176be3a62665b9df00504" }
+tray-icon = "=0.26.1"
+global-hotkey = "=0.10.0"
+futures = "0.3"
+
+# Copied from Zed's workspace at the rev above: GPUI relies on this unreleased
+# async-task fix, and a git dependency does not bring its workspace patches.
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

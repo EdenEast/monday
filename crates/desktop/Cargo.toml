@@ -1,0 +1,18 @@
+[package]
+name = "monday-desktop"
+description = "Monday's desktop shell: tray icon, global hotkeys and an on-demand GPUI window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+monday-core.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+tray-icon.workspace = true
+global-hotkey.workspace = true
+futures.workspace = true
+
+[lints]
+workspace = true
