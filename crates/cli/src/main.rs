@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use monday_core::asr::{Parakeet, Transcriber};
 use monday_core::audio::wav::Wav;
+use monday_core::audio::{opus_file, playback};
 use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
@@ -47,6 +48,9 @@ Commands:
   finalise ID             Process an interrupted or failed meeting
   search TEXT             Search every transcript
   devices                 List audio devices
+  play FILE [--device NAME]
+                          Play a WAV or Opus file, for example into a
+                          loopback device while recording
   help                    Show this message
 
 The data folder defaults to %LOCALAPPDATA%\\Monday; MONDAY_DATA_DIR or
@@ -81,6 +85,8 @@ fn main() -> ExitCode {
         ["finalise" | "finalize", id] => parse_id(id).and_then(|id| finalise(&data_dir, id)),
         ["search", query @ ..] => search(&data_dir, &query.join(" ")),
         ["devices"] => devices(),
+        ["play", file] => play(Path::new(file), None),
+        ["play", file, "--device", device] => play(Path::new(file), Some(device)),
         [] | ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
             Ok(())
@@ -492,6 +498,32 @@ fn search(data_dir: &DataDir, query: &str) -> Result {
             hit.snippet
         );
     }
+    Ok(())
+}
+
+fn play(path: &Path, device: Option<&str>) -> Result {
+    let opus = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("opus"));
+    let (samples, rate, channels) = if opus {
+        let decoded = opus_file::read_all(path)?;
+        (decoded.samples, opus_file::RATE, decoded.channels)
+    } else {
+        let wav = Wav::read(path)?;
+        (wav.samples, wav.sample_rate, wav.channels)
+    };
+    let started = Instant::now();
+    let playback = playback::play(&samples, rate, channels, device)?;
+    eprintln!(
+        "Playing {} (started at {:?} after launch)",
+        path.display(),
+        started.elapsed()
+    );
+    while !playback.is_finished() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    // Let the device drain its last buffer.
+    thread::sleep(Duration::from_millis(200));
     Ok(())
 }
 

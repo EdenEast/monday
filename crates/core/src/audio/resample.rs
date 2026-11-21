@@ -165,18 +165,18 @@ pub fn downmix(interleaved: &[f32], channels: usize, out: &mut Vec<f32>) {
     );
 }
 
-/// Converts interleaved frames from `from` channels to `to` (1 or 2).
-/// Mono to stereo duplicates; more channels to stereo keeps the first two;
-/// anything to mono averages.
+/// Converts interleaved frames from `from` channels to `to`. Anything to
+/// mono averages; mono to more duplicates; otherwise channels are kept in
+/// order, extra input channels dropped and extra output channels silent.
 pub fn remix(interleaved: &[f32], from: usize, to: usize, out: &mut Vec<f32>) {
     match (from, to) {
         (from, to) if from == to => out.extend_from_slice(interleaved),
         (_, 1) => downmix(interleaved, from, out),
-        (1, _) => out.extend(interleaved.iter().flat_map(|&s| [s, s])),
-        (from, _) => out.extend(
+        (1, to) => out.extend(interleaved.iter().flat_map(|&s| std::iter::repeat_n(s, to))),
+        (from, to) => out.extend(
             interleaved
                 .chunks_exact(from)
-                .flat_map(|frame| [frame[0], frame[1]]),
+                .flat_map(|frame| (0..to).map(move |c| frame.get(c).copied().unwrap_or(0.0))),
         ),
     }
 }
@@ -280,5 +280,8 @@ mod tests {
         out.clear();
         remix(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2, &mut out);
         assert_eq!(out, [1.0, 2.0, 4.0, 5.0]);
+        out.clear();
+        remix(&[1.0, 2.0, 3.0, 4.0], 2, 4, &mut out);
+        assert_eq!(out, [1.0, 2.0, 0.0, 0.0, 3.0, 4.0, 0.0, 0.0]);
     }
 }
