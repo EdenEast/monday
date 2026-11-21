@@ -14,6 +14,7 @@ pub mod asr;
 pub mod audio;
 pub mod capture;
 pub mod data_dir;
+pub mod dedupe;
 pub mod diarize;
 pub mod engine;
 pub mod meeting;
