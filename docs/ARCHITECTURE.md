@@ -53,7 +53,15 @@ It is an open source alternative to Granola.
 - The full GPUI window can be opened from the tray and closed again without stopping a recording.
 - Global hotkeys control recording.
 - **One process.** The engine runs on its own threads. Tray, hotkeys and GPUI windows share the main event loop. This matches Meetily's shape and needs no IPC.
-- **Risk to prove first:** GPUI, `tray-icon` and `global-hotkey` must coexist on one Windows event loop (spike S1). If they cannot, we split into a tray engine plus a GUI process.
+- **Proven by spike S1** (Windows, automated checks plus a manual run). GPUI's Windows message loop also pumps the hidden windows that `tray-icon` and `global-hotkey` create.
+- Event flow: tray, hotkey and engine events all go into one `futures` unbounded channel. One GPUI foreground task awaits it and handles each event with `cx.update`. The engine thread sends with a plain non-blocking call, so it stays async-free (D12).
+- Rules for the desktop crate, learned in S1:
+  - Use `QuitMode::Explicit`. GPUI's default quits when the last window closes.
+  - Tray and hotkey callbacks only send to the channel. They must never touch `App`, because they can fire inside the tray menu's modal loop.
+  - Hook `cx.on_app_quit` to stop the engine, because GPUI can quit on its own, for example at logoff.
+  - Add a single-instance guard. A second copy cannot register the hotkeys.
+  - Re-copy Zed's `[patch.crates-io]` entries (for example `async-task`) on every GPUI revision bump.
+  - Still to check: starting hidden at login, and the no-console `windows_subsystem = "windows"` build.
 
 ### D4. Summaries: planned, not built in v1
 
@@ -87,12 +95,29 @@ It is an open source alternative to Granola.
 - VAD: Silero on the same `ort`, unless a simple energy VAD proves enough (Murmure uses one).
 - Each stage sits behind a small trait (`Transcriber`, `Diarizer`, `Vad`). Fallbacks: raw `ort` with our own decoder, or sherpa-onnx, if the crate stalls or blocks Android.
 - CPU first. GPU providers (DirectML on Windows) are an optional later feature.
+- **Proven by spike S3** (`parakeet-rs` 0.4.4, Ryzen 9 7900, synthetic LibriSpeech data):
+  - Chunked transcription runs at 3–4% of real time per track with 4 threads, and two tracks still run far faster than real time. Text appears about 1 s after speech ends.
+  - Word error rate when chunked: 2.6% (base), 2.3% (Ultra). Silero VAD beats a simple energy VAD (3.9%).
+  - Sortformer: 5–7% diarization error on 15- and 60-minute calls, with the right speaker count. Word timestamps (80 ms grid) gave every system word the right speaker.
+- **Model: Ultra int8.** Same speed and size as base, slightly more accurate, and robust on long inputs.
+- Rules for the `asr` and `diarize` modules, learned in S3:
+  - **Always chunk.** Whole-file transcription fails above about 4.4 minutes, and the base model silently drops sentences on long inputs. Maximum chunk length is still to tune (20 s can split sentences; 30–60 s adds latency).
+  - Use one transcriber thread with one shared model, fed chunks from both tracks in order. This halves RAM (about 940 MB peak).
+  - Use Sortformer's streaming `feed()`/`flush()` API for long meetings. One-shot diarization used about 2 GB at 60 minutes. Labels must stay stable across calls (untested).
+  - Capture needs a streaming resampler to 16 kHz mono.
+  - Join punctuation tokens to the previous word.
+  - Ship `DirectML.dll` next to the exe and bundle the VC++ runtime. `ort` loads DirectML even on CPU.
+  - Pin `parakeet-rs` and `ort` exactly.
+- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs, and a licence review of Sortformer's OpenMDW-1.1.
 
 ### D9. Models download on first run
 
 - The installer is small. First launch downloads the chosen model and verifies its checksum.
 - This is the only network call made by default, and it sends no user data.
 - Models are pinned by URL + SHA-256 in a manifest compiled into the app.
+- Downloads: about 670 MB for Parakeet Ultra int8, 402 MB for Sortformer, and 2.3 MB for Silero VAD. S3's `manifest.csv` on the `spikes` branch has the URLs and hashes.
+- The only int8 Ultra build is a small third-party upload. We should quantise and host our own copy before release.
+- Credit the CC-BY-4.0 models in the app.
 
 ### D10. Audio is kept, compressed, and deletable
 
@@ -128,7 +153,17 @@ It is an open source alternative to Granola.
 
 - `cpal` captures the mic, and captures system audio through WASAPI loopback by opening the output device as an input.
 - The same crate covers Linux and Android later.
-- Spike S2 confirms loopback quality and stream timing. Fallback for system audio on Windows: the `wasapi` crate, which also allows per-process capture.
+- **Proven by spike S2** (`cpal` 0.18.2, Windows). Opening the output device with `build_input_stream` turns on loopback. Mic and loopback run together with no dropped buffers, at under 1% of one core.
+- Rules for the `capture` module, learned in S2:
+  - **Fill loopback silence.** Loopback sends no packets while nothing plays (gaps of 3 s or more). The writer adds silence wherever timestamps jump by more than 5 ms. For live transcription, the capture thread must also add silence on a timer, not only when the next packet arrives.
+  - Use cpal's callback timestamps on the shared clock. Loopback timestamps mark when sound reaches the device.
+  - Rebuild the stream when the default device changes. cpal reports the old stream as invalid (twice per switch) and does not follow the new default. Debounce the event.
+  - Resample. Devices vary (48 kHz stereo float here, 44.1 kHz mono on others).
+  - System audio follows the Windows volume slider, so normalise it before transcription.
+  - Loopback records everything, including Monday's own start and stop sounds.
+  - Flush WAV/Opus headers early and every second, so a killed recorder keeps its audio.
+- Still open: drift over 30 minutes or more (short runs suggest under about 35 ppm), unplugging a device mid-recording, and the mic-vs-system offset when using speakers.
+- Fallback if needed later: the `wasapi` crate, which also allows per-process capture.
 
 ### D16. Speaker bleed: dedupe in v1, echo cancellation later
 
@@ -223,9 +258,9 @@ Interrupted ──finalise──► Processing
 
 Spikes first, because each one can invalidate a decision.
 
-1. **S1 — event loop.** GPUI window + `tray-icon` + `global-hotkey` in one Windows process. Proves D3.
-2. **S2 — capture.** `cpal` mic + loopback to two WAV files for 30 minutes. Check sync, drift and loopback quality. Proves D15.
-3. **S3 — models.** `monday-cli` transcribes a WAV with `parakeet-rs`, and runs Sortformer on a recorded call. Measure speed on CPU (real-time factor) and diarization quality. Proves D8.
+1. **S1 — event loop.** GPUI window + `tray-icon` + `global-hotkey` in one Windows process. Proves D3. **Done: works, with caveats (see D3).**
+2. **S2 — capture.** `cpal` mic + loopback to two WAV files for 30 minutes. Check sync, drift and loopback quality. Proves D15. **Done: works, with caveats (see D15). Long drift run still pending.**
+3. **S3 — models.** `monday-cli` transcribes a WAV with `parakeet-rs`, and runs Sortformer on a recorded call. Measure speed on CPU (real-time factor) and diarization quality. Proves D8. **Done: works, with caveats (see D8). Real-call test still pending.**
 4. **Headless pipeline.** `monday-cli record`: two tracks → live segments → SQLite → diarize. Crash recovery (D14) included.
 5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript.
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete.
