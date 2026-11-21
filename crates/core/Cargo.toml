@@ -1,10 +1,17 @@
 [package]
 name = "monday-core"
-description = "Monday's engine: recording lifecycle, pipeline seams and domain types. No UI or async runtime."
+description = "Monday's engine: capture, transcription, diarization and storage. No UI or async runtime."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+dirs = "=6.0.0"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "=3.23.0"
 
 [lints]
 workspace = true

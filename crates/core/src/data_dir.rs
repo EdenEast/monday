@@ -1,0 +1,61 @@
+//! Where Monday keeps its files (D11): one per-user folder holding the
+//! database, the models and one audio folder per meeting.
+//!
+//! ```text
+//! <root>/monday.db
+//! <root>/models/...          downloaded model files (D9)
+//! <root>/audio/<meeting>/    mic.opus, system.opus (D10)
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use crate::meeting::{MeetingId, Source};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataDir {
+    root: PathBuf,
+}
+
+impl DataDir {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The per-user default: `%LOCALAPPDATA%\Monday` on Windows, the XDG
+    /// data directory elsewhere. `None` if the OS gives no such directory.
+    ///
+    /// Local rather than roaming on Windows: models and audio are large and
+    /// belong to this machine.
+    pub fn default_root() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|dir| dir.join("Monday"))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.root.join("monday.db")
+    }
+
+    pub fn models(&self) -> PathBuf {
+        self.root.join("models")
+    }
+
+    /// The parent of every meeting's audio folder.
+    pub fn audio(&self) -> PathBuf {
+        self.root.join("audio")
+    }
+
+    pub fn meeting_audio(&self, meeting: MeetingId) -> PathBuf {
+        self.audio().join(meeting.to_string())
+    }
+
+    /// A track's file, relative to the root. The store keeps relative paths
+    /// so the whole folder can move.
+    pub fn track_relative(meeting: MeetingId, source: Source) -> PathBuf {
+        Path::new("audio")
+            .join(meeting.to_string())
+            .join(format!("{}.opus", source.name()))
+    }
+}

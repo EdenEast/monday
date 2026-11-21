@@ -4,7 +4,7 @@
 //! shared clock (see "Timeline"). Wall-clock times use [`SystemTime`].
 
 use std::fmt;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -58,13 +58,13 @@ pub struct Meeting {
 ///
 /// The end time lives in the states that have one, so a recording meeting
 /// cannot carry an end time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeetingState {
     Recording,
     /// The app stopped while recording, for example in a crash. The end time
     /// is not known until the meeting is finalised from its audio.
     Interrupted,
-    /// Recording ended; diarization is running.
+    /// Recording ended. Queued transcription finishes, then diarization runs.
     Processing {
         ended_at: SystemTime,
     },
@@ -74,7 +74,26 @@ pub enum MeetingState {
     /// Processing failed. Retrying moves it back to `Processing`.
     Failed {
         ended_at: SystemTime,
+        /// Why, for the user.
+        error: String,
     },
+}
+
+impl MeetingState {
+    pub fn ended_at(&self) -> Option<SystemTime> {
+        match self {
+            Self::Recording | Self::Interrupted => None,
+            Self::Processing { ended_at }
+            | Self::Ready { ended_at }
+            | Self::Failed { ended_at, .. } => Some(*ended_at),
+        }
+    }
+
+    /// Whether processing may be (re)started: finalising an interrupted
+    /// meeting, or retrying a failed one.
+    pub fn can_process(&self) -> bool {
+        matches!(self, Self::Interrupted | Self::Failed { .. })
+    }
 }
 
 /// Which capture stream audio came from (ARCHITECTURE D2).
@@ -86,13 +105,27 @@ pub enum Source {
     System,
 }
 
+impl Source {
+    pub const ALL: [Source; 2] = [Source::Mic, Source::System];
+
+    /// Lower-case name, used in file names and the database.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Mic => "mic",
+            Source::System => "system",
+        }
+    }
+}
+
 /// One recorded audio file of a meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
     pub meeting: MeetingId,
     pub source: Source,
+    /// Absolute path of the Ogg Opus file.
     pub audio_path: PathBuf,
     pub sample_rate_hz: NonZeroU32,
+    pub channels: NonZeroU16,
 }
 
 /// A time range within a meeting, as a start plus a length so it cannot end
@@ -105,9 +138,33 @@ pub struct Span {
 }
 
 impl Span {
+    /// The span from `start` to `end`, or an empty span at `start` if `end`
+    /// is earlier.
+    pub fn between(start: Duration, end: Duration) -> Self {
+        Self {
+            start,
+            len: end.saturating_sub(start),
+        }
+    }
+
     pub fn end(self) -> Duration {
         self.start + self.len
     }
+
+    /// How long the two spans overlap; zero if they do not.
+    pub fn overlap(self, other: Span) -> Duration {
+        self.end()
+            .min(other.end())
+            .saturating_sub(self.start.max(other.start))
+    }
+}
+
+/// One recognised word, with punctuation attached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    pub text: String,
+    /// On the meeting clock, not relative to the chunk.
+    pub span: Span,
 }
 
 /// One transcript line.

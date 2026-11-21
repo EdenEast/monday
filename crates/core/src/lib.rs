@@ -12,9 +12,11 @@
 
 pub mod asr;
 pub mod capture;
+pub mod data_dir;
 pub mod diarize;
 pub mod engine;
 pub mod meeting;
+pub mod store;
 pub mod vad;
 
 pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event};

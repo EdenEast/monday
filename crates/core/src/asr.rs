@@ -4,7 +4,7 @@
 //! `parakeet-rs`. One transcriber thread serves both tracks (spike S3).
 
 use crate::BoxError;
-use crate::meeting::Span;
+use crate::meeting::Word;
 use crate::vad::SpeechChunk;
 
 /// The text of one chunk, with word timings for diarization.
@@ -12,13 +12,6 @@ use crate::vad::SpeechChunk;
 pub struct Transcript {
     pub text: String,
     pub words: Vec<Word>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Word {
-    pub text: String,
-    /// On the meeting clock, not relative to the chunk.
-    pub span: Span,
 }
 
 /// Turns speech chunks into text.
