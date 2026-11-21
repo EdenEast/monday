@@ -1,6 +1,6 @@
 # Monday — Architecture
 
-Status: draft. Decisions D1–D16 come from the first design session. Items under **Open questions** are not settled.
+Status: v1 in progress. Decisions D1–D16 come from the first design session; notes marked **Built** record what implementation settled or changed. Items under **Open questions** are not settled.
 
 ## Goal
 
@@ -101,13 +101,18 @@ It is an open source alternative to Granola.
   - Sortformer: 5–7% diarization error on 15- and 60-minute calls, with the right speaker count. Word timestamps (80 ms grid) gave every system word the right speaker.
 - **Model: Ultra int8.** Same speed and size as base, slightly more accurate, and robust on long inputs.
 - Rules for the `asr` and `diarize` modules, learned in S3:
-  - **Always chunk.** Whole-file transcription fails above about 4.4 minutes, and the base model silently drops sentences on long inputs. Maximum chunk length is still to tune (20 s can split sentences; 30–60 s adds latency).
+  - **Always chunk.** Whole-file transcription fails above about 4.4 minutes, and the base model silently drops sentences on long inputs.
   - Use one transcriber thread with one shared model, fed chunks from both tracks in order. This halves RAM (about 940 MB peak).
-  - Use Sortformer's streaming `feed()`/`flush()` API for long meetings. One-shot diarization used about 2 GB at 60 minutes. Labels must stay stable across calls (untested).
+  - Use Sortformer's streaming `feed()`/`flush()` API for long meetings. One-shot diarization used about 2 GB at 60 minutes.
   - Capture needs a streaming resampler to 16 kHz mono.
   - Join punctuation tokens to the previous word.
   - Ship `DirectML.dll` next to the exe and bundle the VC++ runtime. `ort` loads DirectML even on CPU.
   - Pin `parakeet-rs` and `ort` exactly.
+- **Built:**
+  - **Chunk length.** A chunk ends after 500 ms of silence. Once it is 15 s long, a 200 ms pause (a breath) ends it. At 30 s it is cut at the least speech-like frame of its last 2 s. So a monologue shows up every 15–30 s, usually at a sentence break, instead of being split mid-sentence at a fixed 20 s. The cost is latency on long monologues; short turns are unaffected. WER on the S3 pair is unchanged (1.90% mic, 2.28% system).
+  - **Streaming diarization keeps labels stable.** On the 15-minute call: the same 4 speakers, 0% confusion, DER 5.43% against 5.26% one-shot. On the 60-minute call: 5 speakers, 0% confusion, DER 6.56%, and **533 MB peak** instead of 1,965 MB. Streaming is the only path used. Turns are cut at window edges, so adjacent turns of one speaker are merged.
+  - **Speakers are numbered by first appearance**, so "Speaker 1" is whoever talked first.
+  - **End to end** (engine, replayed S3 pair, real models): mic WER 1.90%, system WER 2.28%, 3 of 3 speakers, 100% of remote words on the right speaker, 27 s for 5.5 minutes of audio. Live through real loopback: text is stored 0.5–1.1 s after speech ends.
 - Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs, and a licence review of Sortformer's OpenMDW-1.1.
 
 ### D9. Models download on first run
@@ -118,18 +123,21 @@ It is an open source alternative to Granola.
 - Downloads: about 670 MB for Parakeet Ultra int8, 402 MB for Sortformer, and 2.3 MB for Silero VAD. S3's `manifest.csv` on the `spikes` branch has the URLs and hashes.
 - The only int8 Ultra build is a small third-party upload. We should quantise and host our own copy before release.
 - Credit the CC-BY-4.0 models in the app.
+- **Built:** the manifest (`models::MANIFEST`) holds Ultra int8 (3 files), Sortformer and Silero; the base model is not shipped. Files go to `models/` in the data folder. A download writes `<file>.part`, resumes it with an HTTP range request (Hugging Face's CDN honours it), and renames it only after size and SHA-256 match. So a file under its final name is always verified, and retrying after any failure is safe. The HTTP client is `ureq` (blocking, no async runtime) with rustls.
 
 ### D10. Audio is kept, compressed, and deletable
 
 - The mic and system tracks are stored as separate Opus files (roughly 15 MB per hour per track).
 - Keeping audio enables playback, re-transcription and re-diarization.
 - Each meeting can be deleted. An optional setting auto-deletes audio after N days and keeps the text.
+- **Built:** tracks are Ogg Opus at 48 kHz (Opus's native rate) with the device's channels, mono or stereo, at 32 kbps per channel. A device at another rate (for example 44.1 kHz) is resampled to 48 kHz. One Ogg page is closed and flushed every second. The encoder is libopus through the `opus` crate, a C dependency built with CMake: there is no mature pure-Rust Opus encoder yet.
 
 ### D11. Storage: SQLite + audio folder
 
 - One SQLite database holds meetings, transcript segments and speakers, with full-text search (FTS5) over transcripts.
 - Audio files live in a folder next to it, one folder per meeting.
 - SQLite works on Android too, so the schema is shared.
+- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The data folder is `%LOCALAPPDATA%\Monday` on Windows (the XDG data folder elsewhere): `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
 
 ### D12. Concurrency: dedicated threads and bounded channels
 
@@ -137,6 +145,7 @@ It is an open source alternative to Granola.
 - No async runtime in the core. Inference and audio gain nothing from async, GPUI has its own executor, and plain threads bind easily to Android.
 - The audio callback only copies samples into a channel. It never blocks, allocates heavily or locks.
 - If transcription falls behind, chunks queue up; audio is never dropped, because the Opus writer is fed before the transcriber.
+- **Built:** the speech-chunk queue is the one unbounded channel. A track worker must never wait on the transcriber, or the bounded capture queue behind it (512 buffers, about 5 s) would fill and drop audio. If transcription falls behind, chunks wait in memory instead. Threads: engine (commands), capture control, one worker per track, one transcriber, one processor for post-stop work, and a download thread when needed.
 
 ### D13. Recording starts manually
 
@@ -148,6 +157,8 @@ It is an open source alternative to Granola.
 - Audio is written to disk in small chunks as it arrives.
 - Each transcript segment is committed to SQLite when produced.
 - On startup, a meeting left in `Recording` state is marked `Interrupted` and can be finalised (diarized) normally.
+- **Built and tested with a real kill:** after `taskkill /F` at 25 s, both tracks decoded to 24.99 s, the committed segments were there, and finalising made the meeting `Ready`. An interrupted meeting's end time is its longest track. Speech in a chunk that was still open at the crash has audio but no text (re-transcribing is out of scope for v1).
+- **Built:** quitting while a meeting is processing stops once its transcription drains; the meeting stays `Processing` and is processed again on the next start.
 
 ### D15. Capture uses `cpal`, after a spike
 
@@ -159,16 +170,22 @@ It is an open source alternative to Granola.
   - Use cpal's callback timestamps on the shared clock. Loopback timestamps mark when sound reaches the device.
   - Rebuild the stream when the default device changes. cpal reports the old stream as invalid (twice per switch) and does not follow the new default. Debounce the event.
   - Resample. Devices vary (48 kHz stereo float here, 44.1 kHz mono on others).
-  - System audio follows the Windows volume slider, so normalise it before transcription.
+  - System audio follows the Windows volume slider. **Built: no normalisation is needed.** At −27 dB the S3 pair still transcribes at 2.56% WER (2.28% at full level; 3.13% at −40 dB), and the 15-minute call diarizes at 5.48% DER (5.43%). Silero, Parakeet and Sortformer are all robust at these levels.
   - Loopback records everything, including Monday's own start and stop sounds.
   - Flush WAV/Opus headers early and every second, so a killed recorder keeps its audio.
 - Still open: drift over 30 minutes or more (short runs suggest under about 35 ppm), unplugging a device mid-recording, and the mic-vs-system offset when using speakers.
 - Fallback if needed later: the `wasapi` crate, which also allows per-process capture.
+- **Built:**
+  - Silence is filled by a pure `Timeline`. Sample counts are trusted within a run, and the track re-anchors at a discontinuity (a buffer more than 5 ms after the previous one ends). When no buffer has arrived for 100 ms, a timer fills silence up to "now minus 50 ms", so live chunks are not held up. Drift therefore never inserts silence mid-speech.
+  - Samples are never dropped. The ~30 ms tail that WASAPI holds back lands just before the next sound instead of at its true place.
+  - A device-change error schedules one rebuild after a 250 ms debounce, on the current device with that device's format. Tested by switching the default output twice mid-recording: one rebuild per switch, and speech on the new device was transcribed. A missing device is retried every second, and the track gets silence meanwhile.
+  - Channels are averaged to mono for transcription.
 
 ### D16. Speaker bleed: dedupe in v1, echo cancellation later
 
 - With speakers instead of headphones, the mic also hears remote voices, so their words could appear twice and be labelled "Me".
 - v1 drops a mic segment when it overlaps a system segment in time and its text closely matches. This is pure Rust and unit-testable.
+- **Built:** a mic segment is dropped when at least half of it overlaps system speech, and at least 60% of its words appear, in order, in the system words within one second of it. Own speech mixed with some bleed stays. It runs after the meeting, so echoes still show up in the live view.
 - If dedupe is not enough in real use, add WebRTC echo cancellation on the mic, using the system track as the reference signal.
 
 ## Crate layout
@@ -181,7 +198,7 @@ crates/
   (later) ffi/  monday-ffi   UniFFI bindings for Android.
 ```
 
-- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `asr`, `diarize`, `store`, `models`, `engine`.
+- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, playback), `store`, `data_dir`, `models`, `engine`.
 - `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
 
 ## Core API
@@ -189,26 +206,39 @@ crates/
 The UI talks to the engine with commands and listens for events. Reads go straight to the store.
 
 ```rust
-let (engine, events) = Engine::start(config)?;   // events: Receiver<Event>
+let (engine, events) = Engine::start(Config::new(data_dir))?;   // events: Receiver<Event>
 
 engine.send(Command::StartRecording)?;
 engine.send(Command::StopRecording)?;
-engine.send(Command::RenameSpeaker { meeting, speaker, name })?;
+engine.send(Command::ProcessMeeting(meeting))?;      // finalise Interrupted, retry Failed
+engine.send(Command::DownloadModels)?;
+engine.send(Command::RenameMeeting { meeting, title })?;
+engine.send(Command::RenameSpeaker { speaker, name })?;
+engine.send(Command::MergeSpeakers { from, into })?;
+engine.send(Command::MoveSegment { segment, speaker })?;
 engine.send(Command::DeleteMeeting(meeting))?;
 
 enum Event {
     RecordingStarted { meeting: MeetingId },
-    Segment(Segment),                       // live transcript line
+    Segment(Segment),                       // live transcript line, already stored
+    Notice(capture::Notice),                // device switched, device missing, ...
     RecordingStopped { meeting: MeetingId },
     Processing { meeting: MeetingId, progress: f32 },
     MeetingReady { meeting: MeetingId },
-    ModelDownload { progress: f32 },
+    MeetingFailed { meeting: MeetingId, error: String },
+    MeetingChanged { meeting: MeetingId },  // after a rename, merge or move
+    MeetingDeleted { meeting: MeetingId },
+    ModelDownload(Progress),
+    ModelsReady,
     Error(EngineError),
 }
 
 engine.store().meetings()?;                 // read-only queries
 engine.store().transcript(meeting)?;
+engine.store().search("budget", 50)?;
 ```
+
+`Config` also takes the capture source and the models, so tests run the whole engine with WAV replay and fake models.
 
 This shape maps directly to UniFFI later: commands become methods, events become a callback interface.
 
@@ -229,10 +259,13 @@ Speaker   id, meeting_id, ordinal, name?          -- system-track speakers only
 ```
 Recording ──stop──► Processing ──diarized──► Ready
     │                    │
-  crash               failure ──► Failed (retry allowed)
+  crash               failure ──► Failed ──retry──► Processing
     ▼
 Interrupted ──finalise──► Processing
 ```
+
+- A meeting found `Processing` at startup (the app quit or crashed mid-processing) is processed again.
+- Processing applies diarization, speaker attachment, dedupe and the `Ready` state in one transaction, so a failure or a retry starts from the same state.
 
 ## Pipeline details
 
@@ -244,15 +277,16 @@ Interrupted ──finalise──► Processing
 ### Live transcription
 
 1. Capture delivers device-rate samples per track.
-2. Samples go to the Opus writer at device quality, and to a 16 kHz mono resampler.
+2. Each track worker places samples on the meeting clock (filling gaps), writes them to the Opus file at 48 kHz, and resamples a mono mix to 16 kHz.
 3. The VAD cuts speech chunks on pauses, with a maximum chunk length so long monologues still appear live.
 4. The transcriber turns each chunk into a `Segment`, which is stored and emitted as an event.
 
 ### After the meeting
 
-1. Sortformer runs over the whole system track and produces speaker turns.
+1. Sortformer streams over the whole system track, decoded from its Opus file, and produces speaker turns.
 2. Each system segment gets the speaker with the most time overlap. Segments that span a speaker change are split at word timestamps where available.
-3. The meeting becomes `Ready`. The UI asks the user to name Speaker 1, 2, ….
+3. Mic segments that repeat remote speech are dropped (D16).
+4. The meeting becomes `Ready`. The UI asks the user to name Speaker 1, 2, ….
 
 ## Delivery order
 
@@ -261,7 +295,7 @@ Spikes first, because each one can invalidate a decision.
 1. **S1 — event loop.** GPUI window + `tray-icon` + `global-hotkey` in one Windows process. Proves D3. **Done: works, with caveats (see D3).**
 2. **S2 — capture.** `cpal` mic + loopback to two WAV files for 30 minutes. Check sync, drift and loopback quality. Proves D15. **Done: works, with caveats (see D15). Long drift run still pending.**
 3. **S3 — models.** `monday-cli` transcribes a WAV with `parakeet-rs`, and runs Sortformer on a recorded call. Measure speed on CPU (real-time factor) and diarization quality. Proves D8. **Done: works, with caveats (see D8). Real-call test still pending.**
-4. **Headless pipeline.** `monday-cli record`: two tracks → live segments → SQLite → diarize. Crash recovery (D14) included.
+4. **Headless pipeline.** `monday-cli record`: two tracks → live segments → SQLite → diarize. Crash recovery (D14) included. **Done.**
 5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript.
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete.
 7. **Later.** Summaries (D4), Linux, re-transcribe action, Android via `monday-ffi`.
@@ -273,6 +307,16 @@ Spikes first, because each one can invalidate a decision.
 - **`ort` is a release candidate** (2.0.0-rc). Pin exact versions.
 - **Sortformer limits.** Up to 8 speakers; accuracy on real calls is unproven until S3.
 - **Long meetings on slow CPUs.** If transcription falls behind real time, live text lags. Queueing keeps it correct; S3 measures the margin.
+
+## Deployment (Windows)
+
+Not packaged in v1. An installer must provide:
+
+- `DirectML.dll` next to the exe. ONNX Runtime is linked statically, and the exe imports `DirectML.dll`, `d3d12.dll` and `dxgi.dll` even on CPU (S3). Without our copy, Windows' older `System32\DirectML.dll` is used.
+- The VC++ runtime (`MSVCP140.dll`, `MSVCP140_1.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`), as the redistributable or by building ONNX Runtime with a static CRT.
+- Nothing else: SQLite and libopus are linked statically, and models download on first run.
+
+Building needs the MSVC tools and CMake (for libopus). The first build downloads ONNX Runtime from `cdn.pyke.io`; set `ORT_LIB_PATH` for offline builds.
 
 ## Prior art
 
