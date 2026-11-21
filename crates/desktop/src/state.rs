@@ -8,6 +8,8 @@ use monday_core::meeting::{MeetingId, Segment};
 use monday_core::models::Progress;
 use monday_core::{EngineError, Event};
 
+use crate::library::Library;
+
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
 
@@ -48,6 +50,7 @@ pub struct AppState {
     pub problems: Vec<String>,
     /// The latest capture notice, such as a device switch.
     pub notice: Option<String>,
+    pub library: Library,
 }
 
 /// What the shell should do after an event, beyond re-rendering.
@@ -55,12 +58,12 @@ pub struct AppState {
 pub struct Reaction {
     /// Something went wrong that the user should see.
     pub show_window: bool,
-    /// Meetings changed in the store; lists should be re-read.
+    /// Meetings changed in the store and were re-read.
     pub reload: bool,
 }
 
 impl AppState {
-    pub fn new(models_ready: bool) -> Self {
+    pub fn new(models_ready: bool, library: Library) -> Self {
         Self {
             models: if models_ready {
                 ModelState::Ready
@@ -72,6 +75,7 @@ impl AppState {
             processing: Vec::new(),
             problems: Vec::new(),
             notice: None,
+            library,
         }
     }
 
@@ -94,6 +98,8 @@ impl AppState {
                     segments: Vec::new(),
                 });
                 self.notice = None;
+                // Show the live transcript.
+                self.library.selected = None;
                 reaction.reload = true;
             }
             Event::Segment(segment) => {
@@ -127,6 +133,15 @@ impl AppState {
             Event::MeetingReady { meeting } => {
                 self.processing.retain(|p| p.meeting != *meeting);
                 reaction.reload = true;
+                // Show the labelled transcript of what was just recorded.
+                let just_recorded = self.last.as_ref().is_some_and(|l| l.meeting == *meeting);
+                if just_recorded
+                    && self.library.selected.is_none()
+                    && !self.is_recording()
+                    && let Err(error) = self.library.select(Some(*meeting))
+                {
+                    self.problem(error.to_string());
+                }
             }
             Event::MeetingFailed { meeting, error } => {
                 self.processing.retain(|p| p.meeting != *meeting);
@@ -150,6 +165,11 @@ impl AppState {
                 self.problem(error.to_string());
                 reaction.show_window = true;
             }
+        }
+        if reaction.reload
+            && let Err(error) = self.library.reload()
+        {
+            self.problem(format!("could not read meetings: {error}"));
         }
         reaction
     }
@@ -206,6 +226,12 @@ mod tests {
 
     const M1: MeetingId = MeetingId::new(1);
 
+    fn state(models_ready: bool) -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(&monday_core::data_dir::DataDir::new(dir.path())).unwrap();
+        (dir, AppState::new(models_ready, library))
+    }
+
     fn segment(meeting: MeetingId, text: &str) -> Segment {
         Segment {
             id: SegmentId::new(1),
@@ -218,7 +244,7 @@ mod tests {
 
     #[test]
     fn live_segments_follow_the_recording_and_stay_after_it_stops() {
-        let mut state = AppState::new(true);
+        let (_dir, mut state) = state(true);
         state.apply(&Event::RecordingStarted { meeting: M1 });
         state.apply(&Event::Segment(segment(M1, "hello")));
         state.apply(&Event::Segment(segment(MeetingId::new(9), "other")));
@@ -248,7 +274,7 @@ mod tests {
 
     #[test]
     fn processing_progress_then_ready() {
-        let mut state = AppState::new(true);
+        let (_dir, mut state) = state(true);
         state.apply(&Event::RecordingStopped { meeting: M1 });
         state.apply(&Event::Processing {
             meeting: M1,
@@ -263,7 +289,7 @@ mod tests {
 
     #[test]
     fn errors_are_kept_and_shown() {
-        let mut state = AppState::new(true);
+        let (_dir, mut state) = state(true);
         let reaction = state.apply(&Event::Error(EngineError::Capture("no mic".into())));
         assert!(reaction.show_window);
         assert_eq!(state.problems, ["could not start recording: no mic"]);
@@ -282,7 +308,7 @@ mod tests {
 
     #[test]
     fn model_download_progress_and_failure() {
-        let mut state = AppState::new(false);
+        let (_dir, mut state) = state(false);
         assert_eq!(state.summary(), "Monday: models needed");
         state.apply(&Event::ModelDownload(Progress {
             done: 25,
@@ -303,7 +329,7 @@ mod tests {
 
     #[test]
     fn a_missing_device_is_a_problem_but_a_switch_is_not() {
-        let mut state = AppState::new(true);
+        let (_dir, mut state) = state(true);
         let switched = Notice::Switched {
             source: Source::System,
             device: "Headphones".into(),

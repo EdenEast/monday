@@ -15,5 +15,8 @@ global-hotkey.workspace = true
 futures.workspace = true
 log = "=0.4.35"
 
+[dev-dependencies]
+tempfile = "=3.23.0"
+
 [lints]
 workspace = true

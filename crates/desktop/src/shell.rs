@@ -16,6 +16,7 @@ use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use crate::Input;
+use crate::library::Library;
 use crate::state::{AppState, ModelState};
 use crate::tray::{Look, MenuAction, Tray};
 use crate::window::MainView;
@@ -57,7 +58,8 @@ impl Shell {
     pub fn new(tx: UnboundedSender<Input>, cx: &mut App) -> Result<Self, Box<dyn Error>> {
         let data_dir = data_dir()?;
         log!("data folder: {}", data_dir.root().display());
-        let (engine, events) = Engine::start(Config::new(data_dir))?;
+        let (engine, events) = Engine::start(Config::new(data_dir.clone()))?;
+        let library = Library::open(&data_dir)?;
         let models_ready = engine.missing_models().is_empty();
         let bridge_tx = tx.clone();
         let bridge = thread::Builder::new()
@@ -96,7 +98,7 @@ impl Shell {
             }
         }));
 
-        let state = cx.new(|_| AppState::new(models_ready));
+        let state = cx.new(|_| AppState::new(models_ready, library));
         let shell = Self {
             running: Some(Running {
                 engine,

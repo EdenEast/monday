@@ -25,9 +25,12 @@ macro_rules! log {
     };
 }
 
+mod browse;
+mod library;
 mod shell;
 mod single_instance;
 mod state;
+mod text_field;
 mod tray;
 mod window;
 

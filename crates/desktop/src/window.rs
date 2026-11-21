@@ -1,5 +1,6 @@
 //! The on-demand window: recording controls, the live transcript, processing
-//! progress, the model download, and problems.
+//! progress, the model download and problems, beside the meeting browser
+//! ([`crate::browse`]).
 //!
 //! Closing it changes nothing in the engine; a recording keeps going.
 
@@ -14,6 +15,7 @@ use monday_core::Command;
 use monday_core::meeting::{Segment, Voice};
 
 use crate::Input;
+use crate::browse::Browse;
 use crate::state::{AppState, ModelState, clock};
 
 pub mod palette {
@@ -55,11 +57,13 @@ pub mod palette {
 }
 
 pub struct MainView {
-    state: Entity<AppState>,
+    pub(crate) state: Entity<AppState>,
     commands: UnboundedSender<Input>,
+    pub(crate) browse: Browse,
     live_scroll: ScrollHandle,
     _observe: Subscription,
-    /// Re-renders every second so the recording clock moves.
+    /// Re-renders every second while recording or playing, so the clock
+    /// moves and a finished segment's button resets.
     _ticker: Task<()>,
 }
 
@@ -80,8 +84,12 @@ impl MainView {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let recording = this.update(cx, |view, cx| {
-                    let recording = view.state.read(cx).is_recording();
-                    if recording {
+                    // Also notice when a played segment has finished.
+                    let playing = view.browse.playing.as_ref();
+                    if view.state.read(cx).is_recording() || playing.is_some() {
+                        if playing.is_some_and(|(_, p)| p.is_finished()) {
+                            view.browse.playing = None;
+                        }
                         cx.notify();
                     }
                 });
@@ -91,6 +99,7 @@ impl MainView {
             }
         });
         Self {
+            browse: Browse::new(cx),
             state,
             commands,
             live_scroll,
@@ -99,7 +108,7 @@ impl MainView {
         }
     }
 
-    fn send(
+    pub(crate) fn send(
         &self,
         command: Command,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
@@ -107,6 +116,10 @@ impl MainView {
         move |_, _, _| {
             let _ = commands.unbounded_send(Input::Command(command.clone()));
         }
+    }
+
+    pub(crate) fn command(&self, command: Command) {
+        let _ = self.commands.unbounded_send(Input::Command(command));
     }
 
     fn header(&self, state: &AppState) -> impl IntoElement {
@@ -249,6 +262,7 @@ impl MainView {
         div()
             .id("live")
             .flex_1()
+            .min_h(px(0.))
             .overflow_y_scroll()
             .track_scroll(&self.live_scroll)
             .px_4()
@@ -268,7 +282,11 @@ impl Render for MainView {
         let state = self.state.read(cx);
         let header = self.header(state);
         let models = self.models(state);
-        let transcript = self.transcript(state);
+        let main: AnyElement = match &state.library.selected {
+            Some(detail) => self.meeting_view(detail, cx).into_any_element(),
+            None => self.transcript(state).into_any_element(),
+        };
+        let sidebar = self.sidebar(state, cx);
         let notice = state.notice.clone();
         let problems = self.problems(state);
         div()
@@ -280,7 +298,18 @@ impl Render for MainView {
             .child(header)
             .children(problems)
             .children(models)
-            .child(transcript)
+            .child(
+                div().flex_1().min_h(px(0.)).flex().child(sidebar).child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .min_h(px(0.))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(main),
+                ),
+            )
             .when_some(notice, |d, notice| {
                 d.child(
                     div()

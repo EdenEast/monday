@@ -3350,6 +3350,7 @@ dependencies = [
  "gpui_platform",
  "log",
  "monday-core",
+ "tempfile",
  "tray-icon",
 ]
 
