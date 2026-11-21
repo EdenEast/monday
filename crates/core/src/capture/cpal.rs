@@ -1,0 +1,392 @@
+//! Capture with `cpal` (D15), following the rules learned in spike S2:
+//!
+//! - System audio: `build_input_stream` on the output device turns on
+//!   WASAPI loopback. It uses the device's mix format.
+//! - Every buffer is stamped with cpal's capture timestamp on the meeting
+//!   clock. Frames from before the meeting started are dropped.
+//! - The callback only converts, stamps and `try_send`s (D12). A full queue
+//!   drops the buffer and counts it; it never blocks.
+//! - cpal reports `StreamInvalidated` (twice) when the default device
+//!   changes, and does not follow it. The stream is rebuilt on the current
+//!   device after a short debounce, with that device's format.
+//! - A missing device is retried every second; the track gets silence
+//!   meanwhile (the timeline fills it).
+//! - `Xrun` fires whenever loopback restarts after silence. It marks a gap,
+//!   not lost audio, so it is ignored.
+
+use std::num::{NonZeroU16, NonZeroU32};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
+
+use super::{Buffer, Capture, CaptureSource, Format, Notice, Sinks};
+use crate::BoxError;
+use crate::meeting::Source;
+
+/// Wait this long after a device-change error before rebuilding, so the
+/// second of cpal's two events does not cause a second rebuild.
+const DEBOUNCE: Duration = Duration::from_millis(250);
+const RETRY: Duration = Duration::from_secs(1);
+/// Used for a track whose device is missing at start.
+const FALLBACK: Format = Format {
+    sample_rate_hz: NonZeroU32::new(48_000).unwrap(),
+    channels: NonZeroU16::new(1).unwrap(),
+};
+
+/// The default devices, or the first whose name contains a filter.
+#[derive(Debug, Clone, Default)]
+pub struct CpalSource {
+    pub mic: Option<String>,
+    pub system: Option<String>,
+}
+
+impl CaptureSource for CpalSource {
+    fn start(&self, origin: Instant, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+        let (control, inbox) = mpsc::channel();
+        let (ready, started) = mpsc::sync_channel(1);
+        let filters = self.clone();
+        let errors = control.clone();
+        let thread = thread::Builder::new()
+            .name("capture".into())
+            .spawn(move || run(origin, &sinks, &filters, &ready, &inbox, &errors))?;
+        let formats = started
+            .recv()
+            .map_err(|_| "the capture thread stopped while starting")?;
+        Ok(Box::new(Running {
+            control,
+            thread: Some(thread),
+            formats,
+        }))
+    }
+}
+
+/// Lists input and output devices, for choosing a filter.
+pub fn devices() -> Result<Vec<String>, BoxError> {
+    let host = cpal::default_host();
+    let mut names = Vec::new();
+    for device in host.devices()? {
+        let name = device.to_string();
+        let kinds = [
+            (device.default_input_config().is_ok(), "input"),
+            (device.default_output_config().is_ok(), "output (loopback)"),
+        ];
+        for (ok, kind) in kinds {
+            if ok {
+                names.push(format!("{kind}: {name}"));
+            }
+        }
+    }
+    Ok(names)
+}
+
+enum Control {
+    Stop,
+    StreamError {
+        source: Source,
+        kind: ErrorKind,
+        message: String,
+    },
+}
+
+struct Running {
+    control: Sender<Control>,
+    thread: Option<JoinHandle<()>>,
+    formats: [Format; 2],
+}
+
+impl Capture for Running {
+    fn format(&self, source: Source) -> Format {
+        self.formats[index(source)]
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.control.send(Control::Stop);
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("the capture thread panicked");
+        }
+    }
+}
+
+fn index(source: Source) -> usize {
+    match source {
+        Source::Mic => 0,
+        Source::System => 1,
+    }
+}
+
+/// One track's stream and its repair state.
+struct Track {
+    source: Source,
+    filter: Option<String>,
+    sink: SyncSender<Buffer>,
+    stream: Option<Stream>,
+    rebuild_at: Option<Instant>,
+    /// Whether the "no device" notice went out for the current outage.
+    reported_missing: bool,
+    dropped: Arc<AtomicU64>,
+    reported_dropped: u64,
+}
+
+fn run(
+    origin: Instant,
+    sinks: &Sinks,
+    filters: &CpalSource,
+    ready: &SyncSender<[Format; 2]>,
+    inbox: &Receiver<Control>,
+    errors: &Sender<Control>,
+) {
+    let host = cpal::default_host();
+    let mut tracks = [Source::Mic, Source::System].map(|source| Track {
+        source,
+        filter: match source {
+            Source::Mic => filters.mic.clone(),
+            Source::System => filters.system.clone(),
+        },
+        sink: sinks.track(source).clone(),
+        stream: None,
+        rebuild_at: None,
+        reported_missing: false,
+        dropped: Arc::default(),
+        reported_dropped: 0,
+    });
+    let mut formats = [FALLBACK; 2];
+    for (track, format) in tracks.iter_mut().zip(&mut formats) {
+        match open(&host, track, origin, errors) {
+            Ok((stream, found, name)) => {
+                log::info!("{} capture on {name}, {found:?}", track.source.name());
+                *format = found;
+                track.stream = Some(stream);
+            }
+            Err(reason) => missing(track, reason, &sinks.notices),
+        }
+    }
+    // Starting both streams only after both are built keeps their first
+    // buffers close together; the meeting clock was fixed at `origin`.
+    for track in &mut tracks {
+        if let Some(stream) = &track.stream
+            && let Err(error) = stream.play()
+        {
+            track.stream = None;
+            missing(track, error.to_string(), &sinks.notices);
+        }
+    }
+    if ready.send(formats).is_err() {
+        return;
+    }
+
+    loop {
+        match inbox.recv_timeout(Duration::from_millis(100)) {
+            Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Control::StreamError {
+                source,
+                kind,
+                message,
+            }) => {
+                let track = &mut tracks[index(source)];
+                match kind {
+                    ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable => {
+                        log::info!("{} stream lost ({message}); rebuilding", source.name());
+                        track.stream = None;
+                        track
+                            .rebuild_at
+                            .get_or_insert_with(|| Instant::now() + DEBOUNCE);
+                    }
+                    ErrorKind::Xrun | ErrorKind::DeviceChanged => {}
+                    _ => log::warn!("{} stream error: {message}", source.name()),
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let now = Instant::now();
+        for track in &mut tracks {
+            if track.rebuild_at.is_some_and(|at| now >= at) {
+                rebuild(&host, track, origin, errors, &sinks.notices);
+            }
+            let dropped = track.dropped.load(Ordering::Relaxed);
+            if dropped > track.reported_dropped {
+                let _ = sinks.notices.send(Notice::Dropped {
+                    source: track.source,
+                    buffers: dropped - track.reported_dropped,
+                });
+                track.reported_dropped = dropped;
+            }
+        }
+    }
+    // Dropping the streams drops their callbacks' senders.
+    for track in &mut tracks {
+        track.stream = None;
+    }
+}
+
+fn missing(track: &mut Track, reason: String, notices: &Sender<Notice>) {
+    track.rebuild_at = Some(Instant::now() + RETRY);
+    if !track.reported_missing {
+        track.reported_missing = true;
+        log::warn!("no {} device: {reason}", track.source.name());
+        let _ = notices.send(Notice::NoDevice {
+            source: track.source,
+            reason,
+        });
+    }
+}
+
+fn rebuild(
+    host: &cpal::Host,
+    track: &mut Track,
+    origin: Instant,
+    errors: &Sender<Control>,
+    notices: &Sender<Notice>,
+) {
+    match open(host, track, origin, errors).and_then(|(stream, format, name)| {
+        stream
+            .play()
+            .map(|()| (stream, format, name))
+            .map_err(|e| e.to_string())
+    }) {
+        Ok((stream, format, name)) => {
+            log::info!("{} capture now on {name}, {format:?}", track.source.name());
+            track.stream = Some(stream);
+            track.rebuild_at = None;
+            track.reported_missing = false;
+            let _ = notices.send(Notice::Switched {
+                source: track.source,
+                device: name,
+            });
+        }
+        Err(reason) => missing(track, reason, notices),
+    }
+}
+
+/// Builds (but does not start) the track's stream on its current device.
+fn open(
+    host: &cpal::Host,
+    track: &Track,
+    origin: Instant,
+    errors: &Sender<Control>,
+) -> Result<(Stream, Format, String), String> {
+    let device = match (&track.filter, track.source) {
+        (Some(filter), _) => host
+            .devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.to_string().contains(filter.as_str())),
+        (None, Source::Mic) => host.default_input_device(),
+        (None, Source::System) => host.default_output_device(),
+    }
+    .ok_or("no such device")?;
+    let config = match track.source {
+        Source::Mic => device.default_input_config(),
+        Source::System => device.default_output_config(),
+    }
+    .map_err(|e| e.to_string())?;
+    let format = Format {
+        sample_rate_hz: NonZeroU32::new(config.sample_rate()).ok_or("device rate is 0")?,
+        channels: NonZeroU16::new(config.channels()).ok_or("device has no channels")?,
+    };
+    let stream = build(&device, &config, format, track, origin, errors)?;
+    Ok((stream, format, device.to_string()))
+}
+
+fn build(
+    device: &cpal::Device,
+    config: &SupportedStreamConfig,
+    format: Format,
+    track: &Track,
+    origin: Instant,
+    errors: &Sender<Control>,
+) -> Result<Stream, String> {
+    match config.sample_format() {
+        SampleFormat::F32 => build_typed::<f32>(device, config, format, track, origin, errors),
+        SampleFormat::F64 => build_typed::<f64>(device, config, format, track, origin, errors),
+        SampleFormat::I16 => build_typed::<i16>(device, config, format, track, origin, errors),
+        SampleFormat::I32 => build_typed::<i32>(device, config, format, track, origin, errors),
+        SampleFormat::U16 => build_typed::<u16>(device, config, format, track, origin, errors),
+        SampleFormat::U8 => build_typed::<u8>(device, config, format, track, origin, errors),
+        other => Err(format!("sample format {other} is not supported")),
+    }
+}
+
+fn build_typed<T>(
+    device: &cpal::Device,
+    config: &SupportedStreamConfig,
+    format: Format,
+    track: &Track,
+    origin: Instant,
+    errors: &Sender<Control>,
+) -> Result<Stream, String>
+where
+    T: SizedSample + Send + 'static,
+    f32: FromSample<T>,
+{
+    let source = track.source;
+    let sink = track.sink.clone();
+    let dropped = track.dropped.clone();
+    let errors = errors.clone();
+    // The stream clock's reading at the meeting origin, set before the
+    // stream starts.
+    let zero: Arc<OnceLock<i128>> = Arc::default();
+    let callback_zero = zero.clone();
+    let channels = usize::from(format.channels.get());
+    let rate = i128::from(format.sample_rate_hz.get());
+    let stream = device
+        .build_input_stream::<T, _, _>(
+            config.config(),
+            move |data: &[T], info| {
+                let Some(&zero) = callback_zero.get() else {
+                    return;
+                };
+                let capture = i128::try_from(info.timestamp().capture.as_nanos()).unwrap_or(0);
+                let mut offset = capture - zero;
+                let frames = data.len() / channels;
+                // Frames captured before the meeting started are dropped.
+                let skip = if offset < 0 {
+                    usize::try_from((-offset * rate + 999_999_999) / 1_000_000_000)
+                        .unwrap_or(frames)
+                        .min(frames)
+                } else {
+                    0
+                };
+                if skip == frames {
+                    return;
+                }
+                offset += i128::try_from(skip).unwrap_or(0) * 1_000_000_000 / rate;
+                let buffer = Buffer {
+                    source,
+                    at: Duration::from_nanos(u64::try_from(offset.max(0)).unwrap_or(0)),
+                    sample_rate_hz: format.sample_rate_hz,
+                    channels: format.channels,
+                    samples: data[skip * channels..]
+                        .iter()
+                        .map(|&s| s.to_sample::<f32>())
+                        .collect(),
+                };
+                match sink.try_send(buffer) {
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+                    Err(TrySendError::Full(_)) => {
+                        dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            },
+            move |error: cpal::Error| {
+                let _ = errors.send(Control::StreamError {
+                    source,
+                    kind: error.kind(),
+                    message: error.to_string(),
+                });
+            },
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    let now = i128::try_from(stream.now().as_nanos()).unwrap_or(0);
+    let since_origin = i128::try_from(origin.elapsed().as_nanos()).unwrap_or(0);
+    let _ = zero.set(now - since_origin);
+    Ok(stream)
+}
