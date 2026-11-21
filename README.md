@@ -2,9 +2,9 @@
 
 A privacy-first meeting recorder and transcriber that runs fully on your device.
 
-It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. Nothing leaves the machine by default.
+It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. Nothing leaves the machine by default; the only network call is the one-time model download.
 
-Status: early skeleton. The engine drives the recording lifecycle, but it does not capture audio or transcribe yet. Windows is the first platform; Linux comes next, and Android later.
+Status: the headless pipeline works end to end on Windows (`monday-cli record`). The desktop app is a tray shell being built out. Linux comes next, and Android later.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decisions.
 
@@ -12,25 +12,67 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decision
 
 ```
 crates/
-  core/      monday-core     Engine, domain model, pipeline seams. No UI or async runtime.
+  core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
   desktop/   monday-desktop  Tray app: tray icon, Ctrl+Alt+R hotkey, on-demand GPUI window.
-  cli/       monday-cli      Headless dev tool that drives the engine from a terminal.
+  cli/       monday-cli      Headless dev tool: record, transcribe, models, meetings.
 ```
 
-- UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, and a channel of `Event`s.
-- The capture, VAD, transcription and diarization stages are traits in `monday-core`, with no implementations yet.
+- UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
+- Capture uses `cpal` (mic plus WASAPI loopback). Speech models run on ONNX Runtime through `parakeet-rs`: Silero VAD, Parakeet TDT 0.6B v3 (Ultra, int8), and Sortformer for diarization.
 
 ## Build
 
-You need Rust (the version is pinned in `rust-toolchain.toml`; `rustup` installs it) and, on Windows, the MSVC build tools.
+You need:
+
+- Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
+- On Windows, the MSVC build tools.
+- CMake, to build libopus (the Opus encoder).
 
 ```sh
 cargo build --workspace
 ```
 
-The first build fetches GPUI from Zed's git repository, which takes a minute or two.
+The first build fetches GPUI from Zed's git repository and a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes.
+
+## Data folder
+
+Everything lives in one per-user folder: `%LOCALAPPDATA%\Monday` on Windows.
+
+- `monday.db`: meetings, transcripts and speakers (SQLite).
+- `models/`: the downloaded models, about 1.1 GB.
+- `audio/<meeting>/mic.opus` and `system.opus`: the recorded tracks.
+
+`monday-cli` takes `--data-dir DIR` or `MONDAY_DATA_DIR` to use another folder.
 
 ## Run
+
+Download the models once (about 1.1 GB, checked against pinned SHA-256 hashes; an interrupted download resumes):
+
+```sh
+cargo run --release -p monday-cli -- models download
+```
+
+Record from the default mic and speakers. Live lines print as they are transcribed; press Enter to stop, and the labelled transcript follows:
+
+```sh
+cargo run --release -p monday-cli -- record
+```
+
+Other commands:
+
+```sh
+monday-cli record --seconds 60              # stop by itself
+monday-cli record --replay mic.wav system.wav [--fast]   # replay files instead of capturing
+monday-cli transcribe call.wav --diarize    # one file, offline
+monday-cli meetings                         # list meetings
+monday-cli show 3                           # print a transcript
+monday-cli finalise 3                       # process an interrupted or failed meeting
+monday-cli search budget                    # full-text search
+monday-cli devices                          # list audio devices
+monday-cli play clip.wav --device Steam     # play into a device, e.g. a silent loopback target
+```
+
+`MONDAY_LOG=info` (or `debug`) prints what the engine is doing, including live latency.
 
 Desktop app. It starts in the tray with no window:
 
@@ -43,18 +85,25 @@ cargo run -p monday-desktop
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away.
 
-CLI. It records until you press Enter, and prints engine events:
-
-```sh
-cargo run -p monday-cli -- record
-```
-
 ## Checks
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+```
+
+Tests that need real models, test audio or audio devices are ignored by default:
+
+```sh
+# Models and the S3 test data (spikes branch, spikes/s3-models/data):
+MONDAY_TEST_MODELS=<data folder>/models \
+MONDAY_TEST_PAIR=<s3 data>/pair \
+MONDAY_TEST_CALLS=<s3 data> \
+cargo test --release -p monday-core --test with_models -- --ignored --test-threads 1
+
+# A microphone:
+cargo test -p monday-core --test devices -- --ignored
 ```
 
 On Windows, `crates/desktop/verify.ps1` drives the built desktop app with synthetic input and checks its log:
@@ -66,6 +115,16 @@ powershell -ExecutionPolicy Bypass -File crates\desktop\verify.ps1
 
 It presses real global hotkeys, so leave the machine alone while it runs (about 15 seconds).
 
+## Deployment
+
+There is no installer yet. A Windows install must ship `DirectML.dll` next to the exe and the VC++ runtime; see "Deployment" in the architecture document.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+The models are downloaded separately and keep their own licences:
+
+- Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream: CC-BY-4.0.
+- Streaming Sortformer v3 by NVIDIA: OpenMDW-1.1.
+- Silero VAD: MIT.
