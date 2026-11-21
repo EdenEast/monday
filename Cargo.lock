@@ -3348,6 +3348,7 @@ dependencies = [
  "global-hotkey",
  "gpui",
  "gpui_platform",
+ "log",
  "monday-core",
  "tray-icon",
 ]

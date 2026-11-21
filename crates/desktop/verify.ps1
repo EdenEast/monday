@@ -2,10 +2,14 @@
 # synthetic key presses and window messages, then asserts on its stderr log.
 # Adapted from spike S1's verify.ps1. Usage, from the repo root after
 # `cargo build -p monday-desktop`:
-#   powershell -ExecutionPolicy Bypass -File crates\desktop\verify.ps1 [-Exe path] [-OutDir dir]
+#   powershell -ExecutionPolicy Bypass -File crates\desktop\verify.ps1 [-Exe path] [-OutDir dir] [-Models dir]
+# The app runs on a fresh data folder under -OutDir (MONDAY_DATA_DIR). The
+# models are hard-linked in from -Models, which must hold downloaded models
+# on the same drive (default: the real data folder's models).
 param(
     [string]$Exe = "$PSScriptRoot\..\..\target\debug\monday-desktop.exe",
-    [string]$OutDir = "$env:TEMP\monday-desktop-verify"
+    [string]$OutDir = "$env:TEMP\monday-desktop-verify",
+    [string]$Models = "$env:LOCALAPPDATA\Monday\models"
 )
 $ErrorActionPreference = 'Stop'
 # A stale instance would hold the single-instance lock and the hotkey.
@@ -13,6 +17,20 @@ Get-Process monday-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $log = Join-Path $OutDir 'stderr.log'
 $log2 = Join-Path $OutDir 'second-instance.log'
+
+# A fresh data folder with the models linked in, so meeting ids start at 1.
+$data = Join-Path $OutDir 'data'
+if (Test-Path $data) { Remove-Item -Recurse -Force $data }
+if (-not (Test-Path (Join-Path $Models 'asr\encoder-model.int8.onnx'))) {
+    Write-Host "FAIL  no models in $Models; run monday-cli models download, or pass -Models"
+    exit 1
+}
+Get-ChildItem $Models -Recurse -File | Where-Object { $_.Extension -ne '.part' } | ForEach-Object {
+    $target = Join-Path (Join-Path $data 'models') $_.FullName.Substring($Models.TrimEnd('').Length + 1)
+    New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+    New-Item -ItemType HardLink -Path $target -Target $_.FullName | Out-Null
+}
+$env:MONDAY_DATA_DIR = $data
 
 Add-Type @'
 using System;
@@ -86,6 +104,10 @@ Check 'second instance logged already running' ((Get-Content $log2 -Raw) -match 
 Check 'hotkey started meeting 1' ((LogText) -match 'Engine\(RecordingStarted \{ meeting: MeetingId\(1\) \}\)')
 [Drive]::Chord('R'); Start-Sleep 1
 Check 'hotkey stopped meeting 1' ((LogText) -match 'Engine\(RecordingStopped \{ meeting: MeetingId\(1\) \}\)')
+# Transcription drains, then diarization runs with the real models.
+$deadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $deadline -and -not ((LogText) -match 'MeetingReady \{ meeting: MeetingId\(1\)')) { Start-Sleep 1 }
+Check 'meeting 1 processed and ready' ((LogText) -match 'Engine\(Processing \{ meeting: MeetingId\(1\)')
 Check 'meeting 1 ready' ((LogText) -match 'Engine\(MeetingReady \{ meeting: MeetingId\(1\) \}\)')
 Check 'no engine errors from hotkey toggling' ((Lines 'engine error') -eq 0)
 
@@ -125,6 +147,25 @@ Check 'engine thread joined' ($text -match 'engine thread joined')
 Check 'run loop returned' ($text -match 'run loop returned')
 if ($exited) { Check "exit code 0 (got $($p.ExitCode))" ($p.ExitCode -eq 0) }
 else { Stop-Process -Id $p.Id -Force }
+
+# First run: with no models, the app starts the download and shows its
+# progress in the window. Quit before it gets far.
+$fresh = Join-Path $OutDir 'fresh'
+if (Test-Path $fresh) { Remove-Item -Recurse -Force $fresh }
+$env:MONDAY_DATA_DIR = $fresh
+$log3 = Join-Path $OutDir 'first-run.log'
+$p = Start-Process $Exe -PassThru -RedirectStandardError $log3 -NoNewWindow
+$null = $p.Handle
+Start-Sleep 4
+$first = Get-Content $log3 -Raw
+Check 'first run starts the model download' ($first -match 'models missing: downloading')
+Check 'first run shows download progress' ($first -match 'Engine\(ModelDownload')
+Check 'first run opened the window' ((([Drive]::VisibleWindows($p.Id)).Count) -eq 1)
+$tray = [Drive]::FindClass($p.Id, 'tray_icon_app')
+PickMenuItem 3
+$exited = $p.WaitForExit(10000)
+Check 'quit during the download exits' $exited
+if (-not $exited) { Stop-Process -Id $p.Id -Force }
 
 Write-Host "log: $log"
 Write-Host "$failures failure(s)"

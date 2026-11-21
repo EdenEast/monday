@@ -27,6 +27,7 @@ macro_rules! log {
 
 mod shell;
 mod single_instance;
+mod state;
 mod tray;
 mod window;
 
@@ -37,7 +38,7 @@ use std::time::Instant;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{App, AppContext, QuitMode};
-use monday_core::Event;
+use monday_core::{Command, Event};
 use tray_icon::menu::MenuId;
 
 use shell::Shell;
@@ -51,10 +52,37 @@ enum Input {
     TrayLeftClick,
     Hotkey(u32),
     Engine(Event),
+    /// A button in the window.
+    Command(Command),
+}
+
+/// Sends `monday-core`'s `log` records to the same stderr log. `MONDAY_LOG`
+/// sets the level; the default is info.
+struct Logger;
+
+impl log::Log for Logger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::max_level()
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            log!("{} {}: {}", record.level(), record.target(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 fn main() -> ExitCode {
     log!("starting, pid {}", std::process::id());
+    if log::set_logger(&Logger).is_ok() {
+        let level = std::env::var("MONDAY_LOG")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(log::LevelFilter::Info);
+        log::set_max_level(level);
+    }
     // Held until exit. The OS releases the lock if the process dies.
     let _instance = match single_instance::acquire() {
         Ok(Some(lock)) => lock,
@@ -79,7 +107,7 @@ fn main() -> ExitCode {
 
 fn run(cx: &mut App) {
     let (tx, mut rx) = unbounded::<Input>();
-    let shell = match Shell::new(tx) {
+    let shell = match Shell::new(tx, cx) {
         Ok(shell) => cx.new(|_| shell),
         Err(error) => {
             log!("error: could not start: {error}");
@@ -88,6 +116,7 @@ fn run(cx: &mut App) {
         }
     };
     log!("ready: tray icon only, no window");
+    shell.update(cx, |shell, cx| shell.first_run(cx));
 
     let quitting = shell.clone();
     cx.on_app_quit(move |cx| {

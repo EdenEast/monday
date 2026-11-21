@@ -13,6 +13,7 @@ gpui_platform.workspace = true
 tray-icon.workspace = true
 global-hotkey.workspace = true
 futures.workspace = true
+log = "=0.4.35"
 
 [lints]
 workspace = true

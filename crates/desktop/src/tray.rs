@@ -58,12 +58,12 @@ impl Tray {
         .find_map(|(item, action)| (item == id).then_some(action))
     }
 
-    /// Shows the recording state in the icon, tooltip and menu.
-    pub fn set_recording(&self, recording: bool) {
-        let (rgb, tooltip, label) = if recording {
-            (RECORDING_RGB, "Monday: recording", "Stop recording")
-        } else {
-            (IDLE_RGB, "Monday: idle", "Start recording")
+    /// Shows the app's state in the icon, tooltip and menu.
+    pub fn show(&self, look: Look, tooltip: &str) {
+        let (rgb, label) = match look {
+            Look::Idle => (IDLE_RGB, "Start recording"),
+            Look::Recording => (RECORDING_RGB, "Stop recording"),
+            Look::Busy => (BUSY_RGB, "Start recording"),
         };
         self.toggle_item.set_text(label);
         let result = dot_icon(rgb)
@@ -80,8 +80,18 @@ impl Tray {
     }
 }
 
+/// The tray icon's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Idle,
+    Recording,
+    /// Processing a meeting or downloading models.
+    Busy,
+}
+
 const IDLE_RGB: [u8; 3] = [0x9a, 0x9a, 0x9a];
 const RECORDING_RGB: [u8; 3] = [0xe5, 0x48, 0x4d];
+const BUSY_RGB: [u8; 3] = [0xf0, 0xa3, 0x3a];
 
 /// A filled 32x32 circle in the given colour.
 fn dot_icon([r, g, b]: [u8; 3]) -> Result<Icon, tray_icon::BadIcon> {

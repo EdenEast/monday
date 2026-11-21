@@ -1,6 +1,8 @@
-//! The shell: owns the engine, tray, hotkeys and the optional window.
+//! The shell: owns the engine, tray, hotkeys, app state and the optional
+//! window.
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 
 use futures::channel::mpsc::UnboundedSender;
@@ -14,16 +16,18 @@ use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use crate::Input;
-use crate::tray::{MenuAction, Tray};
-use crate::window::{Status, StatusView};
+use crate::state::{AppState, ModelState};
+use crate::tray::{Look, MenuAction, Tray};
+use crate::window::MainView;
 
 pub struct Shell {
     /// `None` once shut down.
     running: Option<Running>,
-    status: Option<Entity<Status>>,
-    window: Option<WindowHandle<StatusView>>,
+    state: Entity<AppState>,
+    window: Option<WindowHandle<MainView>>,
     /// `None` if another app owns the hotkey. Dropping it unregisters.
     hotkeys: Option<Hotkeys>,
+    inputs: UnboundedSender<Input>,
 }
 
 /// What `shutdown` tears down, in order.
@@ -40,10 +44,21 @@ struct Hotkeys {
     toggle: u32,
 }
 
+/// `MONDAY_DATA_DIR`, for tests and development, or the per-user default.
+fn data_dir() -> Result<DataDir, Box<dyn Error>> {
+    let root = std::env::var_os("MONDAY_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(DataDir::default_root)
+        .ok_or("no per-user data folder")?;
+    Ok(DataDir::new(root))
+}
+
 impl Shell {
-    pub fn new(tx: UnboundedSender<Input>) -> Result<Self, Box<dyn Error>> {
-        let root = DataDir::default_root().ok_or("no per-user data folder")?;
-        let (engine, events) = Engine::start(Config::new(DataDir::new(root)))?;
+    pub fn new(tx: UnboundedSender<Input>, cx: &mut App) -> Result<Self, Box<dyn Error>> {
+        let data_dir = data_dir()?;
+        log!("data folder: {}", data_dir.root().display());
+        let (engine, events) = Engine::start(Config::new(data_dir))?;
+        let models_ready = engine.missing_models().is_empty();
         let bridge_tx = tx.clone();
         let bridge = thread::Builder::new()
             .name("engine-bridge".into())
@@ -74,22 +89,37 @@ impl Shell {
                 let _ = tray_tx.unbounded_send(Input::TrayLeftClick);
             }
         }));
+        let hotkey_tx = tx.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
             if event.state == HotKeyState::Pressed {
-                let _ = tx.unbounded_send(Input::Hotkey(event.id));
+                let _ = hotkey_tx.unbounded_send(Input::Hotkey(event.id));
             }
         }));
 
-        Ok(Self {
+        let state = cx.new(|_| AppState::new(models_ready));
+        let shell = Self {
             running: Some(Running {
                 engine,
                 bridge,
                 tray,
             }),
-            status: None,
+            state,
             window: None,
             hotkeys,
-        })
+            inputs: tx,
+        };
+        shell.show_tray(cx);
+        Ok(shell)
+    }
+
+    /// First run: without models, start the download (D9) and show the
+    /// window so its progress is visible.
+    pub fn first_run(&mut self, cx: &mut App) {
+        if self.state.read(cx).models != ModelState::Ready {
+            log!("models missing: downloading");
+            self.command(Command::DownloadModels);
+            self.open_window(cx);
+        }
     }
 
     pub fn handle(&mut self, input: Input, cx: &mut Context<Self>) {
@@ -109,6 +139,7 @@ impl Shell {
                 }
             }
             Input::TrayLeftClick => self.open_window(cx),
+            Input::Command(command) => self.command(command),
             Input::Engine(event) => self.on_engine_event(&event, cx),
         }
     }
@@ -133,18 +164,7 @@ impl Shell {
         self.hotkeys = None;
     }
 
-    fn status(&mut self, cx: &mut App) -> Entity<Status> {
-        self.status
-            .get_or_insert_with(|| cx.new(|_| Status::default()))
-            .clone()
-    }
-
-    fn toggle_recording(&mut self, cx: &mut App) {
-        let command = if self.status(cx).read(cx).recording.is_some() {
-            Command::StopRecording
-        } else {
-            Command::StartRecording
-        };
+    fn command(&self, command: Command) {
         if let Some(running) = &self.running
             && running.engine.send(command).is_err()
         {
@@ -152,17 +172,44 @@ impl Shell {
         }
     }
 
+    fn toggle_recording(&mut self, cx: &mut App) {
+        let command = if self.state.read(cx).is_recording() {
+            Command::StopRecording
+        } else {
+            Command::StartRecording
+        };
+        self.command(command);
+    }
+
     fn on_engine_event(&mut self, event: &Event, cx: &mut App) {
-        let status = self.status(cx);
-        status.update(cx, |status, cx| {
-            status.apply(event);
-            cx.notify();
-        });
-        if let Some(running) = &self.running {
-            running
-                .tray
-                .set_recording(status.read(cx).recording.is_some());
+        if let Event::Error(error) = event {
+            log!("engine error: {error}");
         }
+        let reaction = self.state.update(cx, |state, cx| {
+            let reaction = state.apply(event);
+            cx.notify();
+            reaction
+        });
+        self.show_tray(cx);
+        if reaction.show_window {
+            self.open_window(cx);
+        }
+    }
+
+    fn show_tray(&self, cx: &App) {
+        let Some(running) = &self.running else {
+            return;
+        };
+        let state = self.state.read(cx);
+        let look = if state.is_recording() {
+            Look::Recording
+        } else if !state.processing.is_empty() || matches!(state.models, ModelState::Downloading(_))
+        {
+            Look::Busy
+        } else {
+            Look::Idle
+        };
+        running.tray.show(look, &state.summary());
     }
 
     /// Focuses the existing window, or opens one if there is none.
@@ -176,13 +223,16 @@ impl Shell {
             return;
         }
 
-        let status = self.status(cx);
-        let bounds = Bounds::centered(None, size(px(360.), px(200.)), cx);
+        let state = self.state.clone();
+        let inputs = self.inputs.clone();
+        let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        match cx.open_window(options, |_, cx| cx.new(|cx| StatusView::new(status, cx))) {
+        match cx.open_window(options, |_, cx| {
+            cx.new(|cx| MainView::new(state, inputs, cx))
+        }) {
             Ok(handle) => {
                 cx.activate(true);
                 log!("window {:?} opened", handle.window_id());
