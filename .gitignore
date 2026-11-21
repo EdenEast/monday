@@ -82,3 +82,10 @@ Network Trash Folder
 Temporary Items
 .apdisk
 
+
+# ---> Monday
+# Models and audio are large; keep them out of git. The app keeps its own
+# data in a per-user directory, but dev runs of monday-cli read local files.
+*.onnx
+*.wav
+*.opus

@@ -1,0 +1,10 @@
+[package]
+name = "monday-core"
+description = "Monday's engine: recording lifecycle, pipeline seams and domain types. No UI or async runtime."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
