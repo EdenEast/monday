@@ -257,6 +257,11 @@ fn fetch(
     // 206 continues the part. Anything else (200) is the whole file: start
     // the part again.
     let resumed = response.status() == 206;
+    match (have, resumed) {
+        (0, _) => log::info!("{}: downloading", file.path),
+        (_, true) => log::info!("{}: resuming at byte {have}", file.path),
+        (_, false) => log::info!("{}: the server ignored the range; starting over", file.path),
+    }
     let mut out = OpenOptions::new()
         .create(true)
         .write(true)
