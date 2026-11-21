@@ -62,6 +62,13 @@ It is an open source alternative to Granola.
   - Add a single-instance guard. A second copy cannot register the hotkeys.
   - Re-copy Zed's `[patch.crates-io]` entries (for example `async-task`) on every GPUI revision bump.
   - Still to check: starting hidden at login, and the no-console `windows_subsystem = "windows"` build.
+- **Built (delivery step 5):**
+  - UI state lives in one plain-Rust `AppState` that applies engine events. It has no GPUI types, so its rules are unit-tested; the window only renders it.
+  - Window buttons send `Command`s through the same input channel as the tray and hotkey, so only the shell talks to the engine.
+  - First run: if models are missing, the app starts the download and opens the window to show its progress (D9).
+  - The tray dot is grey when idle, red while recording, and amber while processing or downloading. Its tooltip says what is happening.
+  - Errors, failed processing and a missing device are shown in the window, which opens if it is closed.
+  - `MONDAY_DATA_DIR` overrides the data folder; `verify.ps1` uses it to run on a fresh folder.
 
 ### D4. Summaries: planned, not built in v1
 
@@ -296,7 +303,7 @@ Spikes first, because each one can invalidate a decision.
 2. **S2 — capture.** `cpal` mic + loopback to two WAV files for 30 minutes. Check sync, drift and loopback quality. Proves D15. **Done: works, with caveats (see D15). Long drift run still pending.**
 3. **S3 — models.** `monday-cli` transcribes a WAV with `parakeet-rs`, and runs Sortformer on a recorded call. Measure speed on CPU (real-time factor) and diarization quality. Proves D8. **Done: works, with caveats (see D8). Real-call test still pending.**
 4. **Headless pipeline.** `monday-cli record`: two tracks → live segments → SQLite → diarize. Crash recovery (D14) included. **Done.**
-5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript.
+5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript. **Done.**
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete.
 7. **Later.** Summaries (D4), Linux, re-transcribe action, Android via `monday-ffi`.
 

@@ -4,7 +4,7 @@ A privacy-first meeting recorder and transcriber that runs fully on your device.
 
 It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. Nothing leaves the machine by default; the only network call is the one-time model download.
 
-Status: the headless pipeline works end to end on Windows (`monday-cli record`). The desktop app is a tray shell being built out. Linux comes next, and Android later.
+Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux comes next, and Android later.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decisions.
 
@@ -80,7 +80,9 @@ Desktop app. It starts in the tray with no window:
 cargo run -p monday-desktop
 ```
 
-- Press `Ctrl+Alt+R` to start or stop a recording.
+- On first run it downloads the models (about 1.1 GB) and shows the progress in its window.
+- Press `Ctrl+Alt+R` to start or stop a recording. The tray dot turns red while recording and amber while processing.
+- The window shows the live transcript. Closing it does not stop a recording.
 - Left-click the tray icon, or use its menu, to open the window.
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away.
@@ -113,7 +115,7 @@ cargo build -p monday-desktop
 powershell -ExecutionPolicy Bypass -File crates\desktop\verify.ps1
 ```
 
-It presses real global hotkeys, so leave the machine alone while it runs (about 15 seconds).
+It runs the app on a fresh data folder, with the models hard-linked from `-Models` (default: `%LOCALAPPDATA%\Monday\models`, which must be on the same drive as `%TEMP%`). It records a short meeting with the real models and briefly starts a first-run download. It presses real global hotkeys, so leave the machine alone while it runs (about a minute).
 
 ## Deployment
 
