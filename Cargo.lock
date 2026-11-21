@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "monday-cli"
+version = "0.0.0"
+dependencies = [
+ "monday-core",
+]
+
+[[package]]
 name = "monday-core"
 version = "0.0.0"

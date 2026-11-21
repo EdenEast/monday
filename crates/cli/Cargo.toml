@@ -1,0 +1,13 @@
+[package]
+name = "monday-cli"
+description = "Monday's headless dev tool. Drives the engine from a terminal."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+monday-core.workspace = true
+
+[lints]
+workspace = true
