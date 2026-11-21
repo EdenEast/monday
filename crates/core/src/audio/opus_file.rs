@@ -264,6 +264,91 @@ pub fn read_all(path: &Path) -> io::Result<Decoded> {
     Ok(Decoded { channels, samples })
 }
 
+/// Decodes the part of a track between `from` and `to`, for playing one
+/// segment. It seeks by granule position instead of decoding from the
+/// start, so it is quick anywhere in a long meeting. Decoding begins 80 ms
+/// early, as RFC 7845 recommends, so the decoder has settled by `from`.
+pub fn read_range(path: &Path, from: Duration, to: Duration) -> io::Result<Decoded> {
+    const PREROLL: Duration = Duration::from_millis(80);
+    let frames = |at: Duration| {
+        u64::try_from(at.as_micros() * u128::from(RATE) / 1_000_000).unwrap_or(u64::MAX)
+    };
+    let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
+    let head = reader
+        .read_packet()
+        .map_err(|e| ogg_error(&e))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "empty Opus file"))?;
+    let (channels, pre_skip) = parse_head(&head.data)?;
+    let pre_skip = u64::from(pre_skip);
+    let start = pre_skip + frames(from);
+    let mut end = pre_skip + frames(to);
+    let goal = pre_skip + frames(from.saturating_sub(PREROLL));
+    let mut decoder =
+        opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
+
+    // Packets of the first page, buffered until its granule tells where
+    // they start; `None` until that is known.
+    let mut first_page: Vec<ogg::Packet> = Vec::new();
+    let mut position: Option<u64> = None;
+    if goal > pre_skip && reader.seek_absgp(None, goal).map_err(|e| ogg_error(&e))? {
+        while let Some(packet) = reader.read_packet().map_err(|e| ogg_error(&e))? {
+            let last = packet.last_in_page();
+            let granule = packet.absgp_page();
+            first_page.push(packet);
+            if last {
+                let mut length = 0u64;
+                for packet in &first_page {
+                    length += decoder
+                        .get_nb_samples(&packet.data)
+                        .map_err(|e| opus_error(&e))? as u64;
+                }
+                position = Some(granule.saturating_sub(length));
+                break;
+            }
+        }
+    } else {
+        // From the start: skip the comment header.
+        let _ = reader.read_packet();
+        position = Some(0);
+    }
+    let mut position = position.unwrap_or(0);
+
+    let width = usize::from(channels);
+    let mut out = vec![0f32; 5_760 * width];
+    let mut samples = Vec::new();
+    // The final page's granule counts real frames only (end trimming).
+    let mut decode = |packet: &ogg::Packet, position: &mut u64| -> io::Result<bool> {
+        if packet.last_in_stream() {
+            end = end.min(packet.absgp_page());
+        }
+        let n = decoder
+            .decode_float(&packet.data, &mut out, false)
+            .map_err(|e| opus_error(&e))?;
+        let (lo, hi) = (*position, *position + n as u64);
+        *position = hi;
+        let keep_from = usize::try_from(start.saturating_sub(lo))
+            .unwrap_or(n)
+            .min(n);
+        let keep_to = usize::try_from(end.saturating_sub(lo)).unwrap_or(n).min(n);
+        if keep_to > keep_from {
+            samples.extend_from_slice(&out[keep_from * width..keep_to * width]);
+        }
+        Ok(hi >= end || packet.last_in_stream())
+    };
+    let mut done = false;
+    for packet in &first_page {
+        if decode(packet, &mut position)? {
+            done = true;
+            break;
+        }
+    }
+    // A torn last page simply ends the range early.
+    while !done && let Ok(Some(packet)) = reader.read_packet() {
+        done = decode(&packet, &mut position)?;
+    }
+    Ok(Decoded { channels, samples })
+}
+
 /// A track's channel count, from its header.
 pub fn channels(path: &Path) -> io::Result<u16> {
     let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
@@ -384,6 +469,40 @@ mod tests {
         std::fs::write(&path, &bytes[..bytes.len() - 500]).unwrap();
         let decoded = read_all(&path).unwrap();
         assert!(within_lookahead(decoded.samples.len(), 48_000));
+    }
+
+    #[test]
+    fn a_range_seeks_and_matches_the_full_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 2).unwrap();
+        // A rising ramp, so a misplaced range shows up as a different level.
+        let ramp: Vec<f32> = (0..48_000 * 6)
+            .flat_map(|i| {
+                let s = (i as f32 * 0.05).sin() * (i as f32 / (48_000.0 * 6.0));
+                [s, s]
+            })
+            .collect();
+        writer.write(&ramp).unwrap();
+        writer.finish().unwrap();
+        let full = read_all(&path).unwrap().samples;
+
+        for (from_ms, to_ms) in [(0, 500), (2_300, 3_100), (4_990, 6_000), (5_500, 9_000)] {
+            let range = read_range(
+                &path,
+                Duration::from_millis(from_ms),
+                Duration::from_millis(to_ms),
+            )
+            .unwrap();
+            let lo = (from_ms as usize * 48) * 2;
+            let hi = ((to_ms as usize * 48) * 2).min(full.len());
+            assert_eq!(range.samples.len(), hi - lo, "{from_ms}..{to_ms}");
+            // Seeking restarts the decoder, so samples differ slightly at
+            // first; the level must match.
+            let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+            let (a, b) = (rms(&range.samples), rms(&full[lo..hi]));
+            assert!((a - b).abs() < 0.02, "{from_ms}..{to_ms}: {a} vs {b}");
+        }
     }
 
     #[test]
