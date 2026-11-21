@@ -16,6 +16,7 @@ pub mod data_dir;
 pub mod diarize;
 pub mod engine;
 pub mod meeting;
+pub mod models;
 pub mod store;
 pub mod vad;
 
