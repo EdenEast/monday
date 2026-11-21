@@ -303,6 +303,7 @@ pub fn line(segment: &Segment) -> AnyElement {
         Voice::Remote(_) => ("Remote", palette::remote()),
     };
     div()
+        .w_full()
         .flex()
         .gap_3()
         .child(
@@ -314,7 +315,8 @@ pub fn line(segment: &Segment) -> AnyElement {
                 .child(clock(segment.span.start.as_secs())),
         )
         .child(div().w(px(70.)).flex_none().text_color(color).child(who))
-        .child(div().flex_1().child(segment.text.clone()))
+        // A zero minimum width lets the text shrink and wrap.
+        .child(div().flex_1().min_w(px(0.)).child(segment.text.clone()))
         .into_any_element()
 }
 
