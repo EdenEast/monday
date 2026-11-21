@@ -19,7 +19,9 @@ use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
-use monday_core::meeting::{MeetingId, MeetingState, Segment, SegmentId, Span, Speaker, Voice};
+use monday_core::meeting::{
+    MeetingId, MeetingState, Segment, SegmentId, Span, Speaker, Voice, format_utc,
+};
 use monday_core::models::{self, Progress};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::store::{Store, WordedSegment};
@@ -444,11 +446,10 @@ fn models_download(data_dir: &DataDir) -> Result {
 fn meetings(data_dir: &DataDir) -> Result {
     let store = Store::open(data_dir)?;
     for meeting in store.meetings()? {
-        let started: chrono_free::Utc = meeting.started_at.into();
         println!(
             "{:>4}  {}  {:12}  {}",
             meeting.id,
-            started,
+            format_utc(meeting.started_at),
             state_name(&meeting.state),
             meeting.title.unwrap_or_default()
         );
@@ -532,41 +533,4 @@ fn devices() -> Result {
         println!("{device}");
     }
     Ok(())
-}
-
-/// UTC timestamps for listings, without a date crate.
-mod chrono_free {
-    use std::fmt;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    pub struct Utc(u64);
-
-    impl From<SystemTime> for Utc {
-        fn from(time: SystemTime) -> Self {
-            Self(time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
-        }
-    }
-
-    impl fmt::Display for Utc {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            // Civil date from days since 1970 (Howard Hinnant's algorithm).
-            let days = i64::try_from(self.0 / 86_400).unwrap_or(0);
-            let secs = self.0 % 86_400;
-            let z = days + 719_468;
-            let era = z.div_euclid(146_097);
-            let doe = z.rem_euclid(146_097);
-            let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            let mp = (5 * doy + 2) / 153;
-            let day = doy - (153 * mp + 2) / 5 + 1;
-            let month = if mp < 10 { mp + 3 } else { mp - 9 };
-            let year = yoe + era * 400 + i64::from(month <= 2);
-            write!(
-                f,
-                "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-                secs / 3_600,
-                secs % 3_600 / 60
-            )
-        }
-    }
 }
