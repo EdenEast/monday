@@ -19,6 +19,7 @@
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::needless_range_loop,
+    clippy::too_many_lines,
     reason = "measurements on small numbers"
 )]
 
@@ -471,4 +472,117 @@ fn quiet_system_audio_diarizes_as_well() {
     );
     assert_eq!(speakers(&turns), 4);
     assert!(der <= 0.10 && confusion <= 0.02);
+}
+
+/// The whole engine on the S3 pair: replay capture, Silero, Parakeet on
+/// one thread, SQLite, streaming Sortformer, speaker attachment, dedupe.
+#[test]
+#[ignore = "needs models and test audio"]
+fn the_engine_records_the_pair_end_to_end() {
+    use monday_core::capture::replay::{Pace, ReplaySource};
+    use monday_core::data_dir::DataDir;
+    use monday_core::meeting::{MeetingState, Voice};
+    use monday_core::pipeline::LocalModels;
+    use monday_core::{Command, Config, Engine, Event};
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::new(DataDir::new(dir.path()))
+        .with_capture(ReplaySource {
+            mic: pair("mic.wav"),
+            system: pair("system.wav"),
+            pace: Pace::Fast,
+        })
+        .with_models(LocalModels { dir: models_dir() });
+    let (engine, events) = Engine::start(config).unwrap();
+    let started = std::time::Instant::now();
+    engine.send(Command::StartRecording).unwrap();
+    engine.send(Command::StopRecording).unwrap();
+    let mut live = 0;
+    let meeting = loop {
+        match events.recv_timeout(Duration::from_secs(600)).unwrap() {
+            Event::Segment(_) => live += 1,
+            Event::MeetingReady { meeting } => break meeting,
+            Event::MeetingFailed { error, .. } => panic!("processing failed: {error}"),
+            Event::Error(error) => panic!("{error}"),
+            _ => {}
+        }
+    };
+    let elapsed = started.elapsed();
+    let store = engine.store();
+    assert!(matches!(
+        store.meeting(meeting).unwrap().unwrap().state,
+        MeetingState::Ready { .. }
+    ));
+    let transcript = store.transcript(meeting).unwrap();
+    let speakers = store.speakers(meeting).unwrap();
+    let text = |me: bool| -> String {
+        transcript
+            .iter()
+            .filter(|s| (s.voice == Voice::Me) == me)
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let reference = |me: bool| -> String {
+        truth()
+            .into_iter()
+            .filter(|t| (t.speaker == 0) == me)
+            .map(|t| t.text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (mic_wer, system_wer) = (
+        wer(&reference(true), &text(true)),
+        wer(&reference(false), &text(false)),
+    );
+
+    // Speaker attribution: map each found speaker to the reference speaker
+    // it overlaps most, then count words whose segment maps correctly.
+    let turns = truth();
+    let truth_at = |span: Span| {
+        turns
+            .iter()
+            .filter(|t| t.speaker > 0)
+            .max_by_key(|t| t.span.overlap(span))
+            .map(|t| t.speaker)
+    };
+    let mut votes = std::collections::HashMap::<(u64, u32), usize>::new();
+    for segment in &transcript {
+        if let (Voice::Remote(Some(speaker)), Some(truth)) = (segment.voice, truth_at(segment.span))
+        {
+            *votes.entry((speaker.get(), truth)).or_default() +=
+                segment.text.split_whitespace().count();
+        }
+    }
+    let mapped = |speaker: u64| {
+        votes
+            .iter()
+            .filter(|((s, _), _)| *s == speaker)
+            .max_by_key(|(_, n)| **n)
+            .map(|((_, t), _)| *t)
+    };
+    let (mut right, mut total) = (0, 0);
+    for segment in &transcript {
+        if let Voice::Remote(speaker) = segment.voice {
+            let words = segment.text.split_whitespace().count();
+            total += words;
+            if speaker.and_then(|s| mapped(s.get())) == truth_at(segment.span) {
+                right += words;
+            }
+        }
+    }
+    println!(
+        "{live} live segments, {} after processing, {} speakers; mic WER {:.2}%, system WER {:.2}%, \
+         {:.1}% of remote words on the right speaker; {:.1} s for 5.5 min of audio",
+        transcript.len(),
+        speakers.len(),
+        mic_wer * 100.0,
+        system_wer * 100.0,
+        right as f64 / total as f64 * 100.0,
+        elapsed.as_secs_f64()
+    );
+    assert_eq!(speakers.len(), 3);
+    assert!(mic_wer <= 0.06 && system_wer <= 0.06);
+    assert!(right as f64 >= 0.95 * total as f64);
+    engine.shutdown().unwrap();
 }

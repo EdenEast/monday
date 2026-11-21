@@ -5,6 +5,7 @@ use std::io::{self, BufRead};
 use std::process::ExitCode;
 use std::thread;
 
+use monday_core::data_dir::DataDir;
 use monday_core::{Command, Config, Engine};
 
 const USAGE: &str = "\
@@ -38,7 +39,8 @@ fn main() -> ExitCode {
 }
 
 fn record() -> Result<(), Box<dyn Error>> {
-    let (engine, events) = Engine::start(Config::default())?;
+    let root = DataDir::default_root().ok_or("no per-user data folder")?;
+    let (engine, events) = Engine::start(Config::new(DataDir::new(root)))?;
     // Ends when the engine thread exits and closes the channel.
     let printer = thread::spawn(move || {
         for event in events {

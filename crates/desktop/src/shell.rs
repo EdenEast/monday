@@ -8,6 +8,7 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{App, AppContext, Bounds, Context, Entity, WindowBounds, WindowHandle, WindowOptions};
 use gpui::{px, size};
+use monday_core::data_dir::DataDir;
 use monday_core::{Command, Config, Engine, Event};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -41,7 +42,8 @@ struct Hotkeys {
 
 impl Shell {
     pub fn new(tx: UnboundedSender<Input>) -> Result<Self, Box<dyn Error>> {
-        let (engine, events) = Engine::start(Config::default())?;
+        let root = DataDir::default_root().ok_or("no per-user data folder")?;
+        let (engine, events) = Engine::start(Config::new(DataDir::new(root)))?;
         let bridge_tx = tx.clone();
         let bridge = thread::Builder::new()
             .name("engine-bridge".into())

@@ -440,18 +440,20 @@ impl Store {
     }
 
     /// Names a speaker; `None` or blank clears the name back to "Speaker N".
-    pub fn rename_speaker(&self, speaker: SpeakerId, name: Option<&str>) -> Result<()> {
+    /// Returns the speaker's meeting.
+    pub fn rename_speaker(&self, speaker: SpeakerId, name: Option<&str>) -> Result<MeetingId> {
         let name = name.map(str::trim).filter(|name| !name.is_empty());
-        let changed = self.conn.execute(
+        let meeting = speaker_meeting(&self.conn, speaker)?;
+        self.conn.execute(
             "UPDATE speakers SET name = ?2 WHERE id = ?1",
             params![speaker, name],
         )?;
-        found(changed, "speaker")
+        Ok(meeting)
     }
 
     /// Moves every segment of `from` to `into` and deletes `from`. Both must
-    /// belong to the same meeting.
-    pub fn merge_speakers(&self, from: SpeakerId, into: SpeakerId) -> Result<()> {
+    /// belong to the same meeting, which is returned.
+    pub fn merge_speakers(&self, from: SpeakerId, into: SpeakerId) -> Result<MeetingId> {
         if from == into {
             return Err(StoreError::Invalid(
                 "cannot merge a speaker into itself".into(),
@@ -470,11 +472,12 @@ impl Store {
         )?;
         tx.execute("DELETE FROM speakers WHERE id = ?1", params![from])?;
         tx.commit()?;
-        Ok(())
+        Ok(from_meeting)
     }
 
-    /// Gives one system segment to another speaker of the same meeting.
-    pub fn move_segment(&self, segment: SegmentId, speaker: SpeakerId) -> Result<()> {
+    /// Gives one system segment to another speaker of the same meeting,
+    /// which is returned.
+    pub fn move_segment(&self, segment: SegmentId, speaker: SpeakerId) -> Result<MeetingId> {
         let tx = self.conn.unchecked_transaction()?;
         let (meeting, source): (MeetingId, String) = tx
             .query_row(
@@ -499,7 +502,7 @@ impl Store {
             params![segment, speaker],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(meeting)
     }
 
     /// Deletes the meeting's rows (segments, words, speakers, tracks), then

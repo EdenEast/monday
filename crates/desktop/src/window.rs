@@ -20,6 +20,8 @@ impl Status {
             Event::RecordingStopped { .. } => self.recording = None,
             Event::MeetingReady { meeting } => self.last_ready = Some(*meeting),
             Event::Error(error) => log!("engine error: {error}"),
+            // The window grows to show these in the next commits.
+            _ => {}
         }
     }
 }

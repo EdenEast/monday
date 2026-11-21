@@ -11,7 +11,9 @@
 
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
+use std::ops::ControlFlow;
 use std::path::Path;
+use std::time::Duration;
 
 use ogg::{PacketReader, PacketWriteEndInfo, PacketWriter};
 
@@ -201,23 +203,17 @@ pub struct Decoded {
 }
 
 /// Decodes a whole track, calling `sink` with interleaved 48 kHz samples as
-/// they are decoded, so a long track need not fit in memory. Returns the
-/// channel count. A torn final page (the recorder was killed) ends the
-/// track quietly.
-pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32])) -> io::Result<u16> {
+/// they are decoded, so a long track need not fit in memory. `sink` can
+/// stop early with `ControlFlow::Break`. Returns the channel count. A torn
+/// final page (the recorder was killed) ends the track quietly.
+pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32]) -> ControlFlow<()>) -> io::Result<u16> {
     let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
     let head = reader
         .read_packet()
         .map_err(|e| ogg_error(&e))?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "empty Opus file"))?;
-    if head.data.len() < 19 || &head.data[..8] != b"OpusHead" {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "not an Ogg Opus file",
-        ));
-    }
-    let channels = u16::from(head.data[9]);
-    let mut skip = usize::from(u16::from_le_bytes([head.data[10], head.data[11]]));
+    let (channels, pre_skip) = parse_head(&head.data)?;
+    let mut skip = usize::from(pre_skip);
     let mut decoder =
         opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
     let width = usize::from(channels);
@@ -245,19 +241,13 @@ pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32])) -> io::Result<u16> {
         let mut end = frames;
         if packet.last_in_stream() {
             // End trimming: the final granule counts real frames only.
-            let total = packet
-                .absgp_page()
-                .saturating_sub(u64::from(u16::from_le_bytes([
-                    head.data[10],
-                    head.data[11],
-                ])));
+            let total = packet.absgp_page().saturating_sub(u64::from(pre_skip));
             let keep = usize::try_from(total.saturating_sub(produced)).unwrap_or(frames);
             end = (start + keep).min(frames);
             start = start.min(end);
         }
         produced += (end - start) as u64;
-        sink(&out[start * width..end * width]);
-        if packet.last_in_stream() {
+        if sink(&out[start * width..end * width]).is_break() || packet.last_in_stream() {
             break;
         }
     }
@@ -267,8 +257,53 @@ pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32])) -> io::Result<u16> {
 /// Decodes a whole track into memory. For short tracks and tests.
 pub fn read_all(path: &Path) -> io::Result<Decoded> {
     let mut samples = Vec::new();
-    let channels = read(path, &mut |chunk| samples.extend_from_slice(chunk))?;
+    let channels = read(path, &mut |chunk| {
+        samples.extend_from_slice(chunk);
+        ControlFlow::Continue(())
+    })?;
     Ok(Decoded { channels, samples })
+}
+
+/// A track's channel count, from its header.
+pub fn channels(path: &Path) -> io::Result<u16> {
+    let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
+    let head = reader
+        .read_packet()
+        .map_err(|e| ogg_error(&e))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "empty Opus file"))?;
+    parse_head(&head.data).map(|(channels, _)| channels)
+}
+
+/// Channels and pre-skip from an `OpusHead` packet.
+fn parse_head(data: &[u8]) -> io::Result<(u16, u16)> {
+    if data.len() < 19 || &data[..8] != b"OpusHead" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not an Ogg Opus file",
+        ));
+    }
+    Ok((u16::from(data[9]), u16::from_le_bytes([data[10], data[11]])))
+}
+
+/// A track's length, read from its page headers without decoding. For a
+/// killed recorder's file, the length up to its last complete page.
+pub fn duration(path: &Path) -> io::Result<Duration> {
+    let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
+    let mut pre_skip = 0;
+    let mut granule = 0;
+    let mut first = true;
+    // A torn last page ends the scan, like the end of the file.
+    while let Ok(Some(packet)) = reader.read_packet() {
+        if first {
+            first = false;
+            pre_skip = u64::from(parse_head(&packet.data)?.1);
+        } else if packet.last_in_page() {
+            granule = packet.absgp_page();
+        }
+    }
+    Ok(Duration::from_micros(
+        granule.saturating_sub(pre_skip) * 1_000_000 / u64::from(RATE),
+    ))
 }
 
 #[cfg(test)]
@@ -311,6 +346,10 @@ mod tests {
         let decoded = read_all(&path).unwrap();
         assert_eq!(decoded.channels, 2);
         assert_eq!(decoded.samples.len(), (48_123 + 4_800) * 2);
+        assert_eq!(
+            duration(&path).unwrap().as_micros(),
+            52_923 * 1_000_000 / 48_000
+        );
         let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
         let level = rms(&decoded.samples[10_000..90_000]);
         assert!((level - 0.354).abs() < 0.02, "rms {level}");
@@ -329,6 +368,8 @@ mod tests {
         let decoded = read_all(&path).unwrap();
         // Three flushed pages, less the encoder's look-ahead (pre-skip).
         assert!(within_lookahead(decoded.samples.len(), 48_000 * 3));
+        // The scan reports what was recorded; decoding loses the codec delay.
+        assert_eq!(duration(&path).unwrap(), Duration::from_secs(3));
     }
 
     #[test]

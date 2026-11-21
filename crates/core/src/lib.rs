@@ -1,14 +1,19 @@
-//! Monday's core: the recording engine and the domain model.
+//! Monday's core: capture, transcription, diarization, storage, and the
+//! engine that drives them.
 //!
 //! The core never depends on a UI library or an async runtime (ARCHITECTURE
 //! D6, D12). Each UI is a thin shell that sends [`Command`]s to the
-//! [`Engine`] and reacts to its [`Event`]s.
+//! [`Engine`] and reacts to its [`Event`]s, and reads meetings from its
+//! [`store::Store`].
 //!
 //! Modules:
-//! - [`meeting`]: the data model (meetings, tracks, segments, speakers).
-//! - [`engine`]: the engine thread and its command/event API.
-//! - [`capture`], [`vad`], [`asr`], [`diarize`]: pipeline seams as traits.
-//!   They have no implementations yet.
+//! - [`engine`]: the engine threads and the command/event API.
+//! - [`pipeline`]: track workers, the transcriber thread and processing.
+//! - [`capture`], [`vad`], [`asr`], [`diarize`], [`dedupe`]: the stages.
+//! - [`audio`]: timeline gap fill, resampling, Opus and WAV files.
+//! - [`store`], [`data_dir`]: SQLite and the folder layout.
+//! - [`models`]: the model manifest and downloader.
+//! - [`meeting`]: the data model.
 
 pub mod asr;
 pub mod audio;
@@ -20,10 +25,11 @@ pub mod engine;
 pub mod meeting;
 pub mod models;
 mod onnx;
+pub mod pipeline;
 pub mod store;
 pub mod vad;
 
 pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event};
 
-/// The error type the pipeline traits return until each stage needs its own.
+/// The error type the pipeline stages return.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

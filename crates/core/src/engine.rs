@@ -1,66 +1,176 @@
-//! The engine: one plain std thread that owns the recording lifecycle (D12).
+//! The engine (ARCHITECTURE "Core API"): plain std threads (D12).
 //!
-//! UIs send [`Command`]s through [`Engine::send`] and receive [`Event`]s on the
-//! bounded channel returned by [`Engine::start`]. Nothing here is async, so any
-//! UI can bridge the event receiver into its own loop.
+//! UIs send [`Command`]s through [`Engine::send`] and receive [`Event`]s on
+//! the bounded channel returned by [`Engine::start`]. Reads go straight to
+//! the store through [`Engine::store`]. Nothing here is async, so any UI
+//! can bridge the event receiver into its own loop.
 //!
-//! No audio is captured yet. Start and stop drive the meeting lifecycle and
-//! emit real lifecycle events. The pipeline stages will plug in behind the
-//! traits in [`crate::capture`], [`crate::vad`], [`crate::asr`] and
-//! [`crate::diarize`].
+//! Threads:
+//! - the engine thread runs commands and owns the recording lifecycle;
+//! - while recording: capture, one worker per track, and the transcriber
+//!   (see [`crate::pipeline`]);
+//! - the processor finishes stopped meetings one at a time: it waits for
+//!   their transcription to drain, then diarizes;
+//! - a download thread while models download.
+//!
+//! On start, meetings left `Recording` by a crash become `Interrupted`
+//! (D14) and can be finalised with [`Command::ProcessMeeting`]. Meetings
+//! left `Processing` are processed again.
 
 use std::fmt;
-use std::io;
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
-use crate::meeting::{Meeting, MeetingId, MeetingState};
+use crate::audio::opus_file::{self, OpusWriter};
+use crate::capture::cpal::CpalSource;
+use crate::capture::{self, Capture, CaptureSource, Notice, Sinks};
+use crate::data_dir::DataDir;
+use crate::meeting::{MeetingId, MeetingState, Segment, SegmentId, Source, SpeakerId, Track};
+use crate::models::{self, ModelFile, Progress};
+use crate::pipeline::{self, LocalModels, Models, ProcessError, TrackWorker};
+use crate::store::{self, Store, StoreError};
+use crate::vad::SpeechChunk;
 
 /// Queued commands. Commands are rare and handled quickly.
 const COMMAND_CAPACITY: usize = 16;
-/// Queued events. The engine waits when this is full, so drain the receiver.
-const EVENT_CAPACITY: usize = 64;
+/// Queued events. Senders wait when this is full, so drain the receiver.
+const EVENT_CAPACITY: usize = 256;
+/// Processing and download progress is reported at most this often.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// Engine settings.
-///
-/// Empty for now. The data directory (store, audio) and model choice arrive
-/// with the pipeline. It is `non_exhaustive`, so build it with `default()`.
-#[derive(Debug, Clone, Default)]
-#[non_exhaustive]
-pub struct Config {}
+#[derive(Clone)]
+pub struct Config {
+    pub data_dir: DataDir,
+    /// Where audio comes from. Defaults to the default mic and output.
+    pub capture: Arc<dyn CaptureSource>,
+    /// The models. Defaults to the downloaded models in the data folder.
+    pub models: Arc<dyn Models>,
+}
 
-/// A request from a UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl Config {
+    pub fn new(data_dir: DataDir) -> Self {
+        let models = Arc::new(LocalModels {
+            dir: data_dir.models(),
+        });
+        Self {
+            data_dir,
+            capture: Arc::new(CpalSource::default()),
+            models,
+        }
+    }
+
+    #[must_use]
+    pub fn with_capture(mut self, capture: impl CaptureSource + 'static) -> Self {
+        self.capture = Arc::new(capture);
+        self
+    }
+
+    #[must_use]
+    pub fn with_models(mut self, models: impl Models + 'static) -> Self {
+        self.models = Arc::new(models);
+        self
+    }
+}
+
+/// A request from a UI. Each one's outcome arrives as an [`Event`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     StartRecording,
     StopRecording,
+    /// Finalises an `Interrupted` meeting or retries a `Failed` one.
+    ProcessMeeting(MeetingId),
+    /// Downloads any missing model files (D9).
+    DownloadModels,
+    RenameMeeting {
+        meeting: MeetingId,
+        title: Option<String>,
+    },
+    /// `None` or blank clears the name back to "Speaker N".
+    RenameSpeaker {
+        speaker: SpeakerId,
+        name: Option<String>,
+    },
+    /// Moves every segment of `from` to `into` and removes `from`.
+    MergeSpeakers {
+        from: SpeakerId,
+        into: SpeakerId,
+    },
+    /// Gives one remote segment to another speaker.
+    MoveSegment {
+        segment: SegmentId,
+        speaker: SpeakerId,
+    },
+    /// Deletes the meeting's transcript and audio.
+    DeleteMeeting(MeetingId),
 }
 
 /// Something that happened in the engine, in the order it happened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     RecordingStarted {
         meeting: MeetingId,
     },
+    /// A live transcript line, already stored.
+    Segment(Segment),
+    /// A capture problem or change. Recording continues.
+    Notice(Notice),
     RecordingStopped {
         meeting: MeetingId,
+    },
+    /// Processing a stopped meeting; `progress` runs from 0 to 1.
+    Processing {
+        meeting: MeetingId,
+        progress: f32,
     },
     /// Processing finished; the meeting is `Ready`.
     MeetingReady {
         meeting: MeetingId,
     },
-    /// A command was rejected. The engine keeps running.
+    /// Processing failed; the meeting is `Failed` and can be retried.
+    MeetingFailed {
+        meeting: MeetingId,
+        error: String,
+    },
+    /// A title, speaker or segment changed; re-read the meeting.
+    MeetingChanged {
+        meeting: MeetingId,
+    },
+    MeetingDeleted {
+        meeting: MeetingId,
+    },
+    ModelDownload(Progress),
+    /// Every model file is installed.
+    ModelsReady,
+    /// Something failed. The engine keeps running.
     Error(EngineError),
 }
 
-/// Why the engine rejected a command.
+/// What went wrong. Carries text rather than sources so events stay
+/// cloneable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
     /// `StartRecording` while a meeting is already recording.
-    AlreadyRecording { meeting: MeetingId },
+    AlreadyRecording {
+        meeting: MeetingId,
+    },
     /// `StopRecording` while nothing is recording.
     NotRecording,
+    /// Recording needs the models; send `DownloadModels` first.
+    ModelsMissing,
+    /// The command does not fit the meeting's state.
+    NotAllowed(String),
+    /// Audio capture could not start.
+    Capture(String),
+    /// Audio could not be saved.
+    Audio(String),
+    Transcription(String),
+    Store(String),
+    Download(String),
 }
 
 impl fmt::Display for EngineError {
@@ -70,11 +180,24 @@ impl fmt::Display for EngineError {
                 write!(f, "meeting {meeting} is already recording")
             }
             Self::NotRecording => f.write_str("no meeting is recording"),
+            Self::ModelsMissing => f.write_str("the speech models are not downloaded yet"),
+            Self::NotAllowed(why) => f.write_str(why),
+            Self::Capture(why) => write!(f, "could not start recording: {why}"),
+            Self::Audio(why) => write!(f, "audio problem: {why}"),
+            Self::Transcription(why) => write!(f, "transcription problem: {why}"),
+            Self::Store(why) => write!(f, "could not save: {why}"),
+            Self::Download(why) => write!(f, "model download failed: {why}"),
         }
     }
 }
 
 impl std::error::Error for EngineError {}
+
+impl From<StoreError> for EngineError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error.to_string())
+    }
+}
 
 /// [`Engine::send`] failed because the engine thread is gone (it panicked).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,24 +211,51 @@ impl fmt::Display for EngineStopped {
 
 impl std::error::Error for EngineStopped {}
 
-/// Handle to the engine thread.
+/// Handle to the engine.
 ///
 /// Call [`Engine::shutdown`] to stop it. Dropping the handle also ends the
-/// thread, but does not wait for it.
+/// engine, but does not wait for it.
 pub struct Engine {
     commands: SyncSender<Command>,
     thread: JoinHandle<()>,
+    store: Store,
+    config: Config,
 }
 
 impl Engine {
-    /// Starts the engine thread. Returns the handle and the event receiver.
-    pub fn start(config: Config) -> io::Result<(Self, Receiver<Event>)> {
+    /// Opens the store, recovers from any crash, and starts the engine
+    /// thread. Returns the handle and the event receiver.
+    pub fn start(config: Config) -> Result<(Self, Receiver<Event>), StoreError> {
+        let store = Store::open(&config.data_dir)?;
+        let engine_store = Store::open(&config.data_dir)?;
+        let recovery = engine_store.recover()?;
+        for meeting in &recovery.interrupted {
+            log::warn!("meeting {meeting} was interrupted; it can be finalised");
+        }
+        if let Err(error) = engine_store.remove_orphan_audio() {
+            log::warn!("could not remove leftover audio: {error}");
+        }
         let (commands, inbox) = mpsc::sync_channel(COMMAND_CAPACITY);
         let (events, outbox) = mpsc::sync_channel(EVENT_CAPACITY);
+        let thread_config = config.clone();
         let thread = thread::Builder::new()
             .name("monday-engine".into())
-            .spawn(move || run(&config, &inbox, &events))?;
-        Ok((Self { commands, thread }, outbox))
+            .spawn(move || {
+                let mut engine = EngineThread::new(thread_config, engine_store, events);
+                for meeting in recovery.unfinished {
+                    engine.requeue(meeting);
+                }
+                engine.run(&inbox);
+            })?;
+        Ok((
+            Self {
+                commands,
+                thread,
+                store,
+                config,
+            },
+            outbox,
+        ))
     }
 
     /// Queues a command. Its outcome arrives as an [`Event`].
@@ -113,82 +263,506 @@ impl Engine {
         self.commands.send(command).map_err(|_| EngineStopped)
     }
 
-    /// Stops the engine and waits for its thread.
+    /// Read-only access to meetings and transcripts.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn data_dir(&self) -> &DataDir {
+        &self.config.data_dir
+    }
+
+    /// Model files still to download. Recording needs none missing.
+    pub fn missing_models(&self) -> Vec<ModelFile> {
+        self.config.models.missing()
+    }
+
+    /// Stops the engine and waits for its threads.
     ///
-    /// Commands already queued are handled first. A meeting still recording
-    /// is stopped normally, so its events are emitted before the event
-    /// channel closes. Returns `Err` with the panic payload if the thread
-    /// panicked.
+    /// Commands already queued run first. A meeting still recording is
+    /// stopped, and its queued speech is transcribed, before this returns.
+    /// Diarization is abandoned; that meeting stays `Processing` and is
+    /// processed again on the next start. Returns `Err` with the panic
+    /// payload if the engine thread panicked.
     pub fn shutdown(self) -> thread::Result<()> {
-        let Self { commands, thread } = self;
+        let Self {
+            commands, thread, ..
+        } = self;
         drop(commands);
         thread.join()
     }
 }
 
-fn run(_config: &Config, inbox: &Receiver<Command>, events: &SyncSender<Event>) {
-    let mut lifecycle = Lifecycle::default();
-    let mut emit = |event| {
+/// The threads of one recording, finished by the processor.
+struct Session {
+    meeting: MeetingId,
+    capture: Box<dyn Capture>,
+    stop_at: Arc<OnceLock<Duration>>,
+    origin: Instant,
+    threads: SessionThreads,
+}
+
+struct SessionThreads {
+    workers: Vec<JoinHandle<Duration>>,
+    transcriber: JoinHandle<()>,
+    notices: JoinHandle<()>,
+}
+
+impl SessionThreads {
+    /// Waits until the audio is saved and every chunk is transcribed.
+    fn join(self) {
+        for worker in self.workers {
+            if worker.join().is_err() {
+                log::error!("a track worker panicked");
+            }
+        }
+        if self.transcriber.join().is_err() {
+            log::error!("the transcriber panicked");
+        }
+        let _ = self.notices.join();
+    }
+}
+
+/// Work for the processor thread.
+struct Job {
+    meeting: MeetingId,
+    ended_at: SystemTime,
+    /// Present for a meeting that just stopped: its threads finish first.
+    threads: Option<SessionThreads>,
+}
+
+struct EngineThread {
+    config: Config,
+    store: Store,
+    events: SyncSender<Event>,
+    recording: Option<Session>,
+    jobs: Option<Sender<Job>>,
+    processor: Option<JoinHandle<()>>,
+    cancel: Arc<AtomicBool>,
+    download: Option<JoinHandle<()>>,
+}
+
+impl EngineThread {
+    fn new(config: Config, store: Store, events: SyncSender<Event>) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (jobs, queue) = mpsc::channel();
+        let processor = {
+            let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
+            thread::Builder::new()
+                .name("monday-processor".into())
+                .spawn(move || run_processor(&config, &queue, &events, &cancel))
+                .map_err(|error| log::error!("could not start the processor: {error}"))
+                .ok()
+        };
+        Self {
+            config,
+            store,
+            events,
+            recording: None,
+            jobs: Some(jobs),
+            processor,
+            cancel,
+            download: None,
+        }
+    }
+
+    fn emit(&self, event: Event) {
         // The UI may have dropped its receiver while quitting; that is fine.
-        let _ = events.send(event);
-    };
-    // Ends once the handle's sender is dropped, after draining queued commands.
-    for command in inbox {
+        let _ = self.events.send(event);
+    }
+
+    fn error(&self, error: EngineError) {
+        log::warn!("{error}");
+        self.emit(Event::Error(error));
+    }
+
+    fn run(&mut self, inbox: &Receiver<Command>) {
+        // Ends once the handle's sender is dropped, after draining queued
+        // commands.
+        for command in inbox {
+            if let Err(error) = self.handle(command) {
+                self.error(error);
+            }
+        }
+        // Abandon diarization, but let queued transcription finish.
+        self.cancel.store(true, Ordering::Relaxed);
+        if self.recording.is_some() {
+            let _ = self.stop();
+        }
+        self.jobs = None;
+        if let Some(processor) = self.processor.take()
+            && processor.join().is_err()
+        {
+            log::error!("the processor panicked");
+        }
+        if let Some(download) = self.download.take() {
+            let _ = download.join();
+        }
+    }
+
+    fn handle(&mut self, command: Command) -> Result<(), EngineError> {
         match command {
-            Command::StartRecording => lifecycle.start(&mut emit),
-            Command::StopRecording => lifecycle.stop(&mut emit),
+            Command::StartRecording => self.start(),
+            Command::StopRecording => self.stop(),
+            Command::ProcessMeeting(meeting) => self.process(meeting),
+            Command::DownloadModels => self.download_models(),
+            Command::RenameMeeting { meeting, title } => {
+                self.store.rename_meeting(meeting, title.as_deref())?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::RenameSpeaker { speaker, name } => {
+                let meeting = self.store.rename_speaker(speaker, name.as_deref())?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::MergeSpeakers { from, into } => {
+                let meeting = self.store.merge_speakers(from, into)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::MoveSegment { segment, speaker } => {
+                let meeting = self.store.move_segment(segment, speaker)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::DeleteMeeting(meeting) => self.delete(meeting),
         }
     }
-    if lifecycle.recording.is_some() {
-        lifecycle.stop(&mut emit);
-    }
-}
 
-/// The engine's state machine. Only one meeting records at a time.
-#[derive(Default)]
-struct Lifecycle {
-    recording: Option<Meeting>,
-    /// Ids are counted per engine run until the store assigns them.
-    last_id: u64,
-}
-
-impl Lifecycle {
-    fn start(&mut self, emit: &mut impl FnMut(Event)) {
-        if let Some(meeting) = &self.recording {
-            emit(Event::Error(EngineError::AlreadyRecording {
-                meeting: meeting.id,
-            }));
-            return;
+    fn start(&mut self) -> Result<(), EngineError> {
+        if let Some(session) = &self.recording {
+            return Err(EngineError::AlreadyRecording {
+                meeting: session.meeting,
+            });
         }
-        self.last_id += 1;
-        let meeting = Meeting {
-            id: MeetingId::new(self.last_id),
-            title: None,
-            started_at: SystemTime::now(),
-            state: MeetingState::Recording,
-        };
-        emit(Event::RecordingStarted {
-            meeting: meeting.id,
-        });
-        self.recording = Some(meeting);
+        if !self.config.models.missing().is_empty() {
+            return Err(EngineError::ModelsMissing);
+        }
+        let meeting = self.store.create_meeting(SystemTime::now())?;
+        match self.start_session(meeting) {
+            Ok(session) => {
+                self.recording = Some(session);
+                self.emit(Event::RecordingStarted { meeting });
+                Ok(())
+            }
+            Err(error) => {
+                // Nothing was recorded; leave no empty meeting behind.
+                if let Err(cleanup) = self.store.delete_meeting(meeting) {
+                    log::warn!("could not remove the failed meeting: {cleanup}");
+                }
+                Err(error)
+            }
+        }
     }
 
-    fn stop(&mut self, emit: &mut impl FnMut(Event)) {
-        let Some(mut meeting) = self.recording.take() else {
-            emit(Event::Error(EngineError::NotRecording));
-            return;
+    fn start_session(&self, meeting: MeetingId) -> Result<Session, EngineError> {
+        let audio = self.config.data_dir.meeting_audio(meeting);
+        std::fs::create_dir_all(&audio).map_err(|error| {
+            EngineError::Audio(format!("creating {}: {error}", audio.display()))
+        })?;
+        let (mic, mic_buffers) = mpsc::sync_channel(capture::QUEUE);
+        let (system, system_buffers) = mpsc::sync_channel(capture::QUEUE);
+        let (notices, notice_inbox) = mpsc::channel();
+        let origin = Instant::now();
+        let capture = self
+            .config
+            .capture
+            .start(
+                origin,
+                Sinks {
+                    mic,
+                    system,
+                    notices,
+                },
+            )
+            .map_err(|error| EngineError::Capture(error.to_string()))?;
+
+        let (chunks, chunk_inbox) = mpsc::channel::<SpeechChunk>();
+        let stop_at = Arc::new(OnceLock::new());
+        let mut workers = Vec::with_capacity(2);
+        for (source, buffers) in [(Source::Mic, mic_buffers), (Source::System, system_buffers)] {
+            let format = capture.format(source);
+            let channels = NonZeroU16::new(format.channels.get().min(2)).unwrap_or(NonZeroU16::MIN);
+            let path = store::track_path(&self.config.data_dir, meeting, source);
+            let writer = OpusWriter::create(&path, channels.get()).map_err(|error| {
+                EngineError::Audio(format!("creating {}: {error}", path.display()))
+            })?;
+            self.store.add_track(&Track {
+                meeting,
+                source,
+                audio_path: path,
+                sample_rate_hz: pipeline::TRACK_RATE,
+                channels,
+            })?;
+            let worker = TrackWorker {
+                source,
+                buffers,
+                writer,
+                channels,
+                models: self.config.models.clone(),
+                chunks: chunks.clone(),
+                events: self.events.clone(),
+                origin,
+                stop_at: stop_at.clone(),
+            };
+            workers.push(spawn(&format!("track-{}", source.name()), move || {
+                worker.run()
+            })?);
+        }
+        drop(chunks);
+
+        let transcriber = {
+            let (models, events) = (self.config.models.clone(), self.events.clone());
+            let store = Store::open(&self.config.data_dir)?;
+            spawn("transcriber", move || {
+                pipeline::transcribe(&store, meeting, models.as_ref(), &chunk_inbox, &events);
+            })?
         };
+        let notices = {
+            let events = self.events.clone();
+            spawn("capture-notices", move || {
+                for notice in notice_inbox {
+                    log::info!("capture: {notice}");
+                    let _ = events.send(Event::Notice(notice));
+                }
+            })?
+        };
+        Ok(Session {
+            meeting,
+            capture,
+            stop_at,
+            origin,
+            threads: SessionThreads {
+                workers,
+                transcriber,
+                notices,
+            },
+        })
+    }
+
+    fn stop(&mut self) -> Result<(), EngineError> {
+        let Some(session) = self.recording.take() else {
+            return Err(EngineError::NotRecording);
+        };
+        let Session {
+            meeting,
+            capture,
+            stop_at,
+            origin,
+            threads,
+        } = session;
         let ended_at = SystemTime::now();
-        meeting.state = MeetingState::Processing { ended_at };
-        emit(Event::RecordingStopped {
-            meeting: meeting.id,
+        let _ = stop_at.set(origin.elapsed());
+        // Closes the track channels; the workers drain them and finish.
+        drop(capture);
+        let state = self
+            .store
+            .set_state(meeting, &MeetingState::Processing { ended_at });
+        self.emit(Event::RecordingStopped { meeting });
+        self.queue(Job {
+            meeting,
+            ended_at,
+            threads: Some(threads),
         });
+        state.map_err(EngineError::from)
+    }
 
-        // Nothing to diarize yet, so processing finishes at once. Until the
-        // store exists, the finished meeting is not kept anywhere.
-        meeting.state = MeetingState::Ready { ended_at };
-        emit(Event::MeetingReady {
-            meeting: meeting.id,
+    fn queue(&self, job: Job) {
+        if let Some(jobs) = &self.jobs
+            && jobs.send(job).is_err()
+        {
+            log::error!("the processor has stopped");
+        }
+    }
+
+    /// Queues a meeting found `Processing` at startup.
+    fn requeue(&self, meeting: MeetingId) {
+        match self.store.meeting(meeting) {
+            Ok(Some(found)) => {
+                if let MeetingState::Processing { ended_at } = found.state {
+                    log::info!("resuming processing of meeting {meeting}");
+                    self.queue(Job {
+                        meeting,
+                        ended_at,
+                        threads: None,
+                    });
+                }
+            }
+            Ok(None) => {}
+            Err(error) => log::error!("could not resume meeting {meeting}: {error}"),
+        }
+    }
+
+    fn process(&self, meeting: MeetingId) -> Result<(), EngineError> {
+        let found = self
+            .store
+            .meeting(meeting)?
+            .ok_or_else(|| EngineError::NotAllowed(format!("meeting {meeting} does not exist")))?;
+        let ended_at = match &found.state {
+            MeetingState::Failed { ended_at, .. } => *ended_at,
+            MeetingState::Interrupted => found.started_at + self.recorded_length(meeting)?,
+            _ => {
+                return Err(EngineError::NotAllowed(format!(
+                    "meeting {meeting} is not interrupted or failed"
+                )));
+            }
+        };
+        self.store
+            .set_state(meeting, &MeetingState::Processing { ended_at })?;
+        self.queue(Job {
+            meeting,
+            ended_at,
+            threads: None,
         });
+        Ok(())
+    }
+
+    /// How long an interrupted meeting ran: its longest track, or its last
+    /// segment if the audio is shorter.
+    fn recorded_length(&self, meeting: MeetingId) -> Result<Duration, EngineError> {
+        let audio = self
+            .store
+            .tracks(meeting)?
+            .iter()
+            .filter_map(|track| opus_file::duration(&track.audio_path).ok())
+            .max()
+            .unwrap_or_default();
+        let speech = self
+            .store
+            .transcript(meeting)?
+            .iter()
+            .map(|segment| segment.span.end())
+            .max()
+            .unwrap_or_default();
+        Ok(audio.max(speech))
+    }
+
+    fn delete(&self, meeting: MeetingId) -> Result<(), EngineError> {
+        if let Some(found) = self.store.meeting(meeting)?
+            && matches!(
+                found.state,
+                MeetingState::Recording | MeetingState::Processing { .. }
+            )
+        {
+            return Err(EngineError::NotAllowed(
+                "a meeting cannot be deleted while it is recording or processing".into(),
+            ));
+        }
+        self.store.delete_meeting(meeting)?;
+        self.emit(Event::MeetingDeleted { meeting });
+        Ok(())
+    }
+
+    fn download_models(&mut self) -> Result<(), EngineError> {
+        if self.download.as_ref().is_some_and(|d| !d.is_finished()) {
+            return Ok(());
+        }
+        if let Some(done) = self.download.take() {
+            let _ = done.join();
+        }
+        let missing = self.config.models.missing();
+        if missing.is_empty() {
+            self.emit(Event::ModelsReady);
+            return Ok(());
+        }
+        let dir = self.config.data_dir.models();
+        let (events, cancel) = (self.events.clone(), self.cancel.clone());
+        self.download = Some(spawn("model-download", move || {
+            let mut last: Option<Instant> = None;
+            let result = models::download(&dir, &missing, &cancel, &mut |progress| {
+                let due = last.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY);
+                if due || progress.done == progress.total {
+                    last = Some(Instant::now());
+                    let _ = events.send(Event::ModelDownload(progress));
+                }
+            });
+            let _ = events.send(match result {
+                Ok(()) => Event::ModelsReady,
+                Err(models::DownloadError::Cancelled) => return,
+                Err(error) => Event::Error(EngineError::Download(error.to_string())),
+            });
+        })?);
+        Ok(())
+    }
+}
+
+fn spawn<T: Send + 'static>(
+    name: &str,
+    body: impl FnOnce() -> T + Send + 'static,
+) -> Result<JoinHandle<T>, EngineError> {
+    thread::Builder::new()
+        .name(name.into())
+        .spawn(body)
+        .map_err(|error| EngineError::Audio(format!("starting thread {name}: {error}")))
+}
+
+fn run_processor(
+    config: &Config,
+    queue: &Receiver<Job>,
+    events: &SyncSender<Event>,
+    cancel: &AtomicBool,
+) {
+    let store = match Store::open(&config.data_dir) {
+        Ok(store) => store,
+        Err(error) => {
+            log::error!("the processor cannot open the store: {error}");
+            for job in queue {
+                if let Some(threads) = job.threads {
+                    threads.join();
+                }
+            }
+            return;
+        }
+    };
+    for job in queue {
+        if let Some(threads) = job.threads {
+            threads.join();
+        }
+        if cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+        let meeting = job.meeting;
+        let _ = events.send(Event::Processing {
+            meeting,
+            progress: 0.0,
+        });
+        let mut last = Instant::now();
+        let result = config
+            .models
+            .diarizer()
+            .map_err(|error| ProcessError::Failed(error.to_string()))
+            .and_then(|mut diarizer| {
+                pipeline::process(
+                    &store,
+                    meeting,
+                    job.ended_at,
+                    diarizer.as_mut(),
+                    cancel,
+                    &mut |progress| {
+                        if last.elapsed() >= PROGRESS_EVERY {
+                            last = Instant::now();
+                            let _ = events.send(Event::Processing { meeting, progress });
+                        }
+                    },
+                )
+            });
+        match result {
+            Ok(()) => {
+                let _ = events.send(Event::MeetingReady { meeting });
+            }
+            Err(ProcessError::Cancelled) => {}
+            Err(ProcessError::Failed(error)) => {
+                log::error!("processing meeting {meeting} failed: {error}");
+                let failed = MeetingState::Failed {
+                    ended_at: job.ended_at,
+                    error: error.clone(),
+                };
+                if let Err(store_error) = store.set_state(meeting, &failed) {
+                    log::error!("could not record the failure: {store_error}");
+                }
+                let _ = events.send(Event::MeetingFailed { meeting, error });
+            }
+        }
     }
 }
