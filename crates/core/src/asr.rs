@@ -1,11 +1,19 @@
-//! Speech-to-text seam (D8). No implementation yet.
+//! Speech-to-text (D5, D8): Parakeet TDT 0.6B v3, Ultra fine-tune, int8,
+//! through `parakeet-rs`.
 //!
-//! The planned implementation is Parakeet TDT 0.6B v3 (Ultra, int8) through
-//! `parakeet-rs`. One transcriber thread serves both tracks (spike S3).
+//! One transcriber thread with one model serves both tracks (spike S3), so
+//! the model is loaded once per recording. Chunks are always short (see
+//! [`crate::vad`]): whole-file input fails above about 4.4 minutes.
+
+use std::path::Path;
+use std::time::Duration;
+
+use parakeet_rs::{ParakeetTDT, TimestampMode, Transcriber as _};
 
 use crate::BoxError;
-use crate::meeting::Word;
-use crate::vad::SpeechChunk;
+use crate::meeting::{Span, Word};
+use crate::models;
+use crate::vad::{self, SpeechChunk};
 
 /// The text of one chunk, with word timings for diarization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,4 +25,119 @@ pub struct Transcript {
 /// Turns speech chunks into text.
 pub trait Transcriber: Send {
     fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError>;
+}
+
+/// Parakeet on the CPU.
+pub struct Parakeet {
+    model: ParakeetTDT,
+}
+
+impl Parakeet {
+    /// Loads the model from the models folder. Takes about 1.5 s.
+    pub fn load(models_dir: &Path) -> Result<Self, BoxError> {
+        let config = crate::onnx::config(crate::onnx::model_threads())?;
+        let model = ParakeetTDT::from_pretrained(models::asr_dir(models_dir), Some(config))
+            .map_err(|error| format!("loading the speech model: {error}"))?;
+        Ok(Self { model })
+    }
+}
+
+impl Transcriber for Parakeet {
+    fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError> {
+        let result = self
+            .model
+            .transcribe_samples(
+                chunk.samples.clone(),
+                vad::RATE,
+                1,
+                Some(TimestampMode::Words),
+            )
+            .map_err(|error| format!("transcription failed: {error}"))?;
+        let tokens = result
+            .tokens
+            .iter()
+            .map(|token| (token.text.as_str(), token.start, token.end));
+        Ok(Transcript {
+            text: result.text.trim().to_owned(),
+            words: words(tokens, chunk.start),
+        })
+    }
+}
+
+/// Builds words from `(text, start, end)` tokens, with times in seconds from
+/// the chunk start. Parakeet returns punctuation as its own token
+/// (`"season"`, `"."`); it is glued to the word before, as in the text.
+pub fn words<'a>(
+    tokens: impl IntoIterator<Item = (&'a str, f32, f32)>,
+    offset: Duration,
+) -> Vec<Word> {
+    // Token times sit on an 80 ms grid; whole milliseconds are exact enough
+    // and avoid f32 rounding (0.32 s is 319.99 ms as f32).
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped, small"
+    )]
+    let at =
+        |seconds: f32| offset + Duration::from_millis((seconds.max(0.0) * 1000.0).round() as u64);
+    let mut words: Vec<Word> = Vec::new();
+    for (text, start, end) in tokens {
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let punctuation = !text.chars().any(char::is_alphanumeric);
+        match words.last_mut() {
+            Some(previous) if punctuation => {
+                previous.text.push_str(text);
+                previous.span =
+                    Span::between(previous.span.start, at(end).max(previous.span.end()));
+            }
+            _ => words.push(Word {
+                text: text.to_owned(),
+                span: Span::between(at(start), at(end)),
+            }),
+        }
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn punctuation_joins_the_previous_word_and_times_are_on_the_meeting_clock() {
+        let tokens = [
+            ("Hello", 0.0, 0.32),
+            (",", 0.32, 0.4),
+            (" world", 0.48, 0.8),
+            (".", 0.8, 0.88),
+        ];
+        let words = words(tokens, Duration::from_secs(10));
+        let shown: Vec<_> = words
+            .iter()
+            .map(|w| {
+                (
+                    w.text.as_str(),
+                    w.span.start.as_millis(),
+                    w.span.end().as_millis(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [("Hello,", 10_000, 10_400), ("world.", 10_480, 10_880)]
+        );
+    }
+
+    #[test]
+    fn leading_punctuation_and_blank_tokens() {
+        let words = words(
+            [("", 0.0, 0.1), ("¿", 0.1, 0.2), ("Qué", 0.2, 0.5)],
+            Duration::ZERO,
+        );
+        let texts: Vec<_> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["¿", "Qué"]);
+    }
 }

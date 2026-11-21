@@ -34,3 +34,9 @@ pub fn session(path: &Path, threads: usize) -> Result<Session, BoxError> {
         .build_session(path)
         .map_err(|error| format!("loading {}: {error}", path.display()).into())
 }
+
+/// Intra-op threads per big model. S3: 4 threads gives most of the speed,
+/// and two tracks still run far faster than real time with fewer.
+pub fn model_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4))
+}
