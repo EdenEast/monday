@@ -18,6 +18,7 @@ pub mod diarize;
 pub mod engine;
 pub mod meeting;
 pub mod models;
+mod onnx;
 pub mod store;
 pub mod vad;
 

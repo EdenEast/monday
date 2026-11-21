@@ -66,14 +66,15 @@ impl OpusWriter {
     /// track that never receives audio is a valid, empty file.
     pub fn create(path: &Path, channels: u16) -> io::Result<Self> {
         let layout = channel_layout(channels)?;
-        let mut encoder =
-            opus::Encoder::new(RATE, layout, opus::Application::Audio).map_err(|e| opus_error(&e))?;
+        let mut encoder = opus::Encoder::new(RATE, layout, opus::Application::Audio)
+            .map_err(|e| opus_error(&e))?;
         encoder
             .set_bitrate(opus::Bitrate::Bits(
                 BITRATE_PER_CHANNEL * i32::from(channels),
             ))
             .map_err(|e| opus_error(&e))?;
-        let pre_skip = u16::try_from(encoder.get_lookahead().map_err(|e| opus_error(&e))?).unwrap_or(312);
+        let pre_skip =
+            u16::try_from(encoder.get_lookahead().map_err(|e| opus_error(&e))?).unwrap_or(312);
 
         let mut ogg = PacketWriter::new(BufWriter::new(File::create(path)?));
         // RFC 7845 identification header.
@@ -217,7 +218,8 @@ pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32])) -> io::Result<u16> {
     }
     let channels = u16::from(head.data[9]);
     let mut skip = usize::from(u16::from_le_bytes([head.data[10], head.data[11]]));
-    let mut decoder = opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
+    let mut decoder =
+        opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
     let width = usize::from(channels);
     let mut out = vec![0f32; 5_760 * width]; // 120 ms, the longest Opus packet
     let mut produced: u64 = 0;
@@ -349,6 +351,6 @@ mod tests {
         let path = dir.path().join("t.opus");
         let writer = OpusWriter::create(&path, 2).unwrap();
         std::mem::forget(writer);
-        assert_eq!(read_all(&path).unwrap().samples, []);
+        assert!(read_all(&path).unwrap().samples.is_empty());
     }
 }
