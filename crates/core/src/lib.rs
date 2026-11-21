@@ -11,6 +11,7 @@
 //!   They have no implementations yet.
 
 pub mod asr;
+pub mod audio;
 pub mod capture;
 pub mod data_dir;
 pub mod diarize;
