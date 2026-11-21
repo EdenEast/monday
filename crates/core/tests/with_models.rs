@@ -158,7 +158,14 @@ fn wer(reference: &str, hypothesis: &str) -> f64 {
 }
 
 fn chunks_of(file: &str, source: Source) -> Vec<SpeechChunk> {
-    let audio = Wav::read(&pair(file)).unwrap().mono(vad::RATE);
+    chunks_at_gain(file, source, 1.0)
+}
+
+fn chunks_at_gain(file: &str, source: Source, gain: f32) -> Vec<SpeechChunk> {
+    let mut audio = Wav::read(&pair(file)).unwrap().mono(vad::RATE);
+    for s in &mut audio {
+        *s *= gain;
+    }
     let mut vad = silero_chunker(source);
     let mut chunks = Vec::new();
     for piece in audio.chunks(1_600) {
@@ -408,5 +415,60 @@ fn sortformer_streams_an_hour_long_call() {
         confusion * 100.0
     );
     assert_eq!(speakers(&turns), 5);
+    assert!(der <= 0.10 && confusion <= 0.02);
+}
+
+/// S2: loopback follows the Windows volume slider; it was at -27.7 dB on
+/// the spike machine. Speech that quiet must still be found and
+/// transcribed without normalising it first.
+#[test]
+#[ignore = "needs models and test audio"]
+fn quiet_system_audio_needs_no_normalisation() {
+    let mut model = Parakeet::load(&models_dir()).unwrap();
+    let reference: Vec<String> = truth()
+        .into_iter()
+        .filter(|t| t.speaker > 0)
+        .map(|t| t.text)
+        .collect();
+    for db in [0.0f32, -27.0, -40.0] {
+        let chunks = chunks_at_gain("system.wav", Source::System, 10f32.powf(db / 20.0));
+        let text: Vec<String> = chunks
+            .iter()
+            .map(|c| model.transcribe(c).unwrap().text)
+            .collect();
+        let error = wer(&reference.join(" "), &text.join(" "));
+        println!(
+            "{db} dB: {} chunks, WER {:.2}%",
+            chunks.len(),
+            error * 100.0
+        );
+        if db >= -27.0 {
+            assert!(error <= 0.06, "{db} dB: WER {error}");
+        }
+    }
+}
+
+/// Diarization of quiet system audio (see above).
+#[test]
+#[ignore = "needs models and test audio"]
+fn quiet_system_audio_diarizes_as_well() {
+    let reference = call_truth("call-15m");
+    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let gain = 10f32.powf(-27.0 / 20.0);
+    let mut turns = Vec::new();
+    stream_call("call-15m", &mut |block| {
+        let quiet: Vec<f32> = block.iter().map(|s| s * gain).collect();
+        turns.extend(model.feed(&quiet).unwrap());
+    });
+    turns.extend(model.flush().unwrap());
+    let turns = diarize::merge_turns(turns);
+    let (der, confusion) = der(&reference, &turns);
+    println!(
+        "-27 dB: {} speakers, DER {:.2}%, confusion {:.2}%",
+        speakers(&turns),
+        der * 100.0,
+        confusion * 100.0
+    );
+    assert_eq!(speakers(&turns), 4);
     assert!(der <= 0.10 && confusion <= 0.02);
 }
