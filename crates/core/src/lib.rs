@@ -2,3 +2,5 @@
 //!
 //! The core never depends on a UI library or an async runtime (ARCHITECTURE
 //! D6, D12).
+
+pub mod meeting;
