@@ -516,7 +516,14 @@ impl EngineThread {
             let (models, events) = (self.config.models.clone(), self.events.clone());
             let store = Store::open(&self.config.data_dir)?;
             spawn("transcriber", move || {
-                pipeline::transcribe(&store, meeting, models.as_ref(), &chunk_inbox, &events);
+                pipeline::transcribe(
+                    &store,
+                    meeting,
+                    models.as_ref(),
+                    &chunk_inbox,
+                    &events,
+                    origin,
+                );
             })?
         };
         let notices = {

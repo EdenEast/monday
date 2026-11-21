@@ -288,6 +288,7 @@ pub fn transcribe(
     models: &dyn Models,
     chunks: &Receiver<SpeechChunk>,
     events: &SyncSender<Event>,
+    origin: Instant,
 ) {
     let mut transcriber = match models.transcriber() {
         Ok(transcriber) => transcriber,
@@ -316,6 +317,13 @@ pub fn transcribe(
                 len: frames_to_duration(chunk.samples.len() as u64, vad::RATE),
             },
         };
+        // Live latency: how long after the speech ended its text is stored.
+        log::debug!(
+            "{} segment at {:.1} s, {:.2} s after its speech ended",
+            chunk.source.name(),
+            span.start.as_secs_f64(),
+            origin.elapsed().saturating_sub(span.end()).as_secs_f64()
+        );
         match store.insert_segment(
             meeting,
             chunk.source,
