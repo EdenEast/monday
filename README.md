@@ -83,6 +83,8 @@ cargo run -p monday-desktop
 - On first run it downloads the models (about 1.1 GB) and shows the progress in its window.
 - Press `Ctrl+Alt+R` to start or stop a recording. The tray dot turns red while recording and amber while processing.
 - The window shows the live transcript. Closing it does not stop a recording.
+- The sidebar lists past meetings and searches every transcript.
+- In a meeting you can rename it and its speakers, merge two speakers, move a line to another speaker (click the speaker's name), play any line with ▶, finalise an interrupted meeting, and delete a meeting with its audio.
 - Left-click the tray icon, or use its menu, to open the window.
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away.

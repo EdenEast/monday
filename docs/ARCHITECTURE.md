@@ -94,6 +94,7 @@ It is an open source alternative to Granola.
 - Diarization yields "Speaker 1, 2, …" for each meeting, and the user names them after the meeting.
 - No voice fingerprints are stored between meetings. Voice prints are biometric data.
 - May be revisited later as an opt-in feature. Nothing in v1 depends on it.
+- **Built (delivery step 6):** the meeting view shows "Me" and "Speaker N" (or the given name). The user can rename speakers, merge one speaker into another, and move a single line to another speaker, which covers the merge and split errors S3 predicts on real calls. Moving a line does not re-split it; a line with two voices stays whole. Names live only in that meeting's rows.
 
 ### D8. Inference: `parakeet-rs` on `ort`
 
@@ -304,7 +305,10 @@ Spikes first, because each one can invalidate a decision.
 3. **S3 — models.** `monday-cli` transcribes a WAV with `parakeet-rs`, and runs Sortformer on a recorded call. Measure speed on CPU (real-time factor) and diarization quality. Proves D8. **Done: works, with caveats (see D8). Real-call test still pending.**
 4. **Headless pipeline.** `monday-cli record`: two tracks → live segments → SQLite → diarize. Crash recovery (D14) included. **Done.**
 5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript. **Done.**
-6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete.
+6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete. **Done.**
+   - Search uses FTS5: every word must match, as a whole word or a prefix. A hit opens its meeting scrolled to the line.
+   - Playing a line decodes only that part of its track: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
+   - Known limits: dates show in UTC; the text field has no cursor movement, selection, clipboard or IME yet.
 7. **Later.** Summaries (D4), Linux, re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
