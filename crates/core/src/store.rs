@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, TransactionBehavior, params};
 
 use crate::data_dir::DataDir;
 use crate::meeting::{
@@ -221,19 +221,41 @@ pub struct Store {
     data_dir: DataDir,
 }
 
+/// How long a connection waits for another's lock.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Switches the database to WAL mode, which then stays set in the file.
+/// The switch needs an exclusive lock, and SQLite returns "database is
+/// locked" at once instead of waiting for it, so this retries. On a new
+/// database, several connections opening together race for it.
+fn use_wal(conn: &Connection) -> Result<()> {
+    let deadline = std::time::Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::DatabaseBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
 impl Store {
     /// Opens (creating if needed) the database in `data_dir` and brings its
     /// schema up to date.
     pub fn open(data_dir: &DataDir) -> Result<Self> {
         std::fs::create_dir_all(data_dir.root())?;
         let conn = Connection::open(data_dir.database())?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        use_wal(&conn)?;
         // WAL with NORMAL survives an app crash; only power loss can lose
         // the last commits.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
-        let store = Self {
+        let mut store = Self {
             conn,
             data_dir: data_dir.clone(),
         };
@@ -241,8 +263,14 @@ impl Store {
         Ok(store)
     }
 
-    fn migrate(&self) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+    /// Several connections open at startup, one per actor. The migration
+    /// takes the write lock first (`BEGIN IMMEDIATE`), so they wait for each
+    /// other. A deferred transaction would read, then fail with "database is
+    /// locked" without waiting when two of them upgrade to writing at once.
+    fn migrate(&mut self) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let version = usize::try_from(version).unwrap_or(usize::MAX);
         if version > MIGRATIONS.len() {

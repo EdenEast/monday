@@ -474,3 +474,28 @@ fn delete_removes_rows_and_audio_and_orphans_are_swept() {
     assert!(data.meeting_audio(kept).exists());
     assert!(data.audio().join("notes").exists());
 }
+
+#[test]
+fn many_connections_can_open_a_new_database_at_once() {
+    // At startup the engine, processor and UI each open their own
+    // connection. Before the migration took the write lock first, two of
+    // them could fail with "database is locked".
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let opens: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        Store::open(&data).map(drop)
+                    })
+                })
+                .collect();
+            for open in opens {
+                open.join().unwrap().unwrap();
+            }
+        });
+    }
+}
