@@ -8,7 +8,10 @@ use std::thread::{self, JoinHandle};
 use futures::channel::mpsc::UnboundedSender;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use gpui::{App, AppContext, Bounds, Context, Entity, WindowBounds, WindowHandle, WindowOptions};
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, TitlebarOptions, WindowBounds, WindowHandle,
+    WindowOptions,
+};
 use gpui::{px, size};
 use monday_core::data_dir::DataDir;
 use monday_core::{Command, Config, Engine, Event};
@@ -17,7 +20,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use crate::Input;
 use crate::library::Library;
-use crate::settings::{self, Settings};
+use crate::settings::{self, Settings, SettingsChange};
 use crate::settings_window::SettingsView;
 use crate::state::{AppState, ModelState};
 use crate::tray::{Look, MenuAction, Tray};
@@ -118,6 +121,7 @@ impl Shell {
             }
         }));
 
+        crate::theme::apply(settings.theme, cx);
         let state = cx.new(|_| {
             let mut state = AppState::new(models_ready, library, settings);
             state.hotkey_error = hotkey_error;
@@ -243,12 +247,20 @@ impl Shell {
     /// A shortcut that cannot be registered (usually because another app
     /// owns it) is refused, and the one that works is kept. If none works
     /// yet, the new choice is saved anyway, so it is tried again at start.
-    fn apply_settings(&mut self, mut new: Settings, cx: &mut App) {
+    fn apply_settings(&mut self, change: SettingsChange, cx: &mut App) {
         let state = self.state.read(cx);
-        let old = state.settings.clone();
+        let old = &state.settings;
+        let mut new = old.clone();
+        let theme_only = matches!(change, SettingsChange::Theme(_));
+        match change {
+            SettingsChange::Mic(mic) => new.mic = mic,
+            SettingsChange::Output(output) => new.output = output,
+            SettingsChange::Hotkey(hotkey) => new.hotkey = hotkey,
+            SettingsChange::Theme(theme) => new.theme = theme,
+        }
         let mut hotkey_error = state.hotkey_error.clone();
         let registered = hotkey_error.is_none();
-        if new.hotkey != old.hotkey || !registered {
+        if !theme_only && (new.hotkey != old.hotkey || !registered) {
             let result = match &mut self.hotkeys {
                 Some(hotkeys) => hotkeys.set(&new.hotkey),
                 None => Err("global shortcuts are unavailable".to_owned()),
@@ -273,6 +285,9 @@ impl Shell {
         if new.devices() != old.devices() {
             log!("devices: mic {:?}, output {:?}", new.mic, new.output);
             self.command(Command::UseDevices(new.devices()));
+        }
+        if new.theme != old.theme {
+            crate::theme::apply(new.theme, cx);
         }
         let saved = new
             .save(&self.settings_path)
@@ -312,13 +327,18 @@ impl Shell {
 
         let state = self.state.clone();
         let inputs = self.inputs.clone();
-        let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
+        let bounds = Bounds::centered(None, size(px(1000.), px(680.)), cx);
         let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Monday".into()),
+                ..Default::default()
+            }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(720.), px(480.))),
             ..Default::default()
         };
-        match cx.open_window(options, |_, cx| {
-            cx.new(|cx| MainView::new(state, inputs, cx))
+        match cx.open_window(options, |window, cx| {
+            cx.new(|cx| MainView::new(state, inputs, window, cx))
         }) {
             Ok(handle) => {
                 cx.activate(true);
@@ -339,7 +359,12 @@ impl Shell {
         let inputs = self.inputs.clone();
         let bounds = Bounds::centered(None, size(px(560.), px(620.)), cx);
         let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Monday Settings".into()),
+                ..Default::default()
+            }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(420.), px(360.))),
             ..Default::default()
         };
         match cx.open_window(options, |window, cx| {

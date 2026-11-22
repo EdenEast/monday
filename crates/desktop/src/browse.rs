@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, ScrollHandle, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, ClickEvent, Context, Entity, FontWeight, ScrollHandle, Subscription, Window, div,
+    prelude::*, px,
 };
 use monday_core::Command;
 use monday_core::audio::{opus_file, playback};
@@ -19,7 +19,8 @@ use monday_core::meeting::{
 use crate::library::{Detail, meeting_title, speaker_name};
 use crate::state::{AppState, clock};
 use crate::text_field::{FieldEvent, TextField};
-use crate::window::{MainView, button, palette};
+use crate::theme::{ButtonTone, Palette};
+use crate::window::MainView;
 
 /// What the meeting view is in the middle of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,7 +199,9 @@ impl MainView {
         cx.notify();
     }
 
+    #[expect(clippy::too_many_lines, reason = "one declarative layout")]
     pub(crate) fn sidebar(&self, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let library = &state.library;
         let selected = library.selected_id();
         let live = state.recording.as_ref().or(state.last.as_ref());
@@ -210,7 +213,7 @@ impl MainView {
                 format!("Last recording · meeting {}", live.meeting)
             };
             items.push(
-                list_item("live", label, None, selected.is_none())
+                list_item(palette, "live", label, None, selected.is_none())
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.select(None, cx)))
                     .into_any_element(),
             );
@@ -225,6 +228,7 @@ impl MainView {
                 );
                 items.push(
                     list_item(
+                        palette,
                         format!("meeting-{id}"),
                         meeting_title(meeting),
                         Some(detail),
@@ -237,55 +241,86 @@ impl MainView {
                 );
             }
         } else if library.hits.is_empty() {
-            items.push(muted("No matches.").into_any_element());
+            items.push(
+                palette
+                    .muted_text("No matches.")
+                    .px_3()
+                    .py_2()
+                    .into_any_element(),
+            );
         } else {
             for (n, hit) in library.hits.iter().enumerate() {
                 let id = hit.meeting;
                 let title = format!("{} · {}", library.title_of(id), clock(hit.start.as_secs()));
                 let segment = hit.segment;
                 items.push(
-                    list_item(format!("hit-{n}"), title, Some(hit.snippet.clone()), false)
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                            view.select(Some(id), cx);
-                            view.reveal(segment, cx);
-                        }))
-                        .into_any_element(),
+                    list_item(
+                        palette,
+                        format!("hit-{n}"),
+                        title,
+                        Some(hit.snippet.clone()),
+                        false,
+                    )
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        view.select(Some(id), cx);
+                        view.reveal(segment, cx);
+                    }))
+                    .into_any_element(),
                 );
             }
         }
         div()
-            .w(px(270.))
+            .w(gpui::relative(0.27))
+            .min_w(px(190.))
+            .max_w(px(248.))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
+            .bg(palette.panel)
             .border_r_1()
-            .border_color(palette::line())
-            .child(div().p_2().child(self.browse.search.clone()))
+            .border_color(palette.line)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Meetings"))
+                    .child(self.browse.search.clone()),
+            )
             .child(
                 div()
                     .id("meetings")
                     .flex_1()
+                    .min_h(px(0.))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
+                    .gap_1()
+                    .px_2()
+                    .pb_3()
                     .children(items),
             )
     }
 
     #[expect(clippy::too_many_lines, reason = "one declarative layout")]
     pub(crate) fn meeting_view(&self, detail: &Detail, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let meeting = &detail.meeting;
         let id = meeting.id;
         let mode = self.browse.mode;
         let title: AnyElement = if mode == Mode::RenameMeeting {
             div()
-                .w(px(320.))
+                .w_full()
+                .max_w(px(320.))
                 .child(self.browse.edit.clone())
                 .into_any_element()
         } else {
             div()
-                .text_lg()
+                .text_2xl()
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(meeting_title(meeting))
                 .into_any_element()
         };
@@ -298,31 +333,34 @@ impl MainView {
             .unwrap_or_default();
 
         let mut actions: Vec<AnyElement> = vec![
-            button(
-                "rename-meeting",
-                "Rename",
-                cx.listener(move |view, _: &ClickEvent, window, cx| {
-                    view.edit(Mode::RenameMeeting, &current_title, window, cx);
-                }),
-            )
-            .into_any_element(),
+            palette
+                .button(
+                    "rename-meeting",
+                    "Rename",
+                    cx.listener(move |view, _: &ClickEvent, window, cx| {
+                        view.edit(Mode::RenameMeeting, &current_title, window, cx);
+                    }),
+                )
+                .into_any_element(),
         ];
         match &meeting.state {
             MeetingState::Interrupted => actions.push(
-                button(
-                    "finalise",
-                    "Finalise",
-                    self.send(Command::ProcessMeeting(id)),
-                )
-                .into_any_element(),
+                palette
+                    .button(
+                        "finalise",
+                        "Finalise",
+                        self.send(Command::ProcessMeeting(id)),
+                    )
+                    .into_any_element(),
             ),
             MeetingState::Failed { .. } => actions.push(
-                button(
-                    "retry",
-                    "Retry processing",
-                    self.send(Command::ProcessMeeting(id)),
-                )
-                .into_any_element(),
+                palette
+                    .button(
+                        "retry",
+                        "Retry processing",
+                        self.send(Command::ProcessMeeting(id)),
+                    )
+                    .into_any_element(),
             ),
             _ => {}
         }
@@ -332,25 +370,28 @@ impl MainView {
         );
         if deletable && mode == Mode::ConfirmDelete {
             actions.push(
-                button(
-                    "confirm-delete",
-                    "Delete transcript and audio",
-                    self.send(Command::DeleteMeeting(id)),
-                )
-                .into_any_element(),
+                palette
+                    .button_with_tone(
+                        "confirm-delete",
+                        "Delete transcript and audio",
+                        ButtonTone::Danger,
+                        self.send(Command::DeleteMeeting(id)),
+                    )
+                    .into_any_element(),
             );
             actions.push(Self::cancel_button(cx).into_any_element());
         } else if deletable {
             actions.push(
-                button(
-                    "delete",
-                    "Delete…",
-                    cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.browse.mode = Mode::ConfirmDelete;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
+                palette
+                    .button(
+                        "delete",
+                        "Delete…",
+                        cx.listener(|view, _: &ClickEvent, _, cx| {
+                            view.browse.mode = Mode::ConfirmDelete;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
             );
         }
 
@@ -372,35 +413,35 @@ impl MainView {
             .flex_col()
             .child(
                 div()
+                    .flex_none()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .pt_3()
-                    .child(title)
-                    .child(div().flex_1())
-                    .children(actions),
+                    .flex_col()
+                    .gap_3()
+                    .px_6()
+                    .py_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(title)
+                            .child(palette.muted_text(format!(
+                                "{}{length} · {}",
+                                format_utc(meeting.started_at),
+                                state_label(&meeting.state)
+                            ))),
+                    )
+                    .child(div().flex().flex_wrap().gap_2().children(actions))
+                    .when_some(failure, |heading, text| {
+                        heading.child(div().text_sm().text_color(palette.amber).child(text))
+                    }),
             )
-            .child(
-                div()
-                    .px_4()
-                    .text_sm()
-                    .text_color(palette::muted())
-                    .child(format!(
-                        "{}{length} · {}",
-                        format_utc(meeting.started_at),
-                        state_label(&meeting.state)
-                    )),
-            )
-            .when_some(failure, |d, text| {
-                d.child(div().px_4().pt_1().text_color(palette::amber()).child(text))
-            })
             .child(self.speakers(detail, cx))
             .child(self.lines(detail, cx))
     }
 
     fn cancel_button(cx: &Context<Self>) -> impl IntoElement {
-        button(
+        Palette::current(cx).button(
             "cancel",
             "Cancel",
             cx.listener(|view, _: &ClickEvent, _, cx| {
@@ -411,19 +452,13 @@ impl MainView {
     }
 
     fn speakers(&self, detail: &Detail, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let mode = self.browse.mode;
         let mut chips: Vec<AnyElement> = Vec::new();
         for speaker in &detail.speakers {
             let id = speaker.id;
             let name = speaker_name(speaker);
-            let mut chip = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(palette::panel());
+            let mut chip = palette.card().flex().items_center().gap_1().px_2().py_1();
             chip = match mode {
                 Mode::RenameSpeaker(editing) if editing == id => {
                     chip.child(div().w(px(180.)).child(self.browse.edit.clone()))
@@ -431,19 +466,19 @@ impl MainView {
                 Mode::Merge(from) if from == id => chip
                     .child(
                         div()
-                            .text_color(palette::amber())
+                            .text_color(palette.amber)
                             .child(format!("Merge {name} into…")),
                     )
                     .child(Self::cancel_button(cx)),
-                Mode::Merge(from) => chip.child(button(
+                Mode::Merge(from) => chip.child(palette.button(
                     format!("merge-into-{id}"),
                     format!("Into {name}"),
                     Self::send_then_reset(Command::MergeSpeakers { from, into: id }, cx),
                 )),
                 _ => {
                     let current = speaker.name.clone().unwrap_or_default();
-                    chip.child(div().text_color(palette::remote()).child(name))
-                        .child(button(
+                    chip.child(div().text_color(palette.remote).child(name))
+                        .child(palette.button(
                             format!("rename-{id}"),
                             "Rename",
                             cx.listener(move |view, _: &ClickEvent, window, cx| {
@@ -451,7 +486,7 @@ impl MainView {
                             }),
                         ))
                         .when(detail.speakers.len() > 1, |chip| {
-                            chip.child(button(
+                            chip.child(palette.button(
                                 format!("merge-{id}"),
                                 "Merge…",
                                 cx.listener(move |view, _: &ClickEvent, _, cx| {
@@ -469,20 +504,21 @@ impl MainView {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .px_4()
-            .py_2()
+            .px_6()
+            .pb_3()
             .border_b_1()
-            .border_color(palette::line())
-            .child(muted(if detail.speakers.is_empty() {
+            .border_color(palette.line)
+            .child(palette.muted_text(if detail.speakers.is_empty() {
                 "No remote speakers yet."
             } else {
-                "Speakers:"
+                "Speakers"
             }))
             .children(chips)
     }
 
     #[expect(clippy::too_many_lines, reason = "one declarative layout")]
     fn lines(&self, detail: &Detail, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let mode = self.browse.mode;
         let playing = self
             .browse
@@ -494,16 +530,13 @@ impl MainView {
         for segment in &detail.segments {
             let id = segment.id;
             let remote = matches!(segment.voice, Voice::Remote(_));
-            let color = if remote {
-                palette::remote()
-            } else {
-                palette::me()
-            };
+            let color = if remote { palette.remote } else { palette.me };
             let play_segment = segment.clone();
             let who = div()
                 .id(format!("who-{id}"))
-                .w(px(96.))
+                .w(px(88.))
                 .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .truncate()
                 .child(detail.voice_name(segment.voice))
@@ -519,12 +552,16 @@ impl MainView {
             rows.push(
                 div()
                     .w_full()
+                    .flex_none()
                     .flex()
                     .items_start()
-                    .gap_3()
-                    .rounded_md()
-                    .when(revealed, |row| row.bg(palette::button()))
-                    .child(button(
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .when(revealed, |row| row.rounded_md().bg(palette.selected))
+                    .child(palette.button(
                         format!("play-{id}"),
                         if playing == Some(id) { "■" } else { "▶" },
                         cx.listener(move |view, _: &ClickEvent, _, cx| {
@@ -536,7 +573,7 @@ impl MainView {
                             .w(px(48.))
                             .flex_none()
                             .text_sm()
-                            .text_color(palette::muted())
+                            .text_color(palette.muted)
                             .child(clock(segment.span.start.as_secs())),
                     )
                     .child(who)
@@ -553,35 +590,35 @@ impl MainView {
                     .iter()
                     .filter(|s| Some(s.id) != current)
                     .map(|s| {
-                        button(
-                            format!("move-{id}-{}", s.id),
-                            speaker_name(s),
-                            Self::send_then_reset(
-                                Command::MoveSegment {
-                                    segment: id,
-                                    speaker: s.id,
-                                },
-                                cx,
-                            ),
-                        )
-                        .into_any_element()
+                        palette
+                            .button(
+                                format!("move-{id}-{}", s.id),
+                                speaker_name(s),
+                                Self::send_then_reset(
+                                    Command::MoveSegment {
+                                        segment: id,
+                                        speaker: s.id,
+                                    },
+                                    cx,
+                                ),
+                            )
+                            .into_any_element()
                     })
                     .collect();
                 rows.push(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .pl(px(170.))
-                        .child(muted("Move this line to:"))
+                        .px_2()
+                        .py_2()
+                        .child(palette.muted_text("Move this line to"))
                         .children(targets)
                         .child(Self::cancel_button(cx))
                         .into_any_element(),
                 );
             }
-        }
-        if rows.is_empty() {
-            rows.push(muted("No transcript.").into_any_element());
         }
         div()
             .id("transcript")
@@ -589,11 +626,18 @@ impl MainView {
             .min_h(px(0.))
             .overflow_y_scroll()
             .track_scroll(&self.browse.scroll)
-            .px_4()
-            .py_2()
+            .px_6()
+            .py_4()
             .flex()
             .flex_col()
-            .gap_2()
+            .when(rows.is_empty(), |transcript| {
+                transcript.child(
+                    palette
+                        .card()
+                        .p_4()
+                        .child(palette.muted_text("No transcript yet.")),
+                )
+            })
             .children(rows)
     }
 
@@ -611,6 +655,7 @@ impl MainView {
 }
 
 fn list_item(
+    palette: &Palette,
     id: impl Into<gpui::SharedString>,
     title: String,
     detail: Option<String>,
@@ -618,30 +663,35 @@ fn list_item(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.into())
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_1()
         .px_3()
         .py_2()
-        .border_b_1()
-        .border_color(palette::line())
-        .when(selected, |d| d.bg(palette::button()))
-        .hover(|style| style.bg(palette::button_hover()))
+        .rounded_md()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(selected, |d| {
+            d.bg(palette.selected).border_color(palette.line)
+        })
+        .hover(|style| style.bg(palette.button_hover))
         .cursor_pointer()
-        .child(div().truncate().child(title))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(title),
+        )
         .when_some(detail, |d, detail| {
             d.child(
                 div()
                     .text_sm()
-                    .text_color(palette::muted())
+                    .text_color(palette.muted)
                     .line_clamp(2)
                     .child(detail),
             )
         })
-}
-
-fn muted(text: impl Into<gpui::SharedString>) -> impl IntoElement {
-    div()
-        .text_sm()
-        .text_color(palette::muted())
-        .child(text.into())
 }
 
 fn state_label(state: &MeetingState) -> &'static str {

@@ -34,6 +34,7 @@ mod shell;
 mod single_instance;
 mod state;
 mod text_field;
+mod theme;
 mod tray;
 mod window;
 
@@ -61,8 +62,8 @@ enum Input {
     /// A button in the window.
     Command(Command),
     OpenSettings,
-    /// The settings window changed a setting; the shell applies and saves.
-    Settings(settings::Settings),
+    /// A desktop view changed a preference; the shell applies and saves it.
+    Settings(settings::SettingsChange),
 }
 
 /// Sends `monday-core`'s `log` records to the same stderr log. `MONDAY_LOG`
@@ -116,6 +117,7 @@ fn main() -> ExitCode {
 
 fn run(cx: &mut App) {
     text_field::bind_keys(cx);
+    window::bind_keys(cx);
     let (tx, mut rx) = unbounded::<Input>();
     let shell = match Shell::new(tx, cx) {
         Ok(shell) => cx.new(|_| shell),

@@ -7,15 +7,15 @@
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use monday_core::capture::cpal;
 
 use crate::Input;
-use crate::settings::{self, DEFAULT_HOTKEY, Held, Settings};
+use crate::settings::{self, DEFAULT_HOTKEY, Held, Settings, SettingsChange};
 use crate::state::AppState;
-use crate::window::{button, palette};
+use crate::theme::Palette;
 
 pub struct SettingsView {
     state: Entity<AppState>,
@@ -67,10 +67,8 @@ impl SettingsView {
         }
     }
 
-    fn change(&self, cx: &Context<Self>, edit: impl FnOnce(&mut Settings)) {
-        let mut settings = self.state.read(cx).settings.clone();
-        edit(&mut settings);
-        let _ = self.inputs.unbounded_send(Input::Settings(settings));
+    fn change(&self, change: SettingsChange) {
+        let _ = self.inputs.unbounded_send(Input::Settings(change));
     }
 
     fn capture_shortcut(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -110,7 +108,7 @@ impl SettingsView {
         };
         match settings::shortcut(held, &keystroke.key) {
             Ok(hotkey) => {
-                self.change(cx, |s| s.hotkey = hotkey);
+                self.change(SettingsChange::Hotkey(hotkey));
                 self.capture_shortcut(false, cx);
             }
             Err(problem) => {
@@ -123,11 +121,14 @@ impl SettingsView {
     /// A list of devices to pick from, with "System default" first. A
     /// chosen device that is not connected stays in the list, marked.
     fn device_list(&self, kind: Kind, settings: &Settings, cx: &Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let (chosen, names) = match (&self.devices, kind) {
             (Ok(devices), Kind::Mic) => (&settings.mic, devices.inputs.as_slice()),
             (Ok(devices), Kind::Output) => (&settings.output, devices.outputs.as_slice()),
             (Err(error), _) => {
-                return note(format!("Could not list devices: {error}")).into_any_element();
+                return palette
+                    .muted_text(format!("Could not list devices: {error}"))
+                    .into_any_element();
             }
         };
         let mut options: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
@@ -146,23 +147,26 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .py_1()
+                    .py_2()
                     .rounded_md()
-                    .when(selected, |d| d.bg(palette::button()))
-                    .hover(|style| style.bg(palette::button_hover()))
+                    .when(selected, |d| d.bg(palette.selected))
+                    .hover(|style| style.bg(palette.button_hover))
                     .cursor_pointer()
                     .child(
                         div()
                             .w(px(14.))
-                            .text_color(palette::me())
+                            .text_color(if selected {
+                                palette.accent
+                            } else {
+                                palette.muted
+                            })
                             .child(if selected { "●" } else { "○" }),
                     )
                     .child(div().flex_1().min_w(px(0.)).truncate().child(label))
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        let value = value.clone();
-                        view.change(cx, |s| match kind {
-                            Kind::Mic => s.mic = value,
-                            Kind::Output => s.output = value,
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                        view.change(match kind {
+                            Kind::Mic => SettingsChange::Mic(value.clone()),
+                            Kind::Output => SettingsChange::Output(value.clone()),
                         });
                     }))
                     .into_any_element()
@@ -172,11 +176,12 @@ impl SettingsView {
     }
 
     fn shortcut(&self, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let capturing = state.capturing_shortcut;
         let current = state.settings.hotkey.clone();
         let shown: AnyElement = if capturing {
             div()
-                .text_color(palette::amber())
+                .text_color(palette.amber)
                 .child("Press the new shortcut… (Esc to cancel)")
                 .into_any_element()
         } else {
@@ -184,29 +189,31 @@ impl SettingsView {
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .bg(palette::panel())
+                .bg(palette.panel)
                 .border_1()
-                .border_color(palette::line())
+                .border_color(palette.line)
                 .child(current.clone())
                 .into_any_element()
         };
         let change: AnyElement = if capturing {
-            button(
-                "cancel-shortcut",
-                "Cancel",
-                cx.listener(|view, _: &ClickEvent, _, cx| view.capture_shortcut(false, cx)),
-            )
-            .into_any_element()
+            palette
+                .button(
+                    "cancel-shortcut",
+                    "Cancel",
+                    cx.listener(|view, _: &ClickEvent, _, cx| view.capture_shortcut(false, cx)),
+                )
+                .into_any_element()
         } else {
-            button(
-                "change-shortcut",
-                "Change",
-                cx.listener(|view, _: &ClickEvent, window, cx| {
-                    window.focus(&view.focus, cx);
-                    view.capture_shortcut(true, cx);
-                }),
-            )
-            .into_any_element()
+            palette
+                .button(
+                    "change-shortcut",
+                    "Change",
+                    cx.listener(|view, _: &ClickEvent, window, cx| {
+                        window.focus(&view.focus, cx);
+                        view.capture_shortcut(true, cx);
+                    }),
+                )
+                .into_any_element()
         };
         let problem = self
             .shortcut_problem
@@ -220,28 +227,30 @@ impl SettingsView {
                 div()
                     .flex()
                     .items_center()
+                    .flex_wrap()
                     .gap_2()
                     .child(shown)
                     .child(div().flex_1())
                     .child(change)
                     .when(!capturing && current != DEFAULT_HOTKEY, |d| {
-                        d.child(button(
+                        d.child(palette.button(
                             "default-shortcut",
                             format!("Use {DEFAULT_HOTKEY}"),
-                            cx.listener(|view, _: &ClickEvent, _, cx| {
-                                view.change(cx, |s| DEFAULT_HOTKEY.clone_into(&mut s.hotkey));
+                            cx.listener(|view, _: &ClickEvent, _, _| {
+                                view.change(SettingsChange::Hotkey(DEFAULT_HOTKEY.to_owned()));
                             }),
                         ))
                     }),
             )
             .when_some(problem, |d, problem| {
-                d.child(div().text_sm().text_color(palette::amber()).child(problem))
+                d.child(div().text_sm().text_color(palette.amber).child(problem))
             })
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let state = self.state.read(cx);
         let settings = state.settings.clone();
         let recording = state.is_recording();
@@ -255,43 +264,65 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .p_4()
-            .bg(palette::bg())
-            .text_color(palette::text())
-            .child(div().text_lg().child("Settings"))
-            .child(section(
-                "Microphone",
-                "Recorded as \"Me\".",
-                self.device_list(Kind::Mic, &settings, cx),
-            ))
-            .child(section(
-                "Output",
-                "Monday records what plays here, and plays meeting audio here.",
-                self.device_list(Kind::Output, &settings, cx),
-            ))
+            .p_6()
+            .bg(palette.bg)
+            .text_color(palette.text)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(recording, |d| {
-                        d.child(note("Device changes apply to the next recording."))
-                    })
-                    .child(div().flex_1())
-                    .child(button(
-                        "refresh-devices",
-                        "Refresh devices",
-                        cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.devices = list_devices();
-                            cx.notify();
-                        }),
-                    )),
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Settings"),
             )
-            .child(section(
+            .child(palette.card().flex_none().p_4().child(section(
+                palette,
                 "Recording shortcut",
                 "Starts and stops recording from any app.",
                 shortcut.into_any_element(),
-            ))
+            )))
+            .child(
+                palette
+                    .card()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap_4()
+                    .p_4()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Audio devices"),
+                            )
+                            .child(palette.button(
+                                "refresh-devices",
+                                "Refresh devices",
+                                cx.listener(|view, _: &ClickEvent, _, cx| {
+                                    view.devices = list_devices();
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .when(recording, |d| {
+                        d.child(palette.muted_text("Device changes apply to the next recording."))
+                    })
+                    .child(section(
+                        palette,
+                        "Microphone",
+                        "Recorded as \"Me\".",
+                        self.device_list(Kind::Mic, &settings, cx),
+                    ))
+                    .child(section(
+                        palette,
+                        "Output",
+                        "Monday records what plays here, and plays meeting audio here.",
+                        self.device_list(Kind::Output, &settings, cx),
+                    )),
+            )
     }
 }
 
@@ -299,7 +330,12 @@ fn list_devices() -> Result<cpal::Devices, String> {
     cpal::devices().map_err(|error| error.to_string())
 }
 
-fn section(title: &'static str, hint: &'static str, body: AnyElement) -> impl IntoElement {
+fn section(
+    palette: &Palette,
+    title: &'static str,
+    hint: &'static str,
+    body: AnyElement,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -308,15 +344,8 @@ fn section(title: &'static str, hint: &'static str, body: AnyElement) -> impl In
             div()
                 .flex()
                 .flex_col()
-                .child(div().child(title))
-                .child(note(hint)),
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(palette.muted_text(hint)),
         )
         .child(body)
-}
-
-fn note(text: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .text_sm()
-        .text_color(palette::muted())
-        .child(text.into())
 }

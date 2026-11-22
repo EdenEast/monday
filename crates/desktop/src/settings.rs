@@ -18,6 +18,23 @@ use serde::{Deserialize, Serialize};
 /// The recording shortcut until the user picks another.
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Light,
+    #[default]
+    Dark,
+}
+
+/// One preference edit, applied to the latest settings by the shell.
+#[derive(Debug)]
+pub enum SettingsChange {
+    Mic(Option<String>),
+    Output(Option<String>),
+    Hotkey(String),
+    Theme(ThemeMode),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -29,6 +46,7 @@ pub struct Settings {
     /// The global shortcut that starts and stops recording, such as
     /// "Ctrl+Alt+R". See [`parse_hotkey`].
     pub hotkey: String,
+    pub theme: ThemeMode,
 }
 
 impl Default for Settings {
@@ -37,6 +55,7 @@ impl Default for Settings {
             mic: None,
             output: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
+            theme: ThemeMode::default(),
         }
     }
 }
@@ -159,6 +178,7 @@ mod tests {
         assert_eq!(settings, Settings::default());
         assert_eq!(problem, None);
         assert_eq!(settings.hotkey, "Ctrl+Alt+R");
+        assert_eq!(settings.theme, ThemeMode::Dark);
     }
 
     #[test]
@@ -169,6 +189,7 @@ mod tests {
             mic: Some("Microphone (USB \"Pro\")".to_owned()),
             output: Some("Speakers".to_owned()),
             hotkey: "Ctrl+Shift+F9".to_owned(),
+            theme: ThemeMode::Light,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -180,6 +201,12 @@ mod tests {
                 system: Some("Speakers".to_owned()),
             }
         );
+        let dark = Settings {
+            theme: ThemeMode::Dark,
+            ..settings
+        };
+        dark.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), (dark, None));
     }
 
     #[test]
@@ -192,6 +219,7 @@ mod tests {
         assert_eq!(settings.mic.as_deref(), Some("Headset"));
         assert_eq!(settings.output, None);
         assert_eq!(settings.hotkey, DEFAULT_HOTKEY);
+        assert_eq!(settings.theme, ThemeMode::Dark);
     }
 
     #[test]

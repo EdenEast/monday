@@ -199,7 +199,8 @@ It is an open source alternative to Granola.
 ### D17. Settings live in one file and apply without a restart
 
 - The settings window holds the user's choices: the microphone, the output, and the global recording shortcut. It opens from the tray menu and from the main window.
-- They are stored in `settings.json` in the data folder. A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
+- They are stored in `settings.json` in the data folder. The main toolbar switches between light and dark mode for both desktop windows. Dark is the default.
+- A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
 - The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
 - **Built:**
   - Like the main window, the settings window only renders `AppState` and sends the changed settings to the shell. The shell applies them, saves them, and reports back through the state.

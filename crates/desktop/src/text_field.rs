@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::editor::Editor;
-use crate::window::palette;
+use crate::theme::Palette;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldEvent {
@@ -367,11 +367,13 @@ impl EntityInputHandler for TextField {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let focused = self.focus.is_focused(window);
         div()
             .id("text-field")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .tab_index(0)
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(|f, _: &Backspace, w, cx| f.edit(w, cx, Editor::backspace)))
             .on_action(cx.listener(|f, _: &Delete, w, cx| f.edit(w, cx, Editor::delete)))
@@ -411,17 +413,17 @@ impl Render for TextField {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .w_full()
             .min_w(px(120.))
-            .px_2()
-            .py_1()
+            .px_3()
+            .py_2()
             .rounded_md()
             .border_1()
             .border_color(if focused {
-                palette::me()
+                palette.accent
             } else {
-                palette::line()
+                palette.line
             })
-            .bg(palette::panel())
-            .text_color(palette::text())
+            .bg(palette.bg)
+            .text_color(palette.text)
             .child(TextLine { field: cx.entity() })
     }
 }
@@ -475,12 +477,13 @@ impl Element for TextLine {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let palette = Palette::current(cx);
         let field = self.field.read(cx);
         let editor = &field.editor;
         let style = window.text_style();
         let empty = editor.text().is_empty();
         let (text, color): (SharedString, _) = if empty {
-            (field.placeholder.clone(), palette::muted().into())
+            (field.placeholder.clone(), palette.muted.into())
         } else {
             (editor.text().to_owned().into(), style.color)
         };
@@ -546,10 +549,7 @@ impl Element for TextLine {
             let at = point(origin.x + cursor_x, origin.y);
             (
                 None,
-                Some(fill(
-                    Bounds::new(at, size(px(1.5), height)),
-                    palette::text(),
-                )),
+                Some(fill(Bounds::new(at, size(px(1.5), height)), palette.text)),
             )
         } else {
             let from = point(origin.x + line.x_for_index(selection.start), origin.y);
@@ -557,7 +557,7 @@ impl Element for TextLine {
             (
                 Some(fill(
                     Bounds::from_corners(from, to),
-                    gpui::Hsla::from(palette::me()).opacity(0.35),
+                    gpui::Hsla::from(palette.accent).opacity(0.35),
                 )),
                 None,
             )

@@ -8,52 +8,27 @@ use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, Hsla, ScrollHandle, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, Hsla, KeyBinding, Role,
+    ScrollHandle, Subscription, Task, Toggled, Window, actions, div, prelude::*, px,
 };
 use monday_core::Command;
 use monday_core::meeting::{Segment, Voice};
 
 use crate::Input;
 use crate::browse::Browse;
+use crate::settings::{SettingsChange, ThemeMode};
 use crate::state::{AppState, ModelState, clock};
 
-pub mod palette {
-    use gpui::{Rgba, rgb};
+use crate::theme::{ButtonTone, Palette};
 
-    pub fn bg() -> Rgba {
-        rgb(0x001e_1e1e)
-    }
-    pub fn panel() -> Rgba {
-        rgb(0x0027_2727)
-    }
-    pub fn line() -> Rgba {
-        rgb(0x0038_3838)
-    }
-    pub fn text() -> Rgba {
-        rgb(0x00ee_eeee)
-    }
-    pub fn muted() -> Rgba {
-        rgb(0x009a_9a9a)
-    }
-    pub fn red() -> Rgba {
-        rgb(0x00e5_484d)
-    }
-    pub fn amber() -> Rgba {
-        rgb(0x00f0_a33a)
-    }
-    pub fn me() -> Rgba {
-        rgb(0x0063_b3ed)
-    }
-    pub fn remote() -> Rgba {
-        rgb(0x0081_c784)
-    }
-    pub fn button() -> Rgba {
-        rgb(0x0033_3a44)
-    }
-    pub fn button_hover() -> Rgba {
-        rgb(0x0040_4a57)
-    }
+const KEY_CONTEXT: &str = "MondayMain";
+actions!(monday_main, [FocusNext, FocusPrevious]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", FocusPrevious, Some(KEY_CONTEXT)),
+    ]);
 }
 
 pub struct MainView {
@@ -61,6 +36,7 @@ pub struct MainView {
     commands: UnboundedSender<Input>,
     pub(crate) browse: Browse,
     live_scroll: ScrollHandle,
+    focus: FocusHandle,
     _observe: Subscription,
     /// Re-renders every second while recording or playing, so the clock
     /// moves and a finished segment's button resets.
@@ -71,8 +47,11 @@ impl MainView {
     pub fn new(
         state: Entity<AppState>,
         commands: UnboundedSender<Input>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let live_scroll = ScrollHandle::new();
         let scroll = live_scroll.clone();
         let observe = cx.observe(&state, move |_, _, cx| {
@@ -103,6 +82,7 @@ impl MainView {
             state,
             commands,
             live_scroll,
+            focus,
             _observe: observe,
             _ticker: ticker,
         }
@@ -122,24 +102,24 @@ impl MainView {
         let _ = self.commands.unbounded_send(Input::Command(command));
     }
 
-    fn header(&self, state: &AppState) -> impl IntoElement {
+    fn header(&self, state: &AppState, palette: &Palette) -> impl IntoElement {
         let shortcut = if state.hotkey_error.is_some() {
             "No shortcut".to_owned()
         } else {
             state.settings.hotkey.clone()
         };
         let inputs = self.commands.clone();
-        let settings = button("settings", "Settings", move |_, _, _| {
+        let settings = palette.button("settings", "Settings", move |_, _, _| {
             let _ = inputs.unbounded_send(Input::OpenSettings);
         });
         let (dot, label) = if let Some(live) = &state.recording {
             (
-                palette::red(),
+                palette.red,
                 format!("Recording · {}", clock(live.since.elapsed().as_secs())),
             )
         } else if let Some(p) = state.processing.first() {
             (
-                palette::amber(),
+                palette.amber,
                 format!(
                     "Processing meeting {} · {:.0}%",
                     p.meeting,
@@ -147,14 +127,20 @@ impl MainView {
                 ),
             )
         } else {
-            (palette::muted(), "Idle".to_owned())
+            (palette.muted, "Idle".to_owned())
         };
         let action = if state.is_recording() {
-            button("stop", "Stop recording", self.send(Command::StopRecording))
+            palette.button_with_tone(
+                "stop",
+                "Stop recording",
+                ButtonTone::Danger,
+                self.send(Command::StopRecording),
+            )
         } else {
-            button(
+            palette.button_with_tone(
                 "start",
                 "Start recording",
+                ButtonTone::Primary,
                 self.send(Command::StartRecording),
             )
         };
@@ -162,18 +148,108 @@ impl MainView {
             .flex()
             .items_center()
             .gap_3()
-            .px_4()
-            .py_3()
+            .flex_none()
+            .px_5()
+            .h(px(60.))
+            .bg(palette.panel)
             .border_b_1()
-            .border_color(palette::line())
-            .child(div().size(px(10.)).rounded_full().bg(dot))
-            .child(div().flex_1().text_lg().child(label))
-            .child(div().text_sm().text_color(palette::muted()).child(shortcut))
+            .border_color(palette.line)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Monday"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .bg(palette.bg)
+                    .rounded_full()
+                    .text_sm()
+                    .text_color(dot)
+                    .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
+                    .child(div().min_w(px(0.)).truncate().child(label)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(px(168.))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(palette.line)
+                    .text_sm()
+                    .text_color(palette.muted)
+                    .truncate()
+                    .child(shortcut),
+            )
             .child(action)
             .child(settings)
+            .child(self.theme_switch(state.settings.theme, palette))
     }
 
-    fn problems(&self, state: &AppState) -> Option<AnyElement> {
+    fn theme_switch(&self, theme: ThemeMode, palette: &Palette) -> impl IntoElement {
+        let dark = theme == ThemeMode::Dark;
+        let target = if dark {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        let inputs = self.commands.clone();
+        div()
+            .id("theme-switch")
+            .tab_index(0)
+            .role(Role::Switch)
+            .aria_label("Dark mode")
+            .aria_toggled(if dark { Toggled::True } else { Toggled::False })
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|style| style.border_color(palette.accent))
+            .hover(|style| style.bg(palette.button_hover))
+            .cursor_pointer()
+            .text_sm()
+            .child(
+                div()
+                    .text_color(if dark { palette.muted } else { palette.text })
+                    .child("Light"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .when(dark, gpui::Styled::justify_end)
+                    .w(px(28.))
+                    .h(px(16.))
+                    .px(px(3.))
+                    .rounded_full()
+                    .bg(palette.selected)
+                    .child(div().size(px(10.)).rounded_full().bg(palette.accent)),
+            )
+            .child(
+                div()
+                    .text_color(if dark { palette.text } else { palette.muted })
+                    .child("Dark"),
+            )
+            .on_click(move |_, _, _| {
+                let _ = inputs.unbounded_send(Input::Settings(SettingsChange::Theme(target)));
+            })
+    }
+
+    fn problems(&self, state: &AppState, palette: &Palette) -> Option<AnyElement> {
         let newest = state.problems.first()?;
         let more = state.problems.len() - 1;
         let entity = self.state.clone();
@@ -188,23 +264,24 @@ impl MainView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .px_4()
+                .flex_none()
+                .px_6()
                 .py_2()
-                .bg(Hsla::from(palette::red()).opacity(0.18))
+                .bg(Hsla::from(palette.red).opacity(0.18))
                 .child(div().flex_1().child(newest.clone()).when(more > 0, |d| {
                     d.child(
                         div()
                             .text_sm()
-                            .text_color(palette::muted())
+                            .text_color(palette.muted)
                             .child(format!("and {more} earlier")),
                     )
                 }))
-                .child(button("dismiss", "Dismiss", dismiss))
+                .child(palette.button("dismiss", "Dismiss", dismiss))
                 .into_any_element(),
         )
     }
 
-    fn models(&self, state: &AppState) -> Option<AnyElement> {
+    fn models(&self, state: &AppState, palette: &Palette) -> Option<AnyElement> {
         let (title, detail, retry) = match &state.models {
             ModelState::Ready => return None,
             ModelState::Downloading(progress) => (
@@ -230,19 +307,18 @@ impl MainView {
             _ => 0.0,
         };
         Some(
-            div()
-                .m_4()
+            palette
+                .card()
+                .flex_none()
                 .p_4()
-                .rounded_md()
-                .bg(palette::panel())
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_lg().child(title))
-                .child(div().text_sm().text_color(palette::muted()).child(detail))
-                .child(progress_bar(fraction))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_sm().text_color(palette.muted).child(detail))
+                .child(progress_bar(fraction, palette))
                 .when(retry, |d| {
-                    d.child(div().flex().child(button(
+                    d.child(div().flex().child(palette.button(
                         "download",
                         "Download models",
                         self.send(Command::DownloadModels),
@@ -252,57 +328,110 @@ impl MainView {
         )
     }
 
-    fn transcript(&self, state: &AppState) -> impl IntoElement {
+    fn transcript(&self, state: &AppState, palette: &Palette) -> impl IntoElement {
         let live = state.recording.as_ref().or(state.last.as_ref());
         let lines: Vec<AnyElement> = live
-            .map(|live| live.segments.iter().map(line).collect())
+            .map(|live| {
+                live.segments
+                    .iter()
+                    .map(|segment| line(segment, palette))
+                    .collect()
+            })
             .unwrap_or_default();
+        let title = match live {
+            Some(_) if state.is_recording() => "Live transcript",
+            Some(_) => "Last recording",
+            None => "Live transcript",
+        };
+        let detail = live.map(|live| format!("Meeting {}", live.meeting));
         let empty = match live {
-            Some(live) if live.segments.is_empty() && state.recording.is_some() => {
-                Some(format!("Meeting {}: listening…", live.meeting))
+            Some(live) if live.segments.is_empty() && state.is_recording() => {
+                Some(("Listening…", "Speech will appear here as it’s transcribed."))
             }
-            None => Some("Start a recording to see the live transcript here.".to_owned()),
+            Some(live) if live.segments.is_empty() => Some((
+                "No transcript yet",
+                "Open the meeting from the sidebar to see its status.",
+            )),
+            None => Some((
+                "Ready to record",
+                "Start a recording to see the live transcript here.",
+            )),
             _ => None,
         };
         div()
-            .id("live")
             .flex_1()
             .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.live_scroll)
-            .px_4()
-            .py_2()
             .flex()
             .flex_col()
-            .gap_2()
-            .when_some(empty, |d, text| {
-                d.child(div().text_color(palette::muted()).child(text))
-            })
-            .children(lines)
+            .child(
+                div()
+                    .flex_none()
+                    .px_6()
+                    .py_4()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .when_some(detail, |heading, text| {
+                        heading.child(div().text_sm().text_color(palette.muted).child(text))
+                    }),
+            )
+            .child(
+                div()
+                    .id("live")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.live_scroll)
+                    .px_6()
+                    .pb_4()
+                    .flex()
+                    .flex_col()
+                    .when_some(empty, |body, (title, detail)| {
+                        body.child(
+                            palette
+                                .card()
+                                .p_6()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(div().text_sm().text_color(palette.muted).child(detail)),
+                        )
+                    })
+                    .children(lines),
+            )
     }
 }
 
 impl Render for MainView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let header = self.header(state);
-        let models = self.models(state);
+        let palette = Palette::current(cx);
+        let header = self.header(state, palette);
+        let models = self.models(state, palette);
         let main: AnyElement = match &state.library.selected {
             Some(detail) => self.meeting_view(detail, cx).into_any_element(),
-            None => self.transcript(state).into_any_element(),
+            None => self.transcript(state, palette).into_any_element(),
         };
         let sidebar = self.sidebar(state, cx);
         let notice = state.notice.clone();
-        let problems = self.problems(state);
+        let problems = self.problems(state, palette);
         div()
+            .id("monday-main")
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .size_full()
             .flex()
             .flex_col()
-            .bg(palette::bg())
-            .text_color(palette::text())
+            .bg(palette.bg)
+            .text_color(palette.text)
             .child(header)
             .children(problems)
-            .children(models)
             .child(
                 div().flex_1().min_h(px(0.)).flex().child(sidebar).child(
                     div()
@@ -312,78 +441,76 @@ impl Render for MainView {
                         .h_full()
                         .flex()
                         .flex_col()
+                        .when_some(models, |workspace, models| {
+                            workspace.child(div().flex_none().px_6().pt_4().child(models))
+                        })
                         .child(main),
                 ),
             )
             .when_some(notice, |d, notice| {
                 d.child(
                     div()
-                        .px_4()
-                        .py_1()
+                        .flex_none()
+                        .px_5()
+                        .py_2()
                         .text_sm()
-                        .text_color(palette::muted())
+                        .text_color(palette.muted)
                         .border_t_1()
-                        .border_color(palette::line())
+                        .border_color(palette.line)
                         .child(notice),
                 )
             })
     }
 }
 
-/// One transcript line: "Me" in blue, remote speakers in green.
-pub fn line(segment: &Segment) -> AnyElement {
+/// One line of the live transcript.
+fn line(segment: &Segment, palette: &Palette) -> AnyElement {
     let (who, color) = match segment.voice {
-        Voice::Me => ("Me", palette::me()),
-        Voice::Remote(_) => ("Remote", palette::remote()),
+        Voice::Me => ("Me", palette.me),
+        Voice::Remote(_) => ("Remote", palette.remote),
     };
     div()
         .w_full()
+        .flex_none()
         .flex()
+        .items_start()
         .gap_3()
+        .px_2()
+        .py_2()
+        .border_b_1()
+        .border_color(palette.line)
         .child(
             div()
                 .w(px(48.))
                 .flex_none()
                 .text_sm()
-                .text_color(palette::muted())
+                .text_color(palette.muted)
                 .child(clock(segment.span.start.as_secs())),
         )
-        .child(div().w(px(70.)).flex_none().text_color(color).child(who))
+        .child(
+            div()
+                .w(px(70.))
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(who),
+        )
         // A zero minimum width lets the text shrink and wrap.
         .child(div().flex_1().min_w(px(0.)).child(segment.text.clone()))
         .into_any_element()
 }
 
-pub fn button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let id: SharedString = id.into();
-    div()
-        .id(id)
-        .flex_none()
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .bg(palette::button())
-        .hover(|style| style.bg(palette::button_hover()))
-        .cursor_pointer()
-        .child(label.into())
-        .on_click(on_click)
-}
-
-pub fn progress_bar(fraction: f32) -> impl IntoElement {
+fn progress_bar(fraction: f32, palette: &Palette) -> impl IntoElement {
     div()
         .h(px(6.))
         .w_full()
         .rounded_full()
-        .bg(palette::line())
+        .bg(palette.line)
         .child(
             div()
                 .h_full()
                 .rounded_full()
-                .bg(palette::me())
+                .bg(palette.accent)
                 .w(gpui::relative(fraction.clamp(0.0, 1.0))),
         )
 }
