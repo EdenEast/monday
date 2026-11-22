@@ -1,6 +1,6 @@
 # Monday — Architecture
 
-Status: v1 in progress. Decisions D1–D16 come from the first design session; notes marked **Built** record what implementation settled or changed. Items under **Open questions** are not settled.
+Status: v1 in progress. Decisions D1–D16 come from the first design session, and later ones follow them; notes marked **Built** record what implementation settled or changed. Items under **Open questions** are not settled.
 
 ## Goal
 
@@ -196,6 +196,24 @@ It is an open source alternative to Granola.
 - **Built:** a mic segment is dropped when at least half of it overlaps system speech, and at least 60% of its words appear, in order, in the system words within one second of it. Own speech mixed with some bleed stays. It runs after the meeting, so echoes still show up in the live view.
 - If dedupe is not enough in real use, add WebRTC echo cancellation on the mic, using the system track as the reference signal.
 
+### D17. Settings live in one file and apply without a restart
+
+- The settings window holds the user's choices: the microphone, the output, and the global recording shortcut. It opens from the tray menu and from the main window.
+- They are stored in `settings.json` in the data folder. A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
+- The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
+- **Built:**
+  - Like the main window, the settings window only renders `AppState` and sends the changed settings to the shell. The shell applies them, saves them, and reports back through the state.
+  - Devices are chosen by name, or "System default", which follows the system's default device (D15). A chosen device that is unplugged stays chosen and shows "not connected"; capture retries it as for any missing device. `Command::UseDevices` applies a change from the next recording; a recording in progress keeps its devices. The output is both the loopback source and where meeting audio plays.
+  - A device name matches exactly first, then as part of a name, so "Speakers" does not pick "Speakers (2)".
+  - The shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, the old shortcut does not start a recording.
+  - Settings for retention (#23), sounds (#18) and the notes provider (#4) are added with those features.
+
+#### The text field
+
+- GPUI has no text input, so the desktop crate has its own one-line field, based on GPUI's `input` example. Search and every rename use it.
+- It supports cursor and word movement, selection with keys and the mouse (double-click selects a word), copy, cut, paste, undo and redo, and IME composition through GPUI's platform input handler. Text wider than the field scrolls to keep the cursor in view.
+- The editing rules (`editor.rs`) are plain Rust and unit-tested. Offsets are UTF-8 on grapheme boundaries, converted to UTF-16 for the platform. A run of typing undoes as one step, and so does an IME composition.
+
 ## Crate layout
 
 ```
@@ -225,6 +243,7 @@ engine.send(Command::RenameSpeaker { speaker, name })?;
 engine.send(Command::MergeSpeakers { from, into })?;
 engine.send(Command::MoveSegment { segment, speaker })?;
 engine.send(Command::DeleteMeeting(meeting))?;
+engine.send(Command::UseDevices(devices))?;      // from the next recording
 
 enum Event {
     RecordingStarted { meeting: MeetingId },
@@ -308,8 +327,9 @@ Spikes first, because each one can invalidate a decision.
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete. **Done.**
    - Search uses FTS5: every word must match, as a whole word or a prefix. A hit opens its meeting scrolled to the line.
    - Playing a line decodes only that part of its track: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
-   - Known limits: dates show in UTC; the text field has no cursor movement, selection, clipboard or IME yet.
-7. **Later.** Summaries (D4), Linux, re-transcribe action, Android via `monday-ffi`.
+   - Known limit: dates show in UTC. The text field's limits were fixed with the settings window (D17).
+7. **Settings.** A settings window for devices and the recording shortcut, and a full text field (D17). **Done.**
+8. **Later.** Summaries (D4), Linux, re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 

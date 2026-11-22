@@ -26,7 +26,10 @@ macro_rules! log {
 }
 
 mod browse;
+mod editor;
 mod library;
+mod settings;
+mod settings_window;
 mod shell;
 mod single_instance;
 mod state;
@@ -57,6 +60,9 @@ enum Input {
     Engine(Event),
     /// A button in the window.
     Command(Command),
+    OpenSettings,
+    /// The settings window changed a setting; the shell applies and saves.
+    Settings(settings::Settings),
 }
 
 /// Sends `monday-core`'s `log` records to the same stderr log. `MONDAY_LOG`
@@ -109,6 +115,7 @@ fn main() -> ExitCode {
 }
 
 fn run(cx: &mut App) {
+    text_field::bind_keys(cx);
     let (tx, mut rx) = unbounded::<Input>();
     let shell = match Shell::new(tx, cx) {
         Ok(shell) => cx.new(|_| shell),

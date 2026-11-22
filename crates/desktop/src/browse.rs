@@ -165,6 +165,7 @@ impl MainView {
             return;
         }
         let state = self.state.read(cx);
+        let output = state.settings.output.clone();
         let source = segment.voice.source();
         let track = state
             .library
@@ -180,8 +181,13 @@ impl MainView {
                 opus_file::read_range(&path, from, to).map_err(|e| e.to_string())
             })
             .and_then(|audio| {
-                playback::play(&audio.samples, opus_file::RATE, audio.channels, None)
-                    .map_err(|e| e.to_string())
+                playback::play(
+                    &audio.samples,
+                    opus_file::RATE,
+                    audio.channels,
+                    output.as_deref(),
+                )
+                .map_err(|e| e.to_string())
             });
         match result {
             Ok(playing) => self.browse.playing = Some((segment.id, playing)),
@@ -273,7 +279,10 @@ impl MainView {
         let id = meeting.id;
         let mode = self.browse.mode;
         let title: AnyElement = if mode == Mode::RenameMeeting {
-            self.browse.edit.clone().into_any_element()
+            div()
+                .w(px(320.))
+                .child(self.browse.edit.clone())
+                .into_any_element()
         } else {
             div()
                 .text_lg()
@@ -417,7 +426,7 @@ impl MainView {
                 .bg(palette::panel());
             chip = match mode {
                 Mode::RenameSpeaker(editing) if editing == id => {
-                    chip.child(self.browse.edit.clone())
+                    chip.child(div().w(px(180.)).child(self.browse.edit.clone()))
                 }
                 Mode::Merge(from) if from == id => chip
                     .child(

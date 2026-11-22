@@ -7,6 +7,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 pub enum MenuAction {
     Open,
     Toggle,
+    Settings,
     Quit,
 }
 
@@ -16,6 +17,7 @@ pub struct Tray {
     toggle_item: MenuItem,
     open: MenuId,
     toggle: MenuId,
+    settings: MenuId,
     quit: MenuId,
 }
 
@@ -23,11 +25,13 @@ impl Tray {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let open_item = MenuItem::new("Open window", true, None);
         let toggle_item = MenuItem::new("Start recording", true, None);
+        let settings_item = MenuItem::new("Settings", true, None);
         let quit_item = MenuItem::new("Quit", true, None);
         let menu = Menu::new();
         menu.append_items(&[
             &open_item,
             &toggle_item,
+            &settings_item,
             &PredefinedMenuItem::separator(),
             &quit_item,
         ])?;
@@ -43,6 +47,7 @@ impl Tray {
             icon,
             open: open_item.id().clone(),
             toggle: toggle_item.id().clone(),
+            settings: settings_item.id().clone(),
             quit: quit_item.id().clone(),
             toggle_item,
         })
@@ -52,6 +57,7 @@ impl Tray {
         [
             (&self.open, MenuAction::Open),
             (&self.toggle, MenuAction::Toggle),
+            (&self.settings, MenuAction::Settings),
             (&self.quit, MenuAction::Quit),
         ]
         .into_iter()

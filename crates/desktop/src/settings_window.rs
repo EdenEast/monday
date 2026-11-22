@@ -1,0 +1,322 @@
+//! The settings window (ARCHITECTURE D17): audio devices and the recording
+//! shortcut.
+//!
+//! The window only shows [`AppState::settings`] and sends a changed copy to
+//! the shell as [`Input::Settings`]; the shell applies, saves and reports
+//! back through the state, like every other window action.
+
+use futures::channel::mpsc::UnboundedSender;
+use gpui::{
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription,
+    Window, div, prelude::*, px,
+};
+use monday_core::capture::cpal;
+
+use crate::Input;
+use crate::settings::{self, DEFAULT_HOTKEY, Held, Settings};
+use crate::state::AppState;
+use crate::window::{button, palette};
+
+pub struct SettingsView {
+    state: Entity<AppState>,
+    inputs: UnboundedSender<Input>,
+    /// Listed when the window opens and on "Refresh".
+    devices: Result<cpal::Devices, String>,
+    /// Takes the key press while recording a shortcut.
+    focus: FocusHandle,
+    /// Why the last key press could not be a shortcut.
+    shortcut_problem: Option<String>,
+    _subscriptions: [Subscription; 3],
+}
+
+/// Which device setting a list edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Mic,
+    Output,
+}
+
+impl SettingsView {
+    pub fn new(
+        state: Entity<AppState>,
+        inputs: UnboundedSender<Input>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observe = cx.observe(&state, |_, _, cx| cx.notify());
+        // Stop recording a shortcut when the window goes to the background
+        // or closes, so the old shortcut works again.
+        let deactivate = cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.capture_shortcut(false, cx);
+            }
+        });
+        let release = cx.on_release(|view, cx| {
+            view.state.update(cx, |state, cx| {
+                state.capturing_shortcut = false;
+                cx.notify();
+            });
+        });
+        Self {
+            state,
+            inputs,
+            devices: list_devices(),
+            focus: cx.focus_handle(),
+            shortcut_problem: None,
+            _subscriptions: [observe, deactivate, release],
+        }
+    }
+
+    fn change(&self, cx: &Context<Self>, edit: impl FnOnce(&mut Settings)) {
+        let mut settings = self.state.read(cx).settings.clone();
+        edit(&mut settings);
+        let _ = self.inputs.unbounded_send(Input::Settings(settings));
+    }
+
+    fn capture_shortcut(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shortcut_problem = None;
+        self.state.update(cx, |state, cx| {
+            if state.capturing_shortcut != on {
+                state.capturing_shortcut = on;
+                cx.notify();
+            }
+        });
+        cx.notify();
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).capturing_shortcut {
+            return;
+        }
+        cx.stop_propagation();
+        let keystroke = &event.keystroke;
+        let mods = keystroke.modifiers;
+        if keystroke.key == "escape" && !mods.modified() {
+            self.capture_shortcut(false, cx);
+            return;
+        }
+        if matches!(
+            keystroke.key.as_str(),
+            "control" | "alt" | "shift" | "platform" | "function"
+        ) {
+            // Still choosing the modifiers.
+            return;
+        }
+        let held = Held {
+            control: mods.control,
+            alt: mods.alt,
+            shift: mods.shift,
+            platform: mods.platform,
+        };
+        match settings::shortcut(held, &keystroke.key) {
+            Ok(hotkey) => {
+                self.change(cx, |s| s.hotkey = hotkey);
+                self.capture_shortcut(false, cx);
+            }
+            Err(problem) => {
+                self.shortcut_problem = Some(problem);
+                cx.notify();
+            }
+        }
+    }
+
+    /// A list of devices to pick from, with "System default" first. A
+    /// chosen device that is not connected stays in the list, marked.
+    fn device_list(&self, kind: Kind, settings: &Settings, cx: &Context<Self>) -> AnyElement {
+        let (chosen, names) = match (&self.devices, kind) {
+            (Ok(devices), Kind::Mic) => (&settings.mic, devices.inputs.as_slice()),
+            (Ok(devices), Kind::Output) => (&settings.output, devices.outputs.as_slice()),
+            (Err(error), _) => {
+                return note(format!("Could not list devices: {error}")).into_any_element();
+            }
+        };
+        let mut options: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
+        options.extend(names.iter().map(|n| (Some(n.clone()), n.clone())));
+        if let Some(missing) = chosen.as_ref().filter(|c| !names.contains(c)) {
+            options.push((Some(missing.clone()), format!("{missing} (not connected)")));
+        }
+        let rows: Vec<AnyElement> = options
+            .into_iter()
+            .enumerate()
+            .map(|(n, (value, label))| {
+                let selected = *chosen == value;
+                div()
+                    .id(SharedString::from(format!("{kind:?}-{n}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .when(selected, |d| d.bg(palette::button()))
+                    .hover(|style| style.bg(palette::button_hover()))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .w(px(14.))
+                            .text_color(palette::me())
+                            .child(if selected { "●" } else { "○" }),
+                    )
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(label))
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        let value = value.clone();
+                        view.change(cx, |s| match kind {
+                            Kind::Mic => s.mic = value,
+                            Kind::Output => s.output = value,
+                        });
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div().flex().flex_col().children(rows).into_any_element()
+    }
+
+    fn shortcut(&self, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
+        let capturing = state.capturing_shortcut;
+        let current = state.settings.hotkey.clone();
+        let shown: AnyElement = if capturing {
+            div()
+                .text_color(palette::amber())
+                .child("Press the new shortcut… (Esc to cancel)")
+                .into_any_element()
+        } else {
+            div()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(palette::panel())
+                .border_1()
+                .border_color(palette::line())
+                .child(current.clone())
+                .into_any_element()
+        };
+        let change: AnyElement = if capturing {
+            button(
+                "cancel-shortcut",
+                "Cancel",
+                cx.listener(|view, _: &ClickEvent, _, cx| view.capture_shortcut(false, cx)),
+            )
+            .into_any_element()
+        } else {
+            button(
+                "change-shortcut",
+                "Change",
+                cx.listener(|view, _: &ClickEvent, window, cx| {
+                    window.focus(&view.focus, cx);
+                    view.capture_shortcut(true, cx);
+                }),
+            )
+            .into_any_element()
+        };
+        let problem = self
+            .shortcut_problem
+            .clone()
+            .or_else(|| state.hotkey_error.clone());
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(shown)
+                    .child(div().flex_1())
+                    .child(change)
+                    .when(!capturing && current != DEFAULT_HOTKEY, |d| {
+                        d.child(button(
+                            "default-shortcut",
+                            format!("Use {DEFAULT_HOTKEY}"),
+                            cx.listener(|view, _: &ClickEvent, _, cx| {
+                                view.change(cx, |s| DEFAULT_HOTKEY.clone_into(&mut s.hotkey));
+                            }),
+                        ))
+                    }),
+            )
+            .when_some(problem, |d, problem| {
+                d.child(div().text_sm().text_color(palette::amber()).child(problem))
+            })
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let settings = state.settings.clone();
+        let recording = state.is_recording();
+        let shortcut = self.shortcut(state, cx);
+        div()
+            .id("settings")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_4()
+            .bg(palette::bg())
+            .text_color(palette::text())
+            .child(div().text_lg().child("Settings"))
+            .child(section(
+                "Microphone",
+                "Recorded as \"Me\".",
+                self.device_list(Kind::Mic, &settings, cx),
+            ))
+            .child(section(
+                "Output",
+                "Monday records what plays here, and plays meeting audio here.",
+                self.device_list(Kind::Output, &settings, cx),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(recording, |d| {
+                        d.child(note("Device changes apply to the next recording."))
+                    })
+                    .child(div().flex_1())
+                    .child(button(
+                        "refresh-devices",
+                        "Refresh devices",
+                        cx.listener(|view, _: &ClickEvent, _, cx| {
+                            view.devices = list_devices();
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(section(
+                "Recording shortcut",
+                "Starts and stops recording from any app.",
+                shortcut.into_any_element(),
+            ))
+    }
+}
+
+fn list_devices() -> Result<cpal::Devices, String> {
+    cpal::devices().map_err(|error| error.to_string())
+}
+
+fn section(title: &'static str, hint: &'static str, body: AnyElement) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().child(title))
+                .child(note(hint)),
+        )
+        .child(body)
+}
+
+fn note(text: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .text_sm()
+        .text_color(palette::muted())
+        .child(text.into())
+}

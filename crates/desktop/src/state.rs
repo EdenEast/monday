@@ -9,6 +9,7 @@ use monday_core::models::Progress;
 use monday_core::{EngineError, Event};
 
 use crate::library::Library;
+use crate::settings::Settings;
 
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
@@ -51,6 +52,13 @@ pub struct AppState {
     /// The latest capture notice, such as a device switch.
     pub notice: Option<String>,
     pub library: Library,
+    /// The settings in effect. Only the shell changes them.
+    pub settings: Settings,
+    /// Why the recording shortcut is not registered, if it is not.
+    pub hotkey_error: Option<String>,
+    /// The settings window is waiting for a new shortcut, so the current
+    /// one must not start a recording.
+    pub capturing_shortcut: bool,
 }
 
 /// What the shell should do after an event, beyond re-rendering.
@@ -63,7 +71,7 @@ pub struct Reaction {
 }
 
 impl AppState {
-    pub fn new(models_ready: bool, library: Library) -> Self {
+    pub fn new(models_ready: bool, library: Library, settings: Settings) -> Self {
         Self {
             models: if models_ready {
                 ModelState::Ready
@@ -76,6 +84,9 @@ impl AppState {
             problems: Vec::new(),
             notice: None,
             library,
+            settings,
+            hotkey_error: None,
+            capturing_shortcut: false,
         }
     }
 
@@ -229,7 +240,10 @@ mod tests {
     fn state(models_ready: bool) -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&monday_core::data_dir::DataDir::new(dir.path())).unwrap();
-        (dir, AppState::new(models_ready, library))
+        (
+            dir,
+            AppState::new(models_ready, library, Settings::default()),
+        )
     }
 
     fn segment(meeting: MeetingId, text: &str) -> Segment {

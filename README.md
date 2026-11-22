@@ -13,7 +13,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decision
 ```
 crates/
   core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
-  desktop/   monday-desktop  Tray app: tray icon, Ctrl+Alt+R hotkey, on-demand GPUI window.
+  desktop/   monday-desktop  Tray app: tray icon, global hotkey, on-demand GPUI windows.
   cli/       monday-cli      Headless dev tool: record, transcribe, models, meetings.
 ```
 
@@ -81,11 +81,12 @@ cargo run -p monday-desktop
 ```
 
 - On first run it downloads the models (about 1.1 GB) and shows the progress in its window.
-- Press `Ctrl+Alt+R` to start or stop a recording. The tray dot turns red while recording and amber while processing.
+- Press `Ctrl+Alt+R` to start or stop a recording. You can change this shortcut in Settings. The tray dot turns red while recording and amber while processing.
 - The window shows the live transcript. Closing it does not stop a recording.
 - The sidebar lists past meetings and searches every transcript.
 - In a meeting you can rename it and its speakers, merge two speakers, move a line to another speaker (click the speaker's name), play any line with ▶, finalise an interrupted meeting, and delete a meeting with its audio.
 - Left-click the tray icon, or use its menu, to open the window.
+- Open Settings from the tray menu or the window to choose the microphone, the output and the recording shortcut. Changes apply straight away; a device change applies from the next recording.
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away.
 

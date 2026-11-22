@@ -22,8 +22,8 @@ impl Playback {
     }
 }
 
-/// Plays interleaved `samples` on the default output, or the first output
-/// whose name contains `device`. The audio is converted to the device's
+/// Plays interleaved `samples` on the default output, or the output named
+/// `device` (see [`crate::capture::cpal::find`]). The audio is converted to the device's
 /// rate and channel count first.
 pub fn play(
     samples: &[f32],
@@ -33,9 +33,7 @@ pub fn play(
 ) -> Result<Playback, BoxError> {
     let host = cpal::default_host();
     let output = match device {
-        Some(name) => host
-            .output_devices()?
-            .find(|d| d.to_string().contains(name)),
+        Some(name) => crate::capture::cpal::find(&host, true, name)?,
         None => host.default_output_device(),
     }
     .ok_or("no such output device")?;

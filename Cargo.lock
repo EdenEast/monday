@@ -3350,8 +3350,11 @@ dependencies = [
  "gpui_platform",
  "log",
  "monday-core",
+ "serde",
+ "serde_json",
  "tempfile",
  "tray-icon",
+ "unicode-segmentation",
 ]
 
 [[package]]

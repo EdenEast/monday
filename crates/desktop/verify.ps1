@@ -128,17 +128,21 @@ $p.Refresh()
 Check 'process alive with zero windows' (-not $p.HasExited)
 Check 'logged window closed, 0 left' ((LogText) -match 'closed; 0 window\(s\) left')
 
-# Tray menu items: Open window, Start/Stop recording, separator, Quit.
+# Tray menu items: Open window, Start/Stop recording, Settings, separator, Quit.
 function PickMenuItem($downs) {
     [Drive]::TrayMouse($tray, $WM_RBUTTONUP); Start-Sleep -Milliseconds 700
     1..$downs | ForEach-Object { [Drive]::Key($VK_DOWN) }; [Drive]::Key($VK_RETURN); Start-Sleep 1
 }
+PickMenuItem 3
+$settingsWindows = [Drive]::VisibleWindows($p.Id)
+Check 'menu "Settings" opened the settings window' (((LogText) -match 'settings window .* opened') -and $settingsWindows.Count -eq 1)
+if ($settingsWindows.Count -ge 1) { [Drive]::Close($settingsWindows[0]) }; Start-Sleep 1
 PickMenuItem 2
 Check 'menu "Start recording" started meeting 2' ((LogText) -match 'Engine\(RecordingStarted \{ meeting: MeetingId\(2\) \}\)')
 
 # Quit from the menu while recording: the engine stops the meeting and is joined.
 $sw = [Diagnostics.Stopwatch]::StartNew()
-PickMenuItem 3
+PickMenuItem 4
 $exited = $p.WaitForExit(5000)
 Check "process exited after menu quit ($($sw.ElapsedMilliseconds) ms incl. 1 s wait)" $exited
 $text = LogText
@@ -162,7 +166,7 @@ Check 'first run starts the model download' ($first -match 'models missing: down
 Check 'first run shows download progress' ($first -match 'Engine\(ModelDownload')
 Check 'first run opened the window' ((([Drive]::VisibleWindows($p.Id)).Count) -eq 1)
 $tray = [Drive]::FindClass($p.Id, 'tray_icon_app')
-PickMenuItem 3
+PickMenuItem 4
 $exited = $p.WaitForExit(10000)
 Check 'quit during the download exits' $exited
 if (-not $exited) { Stop-Process -Id $p.Id -Force }

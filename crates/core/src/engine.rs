@@ -107,6 +107,9 @@ pub enum Command {
     },
     /// Deletes the meeting's transcript and audio.
     DeleteMeeting(MeetingId),
+    /// Captures from these devices from the next recording on. A recording
+    /// in progress keeps its devices.
+    UseDevices(CpalSource),
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -427,6 +430,10 @@ impl EngineThread {
                 Ok(())
             }
             Command::DeleteMeeting(meeting) => self.delete(meeting),
+            Command::UseDevices(devices) => {
+                self.config.capture = Arc::new(devices);
+                Ok(())
+            }
         }
     }
 

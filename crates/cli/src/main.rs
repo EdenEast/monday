@@ -36,7 +36,7 @@ Commands:
                           segments, then the final labelled transcript.
                           Stops on Enter, at end of input, or after --seconds.
       --seconds N         Stop after N seconds
-      --mic NAME          Use the first input device whose name contains NAME
+      --mic NAME          Use the input device named NAME (or containing it)
       --system NAME       Capture this output device instead of the default
       --replay MIC SYSTEM Replay two WAV files instead of capturing
       --fast              With --replay: as fast as possible, not real time
@@ -529,8 +529,12 @@ fn play(path: &Path, device: Option<&str>) -> Result {
 }
 
 fn devices() -> Result {
-    for device in cpal::devices()? {
-        println!("{device}");
+    let devices = cpal::devices()?;
+    for device in devices.inputs {
+        println!("input: {device}");
+    }
+    for device in devices.outputs {
+        println!("output (loopback): {device}");
     }
     Ok(())
 }

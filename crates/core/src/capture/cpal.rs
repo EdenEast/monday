@@ -38,8 +38,9 @@ const FALLBACK: Format = Format {
     channels: NonZeroU16::new(1).unwrap(),
 };
 
-/// The default devices, or the first whose name contains a filter.
-#[derive(Debug, Clone, Default)]
+/// The devices to capture from. `None` follows the system default; a name
+/// picks that device (see [`find`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CpalSource {
     pub mic: Option<String>,
     pub system: Option<String>,
@@ -65,23 +66,49 @@ impl CaptureSource for CpalSource {
     }
 }
 
-/// Lists input and output devices, for choosing a filter.
-pub fn devices() -> Result<Vec<String>, BoxError> {
+/// The devices that can be captured, by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Devices {
+    /// Microphones and other inputs.
+    pub inputs: Vec<String>,
+    /// Outputs, captured through loopback and used for playback.
+    pub outputs: Vec<String>,
+}
+
+/// Lists the input and output devices that report a usable format.
+pub fn devices() -> Result<Devices, BoxError> {
     let host = cpal::default_host();
-    let mut names = Vec::new();
-    for device in host.devices()? {
-        let name = device.to_string();
-        let kinds = [
-            (device.default_input_config().is_ok(), "input"),
-            (device.default_output_config().is_ok(), "output (loopback)"),
-        ];
-        for (ok, kind) in kinds {
-            if ok {
-                names.push(format!("{kind}: {name}"));
-            }
-        }
-    }
-    Ok(names)
+    let names = |devices: Vec<cpal::Device>, output: bool| {
+        devices
+            .into_iter()
+            .filter(|d| {
+                if output {
+                    d.default_output_config().is_ok()
+                } else {
+                    d.default_input_config().is_ok()
+                }
+            })
+            .map(|d| d.to_string())
+            .collect()
+    };
+    Ok(Devices {
+        inputs: names(host.input_devices()?.collect(), false),
+        outputs: names(host.output_devices()?.collect(), true),
+    })
+}
+
+/// The input (or output) device named `name`, or else the first whose name
+/// contains it. The exact match comes first so "Speakers" does not pick
+/// "Speakers (2)"; the fallback lets the CLI take part of a name.
+pub fn find(host: &cpal::Host, output: bool, name: &str) -> Result<Option<cpal::Device>, BoxError> {
+    let mut devices: Vec<cpal::Device> = if output {
+        host.output_devices()?.collect()
+    } else {
+        host.input_devices()?.collect()
+    };
+    let exact = devices.iter().position(|d| d.to_string() == name);
+    let index = exact.or_else(|| devices.iter().position(|d| d.to_string().contains(name)));
+    Ok(index.map(|i| devices.swap_remove(i)))
 }
 
 enum Control {
@@ -274,10 +301,9 @@ fn open(
     errors: &Sender<Control>,
 ) -> Result<(Stream, Format, String), String> {
     let device = match (&track.filter, track.source) {
-        (Some(filter), _) => host
-            .devices()
-            .map_err(|e| e.to_string())?
-            .find(|d| d.to_string().contains(filter.as_str())),
+        (Some(name), source) => {
+            find(host, source == Source::System, name).map_err(|e| e.to_string())?
+        }
         (None, Source::Mic) => host.default_input_device(),
         (None, Source::System) => host.default_output_device(),
     }

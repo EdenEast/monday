@@ -123,6 +123,15 @@ impl MainView {
     }
 
     fn header(&self, state: &AppState) -> impl IntoElement {
+        let shortcut = if state.hotkey_error.is_some() {
+            "No shortcut".to_owned()
+        } else {
+            state.settings.hotkey.clone()
+        };
+        let inputs = self.commands.clone();
+        let settings = button("settings", "Settings", move |_, _, _| {
+            let _ = inputs.unbounded_send(Input::OpenSettings);
+        });
         let (dot, label) = if let Some(live) = &state.recording {
             (
                 palette::red(),
@@ -159,13 +168,9 @@ impl MainView {
             .border_color(palette::line())
             .child(div().size(px(10.)).rounded_full().bg(dot))
             .child(div().flex_1().text_lg().child(label))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette::muted())
-                    .child("Ctrl+Alt+R"),
-            )
+            .child(div().text_sm().text_color(palette::muted()).child(shortcut))
             .child(action)
+            .child(settings)
     }
 
     fn problems(&self, state: &AppState) -> Option<AnyElement> {
