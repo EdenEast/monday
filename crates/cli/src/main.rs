@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use monday_core::Compute;
 use monday_core::asr::{Parakeet, Transcriber};
 use monday_core::audio::wav::Wav;
 use monday_core::audio::{opus_file, playback};
@@ -29,7 +30,7 @@ use monday_core::vad;
 use monday_core::{Command, Config, Engine, Event};
 
 const USAGE: &str = "\
-Usage: monday-cli [--data-dir DIR] <command>
+Usage: monday-cli [--data-dir DIR] [--gpu] <command>
 
 Commands:
   record [options]        Record the default mic and system audio, print live
@@ -56,7 +57,8 @@ Commands:
   help                    Show this message
 
 The data folder defaults to %LOCALAPPDATA%\\Monday; MONDAY_DATA_DIR or
---data-dir overrides it. MONDAY_LOG sets the log level (default warn).";
+--data-dir overrides it. --gpu runs speech and diarization on the graphics
+card (DirectML, Windows only). MONDAY_LOG sets the log level (default warn).";
 
 type Result<T = ()> = std::result::Result<T, monday_core::BoxError>;
 
@@ -72,11 +74,19 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let data_dir = DataDir::new(root);
+    let compute = if take_flag(&mut args, "--gpu") {
+        if let Err(problem) = monday_core::gpu_ready() {
+            eprintln!("warning: --gpu: {problem}; using the CPU");
+        }
+        Compute::Gpu
+    } else {
+        Compute::Cpu
+    };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
-        ["record", rest @ ..] => record(&data_dir, rest),
-        ["transcribe", wav] => transcribe(&data_dir, Path::new(wav), false),
-        ["transcribe", wav, "--diarize"] => transcribe(&data_dir, Path::new(wav), true),
+        ["record", rest @ ..] => record(&data_dir, compute, rest),
+        ["transcribe", wav] => transcribe(&data_dir, compute, Path::new(wav), false),
+        ["transcribe", wav, "--diarize"] => transcribe(&data_dir, compute, Path::new(wav), true),
         ["models", "status"] => {
             models_status(&data_dir);
             Ok(())
@@ -84,7 +94,9 @@ fn main() -> ExitCode {
         ["models", "download"] => models_download(&data_dir),
         ["meetings"] => meetings(&data_dir),
         ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
-        ["finalise" | "finalize", id] => parse_id(id).and_then(|id| finalise(&data_dir, id)),
+        ["finalise" | "finalize", id] => {
+            parse_id(id).and_then(|id| finalise(&data_dir, compute, id))
+        }
         ["search", query @ ..] => search(&data_dir, &query.join(" ")),
         ["devices"] => devices(),
         ["play", file] => play(Path::new(file), None),
@@ -105,6 +117,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Removes `--name` from `args` and says whether it was there.
+fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
+    let at = args.iter().position(|a| a == name);
+    at.inspect(|&at| {
+        args.remove(at);
+    })
+    .is_some()
+}
+
+/// The engine's settings, with the models on `compute`.
+fn engine_config(data_dir: &DataDir, compute: Compute) -> Config {
+    Config::new(data_dir.clone()).with_compute(compute)
 }
 
 /// Removes `--name VALUE` from `args` and returns the value.
@@ -165,10 +191,10 @@ fn parse_record(args: &[&str]) -> Result<RecordOptions> {
     Ok(options)
 }
 
-fn record(data_dir: &DataDir, args: &[&str]) -> Result {
+fn record(data_dir: &DataDir, compute: Compute, args: &[&str]) -> Result {
     let options = parse_record(args)?;
     let fast = matches!(&options.capture, Capture::Replay(r) if r.pace == Pace::Fast);
-    let config = Config::new(data_dir.clone());
+    let config = engine_config(data_dir, compute);
     let config = match options.capture {
         Capture::Devices(devices) => config.with_capture(devices),
         Capture::Replay(replay) => config.with_capture(replay),
@@ -314,7 +340,7 @@ fn state_name(state: &MeetingState) -> String {
 }
 
 /// Offline transcription of a WAV file, without the engine or the store.
-fn transcribe(data_dir: &DataDir, path: &Path, diarize: bool) -> Result {
+fn transcribe(data_dir: &DataDir, compute: Compute, path: &Path, diarize: bool) -> Result {
     let models = LocalModels {
         dir: data_dir.models(),
     };
@@ -325,7 +351,7 @@ fn transcribe(data_dir: &DataDir, path: &Path, diarize: bool) -> Result {
     let mut chunker = models.vad(monday_core::meeting::Source::System)?;
     let mut chunks = chunker.feed(&audio)?;
     chunks.extend(chunker.flush()?);
-    let mut transcriber = Parakeet::load(&models.dir)?;
+    let mut transcriber = Parakeet::load(&models.dir, compute)?;
     let started = Instant::now();
     let mut segments = Vec::new();
     for (n, chunk) in chunks.iter().enumerate() {
@@ -349,15 +375,21 @@ fn transcribe(data_dir: &DataDir, path: &Path, diarize: bool) -> Result {
     }
     #[expect(clippy::cast_precision_loss, reason = "a ratio")]
     let seconds = audio.len() as f64 / f64::from(vad::RATE);
+    // A model that fails to load on the GPU says so in the log.
+    let on = if compute == Compute::Gpu && monday_core::gpu_ready().is_ok() {
+        "GPU"
+    } else {
+        "CPU"
+    };
     eprintln!(
-        "{} chunks, {:.1} s of audio, transcribed in {:.1} s (RTF {:.3})",
+        "{} chunks, {:.1} s of audio, transcribed on the {on} in {:.1} s (RTF {:.3})",
         chunks.len(),
         seconds,
         started.elapsed().as_secs_f64(),
         started.elapsed().as_secs_f64() / seconds
     );
     if diarize {
-        let mut diarizer = Sortformer::load(&models.dir)?;
+        let mut diarizer = Sortformer::load(&models.dir, compute)?;
         let mut turns = Vec::new();
         for block in audio.chunks(160_000) {
             turns.extend(diarizer.feed(block)?);
@@ -461,8 +493,8 @@ fn show(data_dir: &DataDir, meeting: MeetingId) -> Result {
     print_meeting(&Store::open(data_dir)?, meeting)
 }
 
-fn finalise(data_dir: &DataDir, meeting: MeetingId) -> Result {
-    let (engine, events) = Engine::start(Config::new(data_dir.clone()))?;
+fn finalise(data_dir: &DataDir, compute: Compute, meeting: MeetingId) -> Result {
+    let (engine, events) = Engine::start(engine_config(data_dir, compute))?;
     engine.send(Command::ProcessMeeting(meeting))?;
     wait_ready(&events, meeting)?;
     print_meeting(engine.store(), meeting)?;

@@ -28,6 +28,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::BoxError;
+use crate::Compute;
 use crate::asr::{Parakeet, Transcriber};
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::audio::resample::{Resampler, downmix, remix};
@@ -47,8 +48,10 @@ pub trait Models: Send + Sync {
     /// Files that still need downloading. Recording needs none missing.
     fn missing(&self) -> Vec<ModelFile>;
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError>;
-    fn transcriber(&self) -> Result<Box<dyn Transcriber>, BoxError>;
-    fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError>;
+    /// Speech-to-text, run on `compute`.
+    fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError>;
+    /// Diarization, run on `compute`.
+    fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError>;
 }
 
 /// The downloaded models in a models folder.
@@ -71,12 +74,12 @@ impl Models for LocalModels {
         )))
     }
 
-    fn transcriber(&self) -> Result<Box<dyn Transcriber>, BoxError> {
-        Ok(Box::new(Parakeet::load(&self.dir)?))
+    fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError> {
+        Ok(Box::new(Parakeet::load(&self.dir, compute)?))
     }
 
-    fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError> {
-        Ok(Box::new(Sortformer::load(&self.dir)?))
+    fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
+        Ok(Box::new(Sortformer::load(&self.dir, compute)?))
     }
 }
 
@@ -286,11 +289,12 @@ pub fn transcribe(
     store: &Store,
     meeting: MeetingId,
     models: &dyn Models,
+    compute: Compute,
     chunks: &Receiver<SpeechChunk>,
     events: &SyncSender<Event>,
     origin: Instant,
 ) {
-    let mut transcriber = match models.transcriber() {
+    let mut transcriber = match models.transcriber(compute) {
         Ok(transcriber) => transcriber,
         Err(error) => {
             report(events, EngineError::Transcription(error.to_string()));

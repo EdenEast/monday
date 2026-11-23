@@ -30,6 +30,7 @@ pub mod store;
 pub mod vad;
 
 pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event};
+pub use onnx::{Compute, GPU_SUPPORTED, gpu_ready};
 
 /// The error type the pipeline stages return.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

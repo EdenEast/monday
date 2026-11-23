@@ -25,6 +25,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::Compute;
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Notice, Sinks};
@@ -50,6 +51,8 @@ pub struct Config {
     pub capture: Arc<dyn CaptureSource>,
     /// The models. Defaults to the downloaded models in the data folder.
     pub models: Arc<dyn Models>,
+    /// Where speech and diarization run. Defaults to the CPU.
+    pub compute: Compute,
 }
 
 impl Config {
@@ -61,12 +64,19 @@ impl Config {
             data_dir,
             capture: Arc::new(CpalSource::default()),
             models,
+            compute: Compute::Cpu,
         }
     }
 
     #[must_use]
     pub fn with_capture(mut self, capture: impl CaptureSource + 'static) -> Self {
         self.capture = Arc::new(capture);
+        self
+    }
+
+    #[must_use]
+    pub fn with_compute(mut self, compute: Compute) -> Self {
+        self.compute = compute;
         self
     }
 
@@ -110,6 +120,10 @@ pub enum Command {
     /// Captures from these devices from the next recording on. A recording
     /// in progress keeps its devices.
     UseDevices(CpalSource),
+    /// Runs speech and diarization here from the next recording or
+    /// processing on. A recording in progress, and processing already
+    /// queued, keep their choice.
+    UseCompute(Compute),
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -303,6 +317,9 @@ struct Session {
     stop_at: Arc<OnceLock<Duration>>,
     origin: Instant,
     threads: SessionThreads,
+    /// Where this meeting's speech and diarization run, fixed at start so
+    /// the whole meeting uses one choice.
+    compute: Compute,
 }
 
 struct SessionThreads {
@@ -332,6 +349,8 @@ struct Job {
     ended_at: SystemTime,
     /// Present for a meeting that just stopped: its threads finish first.
     threads: Option<SessionThreads>,
+    /// Where diarization runs: the setting when the job was queued.
+    compute: Compute,
 }
 
 struct EngineThread {
@@ -434,6 +453,10 @@ impl EngineThread {
                 self.config.capture = Arc::new(devices);
                 Ok(())
             }
+            Command::UseCompute(compute) => {
+                self.config.compute = compute;
+                Ok(())
+            }
         }
     }
 
@@ -519,6 +542,7 @@ impl EngineThread {
         }
         drop(chunks);
 
+        let compute = self.config.compute;
         let transcriber = {
             let (models, events) = (self.config.models.clone(), self.events.clone());
             let store = Store::open(&self.config.data_dir)?;
@@ -527,6 +551,7 @@ impl EngineThread {
                     &store,
                     meeting,
                     models.as_ref(),
+                    compute,
                     &chunk_inbox,
                     &events,
                     origin,
@@ -552,6 +577,7 @@ impl EngineThread {
                 transcriber,
                 notices,
             },
+            compute,
         })
     }
 
@@ -565,6 +591,7 @@ impl EngineThread {
             stop_at,
             origin,
             threads,
+            compute,
         } = session;
         let ended_at = SystemTime::now();
         let _ = stop_at.set(origin.elapsed());
@@ -578,6 +605,7 @@ impl EngineThread {
             meeting,
             ended_at,
             threads: Some(threads),
+            compute,
         });
         state.map_err(EngineError::from)
     }
@@ -600,6 +628,7 @@ impl EngineThread {
                         meeting,
                         ended_at,
                         threads: None,
+                        compute: self.config.compute,
                     });
                 }
             }
@@ -628,6 +657,7 @@ impl EngineThread {
             meeting,
             ended_at,
             threads: None,
+            compute: self.config.compute,
         });
         Ok(())
     }
@@ -744,7 +774,7 @@ fn run_processor(
         let mut last = Instant::now();
         let result = config
             .models
-            .diarizer()
+            .diarizer(job.compute)
             .map_err(|error| ProcessError::Failed(error.to_string()))
             .and_then(|mut diarizer| {
                 pipeline::process(

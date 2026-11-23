@@ -10,11 +10,12 @@
 
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use monday_core::Compute;
 use monday_core::asr::{Transcriber, Transcript};
 use monday_core::audio::opus_file;
 use monday_core::capture::replay::{Pace, ReplaySource};
@@ -115,6 +116,10 @@ impl Diarizer for FakeDiarizer {
 struct FakeModels {
     missing: bool,
     diarizer_failures: Arc<AtomicUsize>,
+    /// Where each transcriber was built, in order.
+    transcribers: Arc<Mutex<Vec<Compute>>>,
+    /// Where each diarizer was built, in order.
+    diarizers: Arc<Mutex<Vec<Compute>>>,
 }
 
 impl Models for FakeModels {
@@ -134,11 +139,13 @@ impl Models for FakeModels {
         )))
     }
 
-    fn transcriber(&self) -> Result<Box<dyn Transcriber>, BoxError> {
+    fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError> {
+        self.transcribers.lock().unwrap().push(compute);
         Ok(Box::new(FakeTranscriber))
     }
 
-    fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError> {
+    fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
+        self.diarizers.lock().unwrap().push(compute);
         Ok(Box::new(FakeDiarizer {
             samples: 0,
             failures: self.diarizer_failures.clone(),
@@ -355,6 +362,30 @@ fn stop_while_idle_and_start_while_recording_are_rejected() {
     engine.send(Command::StopRecording).unwrap();
     until(&events, ready(meeting));
     engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_compute_change_applies_from_the_next_recording() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let (transcribers, diarizers) = (models.transcribers.clone(), models.diarizers.clone());
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+
+    // Switched mid-recording: this meeting stays on the CPU throughout.
+    engine.send(Command::StartRecording).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    engine.send(Command::UseCompute(Compute::Gpu)).unwrap();
+    engine.send(Command::StopRecording).unwrap();
+    until(&events, ready(meeting));
+
+    // The next one runs on the GPU.
+    record(&engine, &events);
+    engine.shutdown().unwrap();
+    assert_eq!(*transcribers.lock().unwrap(), [Compute::Cpu, Compute::Gpu]);
+    assert_eq!(*diarizers.lock().unwrap(), [Compute::Cpu, Compute::Gpu]);
 }
 
 #[test]

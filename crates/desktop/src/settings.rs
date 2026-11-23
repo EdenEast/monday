@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use global_hotkey::hotkey::HotKey;
+use monday_core::Compute;
 use monday_core::capture::cpal::CpalSource;
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,7 @@ pub enum SettingsChange {
     Output(Option<String>),
     Hotkey(String),
     Theme(ThemeMode),
+    Compute(Compute),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,9 @@ pub struct Settings {
     /// "Ctrl+Alt+R". See [`parse_hotkey`].
     pub hotkey: String,
     pub theme: ThemeMode,
+    /// Runs speech and diarization on the graphics card (#34). Off by
+    /// default: on the CPUs measured so far it is barely faster.
+    pub gpu: bool,
 }
 
 impl Default for Settings {
@@ -63,6 +68,7 @@ impl Default for Settings {
             output: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
+            gpu: false,
         }
     }
 }
@@ -74,6 +80,11 @@ impl Settings {
             mic: self.mic.clone(),
             system: self.output.clone(),
         }
+    }
+
+    /// Where these settings run speech and diarization. Stored as `gpu`.
+    pub fn compute(&self) -> Compute {
+        if self.gpu { Compute::Gpu } else { Compute::Cpu }
     }
 
     /// Reads the settings. Any problem is returned beside the defaults, so
@@ -197,6 +208,7 @@ mod tests {
             output: Some("Speakers".to_owned()),
             hotkey: "Ctrl+Shift+F9".to_owned(),
             theme: ThemeMode::Light,
+            gpu: true,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -227,6 +239,7 @@ mod tests {
         assert_eq!(settings.output, None);
         assert_eq!(settings.hotkey, DEFAULT_HOTKEY);
         assert_eq!(settings.theme, ThemeMode::Dark);
+        assert_eq!(settings.compute(), Compute::Cpu);
     }
 
     #[test]

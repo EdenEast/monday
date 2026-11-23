@@ -108,7 +108,17 @@ It is an open source alternative to Granola.
 - Diarization: Sortformer through `parakeet-rs` (`sortformer` feature), on the system track only.
 - VAD: Silero on the same `ort`, unless a simple energy VAD proves enough (Murmure uses one).
 - Each stage sits behind a small trait (`Transcriber`, `Diarizer`, `Vad`). Fallbacks: raw `ort` with our own decoder, or sherpa-onnx, if the crate stalls or blocks Android.
-- CPU first. GPU providers (DirectML on Windows) are an optional later feature.
+- CPU first. On Windows, a setting runs speech and diarization on the graphics card through DirectML (#34). It is off by default. The VAD always stays on the CPU, and so does Parakeet's per-token decoder, since a GPU round trip per token costs more than it saves.
+  - A meeting keeps the setting it started with, even if it changes mid-recording.
+  - Before using the GPU, Monday starts DirectML once on a throwaway session (`gpu_ready`), because ONNX Runtime otherwise falls back to the CPU without saying so. If that fails, or a model fails to load on the GPU, the model loads on the CPU with a warning in the log, and the settings window shows the reason.
+  - Monday asks DirectML for the high-performance adapter, so Windows picks a discrete or external GPU over an integrated one, and a GPU the user chose for Monday in Settings > System > Display > Graphics wins. `parakeet-rs`'s own DirectML provider takes the first adapter listed and has no options, so Monday registers DirectML itself through `parakeet-rs`'s custom-configure hook on its CPU provider. Measured with the preference reversed (`MinimumPower`): the AMD integrated GPU took 41.6 s for the S3 system track, against 7.7 s on the RTX 3080 Ti.
+- **GPU measured (#34)** on the Ryzen 9 7900 with an RTX 3080 Ti. RTF is compute time over speech time; lower is faster.
+  - Speech, int8, S3 pair system track, after a warm-up on the mic track: CPU 0.041, GPU 0.032. WER 2.28% and 2.14%, a word or two apart.
+  - Speech, int8, `monday-cli transcribe` on the same file from a cold start: CPU 6.1 s, GPU 7.6–8.2 s. DirectML's first runs are slow, so the GPU only pulls ahead once warm. The whole run, model loading included, takes 20–21 s on either.
+  - Speech, fp16 encoder (an extra 1.24 GB download, not shipped), S3 pair system track: GPU 0.023, CPU 0.091. WER 2.71%.
+  - Sortformer streaming, 15-minute call: CPU 22.7 s, GPU 17.0–20.6 s, with the same DER. About 1 GB of video memory.
+  - End to end, S3 pair (5.5 minutes): CPU 36 s, GPU 32–36 s. This is the same test as the 27 s below; it ran slower on 2026-11-22 on both devices, for reasons not found.
+  - So the GPU mostly moves work off the CPU; it is not much faster here. The fp16 model is not worth its download yet. Linux would use Vulkan, through ONNX Runtime's WebGPU provider or `parakeet-rs`'s burn/wgpu backend; neither is built.
 - **Proven by spike S3** (`parakeet-rs` 0.4.4, Ryzen 9 7900, synthetic LibriSpeech data):
   - Chunked transcription runs at 3–4% of real time per track with 4 threads, and two tracks still run far faster than real time. Text appears about 1 s after speech ends.
   - Word error rate when chunked: 2.6% (base), 2.3% (Ultra). Silero VAD beats a simple energy VAD (3.9%).
@@ -127,7 +137,7 @@ It is an open source alternative to Granola.
   - **Streaming diarization keeps labels stable.** On the 15-minute call: the same 4 speakers, 0% confusion, DER 5.43% against 5.26% one-shot. On the 60-minute call: 5 speakers, 0% confusion, DER 6.56%, and **533 MB peak** instead of 1,965 MB. Streaming is the only path used. Turns are cut at window edges, so adjacent turns of one speaker are merged.
   - **Speakers are numbered by first appearance**, so "Speaker 1" is whoever talked first.
   - **End to end** (engine, replayed S3 pair, real models): mic WER 1.90%, system WER 2.28%, 3 of 3 speakers, 100% of remote words on the right speaker, 27 s for 5.5 minutes of audio. Live through real loopback: text is stored 0.5–1.1 s after speech ends.
-- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs, and a licence review of Sortformer's OpenMDW-1.1.
+- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs (and whether the GPU helps there), and a licence review of Sortformer's OpenMDW-1.1.
 
 ### D9. Models download on first run
 

@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui::{px, size};
 use monday_core::data_dir::DataDir;
-use monday_core::{Command, Config, Engine, Event};
+use monday_core::{Command, Compute, Config, Engine, Event};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
@@ -74,7 +74,9 @@ impl Shell {
         log!("data folder: {}", data_dir.root().display());
         let settings_path = settings::path(data_dir.root());
         let (settings, settings_problem) = Settings::load(&settings_path);
-        let config = Config::new(data_dir.clone()).with_capture(settings.devices());
+        let config = Config::new(data_dir.clone())
+            .with_capture(settings.devices())
+            .with_compute(settings.compute());
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(&data_dir)?;
         let models_ready = engine.missing_models().is_empty();
@@ -271,6 +273,7 @@ impl Shell {
             SettingsChange::Output(output) => new.output = output,
             SettingsChange::Hotkey(hotkey) => new.hotkey = hotkey,
             SettingsChange::Theme(theme) => new.theme = theme,
+            SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
         }
         let mut hotkey_error = state.hotkey_error.clone();
         let registered = hotkey_error.is_none();
@@ -299,6 +302,10 @@ impl Shell {
         if new.devices() != old.devices() {
             log!("devices: mic {:?}, output {:?}", new.mic, new.output);
             self.command(Command::UseDevices(new.devices()));
+        }
+        if new.gpu != old.gpu {
+            log!("speech and diarization on the {:?}", new.compute());
+            self.command(Command::UseCompute(new.compute()));
         }
         if new.theme != old.theme {
             crate::theme::apply(new.theme, cx);

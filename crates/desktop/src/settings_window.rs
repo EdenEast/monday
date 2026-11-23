@@ -1,5 +1,5 @@
-//! The settings window (ARCHITECTURE D17): audio devices and the recording
-//! shortcut.
+//! The settings window (ARCHITECTURE D17): audio devices, the recording
+//! shortcut and, on Windows, the graphics card.
 //!
 //! The window only shows [`AppState::settings`] and sends a changed copy to
 //! the shell as [`Input::Settings`]; the shell applies, saves and reports
@@ -11,6 +11,7 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use monday_core::capture::cpal;
+use monday_core::{Compute, GPU_SUPPORTED};
 
 use crate::Input;
 use crate::settings::{self, DEFAULT_HOTKEY, Held, Settings, SettingsChange};
@@ -175,6 +176,63 @@ impl SettingsView {
         div().flex().flex_col().children(rows).into_any_element()
     }
 
+    /// "Processor" or "Graphics card", as two choices like the device lists.
+    fn compute(settings: &Settings, cx: &Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
+        let rows: Vec<AnyElement> = [
+            (Compute::Cpu, "Processor (CPU)"),
+            (Compute::Gpu, "Graphics card (GPU)"),
+        ]
+        .into_iter()
+        .map(|(compute, label)| {
+            let selected = settings.compute() == compute;
+            div()
+                .id(SharedString::from(format!("compute-{compute:?}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .when(selected, |d| d.bg(palette.selected))
+                .hover(|style| style.bg(palette.button_hover))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .w(px(14.))
+                        .text_color(if selected {
+                            palette.accent
+                        } else {
+                            palette.muted
+                        })
+                        .child(if selected { "●" } else { "○" }),
+                )
+                .child(label)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                    view.change(SettingsChange::Compute(compute));
+                }))
+                .into_any_element()
+        })
+        .collect();
+        // Checked only once the GPU is chosen; the result is cached.
+        let problem = (settings.compute() == Compute::Gpu)
+            .then(monday_core::gpu_ready)
+            .and_then(Result::err);
+        div()
+            .flex()
+            .flex_col()
+            .children(rows)
+            .when_some(problem, |d, problem| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.amber)
+                        .child(format!("The CPU will be used: {problem}")),
+                )
+            })
+            .into_any_element()
+    }
+
     fn shortcut(&self, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
         let palette = Palette::current(cx);
         let capturing = state.capturing_shortcut;
@@ -327,6 +385,14 @@ impl Render for SettingsView {
                         self.device_list(Kind::Output, &settings, cx),
                     )),
             )
+            .when(GPU_SUPPORTED, |d| {
+                d.child(palette.card().flex_none().p_4().child(section(
+                    palette,
+                    "Speech processing",
+                    "Where transcription and speaker separation run. The graphics card                      frees up the processor but is rarely faster. Applies to the next                      recording.",
+                    Self::compute(&settings, cx),
+                )))
+            })
     }
 }
 

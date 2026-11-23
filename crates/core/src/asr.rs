@@ -13,6 +13,7 @@ use parakeet_rs::{ParakeetTDT, TimestampMode, Transcriber as _};
 use crate::BoxError;
 use crate::meeting::{Span, Word};
 use crate::models;
+use crate::onnx::{self, Compute};
 use crate::vad::{self, SpeechChunk};
 
 /// The text of one chunk, with word timings for diarization.
@@ -27,17 +28,26 @@ pub trait Transcriber: Send {
     fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError>;
 }
 
-/// Parakeet on the CPU.
+/// Parakeet through ONNX Runtime.
 pub struct Parakeet {
     model: ParakeetTDT,
 }
 
 impl Parakeet {
-    /// Loads the model from the models folder. Takes about 1.5 s.
-    pub fn load(models_dir: &Path) -> Result<Self, BoxError> {
-        let config = crate::onnx::config(crate::onnx::model_threads())?;
-        let model = ParakeetTDT::from_pretrained(models::asr_dir(models_dir), Some(config))
-            .map_err(|error| format!("loading the speech model: {error}"))?;
+    /// Loads the model from the models folder, on the GPU if asked and
+    /// able, else on the CPU. Takes about 1.5 s.
+    pub fn load(models_dir: &Path, compute: Compute) -> Result<Self, BoxError> {
+        let threads = onnx::model_threads();
+        let model = onnx::load("the speech model", compute, |compute| {
+            // The decoder runs once per token on tiny tensors. On a GPU
+            // each run would pay for a round trip, so it stays on the CPU.
+            ParakeetTDT::from_pretrained_with_joint_config(
+                models::asr_dir(models_dir),
+                Some(onnx::config(threads, compute)?),
+                Some(onnx::config(threads, Compute::Cpu)?),
+            )
+            .map_err(|error| format!("loading the speech model: {error}").into())
+        })?;
         Ok(Self { model })
     }
 }

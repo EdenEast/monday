@@ -8,6 +8,8 @@
 //! cargo test -p monday-core --test with_models -- --ignored --test-threads 1
 //! ```
 //!
+//! Add `MONDAY_TEST_GPU=1` to run speech and diarization on the GPU.
+//!
 //! `MONDAY_TEST_MODELS` holds the files of `models::MANIFEST` (for example
 //! after `monday-cli models download`). `MONDAY_TEST_PAIR` is spike S3's
 //! synthetic call: `mic.wav` ("Me"), `system.wav` (three remote speakers)
@@ -26,6 +28,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use monday_core::Compute;
 use monday_core::asr::{Parakeet, Transcriber};
 use monday_core::audio::wav::Wav;
 use monday_core::diarize::{self, Diarizer, Sortformer};
@@ -43,6 +46,17 @@ fn env_dir(name: &str) -> PathBuf {
 
 fn models_dir() -> PathBuf {
     env_dir("MONDAY_TEST_MODELS")
+}
+
+/// `MONDAY_TEST_GPU=1` runs speech and diarization on the GPU. It fails
+/// if the GPU cannot run models, rather than quietly testing the CPU.
+fn compute() -> Compute {
+    if std::env::var_os("MONDAY_TEST_GPU").is_some_and(|v| v == "1") {
+        monday_core::gpu_ready().expect("MONDAY_TEST_GPU=1 needs a usable GPU");
+        Compute::Gpu
+    } else {
+        Compute::Cpu
+    }
 }
 
 fn pair(file: &str) -> PathBuf {
@@ -179,7 +193,7 @@ fn chunks_at_gain(file: &str, source: Source, gain: f32) -> Vec<SpeechChunk> {
 #[test]
 #[ignore = "needs models and test audio"]
 fn parakeet_transcribes_both_tracks_accurately_with_word_times() {
-    let mut model = Parakeet::load(&models_dir()).unwrap();
+    let mut model = Parakeet::load(&models_dir(), compute()).unwrap();
     for (file, source, remote) in [
         ("mic.wav", Source::Mic, false),
         ("system.wav", Source::System, true),
@@ -355,12 +369,12 @@ fn sortformer_streaming_keeps_labels_stable_and_matches_one_shot() {
     let mut whole = Vec::new();
     stream_call("call-15m", &mut |block| whole.extend_from_slice(block));
 
-    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let mut model = Sortformer::load(&models_dir(), compute()).unwrap();
     let started = std::time::Instant::now();
     let one_shot = model.diarize_all(&whole).unwrap();
     let one_shot_time = started.elapsed();
 
-    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let mut model = Sortformer::load(&models_dir(), compute()).unwrap();
     let started = std::time::Instant::now();
     let mut streamed = Vec::new();
     for block in whole.chunks(160_000) {
@@ -401,7 +415,7 @@ fn sortformer_streaming_keeps_labels_stable_and_matches_one_shot() {
 #[ignore = "needs models and test audio; takes about two minutes"]
 fn sortformer_streams_an_hour_long_call() {
     let reference = call_truth("call-60m");
-    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let mut model = Sortformer::load(&models_dir(), compute()).unwrap();
     let mut turns = Vec::new();
     stream_call("call-60m", &mut |block| {
         turns.extend(model.feed(block).unwrap());
@@ -425,7 +439,7 @@ fn sortformer_streams_an_hour_long_call() {
 #[test]
 #[ignore = "needs models and test audio"]
 fn quiet_system_audio_needs_no_normalisation() {
-    let mut model = Parakeet::load(&models_dir()).unwrap();
+    let mut model = Parakeet::load(&models_dir(), compute()).unwrap();
     let reference: Vec<String> = truth()
         .into_iter()
         .filter(|t| t.speaker > 0)
@@ -454,7 +468,7 @@ fn quiet_system_audio_needs_no_normalisation() {
 #[ignore = "needs models and test audio"]
 fn quiet_system_audio_diarizes_as_well() {
     let reference = call_truth("call-15m");
-    let mut model = Sortformer::load(&models_dir()).unwrap();
+    let mut model = Sortformer::load(&models_dir(), compute()).unwrap();
     let gain = 10f32.powf(-27.0 / 20.0);
     let mut turns = Vec::new();
     stream_call("call-15m", &mut |block| {
@@ -492,7 +506,8 @@ fn the_engine_records_the_pair_end_to_end() {
             system: pair("system.wav"),
             pace: Pace::Fast,
         })
-        .with_models(LocalModels { dir: models_dir() });
+        .with_models(LocalModels { dir: models_dir() })
+        .with_compute(compute());
     let (engine, events) = Engine::start(config).unwrap();
     let started = std::time::Instant::now();
     engine.send(Command::StartRecording).unwrap();

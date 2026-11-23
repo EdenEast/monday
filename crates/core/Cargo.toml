@@ -18,6 +18,12 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 sha2 = "=0.10.9"
 ureq = "=3.5.2"
 
+# DirectML runs the models on any graphics card (#34). The prebuilt ONNX
+# Runtime already contains it; this exposes `ort`'s DirectML provider, which
+# `onnx.rs` registers itself to pick the fastest GPU.
+[target.'cfg(windows)'.dependencies]
+parakeet-rs = { version = "=0.4.4", features = ["sortformer", "directml"] }
+
 # PipeWire captures system audio by opening an input stream on an output
 # (sink), like WASAPI loopback. cpal falls back to ALSA, which cannot.
 [target.'cfg(target_os = "linux")'.dependencies]
