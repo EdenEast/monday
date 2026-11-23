@@ -18,6 +18,11 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 sha2 = "=0.10.9"
 ureq = "=3.5.2"
 
+# PipeWire captures system audio by opening an input stream on an output
+# (sink), like WASAPI loopback. cpal falls back to ALSA, which cannot.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "=0.18.2", features = ["pipewire"] }
+
 [dev-dependencies]
 tempfile = "=3.23.0"
 

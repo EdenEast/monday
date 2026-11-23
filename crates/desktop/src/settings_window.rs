@@ -254,7 +254,11 @@ impl Render for SettingsView {
         let state = self.state.read(cx);
         let settings = state.settings.clone();
         let recording = state.is_recording();
-        let shortcut = self.shortcut(state, cx);
+        let shortcut = if settings::OWN_SHORTCUT {
+            self.shortcut(state, cx).into_any_element()
+        } else {
+            compositor_shortcut(palette).into_any_element()
+        };
         div()
             .id("settings")
             .track_focus(&self.focus)
@@ -277,7 +281,7 @@ impl Render for SettingsView {
                 palette,
                 "Recording shortcut",
                 "Starts and stops recording from any app.",
-                shortcut.into_any_element(),
+                shortcut,
             )))
             .child(
                 palette
@@ -328,6 +332,33 @@ impl Render for SettingsView {
 
 fn list_devices() -> Result<cpal::Devices, String> {
     cpal::devices().map_err(|error| error.to_string())
+}
+
+/// Linux: the compositor owns global shortcuts, so the window explains how
+/// to bind one instead of recording it (`settings::OWN_SHORTCUT`).
+fn compositor_shortcut(palette: &Palette) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(palette.muted_text(
+            "On Wayland, configure the recording shortcut in your desktop environment. \
+             Add a custom shortcut that runs this command:",
+        ))
+        .child(
+            div()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(palette.panel)
+                .border_1()
+                .border_color(palette.line)
+                .child(settings::TOGGLE_COMMAND),
+        )
+        .child(palette.muted_text(
+            "Choose any key combination, such as Ctrl+Alt+R. Monday must be running. \
+             Use the full path to monday-desktop if your desktop cannot find it.",
+        ))
 }
 
 fn section(

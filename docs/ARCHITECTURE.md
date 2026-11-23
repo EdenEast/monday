@@ -41,6 +41,7 @@ It is an open source alternative to Granola.
 - An Android client is planned for later. It is an on-device recorder (mainly mic, for in-person meetings) running the same Rust core. Android blocks capturing most call apps' audio, so it is not a call recorder.
 - Every OS-specific piece (audio capture, tray, hotkeys) sits behind a trait or in the desktop crate, so other platforms add an implementation rather than change callers.
 - Consequence of Android: the core crate must not depend on GPUI or on desktop-only crates. GPUI does not target Android.
+- **Built (Linux):** Wayland with PipeWire. X11 is not supported: GPUI is built with its Wayland backend only. The platform differences stay small: tray-icon's `ksni` backend (D3), a compositor-bound shortcut (D3), PipeWire loopback (D15), and a shared filter for PipeWire device listing and name lookup (D17). A Nix flake gives the development shell. On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including post-stop speaker separation. The desktop toggle started and stopped a recording with both tracks transcribed, and the tray icon was visible in Plasma. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
 
 ### D2. Capture: two separate streams
 
@@ -69,6 +70,11 @@ It is an open source alternative to Granola.
   - The tray dot is grey when idle, red while recording, and amber while processing or downloading. Its tooltip says what is happening.
   - Errors, failed processing and a missing device are shown in the window, which opens if it is closed.
   - `MONDAY_DATA_DIR` overrides the data folder; `verify.ps1` uses it to run on a fresh folder.
+- **Built (Linux, Wayland):**
+  - The tray is tray-icon with its `ksni` backend: a StatusNotifierItem served over D-Bus on tray-icon's own thread. It needs no GTK and no event loop from GPUI, and its clicks and menu reach the same channel. Left-click opens the window, as on Windows. A desktop with no StatusNotifier host (plain GNOME) shows no icon.
+  - Wayland gives global shortcuts only to the compositor, so Monday does not register one (`settings::OWN_SHORTCUT`). The user binds a key to `monday-desktop toggle`. That second process finds the lock held and sends `toggle` over a Unix socket next to the lock (`remote.rs`); the running copy turns it into an input like any other. A plain second launch sends `open`, which is also the way back to the window when there is no tray. The settings window shows desktop-independent instructions for binding the command instead of recording a shortcut. The binary must be available to the desktop session, or the binding must use its full path. Remote requests are limited to 32 bytes and a one-second deadline so an incomplete client cannot block later commands indefinitely.
+  - The XDG GlobalShortcuts portal was not used: niri and COSMIC do not implement it, and the compositor binding works everywhere. It could be added for KDE and GNOME later.
+  - Windows carry the app id `monday-desktop`. GPUI needs it to ask the compositor to focus a window (xdg-activation). Without a recent key press the compositor may only mark the window as wanting attention.
 
 ### D4. Summaries: planned, not built in v1
 
@@ -183,6 +189,7 @@ It is an open source alternative to Granola.
   - Flush WAV/Opus headers early and every second, so a killed recorder keeps its audio.
 - Still open: drift over 30 minutes or more (short runs suggest under about 35 ppm), unplugging a device mid-recording, and the mic-vs-system offset when using speakers.
 - Fallback if needed later: the `wasapi` crate, which also allows per-process capture.
+- **Built (Linux):** cpal's PipeWire host. An input stream on a sink sets `stream.capture.sink`, so it records what plays there, like WASAPI loopback, and no capture code changed. PipeWire's timestamps use `CLOCK_MONOTONIC`, the same clock as `Stream::now`, so the meeting clock works unchanged. Its "default" devices follow the system default themselves. Under plain ALSA there is no loopback: the system track reports no device.
 - **Built:**
   - Silence is filled by a pure `Timeline`. Sample counts are trusted within a run, and the track re-anchors at a discontinuity (a buffer more than 5 ms after the previous one ends). When no buffer has arrived for 100 ms, a timer fills silence up to "now minus 50 ms", so live chunks are not held up. Drift therefore never inserts silence mid-speech.
   - Samples are never dropped. The ~30 ms tail that WASAPI holds back lands just before the next sound instead of at its true place.
@@ -204,7 +211,7 @@ It is an open source alternative to Granola.
 - The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
 - **Built:**
   - Like the main window, the settings window only renders `AppState` and sends the changed settings to the shell. The shell applies them, saves them, and reports back through the state.
-  - Devices are chosen by name, or "System default", which follows the system's default device (D15). A chosen device that is unplugged stays chosen and shows "not connected"; capture retries it as for any missing device. `Command::UseDevices` applies a change from the next recording; a recording in progress keeps its devices. The output is both the loopback source and where meeting audio plays.
+  - Devices are chosen by name, or "System default", which follows the system's default device (D15). On PipeWire, the lists leave out cpal's own follow-the-default devices, and the microphone list leaves out outputs, which cpal also offers as inputs for loopback. A chosen device that is unplugged stays chosen and shows "not connected"; capture retries it as for any missing device. `Command::UseDevices` applies a change from the next recording; a recording in progress keeps its devices. The output is both the loopback source and where meeting audio plays.
   - A device name matches exactly first, then as part of a name, so "Speakers" does not pick "Speakers (2)".
   - The shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, the old shortcut does not start a recording.
   - Settings for retention (#23), sounds (#18) and the notes provider (#4) are added with those features.
@@ -330,7 +337,8 @@ Spikes first, because each one can invalidate a decision.
    - Playing a line decodes only that part of its track: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
    - Known limit: dates show in UTC. The text field's limits were fixed with the settings window (D17).
 7. **Settings.** A settings window for devices and the recording shortcut, and a full text field (D17). **Done.**
-8. **Later.** Summaries (D4), Linux, re-transcribe action, Android via `monday-ffi`.
+8. **Linux.** Wayland and PipeWire (D1, D3, D15). **Done.**
+9. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 
@@ -350,6 +358,12 @@ Not packaged in v1. An installer must provide:
 
 Building needs the MSVC tools and CMake (for libopus). The first build downloads ONNX Runtime from `cdn.pyke.io`; set `ORT_LIB_PATH` for offline builds.
 
+## Deployment (Linux)
+
+Not packaged in v1. The binary links `libpipewire`, `libasound`, `libfontconfig`, `libfreetype` and `libssl` dynamically, and loads Wayland, xkbcommon and Vulkan with `dlopen`; the flake's shell puts those on `LD_LIBRARY_PATH`. A package must provide them and install a `.desktop` file named after the app id, `monday-desktop`.
+
+The prebuilt ONNX Runtime that `ort` downloads needs AVX2 on every platform. On an older CPU, inference crashes with an illegal instruction. A system ONNX Runtime can be linked instead (`ORT_LIB_PATH=<dir> ORT_PREFER_DYNAMIC_LINK=1`), but it must offer the API version `ort` asks for: 31 for `ort` 2.0.0-rc.15. Nixpkgs' 1.27 offers only 27, so it does not work.
+
 ## Prior art
 
 - **Meetily** (Tauri + Next.js): one process. The UI calls the Rust engine through Tauri commands and events. Tray via Tauri's tray feature, no global hotkeys found. Mixes mic and system audio into one stream. Uses `whisper-rs` and Parakeet via `ort`, SQLite via `sqlx`, and Ollama or cloud APIs for summaries.
@@ -357,5 +371,4 @@ Building needs the MSVC tools and CMake (for libopus). The first build downloads
 
 ## Open questions
 
-- Q17. Linux tray and hotkeys under Wayland (deferred until Linux work starts).
 - Q18. Summary provider design (deferred until D4 is built).

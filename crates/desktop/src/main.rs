@@ -4,6 +4,9 @@
 //! - GPUI's Windows run loop pumps messages for every window on the main
 //!   thread, including the hidden windows `tray-icon` and `global-hotkey`
 //!   create. Their callbacks run on the main thread, inside that loop.
+//! - On Linux the tray is a `StatusNotifierItem` served over D-Bus on
+//!   tray-icon's own thread, and the shortcut is a key the user binds in
+//!   their compositor to `monday-desktop toggle` (see [`remote`]).
 //! - Tray and hotkey callbacks only push an [`Input`] into one futures channel.
 //!   They never touch `App`: they can fire inside the tray menu's modal loop,
 //!   while GPUI is already borrowed.
@@ -28,6 +31,8 @@ macro_rules! log {
 mod browse;
 mod editor;
 mod library;
+#[cfg(target_os = "linux")]
+mod remote;
 mod settings;
 mod settings_window;
 mod shell;
@@ -64,15 +69,20 @@ enum Input {
     OpenSettings,
     /// A desktop view changed a preference; the shell applies and saves it.
     Settings(settings::SettingsChange),
+    // Another desktop process asked for something.
+    #[cfg(target_os = "linux")]
+    Remote(remote::Request),
 }
 
 /// Sends `monday-core`'s `log` records to the same stderr log. `MONDAY_LOG`
-/// sets the level; the default is info.
+/// sets the level; the default is info. Other crates log only warnings and
+/// errors: on Linux, D-Bus (zbus) and GPUI are chatty at info.
 struct Logger;
 
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.level() <= log::max_level()
+            && (metadata.target().starts_with("monday") || metadata.level() <= log::Level::Warn)
     }
 
     fn log(&self, record: &log::Record<'_>) {
@@ -93,9 +103,31 @@ fn main() -> ExitCode {
             .unwrap_or(log::LevelFilter::Info);
         log::set_max_level(level);
     }
+    #[cfg(target_os = "linux")]
+    let request = match remote::Request::from_args(std::env::args().skip(1)) {
+        Ok(request) => request,
+        Err(error) => {
+            eprintln!("{error}\n{}", remote::USAGE);
+            return ExitCode::from(2);
+        }
+    };
     // Held until exit. The OS releases the lock if the process dies.
     let _instance = match single_instance::acquire() {
         Ok(Some(lock)) => lock,
+        #[cfg(target_os = "linux")]
+        Ok(None) => {
+            return match remote::send(request) {
+                Ok(()) => {
+                    log!("another instance is running: sent it {request:?}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    log!("error: another instance is running but did not answer: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
         Ok(None) => {
             log!("another instance is already running; exiting");
             return ExitCode::FAILURE;
@@ -105,6 +137,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(target_os = "linux")]
+    if request == remote::Request::Toggle {
+        log!("error: Monday is not running");
+        return ExitCode::FAILURE;
+    }
 
     gpui_platform::application()
         // GPUI's default on Windows and Linux quits when the last window
@@ -119,7 +156,7 @@ fn run(cx: &mut App) {
     text_field::bind_keys(cx);
     window::bind_keys(cx);
     let (tx, mut rx) = unbounded::<Input>();
-    let shell = match Shell::new(tx, cx) {
+    let shell = match Shell::new(tx.clone(), cx) {
         Ok(shell) => cx.new(|_| shell),
         Err(error) => {
             log!("error: could not start: {error}");
@@ -127,6 +164,10 @@ fn run(cx: &mut App) {
             return;
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Err(error) = remote::listen(tx) {
+        log!("error: cannot take requests from other processes: {error}");
+    }
     log!("ready: tray icon only, no window");
     shell.update(cx, |shell, cx| shell.first_run(cx));
 

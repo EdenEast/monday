@@ -25,6 +25,7 @@ fn mic_buffers_arrive_on_the_meeting_clock() {
             },
         )
         .unwrap();
+    let mic_format = capture.format(Source::Mic);
     println!(
         "formats: mic {:?}, system {:?}",
         capture.format(Source::Mic),
@@ -41,10 +42,15 @@ fn mic_buffers_arrive_on_the_meeting_clock() {
         buffers.len(),
         system.len()
     );
+    // Callback sizes vary by audio host; check captured duration instead.
+    let frames: usize = buffers
+        .iter()
+        .map(|buffer| buffer.samples.len() / usize::from(buffer.channels.get()))
+        .sum();
+    let minimum_frames = u64::from(mic_format.sample_rate_hz.get()) * 17 / 10;
     assert!(
-        buffers.len() > 100,
-        "mic sent {} buffers in 2 s",
-        buffers.len()
+        u64::try_from(frames).unwrap() >= minimum_frames,
+        "mic captured {frames} frames in 2 s; expected at least {minimum_frames}"
     );
     let first = buffers[0].at;
     let last = buffers.last().unwrap().at;
@@ -58,5 +64,25 @@ fn mic_buffers_arrive_on_the_meeting_clock() {
     );
     for pair in buffers.windows(2) {
         assert!(pair[1].at >= pair[0].at, "timestamps go backwards");
+    }
+}
+
+#[test]
+#[ignore = "needs PipeWire devices"]
+#[cfg(target_os = "linux")]
+fn named_microphones_do_not_resolve_to_loopback_sinks() {
+    use cpal::traits::DeviceTrait;
+    use monday_core::capture::cpal::{devices, find};
+
+    let host = cpal::default_host();
+    assert_eq!(host.id(), cpal::HostId::PipeWire);
+    let inputs = devices().unwrap().inputs;
+    assert!(!inputs.is_empty(), "needs at least one microphone");
+    for name in inputs {
+        let device = find(&host, false, &name).unwrap().unwrap();
+        assert!(
+            !device.supports_output(),
+            "microphone {name} resolved to a sink"
+        );
     }
 }

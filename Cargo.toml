@@ -15,8 +15,11 @@ monday-core = { path = "crates/core" }
 # (Zed main at 2026-11-20, proven by spike S1). On every bump, re-copy Zed's
 # `[patch.crates-io]` entries below.
 gpui = { git = "https://github.com/zed-industries/zed", rev = "852edce6f804961f6f6176be3a62665b9df00504" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "852edce6f804961f6f6176be3a62665b9df00504" }
-tray-icon = "=0.26.1"
+# Linux builds only GPUI's Wayland backend (X11 is not supported yet).
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "852edce6f804961f6f6176be3a62665b9df00504", features = ["wayland"] }
+# On Linux the tray uses the `ksni` backend: a StatusNotifierItem over
+# D-Bus, with no GTK and no event loop of its own (see the desktop crate).
+tray-icon = { version = "=0.26.1", default-features = false }
 global-hotkey = "=0.10.0"
 futures = "0.3"
 

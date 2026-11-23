@@ -32,7 +32,8 @@ pub struct Shell {
     state: Entity<AppState>,
     window: Option<WindowHandle<MainView>>,
     settings_window: Option<WindowHandle<SettingsView>>,
-    /// `None` if the hotkey manager could not start. Dropping it
+    /// `None` if the hotkey manager could not start, or on Linux, where the
+    /// compositor owns the shortcut (`settings::OWN_SHORTCUT`). Dropping it
     /// unregisters.
     hotkeys: Option<Hotkeys>,
     settings_path: PathBuf,
@@ -53,6 +54,10 @@ struct Hotkeys {
     /// The registered recording shortcut, if any.
     toggle: Option<HotKey>,
 }
+
+/// Names Monday's windows on Wayland. GPUI needs it to ask the compositor
+/// to focus a window, and a `.desktop` file for Monday must use it.
+const APP_ID: &str = "monday-desktop";
 
 /// `MONDAY_DATA_DIR`, for tests and development, or the per-user default.
 fn data_dir() -> Result<DataDir, Box<dyn Error>> {
@@ -84,16 +89,20 @@ impl Shell {
             })?;
 
         let tray = Tray::new()?;
-        let (hotkeys, hotkey_error) = match GlobalHotKeyManager::new() {
-            Ok(manager) => {
-                let mut hotkeys = Hotkeys {
-                    manager,
-                    toggle: None,
-                };
-                let error = hotkeys.set(&settings.hotkey).err();
-                (Some(hotkeys), error)
+        let (hotkeys, hotkey_error) = if settings::OWN_SHORTCUT {
+            match GlobalHotKeyManager::new() {
+                Ok(manager) => {
+                    let mut hotkeys = Hotkeys {
+                        manager,
+                        toggle: None,
+                    };
+                    let error = hotkeys.set(&settings.hotkey).err();
+                    (Some(hotkeys), error)
+                }
+                Err(error) => (None, Some(error.to_string())),
             }
-            Err(error) => (None, Some(error.to_string())),
+        } else {
+            (None, None)
         };
         if let Some(error) = &hotkey_error {
             log!("error: {} unavailable: {error}", settings.hotkey);
@@ -185,6 +194,11 @@ impl Shell {
             Input::Command(command) => self.command(command),
             Input::OpenSettings => self.open_settings(cx),
             Input::Settings(settings) => self.apply_settings(settings, cx),
+            #[cfg(target_os = "linux")]
+            Input::Remote(request) => match request {
+                crate::remote::Request::Open => self.open_window(cx),
+                crate::remote::Request::Toggle => self.toggle_recording(cx),
+            },
             Input::Engine(event) => self.on_engine_event(&event, cx),
         }
     }
@@ -334,6 +348,7 @@ impl Shell {
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some(APP_ID.to_owned()),
             window_min_size: Some(size(px(720.), px(480.))),
             ..Default::default()
         };
@@ -364,6 +379,7 @@ impl Shell {
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some(APP_ID.to_owned()),
             window_min_size: Some(size(px(420.), px(360.))),
             ..Default::default()
         };

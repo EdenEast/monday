@@ -18,6 +18,13 @@ use serde::{Deserialize, Serialize};
 /// The recording shortcut until the user picks another.
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
 
+/// Whether Monday registers the recording shortcut itself. Wayland gives
+/// global shortcuts only to the compositor, so on Linux the user binds a key
+/// there to [`TOGGLE_COMMAND`] instead, and the `hotkey` setting is unused.
+pub const OWN_SHORTCUT: bool = cfg!(not(target_os = "linux"));
+
+/// The command a compositor's key binding runs to start or stop recording.
+pub const TOGGLE_COMMAND: &str = "monday-desktop toggle";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {

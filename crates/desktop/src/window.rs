@@ -16,7 +16,7 @@ use monday_core::meeting::{Segment, Voice};
 
 use crate::Input;
 use crate::browse::Browse;
-use crate::settings::{SettingsChange, ThemeMode};
+use crate::settings::{self, SettingsChange, ThemeMode};
 use crate::state::{AppState, ModelState, clock};
 
 use crate::theme::{ButtonTone, Palette};
@@ -103,7 +103,9 @@ impl MainView {
     }
 
     fn header(&self, state: &AppState, palette: &Palette) -> impl IntoElement {
-        let shortcut = if state.hotkey_error.is_some() {
+        let shortcut = if !settings::OWN_SHORTCUT {
+            String::new()
+        } else if state.hotkey_error.is_some() {
             "No shortcut".to_owned()
         } else {
             state.settings.hotkey.clone()

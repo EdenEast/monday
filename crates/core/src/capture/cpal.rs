@@ -88,6 +88,7 @@ pub fn devices() -> Result<Devices, BoxError> {
                     d.default_input_config().is_ok()
                 }
             })
+            .filter(|d| listed(d, output))
             .map(|d| d.to_string())
             .collect()
     };
@@ -95,6 +96,33 @@ pub fn devices() -> Result<Devices, BoxError> {
         inputs: names(host.input_devices()?.collect(), false),
         outputs: names(host.output_devices()?.collect(), true),
     })
+}
+
+/// Whether a device belongs in the list a user picks from.
+///
+/// cpal's `PipeWire` host adds devices that follow the system default, which the
+/// "System default" choice already covers. It also offers every output
+/// (sink) as an input, since an input stream on a sink records what plays
+/// there: that is how the system track is captured, but it is not a mic.
+#[cfg(target_os = "linux")]
+fn listed(device: &cpal::Device, output: bool) -> bool {
+    /// The node names cpal gives its follow-the-default devices.
+    const PIPEWIRE_DEFAULTS: [&str; 3] = ["sink_default", "input_default", "output_default"];
+    let Ok(id) = device.id() else {
+        return true;
+    };
+    if id.host() != cpal::HostId::PipeWire {
+        return true;
+    }
+    let follows_default = PIPEWIRE_DEFAULTS.contains(&id.id());
+    let output_as_input = !output && device.supports_output();
+    !follows_default && !output_as_input
+}
+
+/// Other hosts list only real devices.
+#[cfg(not(target_os = "linux"))]
+fn listed(_: &cpal::Device, _: bool) -> bool {
+    true
 }
 
 /// The input (or output) device named `name`, or else the first whose name
@@ -106,6 +134,9 @@ pub fn find(host: &cpal::Host, output: bool, name: &str) -> Result<Option<cpal::
     } else {
         host.input_devices()?.collect()
     };
+    // Resolve names from the same eligible devices shown in the picker.
+    // PipeWire sinks also support input and may share a name with a microphone.
+    devices.retain(|device| listed(device, output));
     let exact = devices.iter().position(|d| d.to_string() == name);
     let index = exact.or_else(|| devices.iter().position(|d| d.to_string().contains(name)));
     Ok(index.map(|i| devices.swap_remove(i)))

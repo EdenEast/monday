@@ -1,6 +1,7 @@
 //! Single-instance guard: an exclusive lock on a per-user lock file.
 //!
-//! A second copy cannot register the global hotkeys, so it must not run. The
+//! A second copy cannot register the global hotkeys, so it must not run (on
+//! Linux it passes its request to the running copy instead). The
 //! OS releases the lock when the process exits or crashes, so a stale file
 //! never blocks a later start. `std`'s file locks work on every desktop
 //! platform, so this needs no platform code beyond picking the directory.
@@ -31,7 +32,7 @@ pub fn acquire() -> io::Result<Option<InstanceLock>> {
 }
 
 /// Per-user directory for Monday's local state.
-fn state_dir() -> io::Result<PathBuf> {
+pub fn state_dir() -> io::Result<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {

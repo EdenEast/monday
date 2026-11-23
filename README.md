@@ -4,7 +4,7 @@ A privacy-first meeting recorder and transcriber that runs fully on your device.
 
 It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. Nothing leaves the machine by default; the only network call is the one-time model download.
 
-Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux comes next, and Android later.
+Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android comes later.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decisions.
 
@@ -18,7 +18,7 @@ crates/
 ```
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
-- Capture uses `cpal` (mic plus WASAPI loopback). Speech models run on ONNX Runtime through `parakeet-rs`: Silero VAD, Parakeet TDT 0.6B v3 (Ultra, int8), and Sortformer for diarization.
+- Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux. Speech models run on ONNX Runtime through `parakeet-rs`: Silero VAD, Parakeet TDT 0.6B v3 (Ultra, int8), and Sortformer for diarization.
 
 ## Build
 
@@ -27,6 +27,13 @@ You need:
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
 - CMake, to build libopus (the Opus encoder).
+- On Linux, the libraries in `flake.nix`: PipeWire, ALSA, OpenSSL, fontconfig, freetype, Wayland, xkbcommon and Vulkan, plus clang for PipeWire's bindings.
+
+On Linux with Nix, the flake gives a shell with all of it. With direnv, allow it once and it loads whenever you enter the folder:
+
+```sh
+direnv allow        # or: nix develop
+```
 
 ```sh
 cargo build --workspace
@@ -36,7 +43,7 @@ The first build fetches GPUI from Zed's git repository and a prebuilt ONNX Runti
 
 ## Data folder
 
-Everything lives in one per-user folder: `%LOCALAPPDATA%\Monday` on Windows.
+Everything lives in one per-user folder: `%LOCALAPPDATA%\Monday` on Windows, and `~/.local/share/Monday` (the XDG data folder) on Linux.
 
 - `monday.db`: meetings, transcripts and speakers (SQLite).
 - `models/`: the downloaded models, about 1.1 GB.
@@ -88,7 +95,18 @@ cargo run -p monday-desktop
 - Left-click the tray icon, or use its menu, to open the window.
 - Open Settings from the tray menu or the window to choose the microphone, the output and the recording shortcut. Changes apply straight away; a device change applies from the next recording.
 - Choose "Quit" from the tray menu to exit.
-- Only one copy runs at a time. A second copy exits straight away.
+- Only one copy runs at a time. A second copy exits straight away. On Linux it first asks the running copy to open its window.
+
+### Linux
+
+Linux support targets Wayland with PipeWire. X11 is not supported.
+
+- **Shortcut.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday-desktop toggle`. Choose any key combination, such as `Ctrl+Alt+R`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
+
+- **Validation.** On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including speaker separation. The desktop toggle started and stopped recording, and the tray icon was visible in Plasma. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
+
+- **Tray.** The tray icon is a StatusNotifierItem over D-Bus. KDE, COSMIC, waybar and DankMaterialShell show it; GNOME needs the AppIndicator extension. Without a tray, run `monday-desktop` again to open the window.
+- **System audio.** Monday records what plays on the chosen output through PipeWire. Microphone selection excludes output loopback devices, including when an input and output share a name. Under plain ALSA it can record the mic only.
 
 ## Checks
 
