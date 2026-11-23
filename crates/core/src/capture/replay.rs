@@ -4,6 +4,9 @@
 //!
 //! Unlike a device callback, replay may block: it sends with `send`, so
 //! nothing is dropped however fast it runs.
+//!
+//! A replay started from a pause point carries on from that point of the
+//! files, so pausing a replayed recording pauses the files too.
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::path::PathBuf;
@@ -12,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{Buffer, Capture, CaptureSource, Format, Sinks};
+use super::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
 use crate::BoxError;
 use crate::audio::wav::Wav;
 use crate::meeting::Source;
@@ -38,7 +41,12 @@ pub struct ReplaySource {
 const BLOCK: Duration = Duration::from_millis(10);
 
 impl CaptureSource for ReplaySource {
-    fn start(&self, origin: Instant, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+    fn start(
+        &self,
+        origin: Instant,
+        from: Duration,
+        sinks: Sinks,
+    ) -> Result<Box<dyn Capture>, BoxError> {
         let read = |path: &PathBuf| {
             Wav::read(path).map_err(|error| format!("reading {}: {error}", path.display()))
         };
@@ -52,7 +60,7 @@ impl CaptureSource for ReplaySource {
         let thread_stop = stop.clone();
         let thread = thread::Builder::new()
             .name("replay".into())
-            .spawn(move || replay(&wavs, formats, pace, origin, &sinks, &thread_stop))?;
+            .spawn(move || replay(&wavs, formats, pace, origin, from, &sinks, &thread_stop))?;
         Ok(Box::new(Running {
             formats,
             pace,
@@ -67,10 +75,12 @@ fn replay(
     formats: [Format; 2],
     pace: Pace,
     origin: Instant,
+    from: Duration,
     sinks: &Sinks,
     stop: &AtomicBool,
 ) {
-    for step in 0u32.. {
+    let first = u32::try_from(from.as_nanos() / BLOCK.as_nanos()).unwrap_or(u32::MAX);
+    for step in first.. {
         let at = BLOCK * step;
         if pace == Pace::RealTime {
             if stop.load(Ordering::Relaxed) {
@@ -99,7 +109,7 @@ fn replay(
                 channels: format.channels,
                 samples: wav.samples[from..to].to_vec(),
             };
-            if sinks.track(source).send(buffer).is_err() {
+            if sinks.track(source).send(Feed::Audio(buffer)).is_err() {
                 return;
             }
         }

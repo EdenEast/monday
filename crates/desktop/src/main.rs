@@ -5,8 +5,9 @@
 //!   thread, including the hidden windows `tray-icon` and `global-hotkey`
 //!   create. Their callbacks run on the main thread, inside that loop.
 //! - On Linux the tray is a `StatusNotifierItem` served over D-Bus on
-//!   tray-icon's own thread, and the shortcut is a key the user binds in
-//!   their compositor to `monday-desktop toggle` (see [`remote`]).
+//!   tray-icon's own thread, and the shortcuts are keys the user binds in
+//!   their compositor to `monday-desktop toggle` and `monday-desktop pause`
+//!   (see [`remote`]).
 //! - Tray and hotkey callbacks only push an [`Input`] into one futures channel.
 //!   They never touch `App`: they can fire inside the tray menu's modal loop,
 //!   while GPUI is already borrowed.
@@ -138,7 +139,7 @@ fn main() -> ExitCode {
         }
     };
     #[cfg(target_os = "linux")]
-    if request == remote::Request::Toggle {
+    if request != remote::Request::Open {
         log!("error: Monday is not running");
         return ExitCode::FAILURE;
     }

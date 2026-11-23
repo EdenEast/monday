@@ -18,6 +18,13 @@
 //! wait on the transcriber, or the bounded capture queue behind it would
 //! fill and drop audio. If transcription falls behind, chunks (a few
 //! hundred kilobytes each) wait in memory instead.
+//!
+//! While the recording is paused, capture is stopped and the meeting clock
+//! stands still (see [`crate::clock`]). The engine then sends each track a
+//! pause marker, which arrives after everything captured before the pause.
+//! On it the worker settles: it pads the track to the pause point, ends the
+//! open speech chunk so its text is stored, and flushes the Opus file. So a
+//! crash during a pause loses nothing from before it (D14).
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::ops::ControlFlow;
@@ -25,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::BoxError;
 use crate::Compute;
@@ -33,7 +40,8 @@ use crate::asr::{Parakeet, Transcriber};
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::audio::resample::{Resampler, downmix, remix};
 use crate::audio::timeline::{Timeline, frames_to_duration};
-use crate::capture::Buffer;
+use crate::capture::{Buffer, Feed};
+use crate::clock::MeetingClock;
 use crate::dedupe;
 use crate::diarize::{self, Diarizer, Sortformer};
 use crate::engine::{EngineError, Event};
@@ -93,14 +101,14 @@ fn report(events: &SyncSender<Event>, error: EngineError) {
 /// Everything one track worker needs.
 pub struct TrackWorker {
     pub source: Source,
-    pub buffers: Receiver<Buffer>,
+    pub buffers: Receiver<Feed>,
     pub writer: OpusWriter,
     /// Channels of the Opus file (1 or 2).
     pub channels: NonZeroU16,
     pub models: Arc<dyn Models>,
     pub chunks: Sender<SpeechChunk>,
     pub events: SyncSender<Event>,
-    pub origin: Instant,
+    pub clock: Arc<MeetingClock>,
     /// Set when the recording stops, so the track is padded to the end.
     pub stop_at: Arc<OnceLock<Duration>>,
 }
@@ -132,9 +140,9 @@ impl TrackWorker {
 
         loop {
             let received = self.buffers.recv_timeout(Duration::from_millis(50));
-            let now = self.origin.elapsed();
+            let now = self.clock.now();
             match received {
-                Ok(buffer) => {
+                Ok(Feed::Audio(buffer)) => {
                     converted.clear();
                     to_track_format(
                         &buffer,
@@ -148,10 +156,15 @@ impl TrackWorker {
                     self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
                     self.audio(&converted, &mut vad, &mut to_speech, &mut audio_ok);
                 }
+                Ok(Feed::Paused(at)) => {
+                    let silence = timeline.finish(at);
+                    self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
+                    self.settle(&mut vad, &mut audio_ok);
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            let silence = timeline.tick(self.origin.elapsed());
+            let silence = timeline.tick(self.clock.now());
             self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
         }
         if let Some(&stop) = self.stop_at.get() {
@@ -177,6 +190,22 @@ impl TrackWorker {
             );
         }
         frames_to_duration(timeline.written(), opus_file::RATE)
+    }
+
+    /// The recording paused: store the speech so far and put the audio on
+    /// disk. The VAD carries on from here when the recording resumes.
+    fn settle(&mut self, vad: &mut Option<Box<dyn Vad>>, audio_ok: &mut bool) {
+        if let Some(vad) = vad {
+            let chunks = vad.flush();
+            self.send_chunks(chunks);
+        }
+        if *audio_ok && let Err(error) = self.writer.flush() {
+            *audio_ok = false;
+            report(
+                &self.events,
+                EngineError::Audio(format!("saving the {} track: {error}", self.source.name())),
+            );
+        }
     }
 
     fn silence(
@@ -292,7 +321,7 @@ pub fn transcribe(
     compute: Compute,
     chunks: &Receiver<SpeechChunk>,
     events: &SyncSender<Event>,
-    origin: Instant,
+    clock: &MeetingClock,
 ) {
     let mut transcriber = match models.transcriber(compute) {
         Ok(transcriber) => transcriber,
@@ -326,7 +355,7 @@ pub fn transcribe(
             "{} segment at {:.1} s, {:.2} s after its speech ended",
             chunk.source.name(),
             span.start.as_secs_f64(),
-            origin.elapsed().saturating_sub(span.end()).as_secs_f64()
+            clock.now().saturating_sub(span.end()).as_secs_f64()
         );
         match store.insert_segment(
             meeting,
@@ -377,9 +406,16 @@ pub fn process(
         .meeting(meeting)?
         .ok_or_else(|| ProcessError::Failed("the meeting no longer exists".into()))?
         .started_at;
+    // The tracks hold recorded time only, without the pauses.
+    let paused: Duration = store
+        .pauses(meeting)?
+        .iter()
+        .filter_map(|pause| pause.length)
+        .sum();
     let length = ended_at
         .duration_since(started_at)
         .unwrap_or_default()
+        .saturating_sub(paused)
         .max(Duration::from_secs(1));
     let system = store
         .tracks(meeting)?

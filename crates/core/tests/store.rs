@@ -4,7 +4,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{MeetingState, Source, Span, Track, Voice, Word};
+use monday_core::meeting::{MeetingState, Pause, Source, Span, Track, Voice, Word};
 use monday_core::store::{Processed, Relabel, Store, StoreError};
 
 fn secs(s: f64) -> Duration {
@@ -473,6 +473,41 @@ fn delete_removes_rows_and_audio_and_orphans_are_swept() {
     assert!(!data.audio().join("77").exists());
     assert!(data.meeting_audio(kept).exists());
     assert!(data.audio().join("notes").exists());
+}
+
+#[test]
+fn pauses_round_trip_and_go_with_their_meeting() {
+    let (_dir, _data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+    let other = store.create_meeting(at(2)).unwrap();
+    // No pause is open yet.
+    assert!(matches!(
+        store.end_pause(id, secs(1.0)),
+        Err(StoreError::NotFound(_))
+    ));
+    store.start_pause(id, secs(10.0)).unwrap();
+    store.end_pause(id, secs(65.0)).unwrap();
+    store.start_pause(id, secs(42.5)).unwrap();
+    // Only one pause can be open at a time.
+    assert!(store.start_pause(id, secs(50.0)).is_err());
+    store.start_pause(other, secs(3.0)).unwrap();
+    assert_eq!(
+        store.pauses(id).unwrap(),
+        [
+            Pause {
+                at: secs(10.0),
+                length: Some(secs(65.0)),
+            },
+            // Still open, as after a crash during a pause.
+            Pause {
+                at: secs(42.5),
+                length: None,
+            },
+        ]
+    );
+    store.delete_meeting(id).unwrap();
+    assert_eq!(store.pauses(id).unwrap(), []);
+    assert_eq!(store.pauses(other).unwrap().len(), 1);
 }
 
 #[test]

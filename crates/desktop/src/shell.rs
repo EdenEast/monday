@@ -20,7 +20,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use crate::Input;
 use crate::library::Library;
-use crate::settings::{self, Settings, SettingsChange};
+use crate::settings::{self, PerShortcut, Settings, SettingsChange, Shortcut};
 use crate::settings_window::SettingsView;
 use crate::state::{AppState, ModelState};
 use crate::tray::{Look, MenuAction, Tray};
@@ -33,7 +33,7 @@ pub struct Shell {
     window: Option<WindowHandle<MainView>>,
     settings_window: Option<WindowHandle<SettingsView>>,
     /// `None` if the hotkey manager could not start, or on Linux, where the
-    /// compositor owns the shortcut (`settings::OWN_SHORTCUT`). Dropping it
+    /// compositor owns the shortcuts (`settings::OWN_SHORTCUT`). Dropping it
     /// unregisters.
     hotkeys: Option<Hotkeys>,
     settings_path: PathBuf,
@@ -51,8 +51,8 @@ struct Running {
 
 struct Hotkeys {
     manager: GlobalHotKeyManager,
-    /// The registered recording shortcut, if any.
-    toggle: Option<HotKey>,
+    /// The registered keys of each shortcut, if any.
+    keys: PerShortcut<Option<HotKey>>,
 }
 
 /// Names Monday's windows on Wayland. GPUI needs it to ask the compositor
@@ -91,23 +91,35 @@ impl Shell {
             })?;
 
         let tray = Tray::new()?;
-        let (hotkeys, hotkey_error) = if settings::OWN_SHORTCUT {
+        let mut hotkey_errors = PerShortcut::default();
+        let hotkeys = if settings::OWN_SHORTCUT {
             match GlobalHotKeyManager::new() {
                 Ok(manager) => {
                     let mut hotkeys = Hotkeys {
                         manager,
-                        toggle: None,
+                        keys: PerShortcut::default(),
                     };
-                    let error = hotkeys.set(&settings.hotkey).err();
-                    (Some(hotkeys), error)
+                    for which in Shortcut::ALL {
+                        *hotkey_errors.get_mut(which) =
+                            hotkeys.set(which, settings.hotkey(which)).err();
+                    }
+                    Some(hotkeys)
                 }
-                Err(error) => (None, Some(error.to_string())),
+                Err(error) => {
+                    hotkey_errors = PerShortcut {
+                        record: Some(error.to_string()),
+                        pause: Some(error.to_string()),
+                    };
+                    None
+                }
             }
         } else {
-            (None, None)
+            None
         };
-        if let Some(error) = &hotkey_error {
-            log!("error: {} unavailable: {error}", settings.hotkey);
+        for which in Shortcut::ALL {
+            if let Some(error) = hotkey_errors.get(which) {
+                log!("error: {} unavailable: {error}", settings.hotkey(which));
+            }
         }
 
         let menu_tx = tx.clone();
@@ -135,7 +147,7 @@ impl Shell {
         crate::theme::apply(settings.theme, cx);
         let state = cx.new(|_| {
             let mut state = AppState::new(models_ready, library, settings);
-            state.hotkey_error = hotkey_error;
+            state.hotkey_errors = hotkey_errors;
             if let Some(problem) = settings_problem {
                 state.problem(problem);
             }
@@ -176,20 +188,25 @@ impl Shell {
             Input::Menu(id) => match running.tray.action(&id) {
                 Some(MenuAction::Open) => self.open_window(cx),
                 Some(MenuAction::Toggle) => self.toggle_recording(cx),
+                Some(MenuAction::Pause) => self.toggle_pause(cx),
                 Some(MenuAction::Settings) => self.open_settings(cx),
                 Some(MenuAction::Quit) => cx.quit(),
                 None => {}
             },
             Input::Hotkey(id) => {
-                let ours = self
-                    .hotkeys
-                    .as_ref()
-                    .and_then(|keys| keys.toggle)
-                    .is_some_and(|key| key.id() == id);
-                // While the settings window records a new shortcut, the
-                // old one must not start a recording.
-                if ours && !self.state.read(cx).capturing_shortcut {
-                    self.toggle_recording(cx);
+                let which = self.hotkeys.as_ref().and_then(|hotkeys| {
+                    Shortcut::ALL
+                        .into_iter()
+                        .find(|&which| hotkeys.keys.get(which).is_some_and(|key| key.id() == id))
+                });
+                // While the settings window records new keys, the old ones
+                // must not act.
+                if self.state.read(cx).capturing_shortcut.is_none() {
+                    match which {
+                        Some(Shortcut::Record) => self.toggle_recording(cx),
+                        Some(Shortcut::Pause) => self.toggle_pause(cx),
+                        None => {}
+                    }
                 }
             }
             Input::TrayLeftClick => self.open_window(cx),
@@ -200,6 +217,7 @@ impl Shell {
             Input::Remote(request) => match request {
                 crate::remote::Request::Open => self.open_window(cx),
                 crate::remote::Request::Toggle => self.toggle_recording(cx),
+                crate::remote::Request::Pause => self.toggle_pause(cx),
             },
             Input::Engine(event) => self.on_engine_event(&event, cx),
         }
@@ -242,6 +260,21 @@ impl Shell {
         self.command(command);
     }
 
+    /// Pauses a recording, or resumes a paused one. Without a recording
+    /// there is nothing to pause, so the key does nothing.
+    fn toggle_pause(&mut self, cx: &mut App) {
+        let state = self.state.read(cx);
+        if !state.is_recording() {
+            log!("nothing to pause: not recording");
+            return;
+        }
+        self.command(if state.is_paused() {
+            Command::ResumeRecording
+        } else {
+            Command::PauseRecording
+        });
+    }
+
     fn on_engine_event(&mut self, event: &Event, cx: &mut App) {
         if let Event::Error(error) = event {
             log!("engine error: {error}");
@@ -261,43 +294,44 @@ impl Shell {
     /// the next recording; playback reads the output each time it starts.
     ///
     /// A shortcut that cannot be registered (usually because another app
-    /// owns it) is refused, and the one that works is kept. If none works
+    /// owns it) is refused, and the keys that work are kept. If none work
     /// yet, the new choice is saved anyway, so it is tried again at start.
     fn apply_settings(&mut self, change: SettingsChange, cx: &mut App) {
         let state = self.state.read(cx);
         let old = &state.settings;
         let mut new = old.clone();
-        let theme_only = matches!(change, SettingsChange::Theme(_));
+        let mut hotkey_errors = state.hotkey_errors.clone();
         match change {
             SettingsChange::Mic(mic) => new.mic = mic,
             SettingsChange::Output(output) => new.output = output,
-            SettingsChange::Hotkey(hotkey) => new.hotkey = hotkey,
-            SettingsChange::Theme(theme) => new.theme = theme,
-            SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
-        }
-        let mut hotkey_error = state.hotkey_error.clone();
-        let registered = hotkey_error.is_none();
-        if !theme_only && (new.hotkey != old.hotkey || !registered) {
-            let result = match &mut self.hotkeys {
-                Some(hotkeys) => hotkeys.set(&new.hotkey),
-                None => Err("global shortcuts are unavailable".to_owned()),
-            };
-            match result {
-                Ok(()) => {
-                    log!("recording shortcut is now {}", new.hotkey);
-                    hotkey_error = None;
-                }
-                Err(error) => {
-                    log!("error: {} unavailable: {error}", new.hotkey);
-                    let kept = if registered {
-                        new.hotkey.clone_from(&old.hotkey);
-                        format!(" Still using {}.", old.hotkey)
-                    } else {
-                        String::new()
+            SettingsChange::Hotkey(which, keys) => {
+                let registered = hotkey_errors.get(which).is_none();
+                if keys != old.hotkey(which) || !registered {
+                    let result = match &mut self.hotkeys {
+                        Some(hotkeys) => hotkeys.set(which, &keys),
+                        None => Err("global shortcuts are unavailable".to_owned()),
                     };
-                    hotkey_error = Some(format!("{} is unavailable: {error}.{kept}", new.hotkey));
+                    *hotkey_errors.get_mut(which) = match result {
+                        Ok(()) => {
+                            log!("{} is now {keys}", which.name());
+                            *new.hotkey_mut(which) = keys;
+                            None
+                        }
+                        Err(error) => {
+                            log!("error: {keys} unavailable: {error}");
+                            let kept = if registered {
+                                format!(" Still using {}.", old.hotkey(which))
+                            } else {
+                                new.hotkey_mut(which).clone_from(&keys);
+                                String::new()
+                            };
+                            Some(format!("{keys} is unavailable: {error}.{kept}"))
+                        }
+                    };
                 }
             }
+            SettingsChange::Theme(theme) => new.theme = theme,
+            SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
         }
         if new.devices() != old.devices() {
             log!("devices: mic {:?}, output {:?}", new.mic, new.output);
@@ -315,7 +349,7 @@ impl Shell {
             .map_err(|error| format!("could not save settings: {error}"));
         self.state.update(cx, |state, cx| {
             state.settings = new;
-            state.hotkey_error = hotkey_error;
+            state.hotkey_errors = hotkey_errors;
             if let Err(error) = saved {
                 state.problem(error);
             }
@@ -328,7 +362,9 @@ impl Shell {
             return;
         };
         let state = self.state.read(cx);
-        let look = if state.is_recording() {
+        let look = if state.is_paused() {
+            Look::Paused
+        } else if state.is_recording() {
             Look::Recording
         } else if !state.processing.is_empty() || matches!(state.models, ModelState::Downloading(_))
         {
@@ -413,11 +449,11 @@ fn bring_forward<V: 'static>(handle: Option<WindowHandle<V>>, cx: &mut App) -> b
 }
 
 impl Hotkeys {
-    /// Makes `text` the recording shortcut. On failure the old shortcut
-    /// stays registered.
-    fn set(&mut self, text: &str) -> Result<(), String> {
+    /// Gives `which` the keys in `text`. On failure the old keys stay
+    /// registered.
+    fn set(&mut self, which: Shortcut, text: &str) -> Result<(), String> {
         let new = settings::parse_hotkey(text)?;
-        let old = self.toggle;
+        let old = *self.keys.get(which);
         if old == Some(new) {
             return Ok(());
         }
@@ -428,11 +464,11 @@ impl Hotkeys {
         }
         match self.manager.register(new) {
             Ok(()) => {
-                self.toggle = Some(new);
+                *self.keys.get_mut(which) = Some(new);
                 Ok(())
             }
             Err(error) => {
-                self.toggle = old.filter(|&old| self.manager.register(old).is_ok());
+                *self.keys.get_mut(which) = old.filter(|&old| self.manager.register(old).is_ok());
                 Err(error.to_string())
             }
         }

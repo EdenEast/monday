@@ -3,7 +3,7 @@
 //! the store (ARCHITECTURE "Core API"); plain Rust, so it is unit-tested.
 
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{Meeting, MeetingId, Segment, Speaker, Track, Voice};
+use monday_core::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Track, Voice};
 use monday_core::store::{SearchHit, Store, StoreError};
 
 /// Search results shown at most.
@@ -16,6 +16,31 @@ pub struct Detail {
     pub segments: Vec<Segment>,
     pub speakers: Vec<Speaker>,
     pub tracks: Vec<Track>,
+    pub pauses: Vec<Pause>,
+}
+
+/// One row of a transcript as shown: a line, or a mark where the recording
+/// paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row<'a> {
+    Line(&'a Segment),
+    Pause(Pause),
+}
+
+/// Lines and pauses in meeting-clock order. Both come sorted. A pause goes
+/// before the lines that start at or after it: a line never spans a pause,
+/// because a paused track ends its open line.
+pub fn rows<'a>(segments: &'a [Segment], pauses: &[Pause]) -> Vec<Row<'a>> {
+    let mut rows = Vec::with_capacity(segments.len() + pauses.len());
+    let mut pauses = pauses.iter().peekable();
+    for segment in segments {
+        while let Some(pause) = pauses.next_if(|p| p.at <= segment.span.start) {
+            rows.push(Row::Pause(*pause));
+        }
+        rows.push(Row::Line(segment));
+    }
+    rows.extend(pauses.map(|p| Row::Pause(*p)));
+    rows
 }
 
 impl Detail {
@@ -99,6 +124,7 @@ impl Library {
                     segments: self.store.transcript(id)?,
                     speakers: self.store.speakers(id)?,
                     tracks: self.store.tracks(id)?,
+                    pauses: self.store.pauses(id)?,
                     meeting,
                 }),
             },
@@ -134,13 +160,45 @@ mod tests {
     use std::num::NonZeroU32;
     use std::time::{Duration, UNIX_EPOCH};
 
-    use monday_core::meeting::{Source, Span};
+    use monday_core::meeting::{SegmentId, Source, Span};
     use monday_core::store::{Processed, Relabel};
 
     use super::*;
 
     fn span(a: u64) -> Span {
         Span::between(Duration::from_secs(a), Duration::from_secs(a + 1))
+    }
+
+    #[test]
+    fn pauses_sit_between_the_lines_around_them() {
+        let line = |id: u64, start: u64| Segment {
+            id: SegmentId::new(id),
+            meeting: MeetingId::new(1),
+            span: span(start),
+            text: String::new(),
+            voice: Voice::Me,
+        };
+        let pause = |at: u64| Pause {
+            at: Duration::from_secs(at),
+            length: None,
+        };
+        let segments = [line(1, 0), line(2, 5), line(3, 9)];
+        let order: Vec<_> = rows(&segments, &[pause(0), pause(5), pause(12)])
+            .into_iter()
+            .map(|row| match row {
+                Row::Line(s) => format!("line {}", s.id),
+                Row::Pause(p) => format!("pause {}", p.at.as_secs()),
+            })
+            .collect();
+        // A pause at the very start, one right before the line that starts
+        // where it ended, and one after everything said.
+        assert_eq!(
+            order,
+            [
+                "pause 0", "line 1", "pause 5", "line 2", "line 3", "pause 12"
+            ]
+        );
+        assert_eq!(rows(&segments, &[]).len(), 3);
     }
 
     #[test]
@@ -156,6 +214,8 @@ mod tests {
         writer
             .insert_segment(id, Source::Mic, span(0), "Hello there.", &[])
             .unwrap();
+        writer.start_pause(id, Duration::from_secs(1)).unwrap();
+        writer.end_pause(id, Duration::from_secs(30)).unwrap();
         let remote = writer
             .insert_segment(id, Source::System, span(2), "Budget is fine.", &[])
             .unwrap();
@@ -183,6 +243,13 @@ mod tests {
             .map(|s| detail.voice_name(s.voice))
             .collect();
         assert_eq!(names, ["Me", "Speaker 1"]);
+        assert_eq!(
+            detail.pauses,
+            [Pause {
+                at: Duration::from_secs(1),
+                length: Some(Duration::from_secs(30)),
+            }]
+        );
 
         writer
             .rename_speaker(detail.speakers[0].id, Some("Ada"))

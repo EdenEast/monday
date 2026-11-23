@@ -1,15 +1,15 @@
 //! What the UI knows, built from engine events and store reads. Plain Rust
 //! with no GPUI types, so its rules are unit-tested; the window renders it.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use monday_core::capture::Notice;
-use monday_core::meeting::{MeetingId, Segment};
+use monday_core::meeting::{MeetingId, Pause, Segment};
 use monday_core::models::Progress;
 use monday_core::{EngineError, Event};
 
 use crate::library::Library;
-use crate::settings::Settings;
+use crate::settings::{PerShortcut, Settings, Shortcut};
 
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
@@ -31,6 +31,50 @@ pub struct Live {
     pub meeting: MeetingId,
     pub since: Instant,
     pub segments: Vec<Segment>,
+    /// Where the recording paused, oldest first. The last has no length
+    /// while it is still paused.
+    pub pauses: Vec<Pause>,
+    /// When the current pause began; `None` while capturing. Only used to
+    /// guess the pause's length when the recording stops while paused.
+    pub paused_since: Option<Instant>,
+}
+
+impl Live {
+    fn new(meeting: MeetingId) -> Self {
+        Self {
+            meeting,
+            since: Instant::now(),
+            segments: Vec::new(),
+            pauses: Vec::new(),
+            paused_since: None,
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused_since.is_some()
+    }
+
+    /// Time recorded so far, on the meeting clock that the transcript
+    /// times use: where it stopped while paused, otherwise the time since
+    /// the start less the pauses.
+    pub fn recorded(&self) -> Duration {
+        if self.is_paused()
+            && let Some(pause) = self.pauses.last()
+        {
+            return pause.at;
+        }
+        let paused: Duration = self.pauses.iter().filter_map(|p| p.length).sum();
+        self.since.elapsed().saturating_sub(paused)
+    }
+
+    /// Ends the open pause. `length` is the engine's measure, when known.
+    fn resume(&mut self, length: Option<Duration>) {
+        if let Some(since) = self.paused_since.take()
+            && let Some(pause) = self.pauses.last_mut()
+        {
+            pause.length = Some(length.unwrap_or_else(|| since.elapsed()));
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,11 +98,11 @@ pub struct AppState {
     pub library: Library,
     /// The settings in effect. Only the shell changes them.
     pub settings: Settings,
-    /// Why the recording shortcut is not registered, if it is not.
-    pub hotkey_error: Option<String>,
-    /// The settings window is waiting for a new shortcut, so the current
-    /// one must not start a recording.
-    pub capturing_shortcut: bool,
+    /// Why each shortcut is not registered, if it is not.
+    pub hotkey_errors: PerShortcut<Option<String>>,
+    /// The settings window is waiting for new keys for this shortcut, so
+    /// no shortcut may act meanwhile.
+    pub capturing_shortcut: Option<Shortcut>,
 }
 
 /// What the shell should do after an event, beyond re-rendering.
@@ -85,13 +129,17 @@ impl AppState {
             notice: None,
             library,
             settings,
-            hotkey_error: None,
-            capturing_shortcut: false,
+            hotkey_errors: PerShortcut::default(),
+            capturing_shortcut: None,
         }
     }
 
     pub fn is_recording(&self) -> bool {
         self.recording.is_some()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.recording.as_ref().is_some_and(Live::is_paused)
     }
 
     pub fn problem(&mut self, text: String) {
@@ -103,11 +151,7 @@ impl AppState {
         let mut reaction = Reaction::default();
         match event {
             Event::RecordingStarted { meeting } => {
-                self.recording = Some(Live {
-                    meeting: *meeting,
-                    since: Instant::now(),
-                    segments: Vec::new(),
-                });
+                self.recording = Some(Live::new(*meeting));
                 self.notice = None;
                 // Show the live transcript.
                 self.library.selected = None;
@@ -129,13 +173,29 @@ impl AppState {
                 }
                 self.notice = Some(notice.to_string());
             }
-            Event::RecordingStopped { meeting } => {
-                if self
-                    .recording
-                    .as_ref()
-                    .is_some_and(|l| l.meeting == *meeting)
+            Event::RecordingPaused { meeting, at } => {
+                if let Some(live) = self.live_mut(*meeting)
+                    && !live.is_paused()
                 {
-                    self.last = self.recording.take();
+                    live.paused_since = Some(Instant::now());
+                    live.pauses.push(Pause {
+                        at: *at,
+                        length: None,
+                    });
+                }
+            }
+            Event::RecordingResumed {
+                meeting,
+                paused_for,
+            } => {
+                if let Some(live) = self.live_mut(*meeting) {
+                    live.resume(Some(*paused_for));
+                }
+            }
+            Event::RecordingStopped { meeting } => {
+                if let Some(mut live) = self.recording.take_if(|l| l.meeting == *meeting) {
+                    live.resume(None);
+                    self.last = Some(live);
                 }
                 self.set_progress(*meeting, 0.0);
                 reaction.reload = true;
@@ -185,6 +245,11 @@ impl AppState {
         reaction
     }
 
+    /// The meeting being recorded, if it is `meeting`.
+    fn live_mut(&mut self, meeting: MeetingId) -> Option<&mut Live> {
+        self.recording.as_mut().filter(|l| l.meeting == meeting)
+    }
+
     fn set_progress(&mut self, meeting: MeetingId, progress: f32) {
         match self.processing.iter_mut().find(|p| p.meeting == meeting) {
             Some(entry) => entry.progress = progress,
@@ -195,10 +260,12 @@ impl AppState {
     /// One line for the tray tooltip.
     pub fn summary(&self) -> String {
         if let Some(live) = &self.recording {
-            return format!(
-                "Monday: recording {}",
-                clock(live.since.elapsed().as_secs())
-            );
+            let what = if live.is_paused() {
+                "paused at"
+            } else {
+                "recording"
+            };
+            return format!("Monday: {what} {}", clock(live.recorded().as_secs()));
         }
         if let Some(p) = self.processing.first() {
             return format!("Monday: processing {:.0}%", p.progress * 100.0);
@@ -284,6 +351,51 @@ mod tests {
                 progress: 0.0
             }]
         );
+    }
+
+    #[test]
+    fn a_pause_is_marked_and_its_time_is_not_recorded() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        assert!(!state.is_paused());
+        let at = Duration::from_secs(5);
+        state.apply(&Event::RecordingPaused { meeting: M1, at });
+        // A pause for another meeting, or a repeat, changes nothing.
+        state.apply(&Event::RecordingPaused {
+            meeting: MeetingId::new(9),
+            at,
+        });
+        state.apply(&Event::RecordingPaused { meeting: M1, at });
+        assert!(state.is_paused());
+        assert!(state.summary().starts_with("Monday: paused at 0:0"));
+        let live = state.recording.as_ref().unwrap();
+        assert_eq!(live.pauses, [Pause { at, length: None }]);
+
+        // While paused, the time shown is where the recording stopped.
+        assert_eq!(state.recording.as_ref().unwrap().recorded(), at);
+
+        let paused_for = Duration::from_millis(30);
+        state.apply(&Event::RecordingResumed {
+            meeting: M1,
+            paused_for,
+        });
+        assert!(!state.is_paused());
+        assert!(state.summary().starts_with("Monday: recording "));
+        let live = state.recording.as_ref().unwrap();
+        // The engine's length is the one shown, and it is not recorded time.
+        assert_eq!(live.pauses[0].length, Some(paused_for));
+        let recorded = live.recorded();
+        assert!(recorded <= live.since.elapsed().saturating_sub(paused_for));
+
+        // Stopping while paused closes the pause too.
+        state.apply(&Event::RecordingPaused {
+            meeting: M1,
+            at: Duration::from_secs(8),
+        });
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        let last = state.last.as_ref().unwrap();
+        assert!(!last.is_paused());
+        assert!(last.pauses.iter().all(|p| p.length.is_some()));
     }
 
     #[test]

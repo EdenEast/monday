@@ -8,7 +8,9 @@
 //! Threads:
 //! - the engine thread runs commands and owns the recording lifecycle;
 //! - while recording: capture, one worker per track, and the transcriber
-//!   (see [`crate::pipeline`]);
+//!   (see [`crate::pipeline`]). Pausing stops capture, which releases the
+//!   devices, and the meeting clock; resuming starts capture again into the
+//!   same workers (see [`crate::clock`]);
 //! - the processor finishes stopped meetings one at a time: it waits for
 //!   their transcription to drain, then diarizes;
 //! - a download thread while models download.
@@ -28,7 +30,8 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::Compute;
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::capture::cpal::CpalSource;
-use crate::capture::{self, Capture, CaptureSource, Notice, Sinks};
+use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
+use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
 use crate::meeting::{MeetingId, MeetingState, Segment, SegmentId, Source, SpeakerId, Track};
 use crate::models::{self, ModelFile, Progress};
@@ -92,6 +95,13 @@ impl Config {
 pub enum Command {
     StartRecording,
     StopRecording,
+    /// Stops capturing without ending the meeting (#15). Nothing is
+    /// captured, written or transcribed until `ResumeRecording`. Pausing a
+    /// paused recording does nothing.
+    PauseRecording,
+    /// Captures again after a pause. Resuming a recording that is not
+    /// paused does nothing.
+    ResumeRecording,
     /// Finalises an `Interrupted` meeting or retries a `Failed` one.
     ProcessMeeting(MeetingId),
     /// Downloads any missing model files (D9).
@@ -136,6 +146,18 @@ pub enum Event {
     Segment(Segment),
     /// A capture problem or change. Recording continues.
     Notice(Notice),
+    /// Capture stopped; the meeting is still recording. `at` is the pause
+    /// point on the meeting clock, which stands still until it resumes.
+    RecordingPaused {
+        meeting: MeetingId,
+        at: Duration,
+    },
+    /// Capture started again. `paused_for` is how long the pause lasted,
+    /// as stored.
+    RecordingResumed {
+        meeting: MeetingId,
+        paused_for: Duration,
+    },
     RecordingStopped {
         meeting: MeetingId,
     },
@@ -175,7 +197,8 @@ pub enum EngineError {
     AlreadyRecording {
         meeting: MeetingId,
     },
-    /// `StopRecording` while nothing is recording.
+    /// `StopRecording`, `PauseRecording` or `ResumeRecording` while nothing
+    /// is recording.
     NotRecording,
     /// Recording needs the models; send `DownloadModels` first.
     ModelsMissing,
@@ -313,9 +336,17 @@ impl Engine {
 /// The threads of one recording, finished by the processor.
 struct Session {
     meeting: MeetingId,
-    capture: Box<dyn Capture>,
+    /// Where audio comes from, fixed at start: a recording keeps its
+    /// devices, also across a pause.
+    source: Arc<dyn CaptureSource>,
+    /// `None` while paused. Dropping it stops capture and releases the
+    /// devices; whether the recording is paused is the clock's to say.
+    capture: Option<Box<dyn Capture>>,
+    /// The track channels' senders, kept so capture can restart into the
+    /// same workers. Dropping them (with the capture) ends the workers.
+    sinks: Sinks,
     stop_at: Arc<OnceLock<Duration>>,
-    origin: Instant,
+    clock: Arc<MeetingClock>,
     threads: SessionThreads,
     /// Where this meeting's speech and diarization run, fixed at start so
     /// the whole meeting uses one choice.
@@ -426,6 +457,8 @@ impl EngineThread {
         match command {
             Command::StartRecording => self.start(),
             Command::StopRecording => self.stop(),
+            Command::PauseRecording => self.pause(),
+            Command::ResumeRecording => self.resume(),
             Command::ProcessMeeting(meeting) => self.process(meeting),
             Command::DownloadModels => self.download_models(),
             Command::RenameMeeting { meeting, title } => {
@@ -494,18 +527,16 @@ impl EngineThread {
         let (mic, mic_buffers) = mpsc::sync_channel(capture::QUEUE);
         let (system, system_buffers) = mpsc::sync_channel(capture::QUEUE);
         let (notices, notice_inbox) = mpsc::channel();
+        let sinks = Sinks {
+            mic,
+            system,
+            notices,
+        };
         let origin = Instant::now();
-        let capture = self
-            .config
-            .capture
-            .start(
-                origin,
-                Sinks {
-                    mic,
-                    system,
-                    notices,
-                },
-            )
+        let clock = Arc::new(MeetingClock::new(origin));
+        let source = self.config.capture.clone();
+        let capture = source
+            .start(origin, Duration::ZERO, sinks.clone())
             .map_err(|error| EngineError::Capture(error.to_string()))?;
 
         let (chunks, chunk_inbox) = mpsc::channel::<SpeechChunk>();
@@ -533,7 +564,7 @@ impl EngineThread {
                 models: self.config.models.clone(),
                 chunks: chunks.clone(),
                 events: self.events.clone(),
-                origin,
+                clock: clock.clone(),
                 stop_at: stop_at.clone(),
             };
             workers.push(spawn(&format!("track-{}", source.name()), move || {
@@ -545,6 +576,7 @@ impl EngineThread {
         let compute = self.config.compute;
         let transcriber = {
             let (models, events) = (self.config.models.clone(), self.events.clone());
+            let clock = clock.clone();
             let store = Store::open(&self.config.data_dir)?;
             spawn("transcriber", move || {
                 pipeline::transcribe(
@@ -554,7 +586,7 @@ impl EngineThread {
                     compute,
                     &chunk_inbox,
                     &events,
-                    origin,
+                    &clock,
                 );
             })?
         };
@@ -569,9 +601,11 @@ impl EngineThread {
         };
         Ok(Session {
             meeting,
-            capture,
+            source,
+            capture: Some(capture),
+            sinks,
             stop_at,
-            origin,
+            clock,
             threads: SessionThreads {
                 workers,
                 transcriber,
@@ -588,15 +622,22 @@ impl EngineThread {
         let Session {
             meeting,
             capture,
+            sinks,
             stop_at,
-            origin,
+            clock,
             threads,
             compute,
+            ..
         } = session;
         let ended_at = SystemTime::now();
-        let _ = stop_at.set(origin.elapsed());
+        // Stopped while paused: the tracks end at the pause point.
+        let _ = stop_at.set(clock.now());
+        if let Some(length) = clock.paused_for() {
+            self.close_pause(meeting, length);
+        }
         // Closes the track channels; the workers drain them and finish.
         drop(capture);
+        drop(sinks);
         let state = self
             .store
             .set_state(meeting, &MeetingState::Processing { ended_at });
@@ -608,6 +649,61 @@ impl EngineThread {
             compute,
         });
         state.map_err(EngineError::from)
+    }
+
+    fn pause(&mut self) -> Result<(), EngineError> {
+        let session = self.recording.as_mut().ok_or(EngineError::NotRecording)?;
+        if session.clock.paused_at().is_some() {
+            return Ok(());
+        }
+        // Stop capture before the clock, so everything captured lies before
+        // the pause point. Dropping the capture releases the devices, and
+        // returns once its last buffer is queued.
+        session.capture = None;
+        let at = session.clock.pause();
+        // So each worker settles right after the last buffer from before
+        // the pause. A closed channel means the worker died; stop reports it.
+        for track in [&session.sinks.mic, &session.sinks.system] {
+            let _ = track.send(Feed::Paused(at));
+        }
+        let meeting = session.meeting;
+        log::info!("meeting {meeting} paused at {:.1} s", at.as_secs_f64());
+        let stored = self.store.start_pause(meeting, at);
+        self.emit(Event::RecordingPaused { meeting, at });
+        stored.map_err(EngineError::from)
+    }
+
+    fn resume(&mut self) -> Result<(), EngineError> {
+        let session = self.recording.as_mut().ok_or(EngineError::NotRecording)?;
+        let Some((origin, from)) = session.clock.resume_point() else {
+            return Ok(());
+        };
+        // If capture cannot start, the recording stays paused.
+        let capture = session
+            .source
+            .start(origin, from, session.sinks.clone())
+            .map_err(|error| EngineError::Capture(error.to_string()))?;
+        session.capture = Some(capture);
+        let paused_for = session.clock.resume(origin);
+        let meeting = session.meeting;
+        log::info!(
+            "meeting {meeting} resumed after {:.1} s",
+            paused_for.as_secs_f64()
+        );
+        self.close_pause(meeting, paused_for);
+        self.emit(Event::RecordingResumed {
+            meeting,
+            paused_for,
+        });
+        Ok(())
+    }
+
+    /// Records how long the open pause lasted. A failure only loses the
+    /// length; the recording goes on.
+    fn close_pause(&self, meeting: MeetingId, length: Duration) {
+        if let Err(error) = self.store.end_pause(meeting, length) {
+            log::warn!("could not record the end of the pause: {error}");
+        }
     }
 
     fn queue(&self, job: Job) {
@@ -644,7 +740,9 @@ impl EngineThread {
             .ok_or_else(|| EngineError::NotAllowed(format!("meeting {meeting} does not exist")))?;
         let ended_at = match &found.state {
             MeetingState::Failed { ended_at, .. } => *ended_at,
-            MeetingState::Interrupted => found.started_at + self.recorded_length(meeting)?,
+            MeetingState::Interrupted => {
+                found.started_at + self.recorded_length(meeting)? + self.paused_for(meeting)?
+            }
             _ => {
                 return Err(EngineError::NotAllowed(format!(
                     "meeting {meeting} is not interrupted or failed"
@@ -680,6 +778,17 @@ impl EngineThread {
             .max()
             .unwrap_or_default();
         Ok(audio.max(speech))
+    }
+
+    /// How long the meeting's pauses lasted, as far as is known. A pause
+    /// the app stopped during has no length.
+    fn paused_for(&self, meeting: MeetingId) -> Result<Duration, EngineError> {
+        Ok(self
+            .store
+            .pauses(meeting)?
+            .iter()
+            .filter_map(|pause| pause.length)
+            .sum())
     }
 
     fn delete(&self, meeting: MeetingId) -> Result<(), EngineError> {

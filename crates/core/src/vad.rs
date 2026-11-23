@@ -46,7 +46,9 @@ pub trait Vad: Send {
     /// chunks that ended within these samples.
     fn feed(&mut self, samples: &[f32]) -> Result<Vec<SpeechChunk>, BoxError>;
 
-    /// Ends the track and returns any speech still buffered.
+    /// Ends the open speech chunk and returns any speech still buffered,
+    /// at the end of the track or when the recording pauses. Feeding may
+    /// carry on afterwards, from where the samples left off.
     fn flush(&mut self) -> Result<Vec<SpeechChunk>, BoxError>;
 }
 

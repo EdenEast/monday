@@ -1,5 +1,5 @@
-//! The SQLite store (D11): meetings, tracks, segments, words and speakers,
-//! with FTS5 full-text search over segment text.
+//! The SQLite store (D11): meetings, tracks, segments, words, speakers and
+//! pauses, with FTS5 full-text search over segment text.
 //!
 //! Each actor opens its own [`Store`] (one connection each) on the same file.
 //! The database runs in WAL mode, so readers never block the writer, and a
@@ -20,13 +20,14 @@ use rusqlite::{Connection, OptionalExtension, Row, ToSql, TransactionBehavior, p
 
 use crate::data_dir::DataDir;
 use crate::meeting::{
-    Meeting, MeetingId, MeetingState, Segment, SegmentId, Source, Span, Speaker, SpeakerId, Track,
-    Voice, Word,
+    Meeting, MeetingId, MeetingState, Pause, Segment, SegmentId, Source, Span, Speaker, SpeakerId,
+    Track, Voice, Word,
 };
 
 /// Each entry upgrades the schema by one version. Never edit a released
 /// entry; append a new one.
-const MIGRATIONS: &[&str] = &[r"
+const MIGRATIONS: &[&str] = &[
+    r"
 CREATE TABLE meetings (
     id            INTEGER PRIMARY KEY,
     title         TEXT,
@@ -91,7 +92,20 @@ CREATE TRIGGER segments_au AFTER UPDATE OF text ON segments BEGIN
     INSERT INTO segments_fts (segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
     INSERT INTO segments_fts (rowid, text) VALUES (new.id, new.text);
 END;
-"];
+",
+    r"
+-- Where a recording paused (#15), on the meeting clock. length_ms is the
+-- wall-clock time paused; NULL while paused or if the app stopped then.
+CREATE TABLE pauses (
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    at_ms      INTEGER NOT NULL CHECK (at_ms >= 0),
+    length_ms  INTEGER CHECK (length_ms >= 0)
+) STRICT;
+CREATE INDEX pauses_by_meeting ON pauses (meeting_id, at_ms);
+-- A meeting has at most one open pause, which end_pause closes.
+CREATE UNIQUE INDEX one_open_pause ON pauses (meeting_id) WHERE length_ms IS NULL;
+",
+];
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -352,6 +366,41 @@ impl Store {
         Ok(recovery)
     }
 
+    // ---- pauses ----------------------------------------------------------
+
+    /// Records that the recording paused at `at` on the meeting clock.
+    pub fn start_pause(&self, meeting: MeetingId, at: Duration) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO pauses (meeting_id, at_ms) VALUES (?1, ?2)",
+            params![meeting, duration_to_ms(at)],
+        )?;
+        Ok(())
+    }
+
+    /// Records how long the open pause lasted, when the recording resumes
+    /// or stops. A meeting has at most one open pause (`one_open_pause`).
+    pub fn end_pause(&self, meeting: MeetingId, length: Duration) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE pauses SET length_ms = ?2 WHERE meeting_id = ?1 AND length_ms IS NULL",
+            params![meeting, duration_to_ms(length)],
+        )?;
+        found(changed, "open pause")
+    }
+
+    /// The meeting's pauses, in order.
+    pub fn pauses(&self, meeting: MeetingId) -> Result<Vec<Pause>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT at_ms, length_ms FROM pauses WHERE meeting_id = ?1 ORDER BY at_ms, rowid",
+        )?;
+        let rows = stmt.query_map(params![meeting], |row| {
+            Ok(Pause {
+                at: ms_to_duration(row.get(0)?),
+                length: row.get::<_, Option<i64>>(1)?.map(ms_to_duration),
+            })
+        })?;
+        collect(rows)
+    }
+
     // ---- transcript ------------------------------------------------------
 
     /// Commits one transcribed segment and its words. Mic segments are "Me";
@@ -533,9 +582,10 @@ impl Store {
         Ok(meeting)
     }
 
-    /// Deletes the meeting's rows (segments, words, speakers, tracks), then
-    /// its audio folder. If removing the folder fails, the rows are already
-    /// gone and [`Store::remove_orphan_audio`] removes the folder later.
+    /// Deletes the meeting's rows (segments, words, speakers, tracks,
+    /// pauses), then its audio folder. If removing the folder fails, the
+    /// rows are already gone and [`Store::remove_orphan_audio`] removes the
+    /// folder later.
     pub fn delete_meeting(&self, meeting: MeetingId) -> Result<()> {
         let changed = self
             .conn

@@ -194,6 +194,18 @@ impl Voice {
     }
 }
 
+/// A span the user paused the recording for. Nothing was captured during
+/// it, so it takes no time on the meeting clock: the audio and transcript
+/// carry straight on from `at`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pause {
+    /// Where on the meeting clock the recording paused.
+    pub at: Duration,
+    /// How long it stayed paused, in wall-clock time. `None` while it is
+    /// still paused, or if the app stopped during the pause (D14).
+    pub length: Option<Duration>,
+}
+
 /// A remote speaker found by diarization. Speakers are per meeting (D7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Speaker {

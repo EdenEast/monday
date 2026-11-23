@@ -16,11 +16,11 @@ use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, SpeakerId, Voice, format_utc,
 };
 
-use crate::library::{Detail, meeting_title, speaker_name};
+use crate::library::{self, Detail, Row, meeting_title, speaker_name};
 use crate::state::{AppState, clock};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{ButtonTone, Palette};
-use crate::window::MainView;
+use crate::window::{MainView, pause_mark};
 
 /// What the meeting view is in the middle of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,13 +122,12 @@ impl MainView {
 
     /// Scrolls the selected meeting to a segment and highlights it.
     fn reveal(&mut self, segment: SegmentId, cx: &mut Context<Self>) {
-        let index = self
-            .state
-            .read(cx)
-            .library
-            .selected
-            .as_ref()
-            .and_then(|d| d.segments.iter().position(|s| s.id == segment));
+        let index = self.state.read(cx).library.selected.as_ref().and_then(|d| {
+            // The transcript's children include the pause marks.
+            library::rows(&d.segments, &d.pauses)
+                .iter()
+                .position(|row| matches!(row, Row::Line(s) if s.id == segment))
+        });
         if let Some(index) = index {
             self.browse.revealed = Some(segment);
             self.browse.scroll.scroll_to_top_of_item(index);
@@ -325,11 +324,22 @@ impl MainView {
                 .into_any_element()
         };
         let current_title = meeting.title.clone().unwrap_or_default();
+        let paused: Duration = detail.pauses.iter().filter_map(|p| p.length).sum();
         let length = meeting
             .state
             .ended_at()
             .and_then(|end| end.duration_since(meeting.started_at).ok())
-            .map(|d| format!(" · {}", clock(d.as_secs())))
+            .map(|d| {
+                if paused.is_zero() {
+                    format!(" · {}", clock(d.as_secs()))
+                } else {
+                    format!(
+                        " · {} ({} paused)",
+                        clock(d.as_secs()),
+                        clock(paused.as_secs())
+                    )
+                }
+            })
             .unwrap_or_default();
 
         let mut actions: Vec<AnyElement> = vec![
@@ -526,8 +536,22 @@ impl MainView {
             .as_ref()
             .filter(|(_, p)| !p.is_finished())
             .map(|(id, _)| *id);
+        // A pause with no length is still going on, or the app stopped
+        // during it.
+        let open_pause = if detail.meeting.state == MeetingState::Recording {
+            "Paused now"
+        } else {
+            "Paused until the app stopped"
+        };
         let mut rows: Vec<AnyElement> = Vec::new();
-        for segment in &detail.segments {
+        for row in library::rows(&detail.segments, &detail.pauses) {
+            let segment = match row {
+                Row::Line(segment) => segment,
+                Row::Pause(pause) => {
+                    rows.push(pause_mark(pause, open_pause, palette));
+                    continue;
+                }
+            };
             let id = segment.id;
             let remote = matches!(segment.voice, Voice::Remote(_));
             let color = if remote { palette.remote } else { palette.me };

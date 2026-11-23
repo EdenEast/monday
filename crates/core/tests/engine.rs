@@ -1,6 +1,6 @@
 //! The engine end to end, through its command/event API, with WAV replay
 //! for capture and fake models: lifecycle, live segments, processing,
-//! crash recovery, retries and labelling.
+//! crash recovery, retries, labelling, and pausing.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -8,21 +8,22 @@
     reason = "test signal arithmetic on small numbers"
 )]
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use monday_core::Compute;
 use monday_core::asr::{Transcriber, Transcript};
 use monday_core::audio::opus_file;
 use monday_core::capture::replay::{Pace, ReplaySource};
-use monday_core::capture::{Capture, CaptureSource, Sinks};
+use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
-use monday_core::meeting::{MeetingId, MeetingState, Source, Span, Voice, Word};
+use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
 use monday_core::models::ModelFile;
 use monday_core::pipeline::Models;
 use monday_core::store::Store;
@@ -408,7 +409,7 @@ fn recording_needs_the_models() {
 struct BrokenCapture;
 
 impl CaptureSource for BrokenCapture {
-    fn start(&self, _: Instant, _: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+    fn start(&self, _: Instant, _: Duration, _: Sinks) -> Result<Box<dyn Capture>, BoxError> {
         Err("no audio devices".into())
     }
 }
@@ -617,4 +618,483 @@ fn shutdown_closes_the_event_channel() {
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     engine.shutdown().unwrap();
     assert!(events.recv().is_err(), "channel should be closed");
+}
+
+/// A room whose sound plays on the wall clock whether or not Monday
+/// listens, like real devices: a capture hears only what plays while it
+/// runs. `(from, to, level)` parts in seconds after the first start.
+#[derive(Clone)]
+struct LiveRoom {
+    mic: Vec<(f64, f64, f32)>,
+    system: Vec<(f64, f64, f32)>,
+    /// When the sound began: the first start.
+    epoch: Arc<OnceLock<Instant>>,
+    /// Captures running now. Zero means the devices are released.
+    running: Arc<AtomicUsize>,
+    /// Makes the next start fail, as when a device has gone.
+    refuse: Arc<AtomicBool>,
+}
+
+/// 10 ms blocks at 48 kHz mono.
+const ROOM_BLOCK: Duration = Duration::from_millis(10);
+const ROOM_FORMAT: Format = Format {
+    sample_rate_hz: NonZeroU32::new(48_000).unwrap(),
+    channels: NonZeroU16::new(1).unwrap(),
+};
+
+impl LiveRoom {
+    fn level(parts: &[(f64, f64, f32)], at: f64) -> f32 {
+        parts
+            .iter()
+            .find(|(from, to, _)| (*from..*to).contains(&at))
+            .map_or(0.0, |part| part.2)
+    }
+}
+
+struct RoomCapture {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    running: Arc<AtomicUsize>,
+}
+
+impl Capture for RoomCapture {
+    fn format(&self, _: Source) -> Format {
+        ROOM_FORMAT
+    }
+}
+
+impl Drop for RoomCapture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+        self.running.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl CaptureSource for LiveRoom {
+    fn start(
+        &self,
+        origin: Instant,
+        from: Duration,
+        sinks: Sinks,
+    ) -> Result<Box<dyn Capture>, BoxError> {
+        if self.refuse.swap(false, Ordering::SeqCst) {
+            return Err("the device is gone".into());
+        }
+        let epoch = *self.epoch.get_or_init(Instant::now);
+        let room = self.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        self.running.fetch_add(1, Ordering::SeqCst);
+        let thread = thread::spawn(move || {
+            // The block playing now, then each block once it has played.
+            let mut block = (epoch.elapsed().as_nanos() / ROOM_BLOCK.as_nanos()) as u32;
+            while !thread_stop.load(Ordering::SeqCst) {
+                let start = epoch + ROOM_BLOCK * block;
+                if let Some(wait) = (start + ROOM_BLOCK).checked_duration_since(Instant::now()) {
+                    thread::sleep(wait);
+                }
+                let wall = (ROOM_BLOCK * block).as_secs_f64();
+                block += 1;
+                // Like a device: nothing from before this capture began.
+                let at = start.saturating_duration_since(origin);
+                if at < from {
+                    continue;
+                }
+                for (source, parts) in [(Source::Mic, &room.mic), (Source::System, &room.system)] {
+                    let buffer = Buffer {
+                        source,
+                        at,
+                        sample_rate_hz: ROOM_FORMAT.sample_rate_hz,
+                        channels: ROOM_FORMAT.channels,
+                        samples: vec![LiveRoom::level(parts, wall); 480],
+                    };
+                    let _ = sinks.track(source).send(Feed::Audio(buffer));
+                }
+            }
+        });
+        Ok(Box::new(RoomCapture {
+            stop,
+            thread: Some(thread),
+            running: self.running.clone(),
+        }))
+    }
+}
+
+/// Remote speech before the pause, the user talking during it, and remote
+/// speech after it. Pauses at 1.2 s and resumes at 2.6 s, on the wall clock.
+fn room() -> LiveRoom {
+    LiveRoom {
+        mic: vec![(1.5, 2.3, 0.5)],
+        system: vec![(0.3, 0.9, 0.5), (3.0, 3.6, 0.3)],
+        epoch: Arc::default(),
+        running: Arc::default(),
+        refuse: Arc::default(),
+    }
+}
+
+fn sleep_until(epoch: Instant, seconds: f64) {
+    if let Some(wait) =
+        (epoch + Duration::from_secs_f64(seconds)).checked_duration_since(Instant::now())
+    {
+        thread::sleep(wait);
+    }
+}
+
+fn near(actual: Duration, seconds: f64) -> bool {
+    (actual.as_secs_f64() - seconds).abs() < 0.15
+}
+
+fn paused_at(seen: &[Event]) -> Vec<Duration> {
+    seen.iter()
+        .filter_map(|e| match e {
+            Event::RecordingPaused { at, .. } => Some(*at),
+            _ => None,
+        })
+        .collect()
+}
+
+fn segments(seen: &[Event]) -> Vec<(Source, f64, String)> {
+    seen.iter()
+        .filter_map(|e| match e {
+            Event::Segment(s) => {
+                Some((s.voice.source(), s.span.start.as_secs_f64(), s.text.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_pause_captures_nothing_and_takes_no_meeting_time() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartRecording).unwrap();
+    let mut seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    let epoch = *room.epoch.get().unwrap();
+
+    sleep_until(epoch, 1.2);
+    engine.send(Command::PauseRecording).unwrap();
+    // A second press changes nothing.
+    engine.send(Command::PauseRecording).unwrap();
+    seen.extend(until(&events, |e| {
+        matches!(e, Event::RecordingPaused { .. })
+    }));
+    assert_eq!(room.running.load(Ordering::SeqCst), 0, "devices released");
+    // The speech before the pause is stored during the pause, without
+    // waiting for the silence after it.
+    seen.extend(until(&events, |e| matches!(e, Event::Segment(_))));
+
+    sleep_until(epoch, 2.6);
+    engine.send(Command::ResumeRecording).unwrap();
+    seen.extend(until(&events, |e| {
+        matches!(e, Event::RecordingResumed { .. })
+    }));
+    sleep_until(epoch, 4.0);
+    engine.send(Command::StopRecording).unwrap();
+    seen.extend(until(&events, ready(meeting)));
+
+    let paused_at = paused_at(&seen);
+    assert_eq!(paused_at.len(), 1, "{seen:#?}");
+    assert!(near(paused_at[0], 1.2), "paused at {:?}", paused_at[0]);
+    let resumed = seen
+        .iter()
+        .position(|e| matches!(e, Event::RecordingResumed { .. }))
+        .unwrap();
+    let before = segments(&seen[..resumed]);
+    assert!(
+        matches!(&before[..], [(Source::System, _, text)] if text == "alpha beta gamma delta"),
+        "{before:?}"
+    );
+
+    // What was said during the pause is not there, and the speech after it
+    // carries straight on from the pause point: 3.0 s less the 1.4 s pause.
+    let transcript: Vec<_> = engine
+        .store()
+        .transcript(meeting)
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.voice.source(), s.span.start, s.text))
+        .collect();
+    assert_eq!(transcript.len(), 2, "{transcript:?}");
+    assert!(
+        transcript
+            .iter()
+            .all(|(source, ..)| *source == Source::System)
+    );
+    assert!(near(transcript[0].1, 0.3), "{transcript:?}");
+    assert_eq!(transcript[1].2, "one two three four");
+    assert!(near(transcript[1].1, 1.6), "{transcript:?}");
+
+    let pauses = engine.store().pauses(meeting).unwrap();
+    assert_eq!(pauses.len(), 1);
+    assert!(near(pauses[0].at, 1.2), "{pauses:?}");
+    assert!(near(pauses[0].length.unwrap(), 1.4), "{pauses:?}");
+    // Both tracks hold the recorded time only.
+    for track in engine.store().tracks(meeting).unwrap() {
+        let length = opus_file::duration(&track.audio_path).unwrap();
+        assert!(near(length, 2.6), "{:?} track is {length:?}", track.source);
+    }
+    // The meeting's own length is wall-clock time, pause included.
+    let found = engine.store().meeting(meeting).unwrap().unwrap();
+    let ended_at = found.state.ended_at().unwrap();
+    assert!(near(
+        ended_at.duration_since(found.started_at).unwrap(),
+        4.0
+    ));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn several_pauses_and_the_recorded_time_add_up_to_the_meeting() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartRecording).unwrap();
+    let Some(Event::RecordingStarted { meeting }) = until(&events, |_| true).pop() else {
+        panic!("expected RecordingStarted")
+    };
+    let epoch = *room.epoch.get().unwrap();
+    let mut seen = Vec::new();
+    for (pause, resume) in [(0.5, 0.8), (1.1, 1.4)] {
+        sleep_until(epoch, pause);
+        engine.send(Command::PauseRecording).unwrap();
+        seen.extend(until(&events, |e| {
+            matches!(e, Event::RecordingPaused { .. })
+        }));
+        sleep_until(epoch, resume);
+        engine.send(Command::ResumeRecording).unwrap();
+        seen.extend(until(&events, |e| {
+            matches!(e, Event::RecordingResumed { .. })
+        }));
+    }
+    sleep_until(epoch, 2.0);
+    engine.send(Command::StopRecording).unwrap();
+    seen.extend(until(&events, ready(meeting)));
+
+    // The second pause is at 1.1 s less the first pause's 0.3 s.
+    let pauses = engine.store().pauses(meeting).unwrap();
+    assert_eq!(pauses.len(), 2, "{pauses:?}");
+    assert!(
+        near(pauses[0].at, 0.5) && near(pauses[1].at, 0.8),
+        "{pauses:?}"
+    );
+    let resumed: Vec<Duration> = seen
+        .iter()
+        .filter_map(|e| match e {
+            Event::RecordingResumed { paused_for, .. } => Some(*paused_for),
+            _ => None,
+        })
+        .collect();
+    for (pause, told) in pauses.iter().zip(&resumed) {
+        let length = pause.length.unwrap();
+        assert!(near(length, 0.3), "{pauses:?}");
+        // The event and the store agree, to the stored millisecond.
+        assert_eq!(length.as_millis(), told.as_millis());
+    }
+    // Recorded time and the pauses make up the whole meeting, with no
+    // time counted twice.
+    let all_paused: Duration = pauses.iter().filter_map(|p| p.length).sum();
+    let found = engine.store().meeting(meeting).unwrap().unwrap();
+    let wall = found
+        .state
+        .ended_at()
+        .unwrap()
+        .duration_since(found.started_at)
+        .unwrap();
+    for track in engine.store().tracks(meeting).unwrap() {
+        let length = opus_file::duration(&track.audio_path).unwrap();
+        assert!(near(length, 1.4), "{:?} track is {length:?}", track.source);
+        assert!(
+            near(length + all_paused, wall.as_secs_f64()),
+            "{length:?} + {all_paused:?} paused vs {wall:?}"
+        );
+    }
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_quick_resume_still_ends_the_speech_at_the_pause() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartRecording).unwrap();
+    let Some(Event::RecordingStarted { meeting }) = until(&events, |_| true).pop() else {
+        panic!("expected RecordingStarted")
+    };
+    let epoch = *room.epoch.get().unwrap();
+    // Mid-sentence on the mic, which is loud from 1.5 s to 2.3 s.
+    sleep_until(epoch, 1.9);
+    engine.send(Command::PauseRecording).unwrap();
+    engine.send(Command::ResumeRecording).unwrap();
+    let mut seen = until(&events, |e| matches!(e, Event::RecordingResumed { .. }));
+    sleep_until(epoch, 2.8);
+    engine.send(Command::StopRecording).unwrap();
+    seen.extend(until(&events, ready(meeting)));
+
+    // The speech splits at the pause: no line spans it.
+    let at = paused_at(&seen)[0].as_secs_f64();
+    let mic: Vec<_> = engine
+        .store()
+        .transcript(meeting)
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.voice.source() == Source::Mic)
+        .map(|s| (s.span.start.as_secs_f64(), s.span.end().as_secs_f64()))
+        .collect();
+    assert_eq!(mic.len(), 2, "pause at {at}: {mic:?}");
+    // Line times come from the words, which the fake places on 10 ms blocks.
+    assert!(mic[0].1 <= at + 0.05, "pause at {at}: {mic:?}");
+    assert!(mic[1].0 >= at - 0.05, "pause at {at}: {mic:?}");
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_resume_that_cannot_start_capture_stays_paused() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartRecording).unwrap();
+    let Some(Event::RecordingStarted { meeting }) = until(&events, |_| true).pop() else {
+        panic!("expected RecordingStarted")
+    };
+    let epoch = *room.epoch.get().unwrap();
+    sleep_until(epoch, 0.5);
+    engine.send(Command::PauseRecording).unwrap();
+    until(&events, |e| matches!(e, Event::RecordingPaused { .. }));
+
+    room.refuse.store(true, Ordering::SeqCst);
+    engine.send(Command::ResumeRecording).unwrap();
+    let failed = until(&events, |e| matches!(e, Event::Error(_)));
+    assert!(
+        matches!(failed.last(), Some(Event::Error(EngineError::Capture(_)))),
+        "{failed:?}"
+    );
+    assert_eq!(room.running.load(Ordering::SeqCst), 0);
+    // Still paused: the pause is open, and pausing again changes nothing.
+    engine.send(Command::PauseRecording).unwrap();
+    assert!(matches!(
+        &engine.store().pauses(meeting).unwrap()[..],
+        [Pause { length: None, .. }]
+    ));
+
+    // The device is back; trying again resumes.
+    sleep_until(epoch, 1.0);
+    engine.send(Command::ResumeRecording).unwrap();
+    let resumed = until(&events, |e| matches!(e, Event::RecordingResumed { .. }));
+    assert!(
+        resumed
+            .iter()
+            .all(|e| !matches!(e, Event::RecordingPaused { .. })),
+        "{resumed:?}"
+    );
+    assert_eq!(room.running.load(Ordering::SeqCst), 1);
+    sleep_until(epoch, 1.5);
+    engine.send(Command::StopRecording).unwrap();
+    until(&events, ready(meeting));
+    let pauses = engine.store().pauses(meeting).unwrap();
+    assert!(
+        matches!(&pauses[..], [Pause { length: Some(length), .. }] if near(*length, 0.5)),
+        "{pauses:?}"
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn stopping_while_paused_ends_the_tracks_at_the_pause() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    // Pausing and resuming need a recording.
+    engine.send(Command::PauseRecording).unwrap();
+    engine.send(Command::ResumeRecording).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            until(&events, |_| true),
+            [Event::Error(EngineError::NotRecording)]
+        );
+    }
+    engine.send(Command::StartRecording).unwrap();
+    let Some(Event::RecordingStarted { meeting }) = until(&events, |_| true).pop() else {
+        panic!("expected RecordingStarted")
+    };
+    let epoch = *room.epoch.get().unwrap();
+    sleep_until(epoch, 1.2);
+    engine.send(Command::PauseRecording).unwrap();
+    until(&events, |e| matches!(e, Event::RecordingPaused { .. }));
+    sleep_until(epoch, 2.0);
+    engine.send(Command::StopRecording).unwrap();
+    until(&events, ready(meeting));
+
+    let pauses = engine.store().pauses(meeting).unwrap();
+    assert!(
+        matches!(&pauses[..], [Pause { length: Some(length), .. }] if near(*length, 0.8)),
+        "{pauses:?}"
+    );
+    for track in engine.store().tracks(meeting).unwrap() {
+        let length = opus_file::duration(&track.audio_path).unwrap();
+        assert!(near(length, 1.2), "{:?} track is {length:?}", track.source);
+    }
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_crash_while_paused_keeps_everything_from_before_the_pause() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config.clone()).unwrap();
+    engine.send(Command::StartRecording).unwrap();
+    let Some(Event::RecordingStarted { meeting }) = until(&events, |_| true).pop() else {
+        panic!("expected RecordingStarted")
+    };
+    let epoch = *room.epoch.get().unwrap();
+    sleep_until(epoch, 1.2);
+    engine.send(Command::PauseRecording).unwrap();
+    until(&events, |e| matches!(e, Event::Segment(_)));
+    // Wait until the paused workers have put their audio on disk.
+    let tracks = engine.store().tracks(meeting).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !tracks
+        .iter()
+        .all(|t| opus_file::duration(&t.audio_path).is_ok_and(|d| d.as_secs_f64() > 1.1))
+    {
+        assert!(Instant::now() < deadline, "audio never reached the disk");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // The app dies while paused: its threads never finish their files.
+    std::mem::forget(engine);
+    std::mem::forget(events);
+
+    let (engine, events) = Engine::start(config).unwrap();
+    let found = engine.store().meeting(meeting).unwrap().unwrap();
+    assert_eq!(found.state, MeetingState::Interrupted);
+    assert!(matches!(
+        &engine.store().pauses(meeting).unwrap()[..],
+        [Pause { length: None, .. }]
+    ));
+    assert_eq!(engine.store().transcript(meeting).unwrap().len(), 1);
+    engine.send(Command::ProcessMeeting(meeting)).unwrap();
+    until(&events, ready(meeting));
+    let found = engine.store().meeting(meeting).unwrap().unwrap();
+    let length = found
+        .state
+        .ended_at()
+        .unwrap()
+        .duration_since(found.started_at)
+        .unwrap();
+    // The audio runs to the pause point; how long the pause went on is lost.
+    assert!(near(length, 1.2), "{length:?}");
+    engine.shutdown().unwrap();
 }

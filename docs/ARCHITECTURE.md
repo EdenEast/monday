@@ -67,12 +67,12 @@ It is an open source alternative to Granola.
   - UI state lives in one plain-Rust `AppState` that applies engine events. It has no GPUI types, so its rules are unit-tested; the window only renders it.
   - Window buttons send `Command`s through the same input channel as the tray and hotkey, so only the shell talks to the engine.
   - First run: if models are missing, the app starts the download and opens the window to show its progress (D9).
-  - The tray dot is grey when idle, red while recording, and amber while processing or downloading. Its tooltip says what is happening.
+  - The tray dot is grey when idle, red while recording, and amber while processing or downloading. A paused recording shows two blue bars instead of a dot, so it differs in shape as well as colour (D18). Its tooltip says what is happening.
   - Errors, failed processing and a missing device are shown in the window, which opens if it is closed.
   - `MONDAY_DATA_DIR` overrides the data folder; `verify.ps1` uses it to run on a fresh folder.
 - **Built (Linux, Wayland):**
   - The tray is tray-icon with its `ksni` backend: a StatusNotifierItem served over D-Bus on tray-icon's own thread. It needs no GTK and no event loop from GPUI, and its clicks and menu reach the same channel. Left-click opens the window, as on Windows. A desktop with no StatusNotifier host (plain GNOME) shows no icon.
-  - Wayland gives global shortcuts only to the compositor, so Monday does not register one (`settings::OWN_SHORTCUT`). The user binds a key to `monday-desktop toggle`. That second process finds the lock held and sends `toggle` over a Unix socket next to the lock (`remote.rs`); the running copy turns it into an input like any other. A plain second launch sends `open`, which is also the way back to the window when there is no tray. The settings window shows desktop-independent instructions for binding the command instead of recording a shortcut. The binary must be available to the desktop session, or the binding must use its full path. Remote requests are limited to 32 bytes and a one-second deadline so an incomplete client cannot block later commands indefinitely.
+  - Wayland gives global shortcuts only to the compositor, so Monday does not register one (`settings::OWN_SHORTCUT`). The user binds a key to `monday-desktop toggle`, and another to `monday-desktop pause` (D18). That second process finds the lock held and sends `toggle` over a Unix socket next to the lock (`remote.rs`); the running copy turns it into an input like any other. A plain second launch sends `open`, which is also the way back to the window when there is no tray. The settings window shows desktop-independent instructions for binding the command instead of recording a shortcut. The binary must be available to the desktop session, or the binding must use its full path. Remote requests are limited to 32 bytes and a one-second deadline so an incomplete client cannot block later commands indefinitely.
   - The XDG GlobalShortcuts portal was not used: niri and COSMIC do not implement it, and the compositor binding works everywhere. It could be added for KDE and GNOME later.
   - Windows carry the app id `monday-desktop`. GPUI needs it to ask the compositor to focus a window (xdg-activation). Without a recent key press the compositor may only mark the window as wanting attention.
 
@@ -175,6 +175,7 @@ It is an open source alternative to Granola.
 
 - A recording starts only from a hotkey or a tray click. There is no meeting detection and no auto-record.
 - The tray icon changes while recording. An optional sound plays on start and stop.
+- A recording can be paused and resumed (D18).
 
 ### D14. Crash safety: audio and transcript survive
 
@@ -183,6 +184,7 @@ It is an open source alternative to Granola.
 - On startup, a meeting left in `Recording` state is marked `Interrupted` and can be finalised (diarized) normally.
 - **Built and tested with a real kill:** after `taskkill /F` at 25 s, both tracks decoded to 24.99 s, the committed segments were there, and finalising made the meeting `Ready`. An interrupted meeting's end time is its longest track. Speech in a chunk that was still open at the crash has audio but no text (re-transcribing is out of scope for v1).
 - **Built:** quitting while a meeting is processing stops once its transcription drains; the meeting stays `Processing` and is processed again on the next start.
+- **Built (D18):** a crash while paused loses nothing from before the pause. On pausing, each track ends its open speech chunk, so its text is committed, and closes its Ogg page early. The pause stays open in the store with no length; finalising gives the meeting an end time from its audio and the known pauses.
 
 ### D15. Capture uses `cpal`, after a spike
 
@@ -215,7 +217,7 @@ It is an open source alternative to Granola.
 
 ### D17. Settings live in one file and apply without a restart
 
-- The settings window holds the user's choices: the microphone, the output, and the global recording shortcut. It opens from the tray menu and from the main window.
+- The settings window holds the user's choices: the microphone, the output, and the global recording and pause shortcuts. It opens from the tray menu and from the main window.
 - They are stored in `settings.json` in the data folder. The main toolbar switches between light and dark mode for both desktop windows. Dark is the default.
 - A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
 - The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
@@ -223,8 +225,22 @@ It is an open source alternative to Granola.
   - Like the main window, the settings window only renders `AppState` and sends the changed settings to the shell. The shell applies them, saves them, and reports back through the state.
   - Devices are chosen by name, or "System default", which follows the system's default device (D15). On PipeWire, the lists leave out cpal's own follow-the-default devices, and the microphone list leaves out outputs, which cpal also offers as inputs for loopback. A chosen device that is unplugged stays chosen and shows "not connected"; capture retries it as for any missing device. `Command::UseDevices` applies a change from the next recording; a recording in progress keeps its devices. The output is both the loopback source and where meeting audio plays.
   - A device name matches exactly first, then as part of a name, so "Speakers" does not pick "Speakers (2)".
-  - The shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, the old shortcut does not start a recording.
+  - A shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, no shortcut acts. The defaults are Ctrl+Alt+R to record and Ctrl+Alt+P to pause; a settings file without the pause shortcut gets the default.
   - Settings for retention (#23), sounds (#18) and the notes provider (#4) are added with those features.
+
+### D18. Pausing stops capture and the meeting clock (#15)
+
+- Pause and resume come from the tray menu, the window's header and a global shortcut. On Linux the shortcut is a compositor binding to `monday-desktop pause`.
+- **Pausing stops capture.** The cpal streams are dropped, so the devices are released and the system shows the microphone as unused. Nothing is captured, written or transcribed on either track until resume starts capture again into the same track workers.
+- **Meeting time is recorded time.** The meeting clock (`clock::MeetingClock`) stands still while paused. Resuming moves its origin forward by the pause. So the audio files, segment times and playback agree with each other without knowing about pauses, and seeking a track needs no mapping.
+- **The clock measures the pause.** A pause's length is how far resuming moved the origin, so the recorded time and the stored pauses always add up to the meeting's wall-clock length. The time spent stopping and starting capture counts once, as recorded time.
+- **Each track learns of a pause in order.** Once capture has stopped, the engine sends each track channel a pause marker (`capture::Feed::Paused`), which follows every buffer captured before the pause. The worker settles on it: it pads the track to the pause point, ends the open speech chunk and flushes its Ogg page. So no transcript line spans a pause, however quickly the recording resumes.
+- Capture starts from a point on the meeting clock (`CaptureSource::start`'s `from`). On resume that is the pause point, and cpal drops frames captured before it, so a stream's first buffer never brings in sound from the pause. Measured on Windows: the first mic buffer after resuming at 3 s landed at 3.036 s.
+- The store keeps each pause (`pauses` table): where it happened on the meeting clock, and how long it lasted in wall-clock time. The transcript shows a mark there, such as "Paused for 4:12". A meeting's length stays wall-clock time, with the paused part shown beside it.
+- A recording keeps its devices across a pause. If capture cannot start again at all, the recording stays paused and the error is shown. A device that is missing is not such a failure: as at the start of a recording (D15), capture starts anyway, the track gets silence, a notice says the device is missing, and capture retries every second.
+- The pause shortcut is registered even while nothing is recording, like the recording shortcut. It then does nothing.
+- Pausing a paused recording, or resuming one that is capturing, does nothing, so a repeated key press is harmless.
+- Rejected: keeping the streams open and discarding buffers. It is simpler, but the microphone stays in use during a private moment. Also rejected: keeping wall-clock time and writing silence for the pause. Long pauses would fill the files and the diarizer with silence.
 
 #### The text field
 
@@ -253,6 +269,8 @@ The UI talks to the engine with commands and listens for events. Reads go straig
 let (engine, events) = Engine::start(Config::new(data_dir))?;   // events: Receiver<Event>
 
 engine.send(Command::StartRecording)?;
+engine.send(Command::PauseRecording)?;               // capture stops; the meeting goes on
+engine.send(Command::ResumeRecording)?;
 engine.send(Command::StopRecording)?;
 engine.send(Command::ProcessMeeting(meeting))?;      // finalise Interrupted, retry Failed
 engine.send(Command::DownloadModels)?;
@@ -267,6 +285,8 @@ enum Event {
     RecordingStarted { meeting: MeetingId },
     Segment(Segment),                       // live transcript line, already stored
     Notice(capture::Notice),                // device switched, device missing, ...
+    RecordingPaused { meeting: MeetingId, at: Duration },  // at: pause point on the meeting clock
+    RecordingResumed { meeting: MeetingId, paused_for: Duration },  // the pause's length, as stored
     RecordingStopped { meeting: MeetingId },
     Processing { meeting: MeetingId, progress: f32 },
     MeetingReady { meeting: MeetingId },
@@ -294,10 +314,11 @@ Meeting   id, title, started_at, ended_at, state
 Track     meeting_id, source (Mic | System), audio_path, sample_rate
 Segment   id, meeting_id, source, start_ms, end_ms, text, speaker_id?
 Speaker   id, meeting_id, ordinal, name?          -- system-track speakers only
+Pause     meeting_id, at_ms, length_ms?            -- length unknown while paused or after a crash
 ```
 
 - Mic segments have `source = Mic` and are shown as "Me". They never get a `speaker_id`.
-- All times are milliseconds from meeting start, on one shared clock (see Timeline).
+- All times are milliseconds from meeting start, on one shared clock (see Timeline). The clock stands still while paused (D18).
 
 ### Meeting lifecycle
 
@@ -318,6 +339,7 @@ Interrupted ──finalise──► Processing
 
 - Both streams are stamped against one monotonic clock taken at recording start.
 - Each captured buffer records its start time on that clock, so mic and system segments interleave correctly even if the devices drift.
+- While paused, the clock stops. A pause marker on each track channel follows the last buffer from before the pause. On it the track worker pads the track to the pause point, ends its open speech chunk and flushes its file (D18).
 
 ### Live transcription
 
@@ -348,7 +370,8 @@ Spikes first, because each one can invalidate a decision.
    - Known limit: dates show in UTC. The text field's limits were fixed with the settings window (D17).
 7. **Settings.** A settings window for devices and the recording shortcut, and a full text field (D17). **Done.**
 8. **Linux.** Wayland and PipeWire (D1, D3, D15). **Done.**
-9. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
+9. **Pause and resume** (#15, D18). **Done.**
+10. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 

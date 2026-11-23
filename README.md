@@ -89,11 +89,12 @@ cargo run -p monday-desktop
 
 - On first run it downloads the models (about 1.1 GB) and shows the progress in its window.
 - Press `Ctrl+Alt+R` to start or stop a recording. You can change this shortcut in Settings. The tray dot turns red while recording and amber while processing.
+- Press `Ctrl+Alt+P` to pause a recording for a private moment, and again to resume. Pause and Resume are also in the tray menu and the window. Nothing is recorded while paused, and the microphone is released. The tray icon shows two blue bars, and the transcript marks where the pause was.
 - The window shows the live transcript. Closing it does not stop a recording.
 - The sidebar lists past meetings and searches every transcript.
 - In a meeting you can rename it and its speakers, merge two speakers, move a line to another speaker (click the speaker's name), play any line with ▶, finalise an interrupted meeting, and delete a meeting with its audio.
 - Left-click the tray icon, or use its menu, to open the window.
-- Open Settings from the tray menu or the window to choose the microphone, the output and the recording shortcut. Changes apply straight away; a device change applies from the next recording.
+- Open Settings from the tray menu or the window to choose the microphone, the output, and the recording and pause shortcuts. Changes apply straight away; a device change applies from the next recording.
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away. On Linux it first asks the running copy to open its window.
 
@@ -101,7 +102,7 @@ cargo run -p monday-desktop
 
 Linux support targets Wayland with PipeWire. X11 is not supported.
 
-- **Shortcut.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday-desktop toggle`. Choose any key combination, such as `Ctrl+Alt+R`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
+- **Shortcuts.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday-desktop toggle`, such as `Ctrl+Alt+R`, and another that runs `monday-desktop pause`, such as `Ctrl+Alt+P`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
 
 - **Validation.** On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including speaker separation. The desktop toggle started and stopped recording, and the tray icon was visible in Plasma. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
 

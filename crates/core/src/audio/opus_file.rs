@@ -4,7 +4,9 @@
 //! channels, mono or stereo. An Ogg page is closed and flushed to the OS
 //! every second, and every page is self-delimiting and checksummed. So a
 //! killed recorder leaves a file that decodes up to its last full page, and
-//! [`read`] treats a torn last page as the end of the file.
+//! [`read`] treats a torn last page as the end of the file. A paused
+//! recording closes its page early ([`OpusWriter::flush`]), so a crash
+//! during a long pause loses nothing from before it.
 //!
 //! The encoder is libopus (the `opus` crate, which builds the reference C
 //! library). There is no mature pure-Rust Opus encoder yet.
@@ -61,6 +63,10 @@ pub struct OpusWriter {
     encoded: u64,
     packets_in_page: u32,
     packet: Vec<u8>,
+    /// The newest encoded packet and its granule position, not yet handed
+    /// to the Ogg writer. An Ogg page can only end on a packet, so keeping
+    /// one back lets [`OpusWriter::flush`] end the page at any time.
+    held: Option<(Vec<u8>, u64)>,
 }
 
 impl OpusWriter {
@@ -108,6 +114,7 @@ impl OpusWriter {
             encoded: 0,
             packets_in_page: 0,
             packet: vec![0; MAX_PACKET],
+            held: None,
         })
     }
 
@@ -150,6 +157,13 @@ impl OpusWriter {
         Ok(())
     }
 
+    /// Closes the current Ogg page and flushes it to the OS, so everything
+    /// encoded so far survives a crash. Samples short of a whole Opus frame
+    /// (under 20 ms) wait for the next write. Used when a recording pauses.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.write_held(true)
+    }
+
     /// Encodes what is left, marks the end of the stream and flushes.
     /// Returns the track length in frames.
     pub fn finish(mut self) -> io::Result<u64> {
@@ -165,28 +179,44 @@ impl OpusWriter {
         Ok(self.frames)
     }
 
-    fn encode_pending(&mut self, mut end: PacketWriteEndInfo) -> io::Result<()> {
+    /// Encodes the pending frame. A normal packet is held back (see
+    /// `held`); the last packet of the stream is written at once.
+    fn encode_pending(&mut self, end: PacketWriteEndInfo) -> io::Result<()> {
         let len = self
             .encoder
             .encode_float(&self.pending, &mut self.packet)
             .map_err(|e| opus_error(&e))?;
         self.pending.clear();
         self.encoded += FRAME as u64;
-        self.packets_in_page += 1;
-        if end == PacketWriteEndInfo::NormalPacket && self.packets_in_page >= PAGE_PACKETS {
-            end = PacketWriteEndInfo::EndPage;
+        self.write_held(false)?;
+        let packet = self.packet[..len].to_vec();
+        if end == PacketWriteEndInfo::EndStream {
+            // The final page's granule counts real frames only, so decoders
+            // trim the padding (RFC 7845 end trimming).
+            let granule = self.pre_skip + self.frames;
+            self.ogg.write_packet(packet, SERIAL, end, granule)?;
+            self.packets_in_page = 0;
+            self.ogg.inner_mut().flush()?;
+        } else {
+            self.held = Some((packet, self.pre_skip + self.encoded));
         }
-        // The final page's granule counts real frames only, so decoders
-        // trim the padding (RFC 7845 end trimming).
-        let granule = self.pre_skip
-            + if end == PacketWriteEndInfo::EndStream {
-                self.frames
-            } else {
-                self.encoded
-            };
-        self.ogg
-            .write_packet(self.packet[..len].to_vec(), SERIAL, end, granule)?;
-        if end != PacketWriteEndInfo::NormalPacket {
+        Ok(())
+    }
+
+    /// Hands the held packet to the Ogg writer. The page ends with it once
+    /// it holds a second of packets, or when `end_page` asks.
+    fn write_held(&mut self, end_page: bool) -> io::Result<()> {
+        let Some((packet, granule)) = self.held.take() else {
+            return Ok(());
+        };
+        self.packets_in_page += 1;
+        let end = if end_page || self.packets_in_page >= PAGE_PACKETS {
+            PacketWriteEndInfo::EndPage
+        } else {
+            PacketWriteEndInfo::NormalPacket
+        };
+        self.ogg.write_packet(packet, SERIAL, end, granule)?;
+        if end == PacketWriteEndInfo::EndPage {
             self.packets_in_page = 0;
             self.ogg.inner_mut().flush()?;
         }
@@ -461,6 +491,37 @@ mod tests {
         assert!(within_lookahead(decoded.samples.len(), 48_000 * 3));
         // The scan reports what was recorded; decoding loses the codec delay.
         assert_eq!(duration(&path).unwrap(), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_flush_keeps_everything_encoded_through_a_kill() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 1).unwrap();
+        // Half a page, as when a recording pauses mid-second.
+        writer.write(&tone(48_000 + 24_000, 1)).unwrap();
+        writer.flush().unwrap();
+        std::mem::forget(writer);
+        // 75 whole Opus frames are on disk.
+        assert_eq!(duration(&path).unwrap(), Duration::from_millis(1_500));
+        let decoded = read_all(&path).unwrap();
+        assert!(within_lookahead(decoded.samples.len(), 72_000));
+    }
+
+    #[test]
+    fn writing_carries_on_after_a_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 2).unwrap();
+        let input = tone(48_000 * 2 + 500, 2);
+        writer.write(&input[..30_001 * 2]).unwrap();
+        writer.flush().unwrap();
+        // Flushing twice, or with nothing new, changes nothing.
+        writer.flush().unwrap();
+        writer.write(&input[30_001 * 2..]).unwrap();
+        assert_eq!(writer.finish().unwrap(), 96_500);
+        let decoded = read_all(&path).unwrap();
+        assert_eq!(decoded.samples.len(), 96_500 * 2);
     }
 
     #[test]

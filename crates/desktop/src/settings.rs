@@ -18,14 +18,72 @@ use serde::{Deserialize, Serialize};
 
 /// The recording shortcut until the user picks another.
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
+/// The pause shortcut until the user picks another.
+pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Alt+P";
 
-/// Whether Monday registers the recording shortcut itself. Wayland gives
-/// global shortcuts only to the compositor, so on Linux the user binds a key
-/// there to [`TOGGLE_COMMAND`] instead, and the `hotkey` setting is unused.
+/// Whether Monday registers its shortcuts itself. Wayland gives global
+/// shortcuts only to the compositor, so on Linux the user binds keys there
+/// to [`Shortcut::command`] instead, and the hotkey settings are unused.
 pub const OWN_SHORTCUT: bool = cfg!(not(target_os = "linux"));
 
-/// The command a compositor's key binding runs to start or stop recording.
-pub const TOGGLE_COMMAND: &str = "monday-desktop toggle";
+/// Monday's global shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Starts and stops recording.
+    Record,
+    /// Pauses and resumes a recording (#15).
+    Pause,
+}
+
+impl Shortcut {
+    pub const ALL: [Self; 2] = [Self::Record, Self::Pause];
+
+    pub fn default_keys(self) -> &'static str {
+        match self {
+            Self::Record => DEFAULT_HOTKEY,
+            Self::Pause => DEFAULT_PAUSE_HOTKEY,
+        }
+    }
+
+    /// What a compositor's key binding runs to do the same on Linux.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Record => "monday-desktop toggle",
+            Self::Pause => "monday-desktop pause",
+        }
+    }
+
+    /// "recording shortcut" or "pause shortcut", for messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Record => "recording shortcut",
+            Self::Pause => "pause shortcut",
+        }
+    }
+}
+
+/// One value per [`Shortcut`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PerShortcut<T> {
+    pub record: T,
+    pub pause: T,
+}
+
+impl<T> PerShortcut<T> {
+    pub fn get(&self, which: Shortcut) -> &T {
+        match which {
+            Shortcut::Record => &self.record,
+            Shortcut::Pause => &self.pause,
+        }
+    }
+
+    pub fn get_mut(&mut self, which: Shortcut) -> &mut T {
+        match which {
+            Shortcut::Record => &mut self.record,
+            Shortcut::Pause => &mut self.pause,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -39,7 +97,7 @@ pub enum ThemeMode {
 pub enum SettingsChange {
     Mic(Option<String>),
     Output(Option<String>),
-    Hotkey(String),
+    Hotkey(Shortcut, String),
     Theme(ThemeMode),
     Compute(Compute),
 }
@@ -55,6 +113,8 @@ pub struct Settings {
     /// The global shortcut that starts and stops recording, such as
     /// "Ctrl+Alt+R". See [`parse_hotkey`].
     pub hotkey: String,
+    /// The global shortcut that pauses and resumes a recording.
+    pub pause_hotkey: String,
     pub theme: ThemeMode,
     /// Runs speech and diarization on the graphics card (#34). Off by
     /// default: on the CPUs measured so far it is barely faster.
@@ -67,6 +127,7 @@ impl Default for Settings {
             mic: None,
             output: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
+            pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
             gpu: false,
         }
@@ -79,6 +140,21 @@ impl Settings {
         CpalSource {
             mic: self.mic.clone(),
             system: self.output.clone(),
+        }
+    }
+
+    /// The keys chosen for a shortcut.
+    pub fn hotkey(&self, which: Shortcut) -> &str {
+        match which {
+            Shortcut::Record => &self.hotkey,
+            Shortcut::Pause => &self.pause_hotkey,
+        }
+    }
+
+    pub fn hotkey_mut(&mut self, which: Shortcut) -> &mut String {
+        match which {
+            Shortcut::Record => &mut self.hotkey,
+            Shortcut::Pause => &mut self.pause_hotkey,
         }
     }
 
@@ -207,6 +283,7 @@ mod tests {
             mic: Some("Microphone (USB \"Pro\")".to_owned()),
             output: Some("Speakers".to_owned()),
             hotkey: "Ctrl+Shift+F9".to_owned(),
+            pause_hotkey: "Alt+Super+P".to_owned(),
             theme: ThemeMode::Light,
             gpu: true,
         };
@@ -238,6 +315,8 @@ mod tests {
         assert_eq!(settings.mic.as_deref(), Some("Headset"));
         assert_eq!(settings.output, None);
         assert_eq!(settings.hotkey, DEFAULT_HOTKEY);
+        // A file from before pausing existed gets the default pause keys.
+        assert_eq!(settings.hotkey(Shortcut::Pause), DEFAULT_PAUSE_HOTKEY);
         assert_eq!(settings.theme, ThemeMode::Dark);
         assert_eq!(settings.compute(), Compute::Cpu);
     }
@@ -253,8 +332,11 @@ mod tests {
     }
 
     #[test]
-    fn the_default_hotkey_parses() {
-        assert!(parse_hotkey(DEFAULT_HOTKEY).is_ok());
+    fn the_default_hotkeys_parse() {
+        for which in Shortcut::ALL {
+            assert!(parse_hotkey(which.default_keys()).is_ok());
+        }
+        assert_ne!(DEFAULT_HOTKEY, DEFAULT_PAUSE_HOTKEY);
         assert!(parse_hotkey("Ctrl+Nonsense").is_err());
     }
 

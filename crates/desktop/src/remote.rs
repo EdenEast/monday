@@ -1,10 +1,11 @@
 //! Requests from other `monday-desktop` processes, on Linux.
 //!
 //! Wayland gives global shortcuts only to the compositor, so an app cannot
-//! grab one itself. Instead the user binds a key in their compositor to
+//! grab one itself. Instead the user binds keys in their compositor to
 //! `monday-desktop toggle`, which asks the running copy to start or stop
-//! recording. A plain `monday-desktop` started while a copy runs asks it to
-//! open its window, which also reaches the app on a desktop with no tray.
+//! recording, and `monday-desktop pause`, which pauses or resumes it. A
+//! plain `monday-desktop` started while a copy runs asks it to open its
+//! window, which also reaches the app on a desktop with no tray.
 //!
 //! The running copy listens on a Unix socket next to its single-instance
 //! lock. A request is one line of text, limited to 32 bytes and one second.
@@ -31,6 +32,8 @@ pub enum Request {
     Open,
     /// Start or stop recording in the running copy.
     Toggle,
+    /// Pause or resume the recording in the running copy.
+    Pause,
 }
 
 impl Request {
@@ -39,6 +42,7 @@ impl Request {
         let request = match args.next().as_deref() {
             None => Self::Open,
             Some("toggle") => Self::Toggle,
+            Some("pause") => Self::Pause,
             Some(other) => return Err(format!("unknown command {other:?}")),
         };
         match args.next() {
@@ -51,19 +55,21 @@ impl Request {
         match self {
             Self::Open => "open",
             Self::Toggle => "toggle",
+            Self::Pause => "pause",
         }
     }
 
     fn from_word(word: &str) -> Option<Self> {
-        [Self::Open, Self::Toggle]
+        [Self::Open, Self::Toggle, Self::Pause]
             .into_iter()
             .find(|request| request.word() == word)
     }
 }
 
-pub const USAGE: &str = "usage: monday-desktop [toggle]
+pub const USAGE: &str = "usage: monday-desktop [toggle | pause]
   (none)  start Monday, or open the window of the copy that is running
-  toggle  start or stop recording in the copy that is running";
+  toggle  start or stop recording in the copy that is running
+  pause   pause or resume the recording in the copy that is running";
 
 /// Sends a request to the running copy.
 pub fn send(request: Request) -> io::Result<()> {
@@ -152,13 +158,14 @@ mod tests {
     fn the_command_line_picks_a_request() {
         assert_eq!(parse(&[]), Ok(Request::Open));
         assert_eq!(parse(&["toggle"]), Ok(Request::Toggle));
+        assert_eq!(parse(&["pause"]), Ok(Request::Pause));
         assert!(parse(&["record"]).is_err());
         assert!(parse(&["toggle", "now"]).is_err());
     }
 
     #[test]
     fn requests_survive_the_wire() {
-        for request in [Request::Open, Request::Toggle] {
+        for request in [Request::Open, Request::Toggle, Request::Pause] {
             assert_eq!(Request::from_word(request.word()), Some(request));
         }
         assert_eq!(Request::from_word("quit"), None);

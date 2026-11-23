@@ -1,5 +1,5 @@
-//! The settings window (ARCHITECTURE D17): audio devices, the recording
-//! shortcut and, on Windows, the graphics card.
+//! The settings window (ARCHITECTURE D17): audio devices, the recording and
+//! pause shortcuts and, on Windows, the graphics card.
 //!
 //! The window only shows [`AppState::settings`] and sends a changed copy to
 //! the shell as [`Input::Settings`]; the shell applies, saves and reports
@@ -14,7 +14,7 @@ use monday_core::capture::cpal;
 use monday_core::{Compute, GPU_SUPPORTED};
 
 use crate::Input;
-use crate::settings::{self, DEFAULT_HOTKEY, Held, Settings, SettingsChange};
+use crate::settings::{self, Held, Settings, SettingsChange, Shortcut};
 use crate::state::AppState;
 use crate::theme::Palette;
 
@@ -49,12 +49,12 @@ impl SettingsView {
         // or closes, so the old shortcut works again.
         let deactivate = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
-                view.capture_shortcut(false, cx);
+                view.capture_shortcut(None, cx);
             }
         });
         let release = cx.on_release(|view, cx| {
             view.state.update(cx, |state, cx| {
-                state.capturing_shortcut = false;
+                state.capturing_shortcut = None;
                 cx.notify();
             });
         });
@@ -72,11 +72,12 @@ impl SettingsView {
         let _ = self.inputs.unbounded_send(Input::Settings(change));
     }
 
-    fn capture_shortcut(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// Starts (`Some`) or stops (`None`) waiting for new keys.
+    fn capture_shortcut(&mut self, which: Option<Shortcut>, cx: &mut Context<Self>) {
         self.shortcut_problem = None;
         self.state.update(cx, |state, cx| {
-            if state.capturing_shortcut != on {
-                state.capturing_shortcut = on;
+            if state.capturing_shortcut != which {
+                state.capturing_shortcut = which;
                 cx.notify();
             }
         });
@@ -84,14 +85,14 @@ impl SettingsView {
     }
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.state.read(cx).capturing_shortcut {
+        let Some(which) = self.state.read(cx).capturing_shortcut else {
             return;
-        }
+        };
         cx.stop_propagation();
         let keystroke = &event.keystroke;
         let mods = keystroke.modifiers;
         if keystroke.key == "escape" && !mods.modified() {
-            self.capture_shortcut(false, cx);
+            self.capture_shortcut(None, cx);
             return;
         }
         if matches!(
@@ -109,8 +110,8 @@ impl SettingsView {
         };
         match settings::shortcut(held, &keystroke.key) {
             Ok(hotkey) => {
-                self.change(SettingsChange::Hotkey(hotkey));
-                self.capture_shortcut(false, cx);
+                self.change(SettingsChange::Hotkey(which, hotkey));
+                self.capture_shortcut(None, cx);
             }
             Err(problem) => {
                 self.shortcut_problem = Some(problem);
@@ -233,10 +234,12 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn shortcut(&self, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
+    fn shortcut(&self, which: Shortcut, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
         let palette = Palette::current(cx);
-        let capturing = state.capturing_shortcut;
-        let current = state.settings.hotkey.clone();
+        let capturing = state.capturing_shortcut == Some(which);
+        let current = state.settings.hotkey(which).to_owned();
+        let default = which.default_keys();
+        let id = |name: &str| SharedString::from(format!("{name}-{which:?}"));
         let shown: AnyElement = if capturing {
             div()
                 .text_color(palette.amber)
@@ -256,19 +259,19 @@ impl SettingsView {
         let change: AnyElement = if capturing {
             palette
                 .button(
-                    "cancel-shortcut",
+                    id("cancel-shortcut"),
                     "Cancel",
-                    cx.listener(|view, _: &ClickEvent, _, cx| view.capture_shortcut(false, cx)),
+                    cx.listener(|view, _: &ClickEvent, _, cx| view.capture_shortcut(None, cx)),
                 )
                 .into_any_element()
         } else {
             palette
                 .button(
-                    "change-shortcut",
+                    id("change-shortcut"),
                     "Change",
-                    cx.listener(|view, _: &ClickEvent, window, cx| {
+                    cx.listener(move |view, _: &ClickEvent, window, cx| {
                         window.focus(&view.focus, cx);
-                        view.capture_shortcut(true, cx);
+                        view.capture_shortcut(Some(which), cx);
                     }),
                 )
                 .into_any_element()
@@ -276,7 +279,8 @@ impl SettingsView {
         let problem = self
             .shortcut_problem
             .clone()
-            .or_else(|| state.hotkey_error.clone());
+            .filter(|_| capturing)
+            .or_else(|| state.hotkey_errors.get(which).clone());
         div()
             .flex()
             .flex_col()
@@ -290,12 +294,12 @@ impl SettingsView {
                     .child(shown)
                     .child(div().flex_1())
                     .child(change)
-                    .when(!capturing && current != DEFAULT_HOTKEY, |d| {
+                    .when(!capturing && current != default, |d| {
                         d.child(palette.button(
-                            "default-shortcut",
-                            format!("Use {DEFAULT_HOTKEY}"),
-                            cx.listener(|view, _: &ClickEvent, _, _| {
-                                view.change(SettingsChange::Hotkey(DEFAULT_HOTKEY.to_owned()));
+                            id("default-shortcut"),
+                            format!("Use {default}"),
+                            cx.listener(move |view, _: &ClickEvent, _, _| {
+                                view.change(SettingsChange::Hotkey(which, default.to_owned()));
                             }),
                         ))
                     }),
@@ -307,15 +311,18 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
+    #[expect(clippy::too_many_lines, reason = "one declarative layout")]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::current(cx);
         let state = self.state.read(cx);
         let settings = state.settings.clone();
         let recording = state.is_recording();
-        let shortcut = if settings::OWN_SHORTCUT {
-            self.shortcut(state, cx).into_any_element()
-        } else {
-            compositor_shortcut(palette).into_any_element()
+        let shortcut = |which: Shortcut| {
+            if settings::OWN_SHORTCUT {
+                self.shortcut(which, state, cx).into_any_element()
+            } else {
+                compositor_shortcut(which, palette).into_any_element()
+            }
         };
         div()
             .id("settings")
@@ -335,12 +342,27 @@ impl Render for SettingsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Settings"),
             )
-            .child(palette.card().flex_none().p_4().child(section(
-                palette,
-                "Recording shortcut",
-                "Starts and stops recording from any app.",
-                shortcut,
-            )))
+            .child(
+                palette
+                    .card()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap_4()
+                    .p_4()
+                    .child(section(
+                        palette,
+                        "Recording shortcut",
+                        "Starts and stops recording from any app.",
+                        shortcut(Shortcut::Record),
+                    ))
+                    .child(section(
+                        palette,
+                        "Pause shortcut",
+                        "Pauses and resumes a recording. Nothing is recorded while paused.",
+                        shortcut(Shortcut::Pause),
+                    )),
+            )
             .child(
                 palette
                     .card()
@@ -402,15 +424,16 @@ fn list_devices() -> Result<cpal::Devices, String> {
 
 /// Linux: the compositor owns global shortcuts, so the window explains how
 /// to bind one instead of recording it (`settings::OWN_SHORTCUT`).
-fn compositor_shortcut(palette: &Palette) -> impl IntoElement {
+fn compositor_shortcut(which: Shortcut, palette: &Palette) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(palette.muted_text(
-            "On Wayland, configure the recording shortcut in your desktop environment. \
+        .child(palette.muted_text(format!(
+            "On Wayland, configure the {} in your desktop environment. \
              Add a custom shortcut that runs this command:",
-        ))
+            which.name()
+        )))
         .child(
             div()
                 .px_2()
@@ -419,12 +442,13 @@ fn compositor_shortcut(palette: &Palette) -> impl IntoElement {
                 .bg(palette.panel)
                 .border_1()
                 .border_color(palette.line)
-                .child(settings::TOGGLE_COMMAND),
+                .child(which.command()),
         )
-        .child(palette.muted_text(
-            "Choose any key combination, such as Ctrl+Alt+R. Monday must be running. \
+        .child(palette.muted_text(format!(
+            "Choose any key combination, such as {}. Monday must be running. \
              Use the full path to monday-desktop if your desktop cannot find it.",
-        ))
+            which.default_keys()
+        )))
 }
 
 fn section(

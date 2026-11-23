@@ -83,8 +83,8 @@ impl Timeline {
         self.fill_to(now.saturating_sub(FILL_MARGIN))
     }
 
-    /// At the end of a recording: the silence that makes the track end at
-    /// `end`, so both tracks are as long as the meeting.
+    /// At the end of a recording, or when it pauses: the silence that makes
+    /// the track reach `end`, so both tracks are as long as the meeting.
     pub fn finish(&mut self, end: Duration) -> u64 {
         self.fill_to(end)
     }

@@ -3,7 +3,9 @@
 //! - System audio: `build_input_stream` on the output device turns on
 //!   WASAPI loopback. It uses the device's mix format.
 //! - Every buffer is stamped with cpal's capture timestamp on the meeting
-//!   clock. Frames from before the meeting started are dropped.
+//!   clock. Frames from before the capture's start point (the meeting start,
+//!   or the pause point on a resume) are dropped, so a stream's first
+//!   buffer never brings in sound from before the user resumed.
 //! - The callback only converts, stamps and `try_send`s (D12). A full queue
 //!   drops the buffer and counts it; it never blocks.
 //! - cpal reports `StreamInvalidated` (twice) when the default device
@@ -24,7 +26,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 
-use super::{Buffer, Capture, CaptureSource, Format, Notice, Sinks};
+use super::{Buffer, Capture, CaptureSource, Feed, Format, Notice, Sinks};
 use crate::BoxError;
 use crate::meeting::Source;
 
@@ -47,14 +49,20 @@ pub struct CpalSource {
 }
 
 impl CaptureSource for CpalSource {
-    fn start(&self, origin: Instant, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+    fn start(
+        &self,
+        origin: Instant,
+        from: Duration,
+        sinks: Sinks,
+    ) -> Result<Box<dyn Capture>, BoxError> {
         let (control, inbox) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel(1);
         let filters = self.clone();
         let errors = control.clone();
+        let start = Start { origin, from };
         let thread = thread::Builder::new()
             .name("capture".into())
-            .spawn(move || run(origin, &sinks, &filters, &ready, &inbox, &errors))?;
+            .spawn(move || run(start, &sinks, &filters, &ready, &inbox, &errors))?;
         let formats = started
             .recv()
             .map_err(|_| "the capture thread stopped while starting")?;
@@ -181,11 +189,18 @@ fn index(source: Source) -> usize {
     }
 }
 
+/// The meeting clock's zero, and where on it this capture begins.
+#[derive(Debug, Clone, Copy)]
+struct Start {
+    origin: Instant,
+    from: Duration,
+}
+
 /// One track's stream and its repair state.
 struct Track {
     source: Source,
     filter: Option<String>,
-    sink: SyncSender<Buffer>,
+    sink: SyncSender<Feed>,
     stream: Option<Stream>,
     rebuild_at: Option<Instant>,
     /// Whether the "no device" notice went out for the current outage.
@@ -195,7 +210,7 @@ struct Track {
 }
 
 fn run(
-    origin: Instant,
+    start: Start,
     sinks: &Sinks,
     filters: &CpalSource,
     ready: &SyncSender<[Format; 2]>,
@@ -218,7 +233,7 @@ fn run(
     });
     let mut formats = [FALLBACK; 2];
     for (track, format) in tracks.iter_mut().zip(&mut formats) {
-        match open(&host, track, origin, errors) {
+        match open(&host, track, start, errors) {
             Ok((stream, found, name)) => {
                 log::info!("{} capture on {name}, {found:?}", track.source.name());
                 *format = found;
@@ -267,7 +282,7 @@ fn run(
         let now = Instant::now();
         for track in &mut tracks {
             if track.rebuild_at.is_some_and(|at| now >= at) {
-                rebuild(&host, track, origin, errors, &sinks.notices);
+                rebuild(&host, track, start, errors, &sinks.notices);
             }
             let dropped = track.dropped.load(Ordering::Relaxed);
             if dropped > track.reported_dropped {
@@ -300,11 +315,11 @@ fn missing(track: &mut Track, reason: String, notices: &Sender<Notice>) {
 fn rebuild(
     host: &cpal::Host,
     track: &mut Track,
-    origin: Instant,
+    start: Start,
     errors: &Sender<Control>,
     notices: &Sender<Notice>,
 ) {
-    match open(host, track, origin, errors).and_then(|(stream, format, name)| {
+    match open(host, track, start, errors).and_then(|(stream, format, name)| {
         stream
             .play()
             .map(|()| (stream, format, name))
@@ -328,7 +343,7 @@ fn rebuild(
 fn open(
     host: &cpal::Host,
     track: &Track,
-    origin: Instant,
+    start: Start,
     errors: &Sender<Control>,
 ) -> Result<(Stream, Format, String), String> {
     let device = match (&track.filter, track.source) {
@@ -348,7 +363,7 @@ fn open(
         sample_rate_hz: NonZeroU32::new(config.sample_rate()).ok_or("device rate is 0")?,
         channels: NonZeroU16::new(config.channels()).ok_or("device has no channels")?,
     };
-    let stream = build(&device, &config, format, track, origin, errors)?;
+    let stream = build(&device, &config, format, track, start, errors)?;
     Ok((stream, format, device.to_string()))
 }
 
@@ -357,16 +372,16 @@ fn build(
     config: &SupportedStreamConfig,
     format: Format,
     track: &Track,
-    origin: Instant,
+    start: Start,
     errors: &Sender<Control>,
 ) -> Result<Stream, String> {
     match config.sample_format() {
-        SampleFormat::F32 => build_typed::<f32>(device, config, format, track, origin, errors),
-        SampleFormat::F64 => build_typed::<f64>(device, config, format, track, origin, errors),
-        SampleFormat::I16 => build_typed::<i16>(device, config, format, track, origin, errors),
-        SampleFormat::I32 => build_typed::<i32>(device, config, format, track, origin, errors),
-        SampleFormat::U16 => build_typed::<u16>(device, config, format, track, origin, errors),
-        SampleFormat::U8 => build_typed::<u8>(device, config, format, track, origin, errors),
+        SampleFormat::F32 => build_typed::<f32>(device, config, format, track, start, errors),
+        SampleFormat::F64 => build_typed::<f64>(device, config, format, track, start, errors),
+        SampleFormat::I16 => build_typed::<i16>(device, config, format, track, start, errors),
+        SampleFormat::I32 => build_typed::<i32>(device, config, format, track, start, errors),
+        SampleFormat::U16 => build_typed::<u16>(device, config, format, track, start, errors),
+        SampleFormat::U8 => build_typed::<u8>(device, config, format, track, start, errors),
         other => Err(format!("sample format {other} is not supported")),
     }
 }
@@ -376,7 +391,7 @@ fn build_typed<T>(
     config: &SupportedStreamConfig,
     format: Format,
     track: &Track,
-    origin: Instant,
+    start: Start,
     errors: &Sender<Control>,
 ) -> Result<Stream, String>
 where
@@ -387,8 +402,8 @@ where
     let sink = track.sink.clone();
     let dropped = track.dropped.clone();
     let errors = errors.clone();
-    // The stream clock's reading at the meeting origin, set before the
-    // stream starts.
+    // The stream clock's reading at the capture's start point, set before
+    // the stream starts.
     let zero: Arc<OnceLock<i128>> = Arc::default();
     let callback_zero = zero.clone();
     let channels = usize::from(format.channels.get());
@@ -403,7 +418,7 @@ where
                 let capture = i128::try_from(info.timestamp().capture.as_nanos()).unwrap_or(0);
                 let mut offset = capture - zero;
                 let frames = data.len() / channels;
-                // Frames captured before the meeting started are dropped.
+                // Frames captured before the start point are dropped.
                 let skip = if offset < 0 {
                     usize::try_from((-offset * rate + 999_999_999) / 1_000_000_000)
                         .unwrap_or(frames)
@@ -417,7 +432,8 @@ where
                 offset += i128::try_from(skip).unwrap_or(0) * 1_000_000_000 / rate;
                 let buffer = Buffer {
                     source,
-                    at: Duration::from_nanos(u64::try_from(offset.max(0)).unwrap_or(0)),
+                    at: start.from
+                        + Duration::from_nanos(u64::try_from(offset.max(0)).unwrap_or(0)),
                     sample_rate_hz: format.sample_rate_hz,
                     channels: format.channels,
                     samples: data[skip * channels..]
@@ -425,7 +441,7 @@ where
                         .map(|&s| s.to_sample::<f32>())
                         .collect(),
                 };
-                match sink.try_send(buffer) {
+                match sink.try_send(Feed::Audio(buffer)) {
                     Ok(()) | Err(TrySendError::Disconnected(_)) => {}
                     Err(TrySendError::Full(_)) => {
                         dropped.fetch_add(1, Ordering::Relaxed);
@@ -443,7 +459,9 @@ where
         )
         .map_err(|e| e.to_string())?;
     let now = i128::try_from(stream.now().as_nanos()).unwrap_or(0);
-    let since_origin = i128::try_from(origin.elapsed().as_nanos()).unwrap_or(0);
-    let _ = zero.set(now - since_origin);
+    // Nanoseconds from the start point to now on the meeting clock.
+    let since_start = i128::try_from(start.origin.elapsed().as_nanos()).unwrap_or(0)
+        - i128::try_from(start.from.as_nanos()).unwrap_or(0);
+    let _ = zero.set(now - since_start);
     Ok(stream)
 }

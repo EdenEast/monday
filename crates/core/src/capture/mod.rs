@@ -40,6 +40,16 @@ pub struct Format {
     pub channels: NonZeroU16,
 }
 
+/// What a track channel carries.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Feed {
+    Audio(Buffer),
+    /// The recording paused at this point on the meeting clock. The engine
+    /// sends it once capture has stopped, so it follows every buffer
+    /// captured before the pause.
+    Paused(Duration),
+}
+
 /// Something about capture the user may want to know. Capture keeps going.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
@@ -70,15 +80,17 @@ impl fmt::Display for Notice {
     }
 }
 
-/// Where a capture sends its output.
+/// Where a capture sends its output. Cloned to restart capture into the
+/// same tracks after a pause.
+#[derive(Clone)]
 pub struct Sinks {
-    pub mic: SyncSender<Buffer>,
-    pub system: SyncSender<Buffer>,
+    pub mic: SyncSender<Feed>,
+    pub system: SyncSender<Feed>,
     pub notices: Sender<Notice>,
 }
 
 impl Sinks {
-    pub fn track(&self, source: Source) -> &SyncSender<Buffer> {
+    pub fn track(&self, source: Source) -> &SyncSender<Feed> {
         match source {
             Source::Mic => &self.mic,
             Source::System => &self.system,
@@ -86,15 +98,24 @@ impl Sinks {
     }
 }
 
-/// A running capture. Dropping it stops capture and closes the track
-/// channels once their senders are gone.
+/// A running capture. Dropping it stops capture and releases the devices;
+/// the track channels close once every sender is gone.
 pub trait Capture: Send {
     /// The format each track started with. Buffers carry their own format,
     /// which can change when the device does.
     fn format(&self, source: Source) -> Format;
 }
 
-/// Starts captures. `origin` is the meeting clock's zero.
+/// Starts captures.
 pub trait CaptureSource: Send + Sync {
-    fn start(&self, origin: Instant, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError>;
+    /// Starts capturing. Buffers are stamped on the meeting clock whose zero
+    /// is `origin`. `from` is where on that clock this capture begins: zero
+    /// for a new recording, or the pause point when one resumes (see
+    /// [`crate::clock`]). Nothing from before `from` is sent.
+    fn start(
+        &self,
+        origin: Instant,
+        from: Duration,
+        sinks: Sinks,
+    ) -> Result<Box<dyn Capture>, BoxError>;
 }

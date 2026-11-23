@@ -12,11 +12,12 @@ use gpui::{
     ScrollHandle, Subscription, Task, Toggled, Window, actions, div, prelude::*, px,
 };
 use monday_core::Command;
-use monday_core::meeting::{Segment, Voice};
+use monday_core::meeting::{Pause, Segment, Voice};
 
 use crate::Input;
 use crate::browse::Browse;
-use crate::settings::{self, SettingsChange, ThemeMode};
+use crate::library::{self, Row};
+use crate::settings::{self, SettingsChange, Shortcut, ThemeMode};
 use crate::state::{AppState, ModelState, clock};
 
 use crate::theme::{ButtonTone, Palette};
@@ -102,23 +103,40 @@ impl MainView {
         let _ = self.commands.unbounded_send(Input::Command(command));
     }
 
+    #[expect(clippy::too_many_lines, reason = "one declarative layout")]
     fn header(&self, state: &AppState, palette: &Palette) -> impl IntoElement {
+        // While recording, the chip shows the pause shortcut and says so.
+        let (which, action) = match (state.is_recording(), state.is_paused()) {
+            (false, _) => (Shortcut::Record, ""),
+            (true, false) => (Shortcut::Pause, "Pause · "),
+            (true, true) => (Shortcut::Pause, "Resume · "),
+        };
         let shortcut = if !settings::OWN_SHORTCUT {
             String::new()
-        } else if state.hotkey_error.is_some() {
+        } else if state.hotkey_errors.get(which).is_some() {
             "No shortcut".to_owned()
         } else {
-            state.settings.hotkey.clone()
+            format!("{action}{}", state.settings.hotkey(which))
         };
         let inputs = self.commands.clone();
         let settings = palette.button("settings", "Settings", move |_, _, _| {
             let _ = inputs.unbounded_send(Input::OpenSettings);
         });
         let (dot, label) = if let Some(live) = &state.recording {
-            (
-                palette.red,
-                format!("Recording · {}", clock(live.since.elapsed().as_secs())),
-            )
+            if live.is_paused() {
+                (
+                    palette.accent,
+                    format!(
+                        "Paused · nothing is recorded · {}",
+                        clock(live.recorded().as_secs())
+                    ),
+                )
+            } else {
+                (
+                    palette.red,
+                    format!("Recording · {}", clock(live.recorded().as_secs())),
+                )
+            }
         } else if let Some(p) = state.processing.first() {
             (
                 palette.amber,
@@ -131,6 +149,18 @@ impl MainView {
         } else {
             (palette.muted, "Idle".to_owned())
         };
+        let pause = state.is_recording().then(|| {
+            if state.is_paused() {
+                palette.button_with_tone(
+                    "resume",
+                    "Resume",
+                    ButtonTone::Primary,
+                    self.send(Command::ResumeRecording),
+                )
+            } else {
+                palette.button("pause", "Pause", self.send(Command::PauseRecording))
+            }
+        });
         let action = if state.is_recording() {
             palette.button_with_tone(
                 "stop",
@@ -192,6 +222,7 @@ impl MainView {
                     .truncate()
                     .child(shortcut),
             )
+            .children(pause)
             .child(action)
             .child(settings)
             .child(self.theme_switch(state.settings.theme, palette))
@@ -334,9 +365,12 @@ impl MainView {
         let live = state.recording.as_ref().or(state.last.as_ref());
         let lines: Vec<AnyElement> = live
             .map(|live| {
-                live.segments
-                    .iter()
-                    .map(|segment| line(segment, palette))
+                library::rows(&live.segments, &live.pauses)
+                    .into_iter()
+                    .map(|row| match row {
+                        Row::Line(segment) => line(segment, palette),
+                        Row::Pause(pause) => pause_mark(pause, "Paused now", palette),
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -347,6 +381,9 @@ impl MainView {
         };
         let detail = live.map(|live| format!("Meeting {}", live.meeting));
         let empty = match live {
+            Some(live) if live.is_paused() && live.segments.is_empty() => {
+                Some(("Paused", "Nothing is being recorded. Resume to carry on."))
+            }
             Some(live) if live.segments.is_empty() && state.is_recording() => {
                 Some(("Listening…", "Speech will appear here as it’s transcribed."))
             }
@@ -499,6 +536,36 @@ fn line(segment: &Segment, palette: &Palette) -> AnyElement {
         )
         // A zero minimum width lets the text shrink and wrap.
         .child(div().flex_1().min_w(px(0.)).child(segment.text.clone()))
+        .into_any_element()
+}
+
+/// Where a recording paused, between the lines around it. `open` labels a
+/// pause with no length: still going on, or cut short by the app stopping.
+pub fn pause_mark(pause: Pause, open: &str, palette: &Palette) -> AnyElement {
+    let text = match pause.length {
+        Some(length) => format!("Paused for {}", clock(length.as_secs())),
+        None => open.to_owned(),
+    };
+    let rule = || div().flex_1().h(px(1.)).bg(palette.line);
+    div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_2()
+        .py_2()
+        .text_sm()
+        .text_color(palette.accent)
+        .child(
+            div()
+                .w(px(48.))
+                .flex_none()
+                .text_color(palette.muted)
+                .child(clock(pause.at.as_secs())),
+        )
+        .child(div().flex_none().child(text))
+        .child(rule())
         .into_any_element()
 }
 
