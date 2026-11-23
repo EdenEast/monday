@@ -74,6 +74,7 @@ monday-cli import memo.m4a                  # a recording as a meeting; Enter ca
 monday-cli transcribe call.wav --diarize    # one file, offline
 monday-cli meetings                         # list meetings
 monday-cli show 3                           # print a transcript
+monday-cli export 3 [--text] [--out FILE]   # as Markdown or plain text, with speakers and times
 monday-cli finalise 3                       # process an interrupted or failed meeting
 monday-cli search budget                    # full-text search
 monday-cli devices                          # list audio devices
@@ -94,9 +95,10 @@ cargo run -p monday-desktop
 - The window shows the live transcript. Closing it does not stop a recording.
 - **Import file** in the window, or dropping a file onto the window, turns an audio file (WAV, MP3, M4A/AAC, FLAC, Ogg Vorbis or Opus) into a meeting. Every speaker comes from speaker separation; there is no "Me". The header shows the progress, and the same button cancels.
 - The sidebar lists past meetings and searches every transcript.
+- In a meeting, **Copy Markdown**, **Copy text** and **Save…** export the transcript with speaker names and times. A `.txt` file name saves plain text.
 - In a meeting you can rename it and its speakers, merge two speakers, move a line to another speaker (click the speaker's name), play any line with ▶, finalise an interrupted meeting, and delete a meeting with its audio.
 - Left-click the tray icon, or use its menu, to open the window.
-- Open Settings from the tray menu or the window to choose the microphone, the output, and the recording and pause shortcuts. Changes apply straight away; a device change applies from the next recording.
+- Open Settings from the tray menu or the window to choose the microphone, the output, and the recording and pause shortcuts. You can also choose a folder, such as an Obsidian vault, where each meeting is saved as Markdown once it is ready. Changes apply straight away; a device change applies from the next recording.
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away. On Linux it first asks the running copy to open its window.
 

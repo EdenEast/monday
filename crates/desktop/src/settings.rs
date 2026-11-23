@@ -100,6 +100,7 @@ pub enum SettingsChange {
     Hotkey(Shortcut, String),
     Theme(ThemeMode),
     Compute(Compute),
+    ExportFolder(Option<PathBuf>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +120,9 @@ pub struct Settings {
     /// Runs speech and diarization on the graphics card (#34). Off by
     /// default: on the CPUs measured so far it is barely faster.
     pub gpu: bool,
+    /// Where each meeting is saved as Markdown once it is ready, such as an
+    /// Obsidian vault. `None` saves nothing.
+    pub export_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -130,6 +134,7 @@ impl Default for Settings {
             pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
             gpu: false,
+            export_folder: None,
         }
     }
 }
@@ -286,6 +291,7 @@ mod tests {
             pause_hotkey: "Alt+Super+P".to_owned(),
             theme: ThemeMode::Light,
             gpu: true,
+            export_folder: Some(PathBuf::from("Notes/Meetings")),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -319,6 +325,7 @@ mod tests {
         assert_eq!(settings.hotkey(Shortcut::Pause), DEFAULT_PAUSE_HOTKEY);
         assert_eq!(settings.theme, ThemeMode::Dark);
         assert_eq!(settings.compute(), Compute::Cpu);
+        assert_eq!(settings.export_folder, None);
     }
 
     #[test]

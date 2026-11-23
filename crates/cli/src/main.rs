@@ -20,12 +20,11 @@ use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
-use monday_core::meeting::{
-    MeetingId, MeetingState, Segment, SegmentId, Span, Speaker, Voice, format_utc,
-};
+use monday_core::meeting::{MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_utc};
 use monday_core::models::{self, Progress};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::store::{Store, WordedSegment};
+use monday_core::transcript::{Format, Loaded, voice_name};
 use monday_core::vad;
 use monday_core::{Command, Config, Engine, Event};
 
@@ -51,6 +50,10 @@ Commands:
   models download         Download missing model files (about 1.1 GB)
   meetings                List meetings
   show ID                 Print a meeting's transcript
+  export ID [--text] [--out FILE]
+                          Export a meeting with speaker names and times, as
+                          Markdown or, with --text, plain text. Prints it,
+                          or writes FILE (a .txt FILE is plain text)
   finalise ID             Process an interrupted or failed meeting
   search TEXT             Search every transcript
   devices                 List audio devices
@@ -98,6 +101,7 @@ fn main() -> ExitCode {
         ["models", "download"] => models_download(&data_dir),
         ["meetings"] => meetings(&data_dir),
         ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
+        ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
         ["finalise" | "finalize", id] => {
             parse_id(id).and_then(|id| finalise(&data_dir, compute, id))
         }
@@ -368,21 +372,6 @@ fn print_live(segment: &Segment) {
     println!("[{}] {who}: {}", clock(segment.span.start), segment.text);
 }
 
-fn speaker_name(speakers: &[Speaker], voice: Voice) -> String {
-    match voice {
-        Voice::Me => "Me".into(),
-        Voice::Remote(None) => "Unknown".into(),
-        Voice::Remote(Some(id)) => speakers.iter().find(|s| s.id == id).map_or_else(
-            || "Unknown".into(),
-            |s| {
-                s.name
-                    .clone()
-                    .unwrap_or_else(|| format!("Speaker {}", s.ordinal))
-            },
-        ),
-    }
-}
-
 fn print_meeting(store: &Store, meeting: MeetingId) -> Result {
     let found = store.meeting(meeting)?.ok_or("no such meeting")?;
     let speakers = store.speakers(meeting)?;
@@ -395,7 +384,7 @@ fn print_meeting(store: &Store, meeting: MeetingId) -> Result {
         println!(
             "[{}] {}: {}",
             clock(segment.span.start),
-            speaker_name(&speakers, segment.voice),
+            voice_name(&speakers, segment.voice),
             segment.text
         );
     }
@@ -564,6 +553,35 @@ fn meetings(data_dir: &DataDir) -> Result {
 
 fn show(data_dir: &DataDir, meeting: MeetingId) -> Result {
     print_meeting(&Store::open(data_dir)?, meeting)
+}
+
+/// Prints a meeting as Markdown or text, or writes it to a file.
+fn export(data_dir: &DataDir, meeting: MeetingId, args: &[&str]) -> Result {
+    let mut text = false;
+    let mut out = None;
+    let mut rest = args.iter();
+    while let Some(&arg) = rest.next() {
+        match arg {
+            "--text" => text = true,
+            "--out" => out = Some(PathBuf::from(rest.next().ok_or("--out needs a file")?)),
+            other => return Err(format!("unknown option {other}").into()),
+        }
+    }
+    let format = match &out {
+        _ if text => Format::Text,
+        Some(path) => Format::for_path(path),
+        None => Format::Markdown,
+    };
+    let loaded = Loaded::load(&Store::open(data_dir)?, meeting)?;
+    let rendered = loaded.transcript().render(format);
+    match out {
+        Some(path) => {
+            std::fs::write(&path, rendered)?;
+            eprintln!("Wrote {}", path.display());
+        }
+        None => print!("{rendered}"),
+    }
+    Ok(())
 }
 
 fn finalise(data_dir: &DataDir, compute: Compute, meeting: MeetingId) -> Result {

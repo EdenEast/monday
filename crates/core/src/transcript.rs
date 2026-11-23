@@ -1,0 +1,453 @@
+//! A meeting's transcript as people read it: speaker names, timestamps,
+//! pauses in order, and export to Markdown or plain text.
+//!
+//! Every UI uses these rules, so a copied or saved transcript reads the
+//! same as the one on screen.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Voice, format_utc};
+use crate::store::{Store, StoreError};
+
+/// One row of a transcript: a line, or a mark where the recording paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row<'a> {
+    Line(&'a Segment),
+    Pause(Pause),
+}
+
+/// Lines and pauses in meeting-clock order. Both come sorted. A pause goes
+/// before the lines that start at or after it: a line never spans a pause,
+/// because a paused track ends its open line.
+pub fn rows<'a>(segments: &'a [Segment], pauses: &[Pause]) -> Vec<Row<'a>> {
+    let mut rows = Vec::with_capacity(segments.len() + pauses.len());
+    let mut pauses = pauses.iter().peekable();
+    for segment in segments {
+        while let Some(pause) = pauses.next_if(|p| p.at <= segment.span.start) {
+            rows.push(Row::Pause(*pause));
+        }
+        rows.push(Row::Line(segment));
+    }
+    rows.extend(pauses.map(|p| Row::Pause(*p)));
+    rows
+}
+
+/// `m:ss`, or `h:mm:ss` past an hour.
+pub fn clock(at: Duration) -> String {
+    let seconds = at.as_secs();
+    let (h, m, s) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// The speaker's name, or "Speaker N".
+pub fn speaker_name(speaker: &Speaker) -> String {
+    speaker
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("Speaker {}", speaker.ordinal))
+}
+
+/// "Me", the speaker's name, "Speaker N", or "Remote" before diarization.
+pub fn voice_name(speakers: &[Speaker], voice: Voice) -> String {
+    match voice {
+        Voice::Me => "Me".into(),
+        Voice::Remote(None) => "Remote".into(),
+        Voice::Remote(Some(id)) => speakers
+            .iter()
+            .find(|s| s.id == id)
+            .map_or_else(|| "Remote".into(), speaker_name),
+    }
+}
+
+/// The meeting's title, or "Meeting N".
+pub fn meeting_title(meeting: &Meeting) -> String {
+    meeting
+        .title
+        .clone()
+        .unwrap_or_else(|| format!("Meeting {}", meeting.id))
+}
+
+/// How a meeting is exported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Markdown,
+    Text,
+}
+
+impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Text => "txt",
+        }
+    }
+
+    /// The format a file name asks for: `.txt` is text, and anything else
+    /// is Markdown.
+    pub fn for_path(path: &Path) -> Self {
+        let text = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+        if text { Self::Text } else { Self::Markdown }
+    }
+}
+
+/// Everything an export shows, borrowed from wherever it was loaded.
+#[derive(Debug, Clone, Copy)]
+pub struct Transcript<'a> {
+    pub meeting: &'a Meeting,
+    pub segments: &'a [Segment],
+    pub speakers: &'a [Speaker],
+    pub pauses: &'a [Pause],
+}
+
+/// A meeting loaded from the store for export.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub meeting: Meeting,
+    pub segments: Vec<Segment>,
+    pub speakers: Vec<Speaker>,
+    pub pauses: Vec<Pause>,
+}
+
+impl Loaded {
+    pub fn load(store: &Store, meeting: MeetingId) -> Result<Self, StoreError> {
+        Ok(Self {
+            meeting: store
+                .meeting(meeting)?
+                .ok_or(StoreError::NotFound("meeting"))?,
+            segments: store.transcript(meeting)?,
+            speakers: store.speakers(meeting)?,
+            pauses: store.pauses(meeting)?,
+        })
+    }
+
+    pub fn transcript(&self) -> Transcript<'_> {
+        Transcript {
+            meeting: &self.meeting,
+            segments: &self.segments,
+            speakers: &self.speakers,
+            pauses: &self.pauses,
+        }
+    }
+}
+
+impl Transcript<'_> {
+    /// The whole meeting in `format`: a heading with the title, date,
+    /// length and speakers, then every line with its time and speaker.
+    pub fn render(&self, format: Format) -> String {
+        let markdown = format == Format::Markdown;
+        let title = meeting_title(self.meeting);
+        let mut facts = vec![format_utc(self.meeting.started_at)];
+        if let Some(length) = self.length() {
+            facts.push(clock(length));
+        }
+        let mut names = vec![];
+        if self.segments.iter().any(|s| s.voice == Voice::Me) {
+            names.push("Me".to_owned());
+        }
+        names.extend(self.speakers.iter().map(speaker_name));
+        if !names.is_empty() {
+            facts.push(names.join(", "));
+        }
+
+        let facts = facts.join(" · ");
+        let mut out = if markdown {
+            format!(
+                "# {}\n\n{}\n\n## Transcript\n\n",
+                escape(&title),
+                escape(&facts)
+            )
+        } else {
+            format!("{title}\n{facts}\n\n")
+        };
+        for row in rows(self.segments, self.pauses) {
+            let line = match row {
+                Row::Line(segment) => {
+                    let at = clock(segment.span.start);
+                    let who = voice_name(self.speakers, segment.voice);
+                    if markdown {
+                        format!("**[{at}] {}:** {}", escape(&who), escape(&segment.text))
+                    } else {
+                        format!("[{at}] {who}: {}", segment.text)
+                    }
+                }
+                Row::Pause(pause) => {
+                    let paused = match pause.length {
+                        Some(length) => format!("Paused for {}", clock(length)),
+                        None => "Paused".to_owned(),
+                    };
+                    if markdown {
+                        format!("*[{}] {paused}.*", clock(pause.at))
+                    } else {
+                        format!("[{}] ({paused})", clock(pause.at))
+                    }
+                }
+            };
+            out += &line;
+            // Markdown needs a blank line between paragraphs.
+            out += if markdown { "\n\n" } else { "\n" };
+        }
+        if markdown {
+            out.truncate(out.trim_end().len());
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Wall-clock length, pauses included, as the window shows it.
+    fn length(&self) -> Option<Duration> {
+        let ended = self.meeting.state.ended_at()?;
+        ended.duration_since(self.meeting.started_at).ok()
+    }
+
+    /// A file name such as `2026-11-22 1400 Standup.md`. The date first, so
+    /// a folder of meetings sorts by time; the title made safe for every
+    /// file system.
+    pub fn file_name(&self, format: Format) -> String {
+        let when: String = format_utc(self.meeting.started_at)
+            .trim_end_matches(" UTC")
+            .chars()
+            .filter(|&c| c != ':')
+            .collect();
+        let title: String = meeting_title(self.meeting)
+            .chars()
+            .map(|c| {
+                if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        // Windows drops trailing dots and spaces, so a name could change.
+        let title = title.trim().trim_end_matches('.');
+        format!("{when} {title}.{}", format.extension())
+    }
+
+    /// Writes the export into `folder`, replacing an earlier export of the
+    /// same meeting and title. Writes a temporary file and renames it, so a
+    /// crash never leaves half a file. Returns the file's path.
+    pub fn save_into(&self, folder: &Path, format: Format) -> io::Result<PathBuf> {
+        fs::create_dir_all(folder)?;
+        let path = folder.join(self.file_name(format));
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, self.render(format))?;
+        fs::rename(&temporary, &path)?;
+        Ok(path)
+    }
+}
+
+/// Backslash-escapes the characters Markdown would read as formatting.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if r"\`*_[]<>#|~".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+    use std::time::UNIX_EPOCH;
+
+    use super::*;
+    use crate::meeting::{MeetingState, SegmentId, Span, SpeakerId};
+
+    const M1: MeetingId = MeetingId::new(1);
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    fn line(id: u64, start: u64, voice: Voice, text: &str) -> Segment {
+        Segment {
+            id: SegmentId::new(id),
+            meeting: M1,
+            span: Span::between(secs(start), secs(start + 1)),
+            text: text.into(),
+            voice,
+        }
+    }
+
+    fn pause(at: u64, length: Option<u64>) -> Pause {
+        Pause {
+            at: secs(at),
+            length: length.map(secs),
+        }
+    }
+
+    #[test]
+    fn pauses_sit_between_the_lines_around_them() {
+        let segments = [
+            line(1, 0, Voice::Me, ""),
+            line(2, 5, Voice::Me, ""),
+            line(3, 9, Voice::Me, ""),
+        ];
+        let order: Vec<_> = rows(
+            &segments,
+            &[pause(0, None), pause(5, None), pause(12, None)],
+        )
+        .into_iter()
+        .map(|row| match row {
+            Row::Line(s) => format!("line {}", s.id),
+            Row::Pause(p) => format!("pause {}", p.at.as_secs()),
+        })
+        .collect();
+        // A pause at the very start, one right before the line that starts
+        // where it ended, and one after everything said.
+        assert_eq!(
+            order,
+            [
+                "pause 0", "line 1", "pause 5", "line 2", "line 3", "pause 12"
+            ]
+        );
+        assert_eq!(rows(&segments, &[]).len(), 3);
+    }
+
+    #[test]
+    fn clock_formats() {
+        assert_eq!(clock(secs(0)), "0:00");
+        assert_eq!(clock(secs(75)), "1:15");
+        assert_eq!(clock(secs(3_725)), "1:02:05");
+    }
+
+    struct Fixture {
+        meeting: Meeting,
+        segments: Vec<Segment>,
+        speakers: Vec<Speaker>,
+        pauses: Vec<Pause>,
+    }
+
+    impl Fixture {
+        fn new(title: Option<&str>) -> Self {
+            let ada = SpeakerId::new(7);
+            Self {
+                meeting: Meeting {
+                    id: M1,
+                    title: title.map(Into::into),
+                    // 2024-02-29 13:37 UTC.
+                    started_at: UNIX_EPOCH + secs(1_709_213_820),
+                    state: MeetingState::Ready {
+                        ended_at: UNIX_EPOCH + secs(1_709_213_820 + 125),
+                    },
+                },
+                segments: vec![
+                    line(1, 3, Voice::Me, "Shall we start?"),
+                    line(2, 65, Voice::Remote(Some(ada)), "Budget is *fine*."),
+                    line(3, 70, Voice::Remote(None), "Agreed."),
+                ],
+                speakers: vec![Speaker {
+                    id: ada,
+                    meeting: M1,
+                    ordinal: NonZeroU32::MIN,
+                    name: Some("Ada".into()),
+                }],
+                pauses: vec![pause(30, Some(90))],
+            }
+        }
+
+        fn transcript(&self) -> Transcript<'_> {
+            Transcript {
+                meeting: &self.meeting,
+                segments: &self.segments,
+                speakers: &self.speakers,
+                pauses: &self.pauses,
+            }
+        }
+    }
+
+    #[test]
+    fn markdown_has_a_heading_speakers_times_and_pauses() {
+        let fixture = Fixture::new(Some("Q1 #planning"));
+        assert_eq!(
+            fixture.transcript().render(Format::Markdown),
+            "# Q1 \\#planning\n\
+             \n\
+             2024-02-29 13:37 UTC · 2:05 · Me, Ada\n\
+             \n\
+             ## Transcript\n\
+             \n\
+             **[0:03] Me:** Shall we start?\n\
+             \n\
+             *[0:30] Paused for 1:30.*\n\
+             \n\
+             **[1:05] Ada:** Budget is \\*fine\\*.\n\
+             \n\
+             **[1:10] Remote:** Agreed.\n"
+        );
+    }
+
+    #[test]
+    fn text_is_the_same_without_markup() {
+        let fixture = Fixture::new(None);
+        assert_eq!(
+            fixture.transcript().render(Format::Text),
+            "Meeting 1\n\
+             2024-02-29 13:37 UTC · 2:05 · Me, Ada\n\
+             \n\
+             [0:03] Me: Shall we start?\n\
+             [0:30] (Paused for 1:30)\n\
+             [1:05] Ada: Budget is *fine*.\n\
+             [1:10] Remote: Agreed.\n"
+        );
+    }
+
+    #[test]
+    fn file_names_sort_by_date_and_are_safe() {
+        let fixture = Fixture::new(Some("a/b: c?. "));
+        assert_eq!(
+            fixture.transcript().file_name(Format::Markdown),
+            "2024-02-29 1337 a-b- c-.md"
+        );
+        let untitled = Fixture::new(None);
+        assert_eq!(
+            untitled.transcript().file_name(Format::Text),
+            "2024-02-29 1337 Meeting 1.txt"
+        );
+    }
+
+    #[test]
+    fn saving_replaces_an_earlier_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("vault");
+        let mut fixture = Fixture::new(Some("Standup"));
+        let first = fixture
+            .transcript()
+            .save_into(&folder, Format::Markdown)
+            .unwrap();
+        fixture.segments.truncate(1);
+        let second = fixture
+            .transcript()
+            .save_into(&folder, Format::Markdown)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            fs::read_to_string(&second).unwrap(),
+            fixture.transcript().render(Format::Markdown)
+        );
+        assert_eq!(
+            fs::read_dir(&folder).unwrap().count(),
+            1,
+            "no temporary left"
+        );
+    }
+
+    #[test]
+    fn the_format_follows_the_extension() {
+        assert_eq!(Format::for_path(Path::new("a.TXT")), Format::Text);
+        assert_eq!(Format::for_path(Path::new("a.md")), Format::Markdown);
+        assert_eq!(Format::for_path(Path::new("a")), Format::Markdown);
+    }
+}

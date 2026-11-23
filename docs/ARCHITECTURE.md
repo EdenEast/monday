@@ -217,7 +217,7 @@ It is an open source alternative to Granola.
 
 ### D17. Settings live in one file and apply without a restart
 
-- The settings window holds the user's choices: the microphone, the output, and the global recording and pause shortcuts. It opens from the tray menu and from the main window.
+- The settings window holds the user's choices: the microphone, the output, the global recording and pause shortcuts, and the folder ready meetings are saved into (D20). It opens from the tray menu and from the main window.
 - They are stored in `settings.json` in the data folder. The main toolbar switches between light and dark mode for both desktop windows. Dark is the default.
 - A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
 - The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
@@ -264,6 +264,15 @@ It is an open source alternative to Granola.
 - GPUI has no text input, so the desktop crate has its own one-line field, based on GPUI's `input` example. Search and every rename use it.
 - It supports cursor and word movement, selection with keys and the mouse (double-click selects a word), copy, cut, paste, undo and redo, and IME composition through GPUI's platform input handler. Text wider than the field scrolls to keep the cursor in view.
 - The editing rules (`editor.rs`) are plain Rust and unit-tested. Offsets are UTF-8 on grapheme boundaries, converted to UTF-16 for the platform. A run of typing undoes as one step, and so does an IME composition.
+
+### D20. A meeting exports as Markdown or plain text (#24)
+
+- One meeting can be copied, or saved as Markdown or plain text, from the meeting view (**Copy Markdown**, **Copy text**, **Save…**). `monday-cli export <meeting>` prints or writes the same.
+- `monday_core::transcript` holds the rules every view shares: speaker names ("Me", the name, "Speaker N", or "Remote" before diarization), `m:ss` timestamps, and where pauses sit between lines. The window, the CLI and the export all use them, so a saved transcript reads like the one on screen.
+- **Markdown:** a `#` title, one line with the UTC start, the length and the speakers, then `## Transcript` with one paragraph per line, as `**[m:ss] Name:** text`. A pause is an italic line. Text that Markdown would read as formatting is backslash-escaped. Notes (#4) will go above the transcript under their own heading.
+- **Plain text:** the same content without markup, one line per transcript line.
+- **Save…** suggests a file name such as `2026-11-22 1400 Standup.md`: the date first so a folder sorts by time, and the title with characters Windows refuses replaced by `-`. A `.txt` name saves plain text, and any other name saves Markdown.
+- **Export folder:** when one is chosen in settings, the shell saves each meeting as Markdown into it once it becomes `Ready`, such as into an Obsidian vault. The same file is replaced if the meeting becomes `Ready` again (a retry), as long as its title has not changed. The write goes through a temporary file. A failure shows as a problem; the meeting itself is unaffected. Later renames are not exported again on their own; **Save…** writes a fresh copy.
 
 ## Crate layout
 
@@ -397,7 +406,8 @@ Spikes first, because each one can invalidate a decision.
 8. **Linux.** Wayland and PipeWire (D1, D3, D15). **Done.**
 9. **Pause and resume** (#15, D18). **Done.**
 10. **Import an audio file** (#16, D19). **Done.**
-11. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
+11. **Export** to Markdown and text (#24, D20). **Done.**
+12. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 

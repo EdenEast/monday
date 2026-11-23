@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FontWeight, ScrollHandle, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, Entity, FontWeight, ScrollHandle, Subscription,
+    Window, div, prelude::*, px,
 };
 use monday_core::Command;
 use monday_core::audio::{opus_file, playback};
@@ -16,7 +16,9 @@ use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, SpeakerId, Voice, format_utc,
 };
 
-use crate::library::{self, Detail, Row, meeting_title, speaker_name};
+use monday_core::transcript::{self, Format, Row, meeting_title, speaker_name};
+
+use crate::library::Detail;
 use crate::state::{AppState, clock};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{ButtonTone, Palette};
@@ -43,6 +45,8 @@ pub struct Browse {
     /// A line opened from a search hit: scrolled to and highlighted.
     pub revealed: Option<SegmentId>,
     pub scroll: ScrollHandle,
+    /// What the last copy or save did, shown under the meeting's actions.
+    pub exported: Option<String>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -79,6 +83,7 @@ impl Browse {
             playing: None,
             revealed: None,
             scroll: ScrollHandle::new(),
+            exported: None,
             _subscriptions: [on_search, on_edit],
         }
     }
@@ -112,6 +117,7 @@ impl MainView {
         self.browse.mode = Mode::Normal;
         self.browse.revealed = None;
         self.browse.playing = None;
+        self.browse.exported = None;
         self.state.update(cx, |state, cx| {
             if let Err(error) = state.library.select(meeting) {
                 state.problem(error.to_string());
@@ -124,7 +130,7 @@ impl MainView {
     fn reveal(&mut self, segment: SegmentId, cx: &mut Context<Self>) {
         let index = self.state.read(cx).library.selected.as_ref().and_then(|d| {
             // The transcript's children include the pause marks.
-            library::rows(&d.segments, &d.pauses)
+            transcript::rows(&d.segments, &d.pauses)
                 .iter()
                 .position(|row| matches!(row, Row::Line(s) if s.id == segment))
         });
@@ -143,6 +149,64 @@ impl MainView {
             })
             .detach();
         }
+    }
+
+    /// Copies the selected meeting with speaker names and times.
+    fn copy_meeting(&mut self, format: Format, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let Some(detail) = &state.library.selected else {
+            return;
+        };
+        let text = detail.transcript().render(format);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.browse.exported = Some(
+            match format {
+                Format::Markdown => "Copied as Markdown.",
+                Format::Text => "Copied as plain text.",
+            }
+            .to_owned(),
+        );
+        cx.notify();
+    }
+
+    /// Asks where to save the selected meeting, then writes it there: plain
+    /// text for a `.txt` name, and Markdown otherwise.
+    fn save_meeting(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let Some(detail) = &state.library.selected else {
+            return;
+        };
+        let transcript = detail.transcript();
+        let name = transcript.file_name(Format::Markdown);
+        // Both, because the format is known only once the name is chosen.
+        let markdown = transcript.render(Format::Markdown);
+        let text = transcript.render(Format::Text);
+        let folder = state
+            .settings
+            .export_folder
+            .clone()
+            .or_else(std::env::home_dir)
+            .unwrap_or_default();
+        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        cx.spawn(async move |view, cx| {
+            // The dialog was closed, or could not open.
+            let Ok(Ok(Some(path))) = picked.await else {
+                return;
+            };
+            let contents = match Format::for_path(&path) {
+                Format::Markdown => markdown,
+                Format::Text => text,
+            };
+            let message = match std::fs::write(&path, contents) {
+                Ok(()) => format!("Saved to {}.", path.display()),
+                Err(error) => format!("Could not save to {}: {error}", path.display()),
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.browse.exported = Some(message);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn edit(&mut self, mode: Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,6 +416,29 @@ impl MainView {
                     }),
                 )
                 .into_any_element(),
+            palette
+                .button(
+                    "copy-markdown",
+                    "Copy Markdown",
+                    cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.copy_meeting(Format::Markdown, cx);
+                    }),
+                )
+                .into_any_element(),
+            palette
+                .button(
+                    "copy-text",
+                    "Copy text",
+                    cx.listener(|view, _: &ClickEvent, _, cx| view.copy_meeting(Format::Text, cx)),
+                )
+                .into_any_element(),
+            palette
+                .button(
+                    "save-meeting",
+                    "Save…",
+                    cx.listener(|view, _: &ClickEvent, _, cx| view.save_meeting(cx)),
+                )
+                .into_any_element(),
         ];
         match &meeting.state {
             MeetingState::Interrupted => actions.push(
@@ -442,6 +529,9 @@ impl MainView {
                             ))),
                     )
                     .child(div().flex().flex_wrap().gap_2().children(actions))
+                    .when_some(self.browse.exported.clone(), |heading, text| {
+                        heading.child(palette.muted_text(text))
+                    })
                     .when_some(failure, |heading, text| {
                         heading.child(div().text_sm().text_color(palette.amber).child(text))
                     }),
@@ -544,7 +634,7 @@ impl MainView {
             "Paused until the app stopped"
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        for row in library::rows(&detail.segments, &detail.pauses) {
+        for row in transcript::rows(&detail.segments, &detail.pauses) {
             let segment = match row {
                 Row::Line(segment) => segment,
                 Row::Pause(pause) => {

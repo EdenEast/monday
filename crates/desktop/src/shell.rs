@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui::{px, size};
 use monday_core::data_dir::DataDir;
+use monday_core::meeting::MeetingId;
 use monday_core::{Command, Compute, Config, Engine, Event};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -284,10 +285,34 @@ impl Shell {
             cx.notify();
             reaction
         });
+        if let Event::MeetingReady { meeting } = event {
+            self.export_ready(*meeting, cx);
+        }
         self.show_tray(cx);
         if reaction.show_window {
             self.open_window(cx);
         }
+    }
+
+    /// Saves a meeting that just became ready into the export folder, if
+    /// one is chosen. A failure is shown as a problem.
+    fn export_ready(&self, meeting: MeetingId, cx: &mut App) {
+        self.state.update(cx, |state, cx| {
+            let Some(folder) = state.settings.export_folder.clone() else {
+                return;
+            };
+            match state.library.save_markdown(meeting, &folder) {
+                Ok(path) => log!("exported meeting {meeting} to {}", path.display()),
+                Err(error) => {
+                    log!("error: exporting meeting {meeting}: {error}");
+                    state.problem(format!(
+                        "Could not save meeting {meeting} to {}: {error}",
+                        folder.display()
+                    ));
+                    cx.notify();
+                }
+            }
+        });
     }
 
     /// Applies new settings at once and saves them. New devices apply from
@@ -332,6 +357,7 @@ impl Shell {
             }
             SettingsChange::Theme(theme) => new.theme = theme,
             SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
+            SettingsChange::ExportFolder(folder) => new.export_folder = folder,
         }
         if new.devices() != old.devices() {
             log!("devices: mic {:?}, output {:?}", new.mic, new.output);

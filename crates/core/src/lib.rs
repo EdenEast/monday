@@ -16,6 +16,8 @@
 //! - [`store`], [`data_dir`]: SQLite and the folder layout.
 //! - [`models`]: the model manifest and downloader.
 //! - [`meeting`]: the data model.
+//! - [`transcript`]: names, timestamps and pauses as people read them,
+//!   and export to Markdown or plain text.
 
 pub mod asr;
 pub mod audio;
@@ -31,6 +33,7 @@ pub mod models;
 mod onnx;
 pub mod pipeline;
 pub mod store;
+pub mod transcript;
 pub mod vad;
 
 pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event};

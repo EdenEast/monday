@@ -2,9 +2,12 @@
 //! with its transcript and speakers, and search results. Read straight from
 //! the store (ARCHITECTURE "Core API"); plain Rust, so it is unit-tested.
 
+use std::path::{Path, PathBuf};
+
 use monday_core::data_dir::DataDir;
 use monday_core::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Track, Voice};
 use monday_core::store::{SearchHit, Store, StoreError};
+use monday_core::transcript::{self, Format, Loaded, Transcript, meeting_title};
 
 /// Search results shown at most.
 const HITS: usize = 50;
@@ -19,57 +22,21 @@ pub struct Detail {
     pub pauses: Vec<Pause>,
 }
 
-/// One row of a transcript as shown: a line, or a mark where the recording
-/// paused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Row<'a> {
-    Line(&'a Segment),
-    Pause(Pause),
-}
-
-/// Lines and pauses in meeting-clock order. Both come sorted. A pause goes
-/// before the lines that start at or after it: a line never spans a pause,
-/// because a paused track ends its open line.
-pub fn rows<'a>(segments: &'a [Segment], pauses: &[Pause]) -> Vec<Row<'a>> {
-    let mut rows = Vec::with_capacity(segments.len() + pauses.len());
-    let mut pauses = pauses.iter().peekable();
-    for segment in segments {
-        while let Some(pause) = pauses.next_if(|p| p.at <= segment.span.start) {
-            rows.push(Row::Pause(*pause));
-        }
-        rows.push(Row::Line(segment));
-    }
-    rows.extend(pauses.map(|p| Row::Pause(*p)));
-    rows
-}
-
 impl Detail {
     /// "Me", the speaker's name, or "Speaker N".
     pub fn voice_name(&self, voice: Voice) -> String {
-        match voice {
-            Voice::Me => "Me".into(),
-            Voice::Remote(None) => "Remote".into(),
-            Voice::Remote(Some(id)) => self
-                .speakers
-                .iter()
-                .find(|s| s.id == id)
-                .map_or_else(|| "Remote".into(), speaker_name),
+        transcript::voice_name(&self.speakers, voice)
+    }
+
+    /// The meeting as copied or saved.
+    pub fn transcript(&self) -> Transcript<'_> {
+        Transcript {
+            meeting: &self.meeting,
+            segments: &self.segments,
+            speakers: &self.speakers,
+            pauses: &self.pauses,
         }
     }
-}
-
-pub fn speaker_name(speaker: &Speaker) -> String {
-    speaker
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("Speaker {}", speaker.ordinal))
-}
-
-pub fn meeting_title(meeting: &Meeting) -> String {
-    meeting
-        .title
-        .clone()
-        .unwrap_or_else(|| format!("Meeting {}", meeting.id))
 }
 
 pub struct Library {
@@ -146,6 +113,17 @@ impl Library {
         Ok(())
     }
 
+    /// Saves a meeting as Markdown into `folder`, as after each meeting
+    /// becomes ready. Returns the file's path.
+    pub fn save_markdown(
+        &self,
+        meeting: MeetingId,
+        folder: &Path,
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let loaded = Loaded::load(&self.store, meeting)?;
+        Ok(loaded.transcript().save_into(folder, Format::Markdown)?)
+    }
+
     /// The title of a meeting in the list, for search results.
     pub fn title_of(&self, meeting: MeetingId) -> String {
         self.meetings
@@ -160,45 +138,13 @@ mod tests {
     use std::num::NonZeroU32;
     use std::time::{Duration, UNIX_EPOCH};
 
-    use monday_core::meeting::{SegmentId, Source, Span};
+    use monday_core::meeting::{Source, Span};
     use monday_core::store::{Processed, Relabel};
 
     use super::*;
 
     fn span(a: u64) -> Span {
         Span::between(Duration::from_secs(a), Duration::from_secs(a + 1))
-    }
-
-    #[test]
-    fn pauses_sit_between_the_lines_around_them() {
-        let line = |id: u64, start: u64| Segment {
-            id: SegmentId::new(id),
-            meeting: MeetingId::new(1),
-            span: span(start),
-            text: String::new(),
-            voice: Voice::Me,
-        };
-        let pause = |at: u64| Pause {
-            at: Duration::from_secs(at),
-            length: None,
-        };
-        let segments = [line(1, 0), line(2, 5), line(3, 9)];
-        let order: Vec<_> = rows(&segments, &[pause(0), pause(5), pause(12)])
-            .into_iter()
-            .map(|row| match row {
-                Row::Line(s) => format!("line {}", s.id),
-                Row::Pause(p) => format!("pause {}", p.at.as_secs()),
-            })
-            .collect();
-        // A pause at the very start, one right before the line that starts
-        // where it ended, and one after everything said.
-        assert_eq!(
-            order,
-            [
-                "pause 0", "line 1", "pause 5", "line 2", "line 3", "pause 12"
-            ]
-        );
-        assert_eq!(rows(&segments, &[]).len(), 3);
     }
 
     #[test]

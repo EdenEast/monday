@@ -375,12 +375,7 @@ impl AppState {
 
 /// `m:ss`, or `h:mm:ss` past an hour.
 pub fn clock(seconds: u64) -> String {
-    let (h, m, s) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    monday_core::transcript::clock(Duration::from_secs(seconds))
 }
 
 #[cfg(test)]
@@ -613,12 +608,5 @@ mod tests {
         assert!(!state.is_importing());
         assert!(state.processing.is_empty());
         assert_eq!(state.problems.len(), 1);
-    }
-
-    #[test]
-    fn clock_formats() {
-        assert_eq!(clock(5), "0:05");
-        assert_eq!(clock(754), "12:34");
-        assert_eq!(clock(3_725), "1:02:05");
     }
 }

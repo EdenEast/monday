@@ -14,10 +14,10 @@ use gpui::{
 };
 use monday_core::Command;
 use monday_core::meeting::{Pause, Segment, Voice};
+use monday_core::transcript::{self, Row};
 
 use crate::Input;
 use crate::browse::Browse;
-use crate::library::{self, Row};
 use crate::settings::{self, SettingsChange, Shortcut, ThemeMode};
 use crate::state::{AppState, ModelState, clock};
 
@@ -469,7 +469,7 @@ impl MainView {
         let live = state.recording.as_ref().or(state.last.as_ref());
         let lines: Vec<AnyElement> = live
             .map(|live| {
-                library::rows(&live.segments, &live.pauses)
+                transcript::rows(&live.segments, &live.pauses)
                     .into_iter()
                     .map(|row| match row {
                         Row::Line(segment) => line(segment, palette),

@@ -1,5 +1,5 @@
 //! The settings window (ARCHITECTURE D17): audio devices, the recording and
-//! pause shortcuts and, on Windows, the graphics card.
+//! pause shortcuts, the export folder and, on Windows, the graphics card.
 //!
 //! The window only shows [`AppState::settings`] and sends a changed copy to
 //! the shell as [`Input::Settings`]; the shell applies, saves and reports
@@ -7,8 +7,8 @@
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    PathPromptOptions, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use monday_core::capture::cpal;
 use monday_core::{Compute, GPU_SUPPORTED};
@@ -234,6 +234,57 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// The folder each ready meeting is saved into as Markdown, with
+    /// buttons to choose one or turn it off.
+    fn export_folder(&self, settings: &Settings, cx: &Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
+        let inputs = self.inputs.clone();
+        let choose = palette.button("choose-export", "Choose folder…", move |_, _, cx| {
+            let picked = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Save meetings here".into()),
+            });
+            let inputs = inputs.clone();
+            cx.spawn(async move |_| {
+                let Ok(Ok(Some(paths))) = picked.await else {
+                    return;
+                };
+                if let Some(folder) = paths.into_iter().next() {
+                    let change = SettingsChange::ExportFolder(Some(folder));
+                    let _ = inputs.unbounded_send(Input::Settings(change));
+                }
+            })
+            .detach();
+        });
+        let current = settings
+            .export_folder
+            .as_ref()
+            .map_or_else(|| "Off".to_owned(), |folder| folder.display().to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().truncate().child(current))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(choose)
+                    .when(settings.export_folder.is_some(), |d| {
+                        d.child(palette.button(
+                            "export-off",
+                            "Turn off",
+                            cx.listener(|view, _: &ClickEvent, _, _| {
+                                view.change(SettingsChange::ExportFolder(None));
+                            }),
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn shortcut(&self, which: Shortcut, state: &AppState, cx: &Context<Self>) -> impl IntoElement {
         let palette = Palette::current(cx);
         let capturing = state.capturing_shortcut == Some(which);
@@ -407,6 +458,12 @@ impl Render for SettingsView {
                         self.device_list(Kind::Output, &settings, cx),
                     )),
             )
+            .child(palette.card().flex_none().p_4().child(section(
+                palette,
+                "Save meetings as Markdown",
+                "When a meeting is ready, Monday saves it as a Markdown file in this folder,                  such as an Obsidian vault.",
+                self.export_folder(&settings, cx),
+            )))
             .when(GPU_SUPPORTED, |d| {
                 d.child(palette.card().flex_none().p_4().child(section(
                     palette,
