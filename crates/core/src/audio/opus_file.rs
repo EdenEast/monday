@@ -286,14 +286,22 @@ pub fn read_range(path: &Path, from: Duration, to: Duration) -> io::Result<Decod
     let mut decoder =
         opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
 
-    // Packets of the first page, buffered until its granule tells where
-    // they start; `None` until that is known.
+    // If the seek starts on an audio page, buffer it to recover the
+    // starting position from its granule and packet durations.
     let mut first_page: Vec<ogg::Packet> = Vec::new();
-    let mut position: Option<u64> = None;
+    let mut position = 0;
     if goal > pre_skip && reader.seek_absgp(None, goal).map_err(|e| ogg_error(&e))? {
         while let Some(packet) = reader.read_packet().map_err(|e| ogg_error(&e))? {
-            let last = packet.last_in_page();
             let granule = packet.absgp_page();
+            // A seek near the beginning can land on the headers. After
+            // OpusTags, the next packet starts at decoded position zero.
+            if granule == 0 && packet.data.starts_with(b"OpusHead") {
+                continue;
+            }
+            if granule == 0 && packet.data.starts_with(b"OpusTags") {
+                break;
+            }
+            let last = packet.last_in_page();
             first_page.push(packet);
             if last {
                 let mut length = 0u64;
@@ -302,16 +310,14 @@ pub fn read_range(path: &Path, from: Duration, to: Duration) -> io::Result<Decod
                         .get_nb_samples(&packet.data)
                         .map_err(|e| opus_error(&e))? as u64;
                 }
-                position = Some(granule.saturating_sub(length));
+                position = granule.saturating_sub(length);
                 break;
             }
         }
     } else {
         // From the start: skip the comment header.
         let _ = reader.read_packet();
-        position = Some(0);
     }
-    let mut position = position.unwrap_or(0);
 
     let width = usize::from(channels);
     let mut out = vec![0f32; 5_760 * width];
@@ -469,6 +475,24 @@ mod tests {
         std::fs::write(&path, &bytes[..bytes.len() - 500]).unwrap();
         let decoded = read_all(&path).unwrap();
         assert!(within_lookahead(decoded.samples.len(), 48_000));
+    }
+
+    #[test]
+    fn an_early_range_matches_the_full_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.opus");
+        let mut writer = OpusWriter::create(&path, 1).unwrap();
+        writer.write(&tone(48_000 * 2, 1)).unwrap();
+        writer.finish().unwrap();
+
+        let range = read_range(
+            &path,
+            Duration::from_millis(270),
+            Duration::from_millis(1_200),
+        )
+        .unwrap();
+        let full = read_all(&path).unwrap();
+        assert_eq!(range.samples, full.samples[270 * 48..1_200 * 48]);
     }
 
     #[test]
