@@ -10,6 +10,7 @@
 //! - [`engine`]: the engine threads and the command/event API.
 //! - [`pipeline`]: track workers, the transcriber thread and processing.
 //! - [`clock`]: the meeting clock, which stops while paused.
+//! - [`import`]: an audio file made into a meeting.
 //! - [`capture`], [`vad`], [`asr`], [`diarize`], [`dedupe`]: the stages.
 //! - [`audio`]: timeline gap fill, resampling, Opus and WAV files.
 //! - [`store`], [`data_dir`]: SQLite and the folder layout.
@@ -24,6 +25,7 @@ pub mod data_dir;
 pub mod dedupe;
 pub mod diarize;
 pub mod engine;
+pub mod import;
 pub mod meeting;
 pub mod models;
 mod onnx;

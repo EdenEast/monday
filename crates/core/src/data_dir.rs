@@ -5,6 +5,7 @@
 //! <root>/monday.db
 //! <root>/models/...          downloaded model files (D9)
 //! <root>/audio/<meeting>/    mic.opus, system.opus (D10)
+//! <root>/audio/import-*.opus.part  the track of a file being imported (#16)
 //! ```
 
 use std::path::{Path, PathBuf};

@@ -32,11 +32,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::BoxError;
 use crate::Compute;
-use crate::asr::{Parakeet, Transcriber};
+use crate::asr::{Parakeet, Transcriber, Transcript};
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::audio::resample::{Resampler, downmix, remix};
 use crate::audio::timeline::{Timeline, frames_to_duration};
@@ -45,9 +45,9 @@ use crate::clock::MeetingClock;
 use crate::dedupe;
 use crate::diarize::{self, Diarizer, Sortformer};
 use crate::engine::{EngineError, Event};
-use crate::meeting::{MeetingId, Source, Span};
+use crate::meeting::{MeetingId, MeetingState, Source, Span};
 use crate::models::{self, ModelFile};
-use crate::store::{Processed, Store};
+use crate::store::{NewSegment, Processed, Store};
 use crate::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
 /// Builds the models the pipeline runs. [`LocalModels`] is the real one;
@@ -120,8 +120,8 @@ impl TrackWorker {
     /// Runs until capture closes the buffer channel. Returns the track's
     /// length.
     pub fn run(mut self) -> Duration {
-        let mut vad = match self.models.vad(self.source) {
-            Ok(vad) => Some(vad),
+        let mut speech = match self.models.vad(self.source) {
+            Ok(vad) => Some(SpeechPath::new(vad)),
             Err(error) => {
                 report(
                     &self.events,
@@ -133,7 +133,6 @@ impl TrackWorker {
         let channels = usize::from(self.channels.get());
         let mut timeline = Timeline::new(opus_file::RATE);
         let mut to_file: Option<(u32, Resampler)> = None;
-        let mut to_speech = Resampler::new(opus_file::RATE, vad::RATE);
         let mut audio_ok = true;
         let mut converted = Vec::new();
         let mut scratch = Vec::new();
@@ -153,31 +152,26 @@ impl TrackWorker {
                     );
                     let frames = (converted.len() / channels) as u64;
                     let silence = timeline.place(buffer.at, frames, now);
-                    self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
-                    self.audio(&converted, &mut vad, &mut to_speech, &mut audio_ok);
+                    self.silence(silence, &mut speech, &mut audio_ok);
+                    self.audio(&converted, &mut speech, &mut audio_ok);
                 }
                 Ok(Feed::Paused(at)) => {
                     let silence = timeline.finish(at);
-                    self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
-                    self.settle(&mut vad, &mut audio_ok);
+                    self.silence(silence, &mut speech, &mut audio_ok);
+                    self.settle(&mut speech, &mut audio_ok);
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             let silence = timeline.tick(self.clock.now());
-            self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
+            self.silence(silence, &mut speech, &mut audio_ok);
         }
         if let Some(&stop) = self.stop_at.get() {
             let silence = timeline.finish(stop);
-            self.silence(silence, &mut vad, &mut to_speech, &mut audio_ok);
+            self.silence(silence, &mut speech, &mut audio_ok);
         }
-        if let Some(vad) = &mut vad {
-            let mut tail = Vec::new();
-            to_speech.flush(&mut tail);
-            let chunks = vad.feed(&tail).and_then(|mut chunks| {
-                chunks.extend(vad.flush()?);
-                Ok(chunks)
-            });
+        if let Some(speech) = &mut speech {
+            let chunks = speech.finish();
             self.send_chunks(chunks);
         }
         if let Err(error) = self.writer.finish() {
@@ -194,9 +188,9 @@ impl TrackWorker {
 
     /// The recording paused: store the speech so far and put the audio on
     /// disk. The VAD carries on from here when the recording resumes.
-    fn settle(&mut self, vad: &mut Option<Box<dyn Vad>>, audio_ok: &mut bool) {
-        if let Some(vad) = vad {
-            let chunks = vad.flush();
+    fn settle(&mut self, speech: &mut Option<SpeechPath>, audio_ok: &mut bool) {
+        if let Some(speech) = speech {
+            let chunks = speech.settle();
             self.send_chunks(chunks);
         }
         if *audio_ok && let Err(error) = self.writer.flush() {
@@ -208,13 +202,7 @@ impl TrackWorker {
         }
     }
 
-    fn silence(
-        &mut self,
-        mut frames: u64,
-        vad: &mut Option<Box<dyn Vad>>,
-        to_speech: &mut Resampler,
-        audio_ok: &mut bool,
-    ) {
+    fn silence(&mut self, mut frames: u64, speech: &mut Option<SpeechPath>, audio_ok: &mut bool) {
         let block = vec![
             0f32;
             usize::try_from(SILENCE_BLOCK).unwrap_or(0)
@@ -223,19 +211,13 @@ impl TrackWorker {
         while frames > 0 {
             let n = frames.min(SILENCE_BLOCK);
             let samples = usize::try_from(n).unwrap_or(0) * usize::from(self.channels.get());
-            self.audio(&block[..samples], vad, to_speech, audio_ok);
+            self.audio(&block[..samples], speech, audio_ok);
             frames -= n;
         }
     }
 
     /// Writes 48 kHz track-format samples and feeds the VAD.
-    fn audio(
-        &mut self,
-        samples: &[f32],
-        vad: &mut Option<Box<dyn Vad>>,
-        to_speech: &mut Resampler,
-        audio_ok: &mut bool,
-    ) {
+    fn audio(&mut self, samples: &[f32], speech: &mut Option<SpeechPath>, audio_ok: &mut bool) {
         if samples.is_empty() {
             return;
         }
@@ -246,15 +228,10 @@ impl TrackWorker {
                 EngineError::Audio(format!("saving the {} track: {error}", self.source.name())),
             );
         }
-        let Some(vad) = vad else {
-            return;
-        };
-        let mut mono = Vec::with_capacity(samples.len() / usize::from(self.channels.get()));
-        downmix(samples, usize::from(self.channels.get()), &mut mono);
-        let mut speech = Vec::with_capacity(mono.len() / 3 + 1);
-        to_speech.process(&mono, &mut speech);
-        let chunks = vad.feed(&speech);
-        self.send_chunks(chunks);
+        if let Some(speech) = speech {
+            let chunks = speech.feed(samples, usize::from(self.channels.get()));
+            self.send_chunks(chunks);
+        }
     }
 
     fn send_chunks(&self, chunks: Result<Vec<SpeechChunk>, BoxError>) {
@@ -271,6 +248,55 @@ impl TrackWorker {
                 EngineError::Transcription(format!("voice detection: {error}")),
             ),
         }
+    }
+}
+
+/// A track's way from audio to speech chunks: a mono mix of its 48 kHz
+/// audio, resampled to 16 kHz and cut by the VAD. Recordings and imports
+/// share it, so both chunk speech the same way.
+pub(crate) struct SpeechPath {
+    vad: Box<dyn Vad>,
+    to_speech: Resampler,
+    mono: Vec<f32>,
+    speech: Vec<f32>,
+}
+
+impl SpeechPath {
+    pub(crate) fn new(vad: Box<dyn Vad>) -> Self {
+        Self {
+            vad,
+            to_speech: Resampler::new(opus_file::RATE, vad::RATE),
+            mono: Vec::new(),
+            speech: Vec::new(),
+        }
+    }
+
+    /// Feeds interleaved 48 kHz samples with `channels` channels. Returns
+    /// the chunks that ended within them.
+    pub(crate) fn feed(
+        &mut self,
+        samples: &[f32],
+        channels: usize,
+    ) -> Result<Vec<SpeechChunk>, BoxError> {
+        self.mono.clear();
+        downmix(samples, channels, &mut self.mono);
+        self.speech.clear();
+        self.to_speech.process(&self.mono, &mut self.speech);
+        self.vad.feed(&self.speech)
+    }
+
+    /// Ends the open chunk, as at a pause. Feeding may carry on afterwards.
+    pub(crate) fn settle(&mut self) -> Result<Vec<SpeechChunk>, BoxError> {
+        self.vad.flush()
+    }
+
+    /// The end of the track: the resampler's tail and the last chunk.
+    pub(crate) fn finish(&mut self) -> Result<Vec<SpeechChunk>, BoxError> {
+        self.speech.clear();
+        self.to_speech.flush(&mut self.speech);
+        let mut chunks = self.vad.feed(&self.speech)?;
+        chunks.extend(self.vad.flush()?);
+        Ok(chunks)
     }
 }
 
@@ -340,30 +366,17 @@ pub fn transcribe(
                 continue;
             }
         };
-        if transcript.text.is_empty() {
+        let Some(line) = segment(&chunk, transcript) else {
             continue;
-        }
-        let span = match (transcript.words.first(), transcript.words.last()) {
-            (Some(first), Some(last)) => Span::between(first.span.start, last.span.end()),
-            _ => Span {
-                start: chunk.start,
-                len: frames_to_duration(chunk.samples.len() as u64, vad::RATE),
-            },
         };
         // Live latency: how long after the speech ended its text is stored.
         log::debug!(
             "{} segment at {:.1} s, {:.2} s after its speech ended",
             chunk.source.name(),
-            span.start.as_secs_f64(),
-            clock.now().saturating_sub(span.end()).as_secs_f64()
+            line.span.start.as_secs_f64(),
+            clock.now().saturating_sub(line.span.end()).as_secs_f64()
         );
-        match store.insert_segment(
-            meeting,
-            chunk.source,
-            span,
-            &transcript.text,
-            &transcript.words,
-        ) {
+        match store.insert_segment(meeting, chunk.source, line.span, &line.text, &line.words) {
             Ok(segment) => {
                 let _ = events.send(Event::Segment(segment));
             }
@@ -372,11 +385,32 @@ pub fn transcribe(
     }
 }
 
+/// A chunk's transcript as a transcript line, placed on the meeting clock
+/// from its first word to its last, or over the whole chunk if it has no
+/// word times. `None` if nothing was said.
+pub(crate) fn segment(chunk: &SpeechChunk, transcript: Transcript) -> Option<NewSegment> {
+    if transcript.text.is_empty() {
+        return None;
+    }
+    let span = match (transcript.words.first(), transcript.words.last()) {
+        (Some(first), Some(last)) => Span::between(first.span.start, last.span.end()),
+        _ => Span {
+            start: chunk.start,
+            len: frames_to_duration(chunk.samples.len() as u64, vad::RATE),
+        },
+    };
+    Some(NewSegment {
+        span,
+        text: transcript.text,
+        words: transcript.words,
+    })
+}
+
 /// Why processing stopped early.
 #[derive(Debug)]
 pub enum ProcessError {
-    /// The engine is shutting down; the meeting stays `Processing` and is
-    /// processed again on the next start.
+    /// Asked to stop: the engine is shutting down, or an import was
+    /// cancelled. The caller decides what happens to the meeting.
     Cancelled,
     Failed(String),
 }
@@ -386,6 +420,9 @@ impl<E: std::fmt::Display> From<E> for ProcessError {
         Self::Failed(error.to_string())
     }
 }
+
+/// Processing and import progress is reported at most this often.
+pub(crate) const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// Diarized samples are fed in blocks of this length.
 const DIARIZE_BLOCK: usize = 10 * vad::RATE as usize;
@@ -443,6 +480,58 @@ pub fn process(
     )?;
     progress(1.0);
     Ok(())
+}
+
+/// Diarizes a stopped meeting. Returns its outcome for the caller to send:
+/// `MeetingReady`, or `MeetingFailed` with the meeting marked `Failed`.
+/// Returns `None` when cancelled; the meeting then stays `Processing`.
+pub(crate) fn diarize_meeting(
+    store: &Store,
+    models: &dyn Models,
+    meeting: MeetingId,
+    ended_at: SystemTime,
+    compute: Compute,
+    events: &SyncSender<Event>,
+    cancel: &AtomicBool,
+) -> Option<Event> {
+    let _ = events.send(Event::Processing {
+        meeting,
+        progress: 0.0,
+    });
+    let mut last = Instant::now();
+    let result = models
+        .diarizer(compute)
+        .map_err(|error| ProcessError::Failed(error.to_string()))
+        .and_then(|mut diarizer| {
+            process(
+                store,
+                meeting,
+                ended_at,
+                diarizer.as_mut(),
+                cancel,
+                &mut |progress| {
+                    if last.elapsed() >= PROGRESS_EVERY {
+                        last = Instant::now();
+                        let _ = events.send(Event::Processing { meeting, progress });
+                    }
+                },
+            )
+        });
+    match result {
+        Ok(()) => Some(Event::MeetingReady { meeting }),
+        Err(ProcessError::Cancelled) => None,
+        Err(ProcessError::Failed(error)) => {
+            log::error!("processing meeting {meeting} failed: {error}");
+            let failed = MeetingState::Failed {
+                ended_at,
+                error: error.clone(),
+            };
+            if let Err(store_error) = store.set_state(meeting, &failed) {
+                log::error!("could not record the failure: {store_error}");
+            }
+            Some(Event::MeetingFailed { meeting, error })
+        }
+    }
 }
 
 fn diarize_track(

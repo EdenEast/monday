@@ -366,7 +366,9 @@ impl Shell {
             Look::Paused
         } else if state.is_recording() {
             Look::Recording
-        } else if !state.processing.is_empty() || matches!(state.models, ModelState::Downloading(_))
+        } else if !state.processing.is_empty()
+            || state.is_importing()
+            || matches!(state.models, ModelState::Downloading(_))
         {
             Look::Busy
         } else {

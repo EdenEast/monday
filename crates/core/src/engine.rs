@@ -11,9 +11,12 @@
 //!   (see [`crate::pipeline`]). Pausing stops capture, which releases the
 //!   devices, and the meeting clock; resuming starts capture again into the
 //!   same workers (see [`crate::clock`]);
-//! - the processor finishes stopped meetings one at a time: it waits for
-//!   their transcription to drain, then diarizes;
-//! - a download thread while models download.
+//! - the processor finishes stopped and imported meetings one at a time: it
+//!   waits for their transcription to drain, then diarizes;
+//! - a download thread while models download;
+//! - an import thread while a file is transcribed (see [`crate::import`]).
+//!   It hands the new meeting to the processor; the import's cancel reaches
+//!   that job too. One import runs at a time.
 //!
 //! On start, meetings left `Recording` by a crash become `Interrupted`
 //! (D14) and can be finalised with [`Command::ProcessMeeting`]. Meetings
@@ -21,6 +24,7 @@
 
 use std::fmt;
 use std::num::NonZeroU16;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, OnceLock};
@@ -33,9 +37,10 @@ use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
+use crate::import;
 use crate::meeting::{MeetingId, MeetingState, Segment, SegmentId, Source, SpeakerId, Track};
 use crate::models::{self, ModelFile, Progress};
-use crate::pipeline::{self, LocalModels, Models, ProcessError, TrackWorker};
+use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
 use crate::store::{self, Store, StoreError};
 use crate::vad::SpeechChunk;
 
@@ -43,8 +48,6 @@ use crate::vad::SpeechChunk;
 const COMMAND_CAPACITY: usize = 16;
 /// Queued events. Senders wait when this is full, so drain the receiver.
 const EVENT_CAPACITY: usize = 256;
-/// Processing and download progress is reported at most this often.
-const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// Engine settings.
 #[derive(Clone)]
@@ -134,6 +137,12 @@ pub enum Command {
     /// processing on. A recording in progress, and processing already
     /// queued, keep their choice.
     UseCompute(Compute),
+    /// Makes a meeting from an audio file (#16): WAV, MP3, M4A/AAC, FLAC,
+    /// Ogg Vorbis or Opus. One import runs at a time.
+    ImportFile(PathBuf),
+    /// Stops the running import and removes what it made. Does nothing if
+    /// no import is running.
+    CancelImport,
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -181,6 +190,24 @@ pub enum Event {
     },
     MeetingDeleted {
         meeting: MeetingId,
+    },
+    /// A file is being decoded and transcribed; `progress` runs from 0 to
+    /// 1. No meeting exists yet.
+    Importing {
+        file: PathBuf,
+        progress: f32,
+    },
+    /// The imported file is now a `Processing` meeting. `Processing` and
+    /// then `MeetingReady` or `MeetingFailed` follow, as for a recording.
+    Imported {
+        meeting: MeetingId,
+    },
+    /// The import stopped on request. If its meeting already existed, it
+    /// was deleted, and `MeetingDeleted` came first.
+    ImportCancelled,
+    /// The file could not be imported; nothing was kept.
+    ImportFailed {
+        error: String,
     },
     ModelDownload(Progress),
     /// Every model file is installed.
@@ -275,6 +302,9 @@ impl Engine {
         if let Err(error) = engine_store.remove_orphan_audio() {
             log::warn!("could not remove leftover audio: {error}");
         }
+        // From an import the app stopped during; the file it came from is
+        // untouched.
+        import::remove_stale_scratch(&config.data_dir);
         let (commands, inbox) = mpsc::sync_channel(COMMAND_CAPACITY);
         let (events, outbox) = mpsc::sync_channel(EVENT_CAPACITY);
         let thread_config = config.clone();
@@ -382,6 +412,15 @@ struct Job {
     threads: Option<SessionThreads>,
     /// Where diarization runs: the setting when the job was queued.
     compute: Compute,
+    /// Present for an imported file: its cancel stops diarization, and the
+    /// import ends when the job does.
+    import: Option<Arc<import::Control>>,
+}
+
+/// The latest import.
+struct ImportRun {
+    control: Arc<import::Control>,
+    thread: JoinHandle<()>,
 }
 
 struct EngineThread {
@@ -393,6 +432,7 @@ struct EngineThread {
     processor: Option<JoinHandle<()>>,
     cancel: Arc<AtomicBool>,
     download: Option<JoinHandle<()>>,
+    import: Option<ImportRun>,
 }
 
 impl EngineThread {
@@ -416,6 +456,7 @@ impl EngineThread {
             processor,
             cancel,
             download: None,
+            import: None,
         }
     }
 
@@ -441,6 +482,14 @@ impl EngineThread {
         self.cancel.store(true, Ordering::Relaxed);
         if self.recording.is_some() {
             let _ = self.stop();
+        }
+        // Before the processor goes: an import may be queueing its meeting,
+        // or the processor diarizing it.
+        if let Some(run) = self.import.take() {
+            run.control.shut_down();
+            if run.thread.join().is_err() {
+                log::error!("the import thread panicked");
+            }
         }
         self.jobs = None;
         if let Some(processor) = self.processor.take()
@@ -488,6 +537,13 @@ impl EngineThread {
             }
             Command::UseCompute(compute) => {
                 self.config.compute = compute;
+                Ok(())
+            }
+            Command::ImportFile(file) => self.import(file),
+            Command::CancelImport => {
+                if let Some(run) = self.import.as_ref().filter(|run| run.control.is_busy()) {
+                    run.control.cancel();
+                }
                 Ok(())
             }
         }
@@ -647,6 +703,7 @@ impl EngineThread {
             ended_at,
             threads: Some(threads),
             compute,
+            import: None,
         });
         state.map_err(EngineError::from)
     }
@@ -725,6 +782,7 @@ impl EngineThread {
                         ended_at,
                         threads: None,
                         compute: self.config.compute,
+                        import: None,
                     });
                 }
             }
@@ -756,6 +814,7 @@ impl EngineThread {
             ended_at,
             threads: None,
             compute: self.config.compute,
+            import: None,
         });
         Ok(())
     }
@@ -804,6 +863,42 @@ impl EngineThread {
         }
         self.store.delete_meeting(meeting)?;
         self.emit(Event::MeetingDeleted { meeting });
+        Ok(())
+    }
+
+    fn import(&mut self, file: PathBuf) -> Result<(), EngineError> {
+        if self
+            .import
+            .as_ref()
+            .is_some_and(|run| run.control.is_busy())
+        {
+            return Err(EngineError::NotAllowed(
+                "another file is being imported; wait for it or cancel it".into(),
+            ));
+        }
+        if let Some(done) = self.import.take() {
+            // It has ended, or is sending its last events.
+            let _ = done.thread.join();
+        }
+        if !self.config.models.missing().is_empty() {
+            return Err(EngineError::ModelsMissing);
+        }
+        let control = import::Control::new();
+        let (config, events, jobs) = (self.config.clone(), self.events.clone(), self.jobs.clone());
+        let thread_control = control.clone();
+        let thread = spawn("import", move || {
+            import::run(&config, &file, &events, &thread_control, |imported| {
+                let job = Job {
+                    meeting: imported.meeting,
+                    ended_at: imported.ended_at,
+                    threads: None,
+                    compute: config.compute,
+                    import: Some(thread_control.clone()),
+                };
+                jobs.is_some_and(|jobs| jobs.send(job).is_ok())
+            });
+        })?;
+        self.import = Some(ImportRun { control, thread });
         Ok(())
     }
 
@@ -864,6 +959,10 @@ fn run_processor(
                 if let Some(threads) = job.threads {
                     threads.join();
                 }
+                if let Some(control) = job.import {
+                    let error = format!("could not open the store: {error}");
+                    control.end(events, [Event::ImportFailed { error }]);
+                }
             }
             return;
         }
@@ -872,49 +971,28 @@ fn run_processor(
         if let Some(threads) = job.threads {
             threads.join();
         }
-        if cancel.load(Ordering::Relaxed) {
-            continue;
-        }
-        let meeting = job.meeting;
-        let _ = events.send(Event::Processing {
-            meeting,
-            progress: 0.0,
-        });
-        let mut last = Instant::now();
-        let result = config
-            .models
-            .diarizer(job.compute)
-            .map_err(|error| ProcessError::Failed(error.to_string()))
-            .and_then(|mut diarizer| {
-                pipeline::process(
-                    &store,
-                    meeting,
-                    job.ended_at,
-                    diarizer.as_mut(),
-                    cancel,
-                    &mut |progress| {
-                        if last.elapsed() >= PROGRESS_EVERY {
-                            last = Instant::now();
-                            let _ = events.send(Event::Processing { meeting, progress });
-                        }
-                    },
-                )
-            });
-        match result {
-            Ok(()) => {
-                let _ = events.send(Event::MeetingReady { meeting });
-            }
-            Err(ProcessError::Cancelled) => {}
-            Err(ProcessError::Failed(error)) => {
-                log::error!("processing meeting {meeting} failed: {error}");
-                let failed = MeetingState::Failed {
-                    ended_at: job.ended_at,
-                    error: error.clone(),
-                };
-                if let Err(store_error) = store.set_state(meeting, &failed) {
-                    log::error!("could not record the failure: {store_error}");
+        // An import's own flag also stops it on a cancel; the engine sets
+        // it at shutdown too.
+        let stop = job.import.as_ref().map_or(cancel, |c| c.stop_flag());
+        let outcome = if cancel.load(Ordering::Relaxed) {
+            None
+        } else {
+            pipeline::diarize_meeting(
+                &store,
+                config.models.as_ref(),
+                job.meeting,
+                job.ended_at,
+                job.compute,
+                events,
+                stop,
+            )
+        };
+        match &job.import {
+            Some(control) => import::finished(&store, Some(job.meeting), outcome, control, events),
+            None => {
+                if let Some(outcome) = outcome {
+                    let _ = events.send(outcome);
                 }
-                let _ = events.send(Event::MeetingFailed { meeting, error });
             }
         }
     }

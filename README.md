@@ -2,7 +2,7 @@
 
 A privacy-first meeting recorder and transcriber that runs fully on your device.
 
-It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. Nothing leaves the machine by default; the only network call is the one-time model download.
+It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. It can also import a recording made elsewhere, such as on a phone. Nothing leaves the machine by default; the only network call is the one-time model download.
 
 Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android comes later.
 
@@ -14,7 +14,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decision
 crates/
   core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
   desktop/   monday-desktop  Tray app: tray icon, global hotkey, on-demand GPUI windows.
-  cli/       monday-cli      Headless dev tool: record, transcribe, models, meetings.
+  cli/       monday-cli      Headless dev tool: record, import, transcribe, models, meetings.
 ```
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
@@ -70,6 +70,7 @@ Other commands:
 ```sh
 monday-cli record --seconds 60              # stop by itself
 monday-cli record --replay mic.wav system.wav [--fast]   # replay files instead of capturing
+monday-cli import memo.m4a                  # a recording as a meeting; Enter cancels
 monday-cli transcribe call.wav --diarize    # one file, offline
 monday-cli meetings                         # list meetings
 monday-cli show 3                           # print a transcript
@@ -91,6 +92,7 @@ cargo run -p monday-desktop
 - Press `Ctrl+Alt+R` to start or stop a recording. You can change this shortcut in Settings. The tray dot turns red while recording and amber while processing.
 - Press `Ctrl+Alt+P` to pause a recording for a private moment, and again to resume. Pause and Resume are also in the tray menu and the window. Nothing is recorded while paused, and the microphone is released. The tray icon shows two blue bars, and the transcript marks where the pause was.
 - The window shows the live transcript. Closing it does not stop a recording.
+- **Import file** in the window, or dropping a file onto the window, turns an audio file (WAV, MP3, M4A/AAC, FLAC, Ogg Vorbis or Opus) into a meeting. Every speaker comes from speaker separation; there is no "Me". The header shows the progress, and the same button cancels.
 - The sidebar lists past meetings and searches every transcript.
 - In a meeting you can rename it and its speakers, merge two speakers, move a line to another speaker (click the speaker's name), play any line with ▶, finalise an interrupted meeting, and delete a meeting with its audio.
 - Left-click the tray icon, or use its menu, to open the window.

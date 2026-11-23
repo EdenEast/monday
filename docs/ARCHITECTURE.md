@@ -161,7 +161,7 @@ It is an open source alternative to Granola.
 - One SQLite database holds meetings, transcript segments and speakers, with full-text search (FTS5) over transcripts.
 - Audio files live in a folder next to it, one folder per meeting.
 - SQLite works on Android too, so the schema is shared.
-- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The data folder is `%LOCALAPPDATA%\Monday` on Windows (the XDG data folder elsewhere): `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
+- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The data folder is `%LOCALAPPDATA%\Monday` on Windows (the XDG data folder elsewhere): `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. An import in progress writes `audio/import-*.opus.part` (D19). The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
 
 ### D12. Concurrency: dedicated threads and bounded channels
 
@@ -242,6 +242,23 @@ It is an open source alternative to Granola.
 - Pausing a paused recording, or resuming one that is capturing, does nothing, so a repeated key press is harmless.
 - Rejected: keeping the streams open and discarding buffers. It is simpler, but the microphone stays in use during a private moment. Also rejected: keeping wall-clock time and writing silence for the pause. Long pauses would fill the files and the diarizer with silence.
 
+### D19. An audio file can be imported as a meeting (#16)
+
+- For recordings made elsewhere, such as on a phone or a voice recorder, until the Android app exists. The window's **Import file** button, a file dropped onto the window, and `monday-cli import <file>` all send `Command::ImportFile`.
+- **Drag and drop:** GPUI delivers files dropped from the file manager as `ExternalPaths` (OLE on Windows, the Wayland data device on Linux). While files are dragged over the window, an overlay says a drop imports them, or that another import is running. Folders are skipped. Of several files, the first is imported and a note says one is imported at a time. Measured on Windows with a real OLE drag: the overlay shows, and the dropped MP3 became a `Ready` meeting.
+- **Formats:** WAV, MP3, M4A/AAC, FLAC, Ogg Vorbis and Ogg Opus. Symphonia (pure Rust, MPL-2.0) reads every container and codec except Opus, which it cannot decode. An Ogg Opus file goes through the libopus reader Monday's own tracks use (`audio::decode`). That reader also takes an Ogg Opus file Symphonia refuses because its last page is torn, and conceals a damaged packet with libopus's packet loss concealment, so later audio keeps its timing. Opus in another container (such as MP4) is refused with a clear message.
+- **The file becomes one track: the system track.** Diarization already splits that track into speakers, so all of an import's speakers come from Sortformer and there is no "Me". Processing, dedupe (a no-op without a mic track), playback and labelling need no change.
+- **The track is mono: a mix of every channel.** Speech can be in any channel (a centre channel, one side of a phone call), and speech and diarization are mono anyway. Keeping stereo would double the file for a channel no stage uses.
+- **Same speech path as a recording.** The mono 48 kHz track is written as Ogg Opus and fed through `pipeline::SpeechPath`, the same resampling, VAD and chunking a track worker uses, then the same transcriber, so an import reads like a recorded meeting.
+- **All or nothing until it is a meeting.** The import writes `audio/import-<process>-<time>.opus.part` and keeps its transcript in memory. Only when the whole file is transcribed does one transaction add the meeting (as `Processing`), its track and its segments, and move the track into the meeting's folder. A cancel, a failure or a crash before that leaves no meeting. A start removes scratch tracks not written to for ten minutes; an active import writes every few seconds, so a CLI started during a desktop import leaves it alone. No new meeting state and no schema change were needed.
+- **Then diarization, through the processor queue,** like a stopped recording, so only one diarizer runs at a time. The import's `Control` goes with the job: cancelling stops diarization too and deletes the new meeting. The control records a user's cancel before stopping the work, so a cancel followed at once by quitting still deletes the meeting. Quitting without a cancel leaves the meeting `Processing`, and it is processed again on the next start, like any other. If the cancelled meeting cannot be deleted, it is marked `Failed` and the import reports a failure rather than a cancel.
+- **Progress** is how far through the file the decoder has read, by bytes. Transcription keeps pace with decoding, so this tracks the real work. Then the usual `Processing` progress covers diarization.
+- **One import at a time.** A second request is refused until the first has sent its last event. An import may run while recording; each loads its own transcriber.
+- **A client follows its own import.** `monday-cli import` ends on events for the meeting `Imported` named, so a meeting left `Processing` by an earlier run, processed meanwhile, is not mistaken for it.
+- **Time:** an import has no wall clock of its own. It ends when the file was last modified, usually when the recorder stopped, and starts its length before that. Its title is the file name.
+- **Built and measured** (Windows, release build, CPU): a 47.6 s two-voice text-to-speech conversation, encoded with FFmpeg as MP3, M4A (AAC), FLAC, Ogg Opus and WAV, and with libvorbis as stereo Ogg Vorbis. Every one landed `Ready` with the correct text and the right speaker on all 15 lines, in about 4.5 s including model loading. Cancelling during transcription and during diarization both left no meeting. With a meeting left `Processing`, `monday-cli import` printed its own meeting while the old one also became `Ready`. Small real fixtures in `crates/core/tests/fixtures` keep every format, and files cut short, under test.
+- **Known limit:** FFmpeg's experimental built-in Vorbis encoder (`-c:a vorbis -strict -2`) writes files that Symphonia's Ogg reader ends after about 7 s, with garbled audio. Files from libvorbis, which FFmpeg uses by default, import fully.
+
 #### The text field
 
 - GPUI has no text input, so the desktop crate has its own one-line field, based on GPUI's `input` example. Search and every rename use it.
@@ -254,11 +271,11 @@ It is an open source alternative to Granola.
 crates/
   core/      monday-core     Engine, pipeline, capture, inference, storage. No UI deps.
   desktop/   monday-desktop  Binary. GPUI window, tray, global hotkeys. Depends on core.
-  cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, run the pipeline headless.
+  cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, import a file, run the pipeline headless.
   (later) ffi/  monday-ffi   UniFFI bindings for Android.
 ```
 
-- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, playback), `store`, `data_dir`, `models`, `engine`.
+- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, playback), `import`, `store` (with its schema), `data_dir`, `models`, `engine`.
 - `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
 
 ## Core API
@@ -280,6 +297,8 @@ engine.send(Command::MergeSpeakers { from, into })?;
 engine.send(Command::MoveSegment { segment, speaker })?;
 engine.send(Command::DeleteMeeting(meeting))?;
 engine.send(Command::UseDevices(devices))?;      // from the next recording
+engine.send(Command::ImportFile(path))?;         // an audio file as a meeting (D19)
+engine.send(Command::CancelImport)?;
 
 enum Event {
     RecordingStarted { meeting: MeetingId },
@@ -293,6 +312,10 @@ enum Event {
     MeetingFailed { meeting: MeetingId, error: String },
     MeetingChanged { meeting: MeetingId },  // after a rename, merge or move
     MeetingDeleted { meeting: MeetingId },
+    Importing { file: PathBuf, progress: f32 },  // decoding and transcribing; no meeting yet
+    Imported { meeting: MeetingId },        // now Processing; Processing and MeetingReady follow
+    ImportCancelled,
+    ImportFailed { error: String },
     ModelDownload(Progress),
     ModelsReady,
     Error(EngineError),
@@ -318,6 +341,7 @@ Pause     meeting_id, at_ms, length_ms?            -- length unknown while pause
 ```
 
 - Mic segments have `source = Mic` and are shown as "Me". They never get a `speaker_id`.
+- An imported file is stored as a meeting's only track, mono, with `source = System`, so all its speakers come from diarization (D19).
 - All times are milliseconds from meeting start, on one shared clock (see Timeline). The clock stands still while paused (D18).
 
 ### Meeting lifecycle
@@ -331,6 +355,7 @@ Interrupted ──finalise──► Processing
 ```
 
 - A meeting found `Processing` at startup (the app quit or crashed mid-processing) is processed again.
+- An imported file enters this lifecycle at `Processing`, once it is fully transcribed (D19).
 - Processing applies diarization, speaker attachment, dedupe and the `Ready` state in one transaction, so a failure or a retry starts from the same state.
 
 ## Pipeline details
@@ -371,7 +396,8 @@ Spikes first, because each one can invalidate a decision.
 7. **Settings.** A settings window for devices and the recording shortcut, and a full text field (D17). **Done.**
 8. **Linux.** Wayland and PipeWire (D1, D3, D15). **Done.**
 9. **Pause and resume** (#15, D18). **Done.**
-10. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
+10. **Import an audio file** (#16, D19). **Done.**
+11. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 

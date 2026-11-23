@@ -16,6 +16,9 @@ opus = "=0.4.0"
 parakeet-rs = { version = "=0.4.4", features = ["sortformer"] }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 sha2 = "=0.10.9"
+# Decodes imported files (#16): WAV, MP3, M4A/AAC, FLAC and Ogg Vorbis. It has
+# no Opus decoder, so Ogg Opus goes through `audio::opus_file` (libopus).
+symphonia = { version = "=0.6.1", default-features = false, features = ["adpcm", "aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 ureq = "=3.5.2"
 
 # DirectML runs the models on any graphics card (#34). The prebuilt ONNX

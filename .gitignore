@@ -89,3 +89,5 @@ Temporary Items
 *.onnx
 *.wav
 *.opus
+# Small test fixtures are the exception.
+!crates/core/tests/fixtures/*.opus

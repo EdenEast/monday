@@ -1,6 +1,6 @@
 //! The engine end to end, through its command/event API, with WAV replay
 //! for capture and fake models: lifecycle, live segments, processing,
-//! crash recovery, retries, labelling, and pausing.
+//! crash recovery, retries, labelling, pausing, and importing files.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -82,15 +82,28 @@ impl Transcriber for FakeTranscriber {
     }
 }
 
+/// [`FakeTranscriber`] that takes its time.
+struct SlowTranscriber(Duration);
+
+impl Transcriber for SlowTranscriber {
+    fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError> {
+        thread::sleep(self.0);
+        FakeTranscriber.transcribe(chunk)
+    }
+}
+
 /// One remote speaker for the whole track. Fails while `failures` is above
 /// zero, counting down.
 struct FakeDiarizer {
     samples: usize,
     failures: Arc<AtomicUsize>,
+    /// How long each block takes, to keep processing running.
+    delay: Duration,
 }
 
 impl Diarizer for FakeDiarizer {
     fn feed(&mut self, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
+        thread::sleep(self.delay);
         self.samples += samples.len();
         Ok(vec![])
     }
@@ -121,6 +134,10 @@ struct FakeModels {
     transcribers: Arc<Mutex<Vec<Compute>>>,
     /// Where each diarizer was built, in order.
     diarizers: Arc<Mutex<Vec<Compute>>>,
+    /// How long each chunk takes to transcribe, to keep an import running.
+    transcribe_delay: Duration,
+    /// How long each diarized block takes.
+    diarize_delay: Duration,
 }
 
 impl Models for FakeModels {
@@ -142,7 +159,7 @@ impl Models for FakeModels {
 
     fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError> {
         self.transcribers.lock().unwrap().push(compute);
-        Ok(Box::new(FakeTranscriber))
+        Ok(Box::new(SlowTranscriber(self.transcribe_delay)))
     }
 
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
@@ -150,6 +167,7 @@ impl Models for FakeModels {
         Ok(Box::new(FakeDiarizer {
             samples: 0,
             failures: self.diarizer_failures.clone(),
+            delay: self.diarize_delay,
         }))
     }
 }
@@ -172,7 +190,7 @@ fn wav(path: &Path, rate: u32, channels: u16, parts: &[(f64, f32)]) {
 }
 
 struct Setup {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     data: DataDir,
     mic: PathBuf,
     system: PathBuf,
@@ -188,7 +206,7 @@ fn setup() -> Setup {
     wav(&mic, 44_100, 1, &[(1.0, 0.0), (2.0, 0.3), (1.0, 0.0)]);
     wav(&system, 48_000, 2, &[(2.0, 0.0), (2.0, 0.5), (1.0, 0.0)]);
     Setup {
-        _dir: dir,
+        dir,
         data,
         mic,
         system,
@@ -1096,5 +1114,333 @@ fn a_crash_while_paused_keeps_everything_from_before_the_pause() {
         .unwrap();
     // The audio runs to the pause point; how long the pause went on is lost.
     assert!(near(length, 1.2), "{length:?}");
+    engine.shutdown().unwrap();
+}
+
+// ---- importing files (#16) ------------------------------------------------
+
+fn imported(seen: &[Event]) -> MeetingId {
+    seen.iter()
+        .find_map(|e| match e {
+            Event::Imported { meeting } => Some(*meeting),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no Imported event in {seen:#?}"))
+}
+
+fn import_ended(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::MeetingReady { .. }
+            | Event::MeetingFailed { .. }
+            | Event::ImportCancelled
+            | Event::ImportFailed { .. }
+    )
+}
+
+/// Scratch tracks of imports left in the audio folder.
+fn scratch_tracks(data: &DataDir) -> Vec<PathBuf> {
+    std::fs::read_dir(data.audio())
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().ends_with(".opus.part"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A file with a loud stretch at 2–4 s, which the fake models hear as
+/// speech, and a fake diarizer slow enough to cancel during.
+fn slow_diarizing(setup: &Setup) -> (PathBuf, FakeModels) {
+    let file = setup.dir.path().join("call.wav");
+    wav(&file, 48_000, 1, &[(2.0, 0.0), (2.0, 0.5), (2.0, 0.0)]);
+    let models = FakeModels {
+        diarize_delay: Duration::from_secs(2),
+        ..FakeModels::default()
+    };
+    (file, models)
+}
+
+#[test]
+fn an_imported_file_becomes_a_ready_meeting_with_only_remote_speakers() {
+    let setup = setup();
+    // A 44.1 kHz stereo recording with two loud stretches.
+    let file = setup.dir.path().join("Standup notes.wav");
+    wav(
+        &file,
+        44_100,
+        2,
+        &[(1.0, 0.0), (1.5, 0.5), (1.0, 0.0), (1.5, 0.5), (1.0, 0.0)],
+    );
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    engine.send(Command::ImportFile(file.clone())).unwrap();
+    let seen = until(&events, import_ended);
+    assert!(
+        matches!(seen.last(), Some(Event::MeetingReady { .. })),
+        "{seen:#?}"
+    );
+    assert!(matches!(
+        seen.first(),
+        Some(Event::Importing { file: f, progress }) if *f == file && *progress == 0.0
+    ));
+    let meeting = imported(&seen);
+
+    let store = engine.store();
+    let found = store.meeting(meeting).unwrap().unwrap();
+    assert_eq!(found.title.as_deref(), Some("Standup notes"));
+    // The meeting ends when the file was last written, and lasts as long.
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let MeetingState::Ready { ended_at } = found.state else {
+        panic!("{:?}", found.state)
+    };
+    let ms = |t: SystemTime| {
+        t.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    };
+    assert_eq!(ms(ended_at), ms(modified));
+    let length = ended_at.duration_since(found.started_at).unwrap();
+    assert!((length.as_secs_f64() - 6.0).abs() < 0.05, "{length:?}");
+
+    // One mono track, kept as the system track.
+    let tracks = store.tracks(meeting).unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].source, Source::System);
+    assert_eq!(tracks[0].channels.get(), 1);
+    let audio = opus_file::duration(&tracks[0].audio_path).unwrap();
+    assert!((audio.as_secs_f64() - 6.0).abs() < 0.05, "{audio:?}");
+    assert!(scratch_tracks(&setup.data).is_empty());
+
+    // No "Me": every line belongs to a diarized speaker.
+    let transcript = store.transcript(meeting).unwrap();
+    assert_eq!(transcript.len(), 2, "{transcript:#?}");
+    assert!(
+        transcript
+            .iter()
+            .all(|s| matches!(s.voice, Voice::Remote(Some(_))))
+    );
+    let second = transcript[1].span.start.as_secs_f64();
+    assert!((second - 3.5).abs() < 0.1, "{second}");
+    assert_eq!(store.speakers(meeting).unwrap().len(), 1);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn speech_in_any_channel_of_a_multichannel_file_is_kept() {
+    let setup = setup();
+    // Four channels at 48 kHz; only the fourth carries "speech".
+    let file = setup.dir.path().join("surround.wav");
+    let spec = hound::WavSpec {
+        channels: 4,
+        sample_rate: 48_000,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(&file, spec).unwrap();
+    for frame in 0..48_000 * 5 {
+        let level = if (48_000..48_000 * 3).contains(&frame) {
+            0.9
+        } else {
+            0.0
+        };
+        for channel in 0..4 {
+            writer
+                .write_sample(if channel == 3 { level } else { 0.0 })
+                .unwrap();
+        }
+    }
+    writer.finalize().unwrap();
+
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    engine.send(Command::ImportFile(file)).unwrap();
+    let seen = until(&events, import_ended);
+    let meeting = imported(&seen);
+    assert_eq!(engine.store().tracks(meeting).unwrap()[0].channels.get(), 1);
+    assert_eq!(engine.store().transcript(meeting).unwrap().len(), 1);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn an_ogg_opus_file_is_imported() {
+    let setup = setup();
+    let file = setup.dir.path().join("memo.opus");
+    let mut writer = opus_file::OpusWriter::create(&file, 1).unwrap();
+    // Opus removes a constant level, so the "speech" is a 440 Hz tone.
+    let mut samples = vec![0f32; 48_000];
+    samples.extend(
+        (0..96_000)
+            .map(|i| (f64::from(i) * 440.0 * std::f64::consts::TAU / 48_000.0).sin() as f32 * 0.6),
+    );
+    samples.extend(std::iter::repeat_n(0f32, 48_000));
+    writer.write(&samples).unwrap();
+    writer.finish().unwrap();
+
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    engine.send(Command::ImportFile(file)).unwrap();
+    let seen = until(&events, import_ended);
+    assert!(
+        matches!(seen.last(), Some(Event::MeetingReady { .. })),
+        "{seen:#?}"
+    );
+    let meeting = imported(&seen);
+    let tracks = engine.store().tracks(meeting).unwrap();
+    let audio = opus_file::duration(&tracks[0].audio_path).unwrap();
+    assert!((audio.as_secs_f64() - 4.0).abs() < 0.05, "{audio:?}");
+    assert_eq!(engine.store().transcript(meeting).unwrap().len(), 1);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn an_import_cancelled_while_transcribing_leaves_nothing() {
+    let setup = setup();
+    let file = setup.dir.path().join("long.wav");
+    let parts: Vec<(f64, f32)> = (0..10).flat_map(|_| [(0.7, 0.0), (0.5, 0.5)]).collect();
+    wav(&file, 48_000, 1, &parts);
+    let models = FakeModels {
+        transcribe_delay: Duration::from_millis(300),
+        ..FakeModels::default()
+    };
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine.send(Command::ImportFile(file.clone())).unwrap();
+    until(&events, |e| matches!(e, Event::Importing { .. }));
+    // One import at a time.
+    engine.send(Command::ImportFile(file)).unwrap();
+    assert!(matches!(
+        until(&events, |e| matches!(e, Event::Error(_))).pop(),
+        Some(Event::Error(EngineError::NotAllowed(_)))
+    ));
+    engine.send(Command::CancelImport).unwrap();
+    let seen = until(&events, import_ended);
+    assert!(
+        matches!(seen.last(), Some(Event::ImportCancelled)),
+        "{seen:#?}"
+    );
+    assert!(!seen.iter().any(|e| matches!(e, Event::Imported { .. })));
+    assert!(engine.store().meetings().unwrap().is_empty());
+    assert!(scratch_tracks(&setup.data).is_empty());
+    // Cancelling with nothing running is harmless.
+    engine.send(Command::CancelImport).unwrap();
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn an_import_cancelled_while_diarizing_deletes_its_meeting() {
+    let setup = setup();
+    let (file, models) = slow_diarizing(&setup);
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine.send(Command::ImportFile(file)).unwrap();
+    let meeting = imported(&until(&events, |e| matches!(e, Event::Imported { .. })));
+    until(&events, |e| matches!(e, Event::Processing { .. }));
+    engine.send(Command::CancelImport).unwrap();
+    let seen = until(&events, import_ended);
+    let ending: Vec<_> = seen.iter().rev().take(2).rev().cloned().collect();
+    assert_eq!(
+        ending,
+        [Event::MeetingDeleted { meeting }, Event::ImportCancelled]
+    );
+    assert!(engine.store().meetings().unwrap().is_empty());
+    assert!(!setup.data.meeting_audio(meeting).exists());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn quitting_while_an_import_diarizes_processes_it_on_the_next_start() {
+    let setup = setup();
+    let (file, models) = slow_diarizing(&setup);
+    let config = config(&setup, models);
+    let (engine, events) = Engine::start(config.clone()).unwrap();
+    engine.send(Command::ImportFile(file)).unwrap();
+    let meeting = imported(&until(&events, |e| matches!(e, Event::Imported { .. })));
+    until(&events, |e| matches!(e, Event::Processing { .. }));
+    engine.shutdown().unwrap();
+    let found = Store::open(&setup.data)
+        .unwrap()
+        .meeting(meeting)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(found.state, MeetingState::Processing { .. }));
+
+    let (engine, events) = Engine::start(config).unwrap();
+    until(&events, ready(meeting));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_cancel_still_wins_when_the_app_quits_right_after() {
+    let setup = setup();
+    let (file, models) = slow_diarizing(&setup);
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine.send(Command::ImportFile(file)).unwrap();
+    until(&events, |e| matches!(e, Event::Imported { .. }));
+    until(&events, |e| matches!(e, Event::Processing { .. }));
+    engine.send(Command::CancelImport).unwrap();
+    engine.shutdown().unwrap();
+    assert!(
+        Store::open(&setup.data)
+            .unwrap()
+            .meetings()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_file_that_is_not_audio_fails_and_leaves_nothing() {
+    let setup = setup();
+    let file = setup.dir.path().join("notes.txt");
+    std::fs::write(&file, "not audio at all").unwrap();
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    for file in [file, setup.dir.path().join("missing.wav")] {
+        engine.send(Command::ImportFile(file)).unwrap();
+        let seen = until(&events, import_ended);
+        assert!(
+            matches!(seen.last(), Some(Event::ImportFailed { .. })),
+            "{seen:#?}"
+        );
+    }
+    assert!(engine.store().meetings().unwrap().is_empty());
+    assert!(scratch_tracks(&setup.data).is_empty());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn importing_needs_the_models() {
+    let setup = setup();
+    let models = FakeModels {
+        missing: true,
+        ..FakeModels::default()
+    };
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine
+        .send(Command::ImportFile(setup.system.clone()))
+        .unwrap();
+    assert!(matches!(
+        until(&events, |_| true).pop(),
+        Some(Event::Error(EngineError::ModelsMissing))
+    ));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn only_stale_import_tracks_are_removed_at_start() {
+    let setup = setup();
+    let audio = setup.data.audio();
+    std::fs::create_dir_all(&audio).unwrap();
+    // One left by a crash an hour ago, one another process is writing now.
+    let stale = audio.join("import-1-1.opus.part");
+    let live = audio.join("import-2-2.opus.part");
+    std::fs::write(&stale, b"half an import").unwrap();
+    std::fs::write(&live, b"an import in progress").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&stale)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3_600))
+        .unwrap();
+    let (engine, _events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    assert!(!stale.exists());
+    assert!(live.exists());
     engine.shutdown().unwrap();
 }

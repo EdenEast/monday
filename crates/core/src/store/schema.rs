@@ -1,0 +1,84 @@
+//! The database schema, as numbered migrations (D11).
+
+/// Each entry upgrades the schema by one version. Never edit a released
+/// entry; append a new one.
+pub(super) const MIGRATIONS: &[&str] = &[
+    r"
+CREATE TABLE meetings (
+    id            INTEGER PRIMARY KEY,
+    title         TEXT,
+    started_at_ms INTEGER NOT NULL,
+    ended_at_ms   INTEGER,
+    state         TEXT NOT NULL
+                  CHECK (state IN ('recording', 'interrupted', 'processing', 'ready', 'failed')),
+    error         TEXT,
+    CHECK ((state IN ('recording', 'interrupted')) = (ended_at_ms IS NULL)),
+    CHECK ((state = 'failed') = (error IS NOT NULL))
+) STRICT;
+
+CREATE TABLE tracks (
+    meeting_id  INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL CHECK (source IN ('mic', 'system')),
+    audio_path  TEXT NOT NULL,
+    sample_rate INTEGER NOT NULL CHECK (sample_rate > 0),
+    channels    INTEGER NOT NULL CHECK (channels > 0),
+    PRIMARY KEY (meeting_id, source)
+) STRICT;
+
+CREATE TABLE speakers (
+    id         INTEGER PRIMARY KEY,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    ordinal    INTEGER NOT NULL CHECK (ordinal > 0),
+    name       TEXT,
+    UNIQUE (meeting_id, ordinal)
+) STRICT;
+
+CREATE TABLE segments (
+    id         INTEGER PRIMARY KEY,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    source     TEXT NOT NULL CHECK (source IN ('mic', 'system')),
+    start_ms   INTEGER NOT NULL CHECK (start_ms >= 0),
+    end_ms     INTEGER NOT NULL CHECK (end_ms >= start_ms),
+    text       TEXT NOT NULL,
+    speaker_id INTEGER REFERENCES speakers(id) ON DELETE SET NULL,
+    CHECK (source = 'system' OR speaker_id IS NULL)
+) STRICT;
+CREATE INDEX segments_by_meeting ON segments (meeting_id, start_ms);
+
+CREATE TABLE words (
+    segment_id INTEGER NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
+    idx        INTEGER NOT NULL,
+    start_ms   INTEGER NOT NULL,
+    end_ms     INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    PRIMARY KEY (segment_id, idx)
+) STRICT, WITHOUT ROWID;
+
+CREATE VIRTUAL TABLE segments_fts USING fts5(
+    text, content = 'segments', content_rowid = 'id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER segments_ai AFTER INSERT ON segments BEGIN
+    INSERT INTO segments_fts (rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER segments_ad AFTER DELETE ON segments BEGIN
+    INSERT INTO segments_fts (segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER segments_au AFTER UPDATE OF text ON segments BEGIN
+    INSERT INTO segments_fts (segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO segments_fts (rowid, text) VALUES (new.id, new.text);
+END;
+",
+    r"
+-- Where a recording paused (#15), on the meeting clock. length_ms is the
+-- wall-clock time paused; NULL while paused or if the app stopped then.
+CREATE TABLE pauses (
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    at_ms      INTEGER NOT NULL CHECK (at_ms >= 0),
+    length_ms  INTEGER CHECK (length_ms >= 0)
+) STRICT;
+CREATE INDEX pauses_by_meeting ON pauses (meeting_id, at_ms);
+-- A meeting has at most one open pause, which end_pause closes.
+CREATE UNIQUE INDEX one_open_pause ON pauses (meeting_id) WHERE length_ms IS NULL;
+",
+];

@@ -12,7 +12,8 @@
 //! library). There is no mature pure-Rust Opus encoder yet.
 
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
+use std::num::NonZeroU16;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::time::Duration;
@@ -237,7 +238,21 @@ pub struct Decoded {
 /// stop early with `ControlFlow::Break`. Returns the channel count. A torn
 /// final page (the recorder was killed) ends the track quietly.
 pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32]) -> ControlFlow<()>) -> io::Result<u16> {
-    let mut reader = PacketReader::new(BufReader::new(File::open(path)?));
+    read_stream(BufReader::new(File::open(path)?), &mut |_, samples| {
+        sink(samples)
+    })
+    .map(NonZeroU16::get)
+}
+
+/// [`read`] from an open stream, such as an imported file being counted
+/// for progress. `sink` also gets the channel count. A packet that fails to
+/// decode, as in a damaged file from elsewhere, is concealed with libopus's
+/// packet loss concealment, so the audio after it keeps its timing.
+pub fn read_stream(
+    stream: impl Read + Seek,
+    sink: &mut dyn FnMut(NonZeroU16, &[f32]) -> ControlFlow<()>,
+) -> io::Result<NonZeroU16> {
+    let mut reader = PacketReader::new(stream);
     let head = reader
         .read_packet()
         .map_err(|e| ogg_error(&e))?
@@ -246,10 +261,13 @@ pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32]) -> ControlFlow<()>) -> io:
     let mut skip = usize::from(pre_skip);
     let mut decoder =
         opus::Decoder::new(RATE, channel_layout(channels)?).map_err(|e| opus_error(&e))?;
+    let count = NonZeroU16::new(channels)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Opus header has no channels"))?;
     let width = usize::from(channels);
     let mut out = vec![0f32; 5_760 * width]; // 120 ms, the longest Opus packet
     let mut produced: u64 = 0;
     let mut first = true;
+    let mut concealed = 0u64;
     loop {
         let packet = match reader.read_packet() {
             Ok(Some(packet)) => packet,
@@ -263,9 +281,20 @@ pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32]) -> ControlFlow<()>) -> io:
             first = false;
             continue;
         }
-        let frames = decoder
-            .decode_float(&packet.data, &mut out, false)
-            .map_err(|e| opus_error(&e))?;
+        let result = decoder.decode_float(&packet.data, &mut out, false);
+        let frames = result.unwrap_or_else(|_| {
+            // Conceal as much audio as the packet says it held (20 ms if
+            // even that is unreadable), or write silence.
+            concealed += 1;
+            let lost = decoder.get_nb_samples(&packet.data).unwrap_or(960);
+            let lost = lost.min(out.len() / width);
+            decoder
+                .decode_float(&[], &mut out[..lost * width], false)
+                .unwrap_or_else(|_| {
+                    out[..lost * width].fill(0.0);
+                    lost
+                })
+        });
         let mut start = skip.min(frames);
         skip -= start;
         let mut end = frames;
@@ -277,11 +306,14 @@ pub fn read(path: &Path, sink: &mut dyn FnMut(&[f32]) -> ControlFlow<()>) -> io:
             start = start.min(end);
         }
         produced += (end - start) as u64;
-        if sink(&out[start * width..end * width]).is_break() || packet.last_in_stream() {
+        if sink(count, &out[start * width..end * width]).is_break() || packet.last_in_stream() {
             break;
         }
     }
-    Ok(channels)
+    if concealed > 0 {
+        log::warn!("concealed {concealed} damaged Opus packets");
+    }
+    Ok(count)
 }
 
 /// Decodes a whole track into memory. For short tracks and tests.

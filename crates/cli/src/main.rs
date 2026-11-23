@@ -41,6 +41,9 @@ Commands:
       --system NAME       Capture this output device instead of the default
       --replay MIC SYSTEM Replay two WAV files instead of capturing
       --fast              With --replay: as fast as possible, not real time
+  import FILE             Import an audio file (WAV, MP3, M4A/AAC, FLAC, Ogg
+                          or Opus) as a meeting, then print its transcript.
+                          Press Enter to cancel.
   transcribe WAV [--diarize]
                           Transcribe a WAV file offline; --diarize also labels
                           remote speakers
@@ -85,6 +88,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         ["record", rest @ ..] => record(&data_dir, compute, rest),
+        ["import", file] => import(&data_dir, compute, Path::new(file)),
         ["transcribe", wav] => transcribe(&data_dir, compute, Path::new(wav), false),
         ["transcribe", wav, "--diarize"] => transcribe(&data_dir, compute, Path::new(wav), true),
         ["models", "status"] => {
@@ -269,6 +273,75 @@ fn record(data_dir: &DataDir, compute: Compute, args: &[&str]) -> Result {
         }
     }
     println!();
+    print_meeting(engine.store(), meeting)?;
+    engine.shutdown().map_err(|_| "engine thread panicked")?;
+    Ok(())
+}
+
+/// Imports a file through the engine, as the desktop does (#16).
+fn import(data_dir: &DataDir, compute: Compute, file: &Path) -> Result {
+    let (engine, events) = Engine::start(engine_config(data_dir, compute))?;
+    if !engine.missing_models().is_empty() {
+        return Err("models missing; run `monday-cli models download` first".into());
+    }
+    engine.send(Command::ImportFile(file.to_owned()))?;
+    eprintln!("Importing {}. Press Enter to cancel.", file.display());
+    // Only a typed line cancels; the end of input (a script) does not.
+    let (cancel_tx, cancel_rx) = mpsc::channel();
+    thread::spawn(move || {
+        if io::stdin()
+            .lock()
+            .read_line(&mut String::new())
+            .is_ok_and(|n| n > 0)
+        {
+            let _ = cancel_tx.send(());
+        }
+    });
+    let progress = |what: &str, fraction: f32| {
+        eprint!("\r{what} {:>3.0}%", fraction * 100.0);
+        let _ = io::stderr().flush();
+    };
+    // Meetings left processing by an earlier run are processed meanwhile;
+    // only the import's own meeting counts.
+    let mut ours = None;
+    let meeting = loop {
+        if cancel_rx.try_recv().is_ok() {
+            engine.send(Command::CancelImport)?;
+        }
+        match events.recv_timeout(Duration::from_millis(100)) {
+            Ok(Event::Importing { progress: p, .. }) => progress("Transcribing", p),
+            Ok(Event::Imported { meeting }) => {
+                ours = Some(meeting);
+                progress("Transcribing", 1.0);
+                eprintln!(" (meeting {meeting})");
+            }
+            Ok(Event::Processing {
+                meeting,
+                progress: p,
+            }) if ours == Some(meeting) => {
+                progress("Separating speakers", p);
+            }
+            Ok(Event::MeetingReady { meeting }) if ours == Some(meeting) => {
+                progress("Separating speakers", 1.0);
+                eprintln!();
+                break meeting;
+            }
+            Ok(Event::MeetingFailed { meeting, error }) if ours == Some(meeting) => {
+                return Err(
+                    format!("processing failed: {error}; retry with `finalise {meeting}`").into(),
+                );
+            }
+            Ok(Event::ImportCancelled) => {
+                eprintln!("\nCancelled; nothing was kept.");
+                engine.shutdown().map_err(|_| "engine thread panicked")?;
+                return Ok(());
+            }
+            Ok(Event::ImportFailed { error }) => return Err(error.into()),
+            Ok(Event::Error(error)) => return Err(error.into()),
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("the engine stopped".into()),
+        }
+    };
     print_meeting(engine.store(), meeting)?;
     engine.shutdown().map_err(|_| "engine thread panicked")?;
     Ok(())

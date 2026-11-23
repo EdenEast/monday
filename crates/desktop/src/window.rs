@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, Hsla, KeyBinding, Role,
-    ScrollHandle, Subscription, Task, Toggled, Window, actions, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, FocusHandle, FontWeight, Hsla,
+    KeyBinding, PathPromptOptions, Role, ScrollHandle, Subscription, Task, Toggled, Window,
+    actions, div, prelude::*, px,
 };
 use monday_core::Command;
 use monday_core::meeting::{Pause, Segment, Voice};
@@ -137,6 +138,8 @@ impl MainView {
                     format!("Recording · {}", clock(live.recorded().as_secs())),
                 )
             }
+        } else if let Some(import) = &state.import {
+            (palette.amber, import.status(&state.processing))
         } else if let Some(p) = state.processing.first() {
             (
                 palette.amber,
@@ -224,8 +227,109 @@ impl MainView {
             )
             .children(pause)
             .child(action)
+            .child(self.import_button(state, palette))
             .child(settings)
             .child(self.theme_switch(state.settings.theme, palette))
+    }
+
+    /// A file dropped anywhere on the window is imported, as with "Import
+    /// file". Folders are skipped. Only one file is imported at a time, so
+    /// of several the first is taken and the user told.
+    fn import_dropped(&self) -> impl Fn(&ExternalPaths, &mut Window, &mut App) + 'static {
+        let (inputs, state) = (self.commands.clone(), self.state.clone());
+        move |dropped, _, cx| {
+            let files: Vec<_> = dropped.paths().iter().filter(|p| p.is_file()).collect();
+            let note = match files.as_slice() {
+                [] => Some("Drop an audio file to import it; folders cannot be imported.".into()),
+                [_] => None,
+                [first, ..] => Some(format!(
+                    "Monday imports one file at a time; importing {}.",
+                    first.file_name().unwrap_or_default().to_string_lossy()
+                )),
+            };
+            if let Some(note) = note {
+                state.update(cx, |state, cx| {
+                    state.problem(note);
+                    cx.notify();
+                });
+            }
+            if let Some(file) = files.first() {
+                let command = Command::ImportFile((*file).clone());
+                let _ = inputs.unbounded_send(Input::Command(command));
+            }
+        }
+    }
+
+    /// Covers the window while files are dragged over it, saying what a
+    /// drop will do. It has no hitbox, so the drop still reaches the window.
+    fn drop_overlay(state: &AppState, palette: &Palette) -> impl IntoElement {
+        let (title, detail) = if state.is_importing() {
+            (
+                "Another file is being imported",
+                "Wait for it to finish, or cancel it, then drop this file again.",
+            )
+        } else {
+            (
+                "Drop to import as a meeting",
+                "WAV, MP3, M4A, FLAC, Ogg or Opus",
+            )
+        };
+        div().absolute().inset_0().p_6().flex().child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .rounded_lg()
+                .border_2()
+                .border_color(palette.accent)
+                .bg(gpui::Rgba {
+                    a: 0.92,
+                    ..palette.bg
+                })
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(div().text_color(palette.muted).child(detail)),
+        )
+    }
+
+    /// "Import file" asks for an audio file and imports it (#16). While an
+    /// import runs, the button cancels it instead.
+    fn import_button(&self, state: &AppState, palette: &Palette) -> AnyElement {
+        if state.is_importing() {
+            return palette
+                .button("import", "Cancel import", self.send(Command::CancelImport))
+                .into_any_element();
+        }
+        let inputs = self.commands.clone();
+        palette
+            .button("import", "Import file", move |_, _, cx| {
+                let picked = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("Import".into()),
+                });
+                let inputs = inputs.clone();
+                cx.spawn(async move |_| {
+                    // The dialog was closed, or could not open (the error
+                    // is GPUI's to log).
+                    let Ok(Ok(Some(paths))) = picked.await else {
+                        return;
+                    };
+                    if let Some(file) = paths.into_iter().next() {
+                        let _ = inputs.unbounded_send(Input::Command(Command::ImportFile(file)));
+                    }
+                })
+                .detach();
+            })
+            .into_any_element()
     }
 
     fn theme_switch(&self, theme: ThemeMode, palette: &Palette) -> impl IntoElement {
@@ -458,12 +562,18 @@ impl Render for MainView {
         let sidebar = self.sidebar(state, cx);
         let notice = state.notice.clone();
         let problems = self.problems(state, palette);
+        // Monday starts no drags of its own, so any drag is files from outside.
+        let overlay = cx
+            .has_active_drag()
+            .then(|| Self::drop_overlay(state, palette));
         div()
             .id("monday-main")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+            .on_drop(self.import_dropped())
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -499,6 +609,7 @@ impl Render for MainView {
                         .child(notice),
                 )
             })
+            .children(overlay)
     }
 }
 

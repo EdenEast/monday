@@ -83,6 +83,38 @@ pub struct Processing {
     pub progress: f32,
 }
 
+/// The file being imported (#16).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    /// The file name, for display.
+    pub name: String,
+    /// Transcription progress, from 0 to 1.
+    pub progress: f32,
+    /// Set once the file is a meeting; its speakers are then separated,
+    /// with progress in [`AppState::processing`].
+    pub meeting: Option<MeetingId>,
+}
+
+impl Import {
+    /// One line on how the import is going.
+    pub fn status(&self, processing: &[Processing]) -> String {
+        match self.meeting {
+            None => format!("Importing {} · {:.0}%", self.name, self.progress * 100.0),
+            Some(meeting) => {
+                let progress = processing
+                    .iter()
+                    .find(|p| p.meeting == meeting)
+                    .map_or(0.0, |p| p.progress);
+                format!(
+                    "Importing {} · separating speakers · {:.0}%",
+                    self.name,
+                    progress * 100.0
+                )
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct AppState {
     pub models: ModelState,
@@ -91,6 +123,9 @@ pub struct AppState {
     /// processes. Its segments stay visible after the recording stops.
     pub last: Option<Live>,
     pub processing: Vec<Processing>,
+    /// The import in progress, from the moment it is asked for until its
+    /// meeting is ready, it fails or it is cancelled.
+    pub import: Option<Import>,
     /// Newest first.
     pub problems: Vec<String>,
     /// The latest capture notice, such as a device switch.
@@ -125,6 +160,7 @@ impl AppState {
             recording: None,
             last: None,
             processing: Vec::new(),
+            import: None,
             problems: Vec::new(),
             notice: None,
             library,
@@ -147,6 +183,7 @@ impl AppState {
         self.problems.truncate(MAX_PROBLEMS);
     }
 
+    #[expect(clippy::too_many_lines, reason = "one match over every event")]
     pub fn apply(&mut self, event: &Event) -> Reaction {
         let mut reaction = Reaction::default();
         match event {
@@ -204,9 +241,11 @@ impl AppState {
             Event::MeetingReady { meeting } => {
                 self.processing.retain(|p| p.meeting != *meeting);
                 reaction.reload = true;
-                // Show the labelled transcript of what was just recorded.
+                // Show the labelled transcript of what was just recorded or
+                // imported.
                 let just_recorded = self.last.as_ref().is_some_and(|l| l.meeting == *meeting);
-                if just_recorded
+                let just_imported = self.end_import(*meeting);
+                if (just_recorded || just_imported)
                     && self.library.selected.is_none()
                     && !self.is_recording()
                     && let Err(error) = self.library.select(Some(*meeting))
@@ -216,11 +255,47 @@ impl AppState {
             }
             Event::MeetingFailed { meeting, error } => {
                 self.processing.retain(|p| p.meeting != *meeting);
+                self.end_import(*meeting);
                 self.problem(format!("Processing meeting {meeting} failed: {error}"));
                 reaction.reload = true;
                 reaction.show_window = true;
             }
-            Event::MeetingChanged { .. } | Event::MeetingDeleted { .. } => reaction.reload = true,
+            Event::MeetingChanged { .. } => reaction.reload = true,
+            Event::MeetingDeleted { meeting } => {
+                // A cancelled import can be deleted mid-processing.
+                self.processing.retain(|p| p.meeting != *meeting);
+                reaction.reload = true;
+            }
+            Event::Importing { file, progress } => {
+                let name = file.file_name().map_or_else(
+                    || file.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                self.import = Some(Import {
+                    name,
+                    progress: *progress,
+                    meeting: None,
+                });
+            }
+            Event::Imported { meeting } => {
+                if let Some(import) = &mut self.import {
+                    import.meeting = Some(*meeting);
+                    import.progress = 1.0;
+                }
+                self.set_progress(*meeting, 0.0);
+                reaction.reload = true;
+            }
+            Event::ImportCancelled => self.import = None,
+            Event::ImportFailed { error } => {
+                let name = self
+                    .import
+                    .take()
+                    .map_or_else(|| "the file".to_owned(), |i| i.name);
+                self.problem(format!("Could not import {name}: {error}"));
+                reaction.show_window = true;
+                // A cancelled import that could not be removed is now Failed.
+                reaction.reload = true;
+            }
             Event::ModelDownload(progress) => self.models = ModelState::Downloading(*progress),
             Event::ModelsReady => self.models = ModelState::Ready,
             Event::Error(EngineError::Download(error)) => {
@@ -245,6 +320,17 @@ impl AppState {
         reaction
     }
 
+    /// Ends the import if `meeting` is its meeting. Says whether it was.
+    fn end_import(&mut self, meeting: MeetingId) -> bool {
+        self.import
+            .take_if(|import| import.meeting == Some(meeting))
+            .is_some()
+    }
+
+    pub fn is_importing(&self) -> bool {
+        self.import.is_some()
+    }
+
     /// The meeting being recorded, if it is `meeting`.
     fn live_mut(&mut self, meeting: MeetingId) -> Option<&mut Live> {
         self.recording.as_mut().filter(|l| l.meeting == meeting)
@@ -266,6 +352,9 @@ impl AppState {
                 "recording"
             };
             return format!("Monday: {what} {}", clock(live.recorded().as_secs()));
+        }
+        if let Some(import) = &self.import {
+            return format!("Monday: {}", import.status(&self.processing));
         }
         if let Some(p) = self.processing.first() {
             return format!("Monday: processing {:.0}%", p.progress * 100.0);
@@ -467,6 +556,62 @@ mod tests {
             reason: "unplugged".into(),
         };
         assert!(state.apply(&Event::Notice(lost)).show_window);
+        assert_eq!(state.problems.len(), 1);
+    }
+
+    fn importing(progress: f32) -> Event {
+        Event::Importing {
+            file: std::path::PathBuf::from("phone").join("Standup.m4a"),
+            progress,
+        }
+    }
+
+    #[test]
+    fn an_import_shows_its_progress_until_its_meeting_is_ready() {
+        let (_dir, mut state) = state(true);
+        state.apply(&importing(0.0));
+        state.apply(&importing(0.42));
+        assert!(state.is_importing());
+        assert_eq!(state.summary(), "Monday: Importing Standup.m4a · 42%");
+        state.apply(&Event::Imported { meeting: M1 });
+        state.apply(&Event::Processing {
+            meeting: M1,
+            progress: 0.5,
+        });
+        assert_eq!(
+            state.summary(),
+            "Monday: Importing Standup.m4a · separating speakers · 50%"
+        );
+        // Another meeting finishing does not end the import.
+        state.apply(&Event::MeetingReady {
+            meeting: MeetingId::new(9),
+        });
+        assert!(state.is_importing());
+        state.apply(&Event::MeetingReady { meeting: M1 });
+        assert!(!state.is_importing());
+        assert!(state.processing.is_empty());
+    }
+
+    #[test]
+    fn a_failed_import_is_a_problem_and_a_cancelled_one_is_not() {
+        let (_dir, mut state) = state(true);
+        state.apply(&importing(0.1));
+        let reaction = state.apply(&Event::ImportFailed {
+            error: "not a supported audio file".into(),
+        });
+        assert!(reaction.show_window);
+        assert!(!state.is_importing());
+        assert_eq!(
+            state.problems,
+            ["Could not import Standup.m4a: not a supported audio file"]
+        );
+
+        state.apply(&importing(0.1));
+        state.apply(&Event::Imported { meeting: M1 });
+        state.apply(&Event::MeetingDeleted { meeting: M1 });
+        assert!(!state.apply(&Event::ImportCancelled).show_window);
+        assert!(!state.is_importing());
+        assert!(state.processing.is_empty());
         assert_eq!(state.problems.len(), 1);
     }
 

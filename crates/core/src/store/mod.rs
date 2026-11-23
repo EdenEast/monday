@@ -6,13 +6,14 @@
 //! busy timeout covers the short moments two writers meet. Every segment is
 //! committed as soon as it is transcribed (D14).
 //!
-//! Schema changes go in [`MIGRATIONS`]. `PRAGMA user_version` records how
-//! many have run, and [`Store::open`] runs the rest in one transaction.
+//! Schema changes go in [`schema::MIGRATIONS`]. `PRAGMA user_version`
+//! records how many have run, and [`Store::open`] runs the rest in one
+//! transaction.
 
 use std::fmt;
 use std::io;
 use std::num::{NonZeroU16, NonZeroU32};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
@@ -24,88 +25,9 @@ use crate::meeting::{
     Track, Voice, Word,
 };
 
-/// Each entry upgrades the schema by one version. Never edit a released
-/// entry; append a new one.
-const MIGRATIONS: &[&str] = &[
-    r"
-CREATE TABLE meetings (
-    id            INTEGER PRIMARY KEY,
-    title         TEXT,
-    started_at_ms INTEGER NOT NULL,
-    ended_at_ms   INTEGER,
-    state         TEXT NOT NULL
-                  CHECK (state IN ('recording', 'interrupted', 'processing', 'ready', 'failed')),
-    error         TEXT,
-    CHECK ((state IN ('recording', 'interrupted')) = (ended_at_ms IS NULL)),
-    CHECK ((state = 'failed') = (error IS NOT NULL))
-) STRICT;
+mod schema;
 
-CREATE TABLE tracks (
-    meeting_id  INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-    source      TEXT NOT NULL CHECK (source IN ('mic', 'system')),
-    audio_path  TEXT NOT NULL,
-    sample_rate INTEGER NOT NULL CHECK (sample_rate > 0),
-    channels    INTEGER NOT NULL CHECK (channels > 0),
-    PRIMARY KEY (meeting_id, source)
-) STRICT;
-
-CREATE TABLE speakers (
-    id         INTEGER PRIMARY KEY,
-    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-    ordinal    INTEGER NOT NULL CHECK (ordinal > 0),
-    name       TEXT,
-    UNIQUE (meeting_id, ordinal)
-) STRICT;
-
-CREATE TABLE segments (
-    id         INTEGER PRIMARY KEY,
-    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-    source     TEXT NOT NULL CHECK (source IN ('mic', 'system')),
-    start_ms   INTEGER NOT NULL CHECK (start_ms >= 0),
-    end_ms     INTEGER NOT NULL CHECK (end_ms >= start_ms),
-    text       TEXT NOT NULL,
-    speaker_id INTEGER REFERENCES speakers(id) ON DELETE SET NULL,
-    CHECK (source = 'system' OR speaker_id IS NULL)
-) STRICT;
-CREATE INDEX segments_by_meeting ON segments (meeting_id, start_ms);
-
-CREATE TABLE words (
-    segment_id INTEGER NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
-    idx        INTEGER NOT NULL,
-    start_ms   INTEGER NOT NULL,
-    end_ms     INTEGER NOT NULL,
-    text       TEXT NOT NULL,
-    PRIMARY KEY (segment_id, idx)
-) STRICT, WITHOUT ROWID;
-
-CREATE VIRTUAL TABLE segments_fts USING fts5(
-    text, content = 'segments', content_rowid = 'id',
-    tokenize = 'unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER segments_ai AFTER INSERT ON segments BEGIN
-    INSERT INTO segments_fts (rowid, text) VALUES (new.id, new.text);
-END;
-CREATE TRIGGER segments_ad AFTER DELETE ON segments BEGIN
-    INSERT INTO segments_fts (segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
-END;
-CREATE TRIGGER segments_au AFTER UPDATE OF text ON segments BEGIN
-    INSERT INTO segments_fts (segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
-    INSERT INTO segments_fts (rowid, text) VALUES (new.id, new.text);
-END;
-",
-    r"
--- Where a recording paused (#15), on the meeting clock. length_ms is the
--- wall-clock time paused; NULL while paused or if the app stopped then.
-CREATE TABLE pauses (
-    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-    at_ms      INTEGER NOT NULL CHECK (at_ms >= 0),
-    length_ms  INTEGER CHECK (length_ms >= 0)
-) STRICT;
-CREATE INDEX pauses_by_meeting ON pauses (meeting_id, at_ms);
--- A meeting has at most one open pause, which end_pause closes.
-CREATE UNIQUE INDEX one_open_pause ON pauses (meeting_id) WHERE length_ms IS NULL;
-",
-];
+use schema::MIGRATIONS;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -183,6 +105,28 @@ pub struct WordedSegment {
     pub span: Span,
     pub text: String,
     pub words: Vec<Word>,
+}
+
+/// A transcript line before it is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSegment {
+    pub span: Span,
+    pub text: String,
+    pub words: Vec<Word>,
+}
+
+/// A transcribed file, ready to become a meeting (#16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import<'a> {
+    /// The file name, as a start; the user can rename it.
+    pub title: Option<&'a str>,
+    pub started_at: SystemTime,
+    pub ended_at: SystemTime,
+    /// The finished mono Ogg Opus track, inside the data folder. It is
+    /// moved into the meeting's audio folder.
+    pub audio: &'a Path,
+    /// Its transcript, in order.
+    pub segments: &'a [NewSegment],
 }
 
 /// The speaker for one stored system segment, decided after diarization.
@@ -315,24 +259,56 @@ impl Store {
         Ok(MeetingId::new(id_from_rowid(self.conn.last_insert_rowid())))
     }
 
-    /// Records a track. `audio_path` must be inside the data directory.
-    pub fn add_track(&self, track: &Track) -> Result<()> {
-        let relative = track
-            .audio_path
-            .strip_prefix(self.data_dir.root())
-            .map_err(|_| StoreError::Invalid("track audio is outside the data folder".into()))?;
-        self.conn.execute(
-            "INSERT INTO tracks (meeting_id, source, audio_path, sample_rate, channels)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+    /// Adds an imported file as a `Processing` meeting with one system track,
+    /// so diarization separates all of its speakers (#16). The meeting, its
+    /// track and its transcript appear together or not at all.
+    pub fn add_import(&self, import: &Import<'_>) -> Result<MeetingId> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO meetings (title, started_at_ms, state, ended_at_ms)
+             VALUES (?1, ?2, 'processing', ?3)",
             params![
-                track.meeting,
-                track.source.name(),
-                relative.to_string_lossy().replace('\\', "/"),
-                track.sample_rate_hz.get(),
-                track.channels.get(),
+                import.title,
+                to_unix_ms(import.started_at),
+                to_unix_ms(import.ended_at)
             ],
         )?;
-        Ok(())
+        let meeting = MeetingId::new(id_from_rowid(tx.last_insert_rowid()));
+        let track = Track {
+            meeting,
+            source: Source::System,
+            audio_path: track_path(&self.data_dir, meeting, Source::System),
+            sample_rate_hz: crate::pipeline::TRACK_RATE,
+            channels: NonZeroU16::MIN,
+        };
+        let folder = self.data_dir.meeting_audio(meeting);
+        let added = (|| {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::rename(import.audio, &track.audio_path)?;
+            insert_track(&tx, &self.data_dir, &track)?;
+            for line in import.segments {
+                let NewSegment { span, text, words } = line;
+                insert_segment(&tx, meeting, Source::System, *span, text, None, words)?;
+            }
+            Ok(())
+        })();
+        // On failure the rows roll back. The folder goes first, while the
+        // transaction holds the write lock, so no new meeting can take this
+        // id meanwhile. If removing it fails, the next start sweeps it.
+        if let Err(error) = added {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error);
+        }
+        if let Err(error) = tx.commit() {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error.into());
+        }
+        Ok(meeting)
+    }
+
+    /// Records a track. `audio_path` must be inside the data directory.
+    pub fn add_track(&self, track: &Track) -> Result<()> {
+        insert_track(&self.conn, &self.data_dir, track)
     }
 
     pub fn set_state(&self, meeting: MeetingId, state: &MeetingState) -> Result<()> {
@@ -783,6 +759,25 @@ pub fn join_words(words: &[Word]) -> String {
         text.push_str(&word.text);
     }
     text
+}
+
+fn insert_track(conn: &Connection, data_dir: &DataDir, track: &Track) -> Result<()> {
+    let relative = track
+        .audio_path
+        .strip_prefix(data_dir.root())
+        .map_err(|_| StoreError::Invalid("track audio is outside the data folder".into()))?;
+    conn.execute(
+        "INSERT INTO tracks (meeting_id, source, audio_path, sample_rate, channels)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            track.meeting,
+            track.source.name(),
+            relative.to_string_lossy().replace('\\', "/"),
+            track.sample_rate_hz.get(),
+            track.channels.get(),
+        ],
+    )?;
+    Ok(())
 }
 
 fn insert_segment(
