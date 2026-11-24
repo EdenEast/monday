@@ -221,8 +221,24 @@ pub struct Speaker {
     pub name: Option<String>,
 }
 
-/// `YYYY-MM-DD HH:MM UTC`, for listings. UTC because the core has no time
-/// zone data; showing local time is a later UI improvement.
+/// `YYYY-MM-DD HH:MM ±HH:MM` in the system time zone, for on-screen dates.
+pub fn format_local(time: SystemTime) -> String {
+    let date = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| {
+            chrono::DateTime::from_timestamp_secs(elapsed.as_secs().try_into().ok()?)
+        });
+    match date {
+        Some(utc) => utc
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M %:z")
+            .to_string(),
+        None => format_utc(time),
+    }
+}
+
+/// `YYYY-MM-DD HH:MM UTC`, for exports and note prompts.
 pub fn format_utc(time: SystemTime) -> String {
     let secs = time
         .duration_since(SystemTime::UNIX_EPOCH)

@@ -445,7 +445,8 @@ Spikes first, because each one can invalidate a decision.
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete. **Done.**
    - Search uses FTS5: every word must match, as a whole word or a prefix. A hit opens its meeting scrolled to the line.
    - Playing a line decodes only that part of its track: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
-   - Known limit: dates show in UTC. The text field's limits were fixed with the settings window (D17).
+   - Meeting dates in the desktop apps and the CLI listing use the system time zone. Exports use UTC (D20).
+   - The text field's limits were fixed with the settings window (D17).
 7. **Settings.** A settings window for devices and the recording shortcut, and a full text field (D17). **Done.**
 8. **Linux.** Wayland and PipeWire (D1, D3, D15). **Done.**
 9. **Pause and resume** (#15, D18). **Done.**

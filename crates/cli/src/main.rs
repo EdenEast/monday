@@ -20,7 +20,9 @@ use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
-use monday_core::meeting::{MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_utc};
+use monday_core::meeting::{
+    MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
+};
 use monday_core::models::{self, Progress};
 use monday_core::notes::{self, NoteKind, Provider};
 use monday_core::pipeline::{LocalModels, Models};
@@ -553,7 +555,7 @@ fn meetings(data_dir: &DataDir) -> Result {
         println!(
             "{:>4}  {}  {:12}  {}",
             meeting.id,
-            format_utc(meeting.started_at),
+            format_local(meeting.started_at),
             state_name(&meeting.state),
             meeting.title.unwrap_or_default()
         );

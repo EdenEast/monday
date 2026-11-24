@@ -13,7 +13,7 @@ use gpui::{
 use monday_core::Command;
 use monday_core::audio::{opus_file, playback};
 use monday_core::meeting::{
-    MeetingId, MeetingState, NoteId, Segment, SegmentId, SpeakerId, Voice, format_utc,
+    MeetingId, MeetingState, NoteId, Segment, SegmentId, SpeakerId, Voice, format_local,
 };
 use monday_core::notes::{NoteKind, Notes};
 
@@ -298,7 +298,7 @@ impl MainView {
                 let id = meeting.id;
                 let detail = format!(
                     "{} · {}",
-                    format_utc(meeting.started_at),
+                    format_local(meeting.started_at),
                     state_label(&meeting.state)
                 );
                 items.push(
@@ -543,7 +543,7 @@ impl MainView {
                             .child(title)
                             .child(palette.muted_text(format!(
                                 "{}{length} · {}",
-                                format_utc(meeting.started_at),
+                                format_local(meeting.started_at),
                                 state_label(&meeting.state)
                             ))),
                     )
