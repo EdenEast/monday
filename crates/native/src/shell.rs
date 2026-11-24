@@ -58,7 +58,7 @@ struct Hotkeys {
 
 /// Names Monday's windows on Wayland. GPUI needs it to ask the compositor
 /// to focus a window, and a `.desktop` file for Monday must use it.
-const APP_ID: &str = "monday-desktop";
+const APP_ID: &str = "monday-native";
 
 /// `MONDAY_DATA_DIR`, for tests and development, or the per-user default.
 fn data_dir() -> Result<DataDir, Box<dyn Error>> {
@@ -425,7 +425,7 @@ impl Shell {
         let bounds = Bounds::centered(None, size(px(1000.), px(680.)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("Monday".into()),
+                title: Some("Monday Native".into()),
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -463,7 +463,7 @@ impl Shell {
         let bounds = Bounds::centered(None, size(px(560.), px(620.)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("Monday Settings".into()),
+                title: Some("Monday Native Settings".into()),
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),

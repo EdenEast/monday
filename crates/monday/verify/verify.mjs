@@ -1,0 +1,385 @@
+// Automated end-to-end check of monday on Windows. Runs the built app on
+// a fresh folder, with the real models and synthetic speech replayed from WAV
+// files. No microphone, speaker or existing meeting is touched.
+//
+//   node verify/verify.mjs --models <folder with downloaded models> [--exe <path>] [--out <folder>]
+//
+// The models are copied (1.1 GB) into --out (default: %TEMP%\monday-verify).
+// It briefly registers Ctrl+Alt+Shift+F8 to F10 and presses some of them, so
+// leave the machine alone while it runs (about two minutes).
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { launch, powershell, sleep, until } from "./app.mjs";
+
+const { values: options } = parseArgs({ options: {
+  models: { type: "string" },
+  exe: { type: "string", default: path.join(import.meta.dirname, "../src-tauri/target/debug/monday.exe") },
+  out: { type: "string", default: path.join(os.tmpdir(), "monday-verify") },
+} });
+if (!options.models || !fs.existsSync(path.join(options.models, "asr/encoder-model.int8.onnx"))) {
+  console.error("Pass --models <folder>: the models folder that `monday-cli models download` fills.");
+  process.exit(2);
+}
+const out = path.resolve(options.out);
+const data = path.join(out, "data");
+const file = (name) => path.join(out, name);
+for (const old of ["data", "webview", "app.log", "vault"]) fs.rmSync(file(old), { recursive: true, force: true });
+fs.mkdirSync(data, { recursive: true });
+fs.cpSync(options.models, path.join(data, "models"), { recursive: true });
+fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({
+  hotkey: "Ctrl+Alt+Shift+F8", pause_hotkey: "Ctrl+Alt+Shift+F9", export_folder: file("vault"), theme: "dark", notes: "ollama", ollama_model: "kept",
+}));
+
+// Two remote voices on the system track, and one at the microphone.
+powershell(`
+Add-Type -AssemblyName System.Speech
+$v = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$names = @($v.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name })
+$a = $names[0]; $b = $names[-1]
+$format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, 'Sixteen', 'Mono')
+function Say($file, $parts) {
+  $v.SetOutputToWaveFile($file, $format)
+  foreach ($p in $parts) {
+    $line = New-Object System.Speech.Synthesis.PromptBuilder
+    $line.AppendBreak([TimeSpan]::FromMilliseconds($p[0])); $line.StartVoice($p[1]); $line.AppendText($p[2]); $line.EndVoice()
+    $v.Speak($line)
+  }
+  $v.SetOutputToNull()
+}
+Say '${file("mic.wav")}' @(@(500, $a, 'Good morning everyone. Shall we start with the launch budget?'), @(16000, $a, 'Great. I will send the meeting notes to everybody this afternoon.'))
+Say '${file("system.wav")}' @(@(6000, $b, 'The launch budget is approved. We can start the pilot program on Monday.'), @(1500, $a, 'I have a question about the customer interviews. When will they begin?'), @(8000, $b, 'They begin next week, right after the kickoff meeting.'))
+Say '${file("Warehouse memo.wav")}' @(,@(300, $b, 'This is a voice memo about the warehouse inventory. Remember to order more cardboard boxes.'))
+`);
+
+const win32 = `
+Add-Type @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class W {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+  static string Text(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
+  public static IntPtr Find(uint pid, string cls, string title, bool visible) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid && (cls == "" || Class(h) == cls) && (title == "" || Text(h) == title) && (!visible || IsWindowVisible(h))) { found = h; return false; }
+      return true; }, IntPtr.Zero);
+    return found;
+  }
+  public static bool Choose(IntPtr dialog, string path) {
+    IntPtr edit = IntPtr.Zero, ok = IntPtr.Zero;
+    EnumChildWindows(dialog, (h, l) => { int id = GetDlgCtrlID(h); string c = Class(h);
+      if (c == "Edit" && (id == 1148 || id == 1001 || id == 1152)) edit = h;
+      if (c == "Button" && id == 1) ok = h; return true; }, IntPtr.Zero);
+    if (edit == IntPtr.Zero || ok == IntPtr.Zero) return false;
+    SendMessage(edit, 0x000C, IntPtr.Zero, path);
+    PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+    return true;
+  }
+  public static void Chord(byte key) {
+    byte[] mods = { 0x11, 0x12, 0x10 };
+    foreach (var m in mods) keybd_event(m, 0, 0, UIntPtr.Zero);
+    keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero);
+    foreach (var m in mods) keybd_event(m, 0, 2, UIntPtr.Zero);
+  }
+}
+'@
+`;
+const windowShown = (pid) => powershell(`${win32} [W]::Find(${pid}, '', 'Monday', $true) -ne [IntPtr]::Zero`) === "True";
+const chord = (vk) => powershell(`${win32} [W]::Chord(${vk})`);
+/** Answers the native file dialog with this title. */
+const choose = (pid, title, chosen) => until(`the "${title}" dialog`, () => powershell(`${win32}
+  $d = [W]::Find(${pid}, '#32770', '${title}', $true)
+  if ($d -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 600; [W]::Choose($d, '${chosen}') }`) === "True", 20);
+
+let failures = 0;
+async function check(name, body) {
+  try {
+    await body();
+    console.log(`PASS  ${name}`);
+  } catch (error) {
+    failures += 1;
+    console.log(`FAIL  ${name}: ${error.message}`);
+    await app.shot(file(`fail-${failures}.png`)).catch(() => {});
+  }
+}
+function same(actual, expected) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`got ${JSON.stringify(actual)}, wanted ${JSON.stringify(expected)}`);
+}
+const settings = () => JSON.parse(fs.readFileSync(path.join(data, "settings.json"), "utf8"));
+const vault = () => (fs.existsSync(file("vault")) ? fs.readdirSync(file("vault")) : []);
+const idle = () => until("processing to finish", async () => !(await app.has("Processing")), 60);
+const closedDialog = () => until("the dialog to close", async () => (await app.evaluate(`[...document.querySelectorAll(".dialog")].filter((d) => d.getClientRects().length).length`)) === 0);
+
+const run = { exe: options.exe, data, mic: file("mic.wav"), system: file("system.wav") };
+let app = await launch(run);
+
+await check("an empty library says how to begin", () => app.shows("Ready to record", ".meeting-pane"));
+await check("a recording shows its transcript live", async () => {
+  await app.press(".record-bar .primary", "New recording");
+  await app.shows("Recording in progress", ".record-bar");
+  await app.shows("launch budget", ".transcript", 40);
+  await app.shot(file("live.png"));
+});
+await check("pausing stops the clock and marks the transcript", async () => {
+  await app.press(".record-bar .secondary", "Pause");
+  await app.shows("Recording paused", ".record-bar");
+  await app.shows("Paused now", ".transcript");
+  const before = await app.text(".timer");
+  await sleep(2200);
+  same(await app.text(".timer"), before);
+  await app.press(".record-bar .secondary", "Resume");
+  await app.shows("Paused for 00:0", ".transcript");
+});
+await check("the second remote voice appears live", () => app.shows("customer interviews", ".transcript", 40));
+await check("stopping processes the meeting into named voices", async () => {
+  await app.shows("meeting notes", ".transcript", 40);
+  await app.shows("kickoff", ".transcript", 40);
+  await app.press(".record-bar .stop", "Stop");
+  await app.shows("Ready to record", ".record-bar");
+  await idle();
+  await app.shows("Speaker 1", ".transcript");
+  await app.shows("Speaker 2", ".transcript");
+  await app.shot(file("ready.png"));
+});
+await check("a ready meeting is saved into the export folder", () => until("the export", () => vault().some((name) => name.endsWith("Meeting 1.md"))));
+
+await check("a meeting can be renamed", async () => {
+  await app.press("[aria-label='Meeting actions']");
+  await app.press("[role='menuitem']", "Rename");
+  await app.type(".title-field", "Budget review");
+  await app.press(".title-form .secondary", "Save");
+  await app.shows("Budget review", "h1");
+  await app.shows("Budget review", ".library");
+});
+await check("a line can move to another speaker and back", async () => {
+  const named = () => app.evaluate(`[...document.querySelectorAll(".line")].filter((l) => l.innerText.includes("Speaker 2")).length`);
+  const before = await named();
+  await app.press(".speaker-name", "Speaker 1");
+  await app.press(".move-to .secondary", "Speaker 2");
+  await until("the line to move", async () => (await named()) === before + 1);
+  await app.press(".speaker-name", "Speaker 2");
+  await app.press(".move-to .secondary", "Speaker 1");
+  await until("the line to move back", async () => (await named()) === before);
+});
+await check("a speaker can be named, then merged", async () => {
+  await app.press(".speakers-button");
+  await app.type("[aria-label='Name of Speaker 1']", "Ada Lovelace");
+  await app.key("Enter");
+  await app.shows("Ada Lovelace", ".transcript");
+  await app.shot(file("speakers.png"));
+  await app.evaluate(`(() => { const s = document.querySelector("[aria-label='Merge Speaker 2 into']");
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, s.options[1].value); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await until("the merge", async () => !(await app.has("Speaker 2", ".transcript")));
+  await app.press(".dialog-close");
+  await closedDialog();
+});
+
+await check("the transcript copies with names and times", async () => {
+  await app.evaluate(`navigator.clipboard.writeText = async (text) => { window.copied = text; }`);
+  await app.press(".copy-button");
+  await until("the copy", () => app.evaluate("window.copied"));
+  const copied = await app.evaluate("window.copied");
+  if (!copied.includes("Ada Lovelace: ") || !copied.startsWith("Budget review")) throw new Error(copied);
+  await app.press("[aria-label='Meeting actions']");
+  await app.press("[role='menuitem']", "Copy as Markdown");
+  await until("the Markdown", () => app.evaluate(`window.copied.startsWith("# Budget review")`));
+});
+await check("the transcript saves as plain text through the file dialog", async () => {
+  const saved = file("saved.txt");
+  fs.rmSync(saved, { force: true });
+  await app.press("[aria-label='Meeting actions']");
+  await app.press("[role='menuitem']", "Save as");
+  await choose(app.pid, "Save the transcript", saved);
+  await until("the file", () => fs.existsSync(saved));
+  if (!fs.readFileSync(saved, "utf8").startsWith("Budget review\n")) throw new Error("not plain text");
+});
+await check("an audio file imports through the file dialog", async () => {
+  await app.press(".topbar .secondary", "Import file");
+  await choose(app.pid, "Import an audio file", file("Warehouse memo.wav"));
+  await app.shows("Warehouse memo", ".library", 60);
+  await idle();
+  // The meeting being read stays open.
+  await app.shows("Budget review", "h1");
+  await app.press(".meeting", "Warehouse memo");
+  await app.shows("Warehouse memo", "h1");
+  await app.shows("cardboard", ".transcript");
+});
+
+await check("a line that cannot play says why and gives its button back", async () => {
+  await app.press(".play");
+  await app.shows("nothing plays while files replace", ".banner.problem");
+  same(await app.count(".play[data-playing='true']"), 0);
+  await app.press(".banner.problem .secondary", "Dismiss");
+});
+
+await check("search finds a quote and opens its line", async () => {
+  await app.type("[aria-label='Search meetings']", "pilot prog");
+  await until("one result", async () => (await app.count(".meeting")) === 1);
+  same(await app.evaluate(`document.querySelector(".snippet mark")?.innerText`), "pilot");
+  await app.press(".meeting", "Budget review");
+  await app.shows("Budget review", "h1");
+  await until("the line", () => app.evaluate(`document.querySelector(".line[data-active='true']")?.innerText.includes("pilot program")`));
+  await app.shot(file("search.png"));
+});
+await check("a search jumps to its line in the meeting already open", async () => {
+  await app.type("[aria-label='Search meetings']", "kickoff");
+  await until("the line", () => app.evaluate(`document.querySelector(".line[data-active='true']")?.innerText.includes("kickoff")`));
+});
+await check("several matches can be stepped through", async () => {
+  await app.type("[aria-label='Search meetings']", "budget");
+  await app.shows("1 of 2", ".matches");
+  await app.press("[aria-label='Next match']");
+  await app.shows("2 of 2", ".matches");
+});
+await check("search finds titles and says when nothing matches", async () => {
+  await app.type("[aria-label='Search meetings']", "warehouse");
+  await app.shows("Warehouse memo", ".meeting-list");
+  await app.type("[aria-label='Search meetings']", "zebra");
+  await app.shows("No meetings match", ".library");
+});
+await check("the UI SDK bridge searches and opens the best match", async () => {
+  await app.type("[aria-label='Search meetings']", "cardboard");
+  await app.press(".demo-button");
+  await app.shows("Opened Warehouse memo", ".agent-card");
+  await app.shows("Warehouse memo", "h1");
+  await app.press("[aria-label='Clear search']");
+  await until("the whole library", async () => (await app.count(".meeting")) === 2);
+});
+
+await check("settings record a new shortcut and refuse a bare key", async () => {
+  await app.press("[aria-label='Settings']");
+  await app.shot(file("settings.png"));
+  await app.press(".setting:nth-of-type(1) .secondary", "Change");
+  await app.shows("Press the new shortcut", ".setting");
+  await app.key("a", { code: "KeyA", keyCode: 65 });
+  await app.shows("Hold Ctrl, Alt", ".settings");
+  await app.key("F10", { modifiers: 1 | 2 | 8 });
+  await app.shows("Ctrl+Alt+Shift+F10", ".settings kbd");
+  same(settings().hotkey, "Ctrl+Alt+Shift+F10");
+  // The other app's choices survive a save from this one.
+  same(settings().theme, "dark");
+  same([settings().notes, settings().ollama_model], ["ollama", "kept"]);
+});
+await check("Escape cancels a shortcut without closing the settings", async () => {
+  await app.press(".setting:nth-of-type(2) .secondary", "Change");
+  await app.shows("Press the new shortcut", ".settings");
+  await app.key("Escape");
+  await until("the shortcut to be kept", async () => !(await app.has("Press the new shortcut", ".settings")));
+  same(await app.count(".settings kbd"), 2);
+});
+await check("the export folder can be turned off", async () => {
+  await app.press(".settings .secondary", "Turn off");
+  await until("the setting", () => settings().export_folder === null);
+  await app.press(".dialog-close");
+  await closedDialog();
+});
+
+await check("closing the window hides it and the app goes on", async () => {
+  same(windowShown(app.pid), true);
+  powershell(`${win32} [void][W]::PostMessage([W]::Find(${app.pid}, '', 'Monday', $true), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)`);
+  await until("the window to hide", () => !windowShown(app.pid));
+  same(app.exited(), undefined);
+});
+await check("the new global shortcut records with the window hidden", async () => {
+  const started = (app.logText().match(/RecordingStarted/g) ?? []).length;
+  chord(0x79); // F10
+  await until("the recording", () => (app.logText().match(/RecordingStarted/g) ?? []).length === started + 1);
+  chord(0x78); // F9
+  await until("the pause", () => /RecordingPaused \{ meeting: MeetingId\(3\)/.test(app.logText()));
+  chord(0x78);
+  await until("the resume", () => /RecordingResumed \{ meeting: MeetingId\(3\)/.test(app.logText()));
+});
+await check("a click on the tray icon brings the window back", async () => {
+  powershell(`${win32} [void][W]::PostMessage([W]::Find(${app.pid}, 'tray_icon_app', '', $false), 6002, [IntPtr]::Zero, [IntPtr]0x202)`);
+  await until("the window", () => windowShown(app.pid));
+  await app.shows("Recording in progress", ".record-bar");
+});
+await check("a past meeting can be read while recording", async () => {
+  await app.press(".meeting", "Budget review");
+  await app.shows("Budget review", "h1");
+  await app.press(".live-link");
+  await app.shows("Live recording", "h1");
+});
+await check("a second copy on the same meetings is refused", async () => {
+  const second = spawn(options.exe, [], { stdio: "ignore", env: { ...process.env, MONDAY_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: file("webview2") } });
+  let code;
+  second.on("exit", (exit) => { code = exit; });
+  await until("the message", () => powershell(`${win32}
+    $d = [W]::Find(${second.pid}, '', 'Monday could not start', $true)
+    if ($d -ne [IntPtr]::Zero) { [void][W]::PostMessage($d, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); 'yes' }`) === "yes", 20);
+  await until("its exit", () => code !== undefined);
+  same(code, 1);
+});
+
+await check("a crash keeps the recording, which can be finalised", async () => {
+  await app.shows("launch budget", ".transcript", 40);
+  app.close();
+  app.kill();
+  await until("the crash", () => app.exited());
+  app = await launch(run);
+  await app.shows("Interrupted", ".library");
+  await app.shows("launch budget", ".transcript");
+  // The page must show the work, not the old offer to finalise.
+  await app.evaluate(`new MutationObserver(() => {
+    if (document.querySelector(".state[data-state='processing']") && !document.querySelector(".callout")) window.sawProcessing = true;
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })`);
+  await app.press(".callout .secondary", "Finalise");
+  await idle();
+  same(await app.evaluate("window.sawProcessing"), true);
+  await until("the meeting", async () => !(await app.has("Interrupted")));
+});
+await check("a meeting is deleted only after asking", async () => {
+  await app.press("[aria-label='Meeting actions']");
+  await app.press("[role='menuitem']", "Delete");
+  await app.shows("cannot be undone", ".dialog.small");
+  await app.shot(file("delete.png"));
+  await app.press(".dialog.small .secondary", "Cancel");
+  await closedDialog();
+  same(await app.count(".meeting"), 3);
+  await app.press("[aria-label='Meeting actions']");
+  await app.press("[role='menuitem']", "Delete");
+  await app.press(".dialog.small .stop", "Delete meeting");
+  await until("the meeting to go", async () => (await app.count(".meeting")) === 2);
+  same(fs.existsSync(path.join(data, "audio/3")), false);
+  await app.shows("Budget review", "h1");
+});
+await check("the layout holds in a narrow window", async () => {
+  await app.send("Emulation.setDeviceMetricsOverride", { width: 440, height: 760, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  await app.shot(file("narrow.png"));
+  same(await app.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+  await app.send("Emulation.clearDeviceMetricsOverride");
+});
+await check("quitting from the tray while recording keeps the meeting", async () => {
+  await app.press(".record-bar .primary", "New recording");
+  await app.shows("Recording in progress", ".record-bar");
+  await sleep(1500);
+  // Opens the tray menu, then sends its keys to the menu's own window.
+  powershell(`${win32}
+    $t = [W]::Find(${app.pid}, 'tray_icon_app', '', $false)
+    [void][W]::PostMessage($t, 6002, [IntPtr]::Zero, [IntPtr]0x205)
+    Start-Sleep -Milliseconds 900
+    foreach ($key in 0x26, 0x0D) { [void][W]::PostMessage($t, 0x0100, [IntPtr]$key, [IntPtr]::Zero); Start-Sleep -Milliseconds 200 }`);
+  await until("the exit", () => app.exited(), 20);
+  same(app.exited().code, 0);
+  if (!app.logText().includes("engine thread joined")) throw new Error("the engine was not joined");
+});
+await check("no errors reached the console", () => same(app.consoleErrors, []));
+
+app.close();
+if (!app.exited()) app.kill();
+console.log(`log: ${app.log}\n${failures} failure(s)`);
+process.exit(failures ? 1 : 0);

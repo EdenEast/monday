@@ -1,5 +1,5 @@
 [package]
-name = "monday-desktop"
+name = "monday-native"
 description = "Monday's desktop shell: tray icon, global hotkeys and an on-demand GPUI window."
 version.workspace = true
 edition.workspace = true

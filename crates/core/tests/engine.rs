@@ -523,6 +523,12 @@ fn a_failed_meeting_can_be_retried() {
     ));
 
     engine.send(Command::ProcessMeeting(meeting)).unwrap();
+    // The retry is announced at once, before any progress, so a UI can stop
+    // offering it.
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::MeetingChanged { meeting }]
+    );
     until(&events, ready(meeting));
     assert_eq!(engine.store().speakers(meeting).unwrap().len(), 1);
     // A ready meeting cannot be processed again.

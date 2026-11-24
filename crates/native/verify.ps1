@@ -1,19 +1,19 @@
-# Automated smoke test for monday-desktop on Windows. Drives the app with
+# Automated smoke test for monday-native on Windows. Drives the app with
 # synthetic key presses and window messages, then asserts on its stderr log.
 # Adapted from spike S1's verify.ps1. Usage, from the repo root after
-# `cargo build -p monday-desktop`:
-#   powershell -ExecutionPolicy Bypass -File crates\desktop\verify.ps1 [-Exe path] [-OutDir dir] [-Models dir]
+# `cargo build -p monday-native`:
+#   powershell -ExecutionPolicy Bypass -File crates\native\verify.ps1 [-Exe path] [-OutDir dir] [-Models dir]
 # The app runs on a fresh data folder under -OutDir (MONDAY_DATA_DIR). The
 # models are hard-linked in from -Models, which must hold downloaded models
 # on the same drive (default: the real data folder's models).
 param(
-    [string]$Exe = "$PSScriptRoot\..\..\target\debug\monday-desktop.exe",
-    [string]$OutDir = "$env:TEMP\monday-desktop-verify",
+    [string]$Exe = "$PSScriptRoot\..\..\target\debug\monday-native.exe",
+    [string]$OutDir = "$env:TEMP\monday-native-verify",
     [string]$Models = "$env:LOCALAPPDATA\Monday\models"
 )
 $ErrorActionPreference = 'Stop'
 # A stale instance would hold the single-instance lock and the hotkey.
-Get-Process monday-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process monday-native -ErrorAction SilentlyContinue | Stop-Process -Force
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $log = Join-Path $OutDir 'stderr.log'
 $log2 = Join-Path $OutDir 'second-instance.log'

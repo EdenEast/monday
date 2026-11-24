@@ -49,8 +49,8 @@ impl Shortcut {
     /// What a compositor's key binding runs to do the same on Linux.
     pub fn command(self) -> &'static str {
         match self {
-            Self::Record => "monday-desktop toggle",
-            Self::Pause => "monday-desktop pause",
+            Self::Record => "monday-native toggle",
+            Self::Pause => "monday-native pause",
         }
     }
 

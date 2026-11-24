@@ -74,9 +74,9 @@ It is an open source alternative to Granola.
   - `MONDAY_DATA_DIR` overrides the data folder; `verify.ps1` uses it to run on a fresh folder.
 - **Built (Linux, Wayland):**
   - The tray is tray-icon with its `ksni` backend: a StatusNotifierItem served over D-Bus on tray-icon's own thread. It needs no GTK and no event loop from GPUI, and its clicks and menu reach the same channel. Left-click opens the window, as on Windows. A desktop with no StatusNotifier host (plain GNOME) shows no icon.
-  - Wayland gives global shortcuts only to the compositor, so Monday does not register one (`settings::OWN_SHORTCUT`). The user binds a key to `monday-desktop toggle`, and another to `monday-desktop pause` (D18). That second process finds the lock held and sends `toggle` over a Unix socket next to the lock (`remote.rs`); the running copy turns it into an input like any other. A plain second launch sends `open`, which is also the way back to the window when there is no tray. The settings window shows desktop-independent instructions for binding the command instead of recording a shortcut. The binary must be available to the desktop session, or the binding must use its full path. Remote requests are limited to 32 bytes and a one-second deadline so an incomplete client cannot block later commands indefinitely.
+  - Wayland gives global shortcuts only to the compositor, so Monday does not register one (`settings::OWN_SHORTCUT`). The user binds a key to `monday-native toggle`, and another to `monday-native pause` (D18). That second process finds the lock held and sends `toggle` over a Unix socket next to the lock (`remote.rs`); the running copy turns it into an input like any other. A plain second launch sends `open`, which is also the way back to the window when there is no tray. The settings window shows desktop-independent instructions for binding the command instead of recording a shortcut. The binary must be available to the desktop session, or the binding must use its full path. Remote requests are limited to 32 bytes and a one-second deadline so an incomplete client cannot block later commands indefinitely.
   - The XDG GlobalShortcuts portal was not used: niri and COSMIC do not implement it, and the compositor binding works everywhere. It could be added for KDE and GNOME later.
-  - Windows carry the app id `monday-desktop`. GPUI needs it to ask the compositor to focus a window (xdg-activation). Without a recent key press the compositor may only mark the window as wanting attention.
+  - Windows carry the app id `monday-native`. GPUI needs it to ask the compositor to focus a window (xdg-activation). Without a recent key press the compositor may only mark the window as wanting attention.
 
 ### D4. Meeting notes: Ollama on the device, or the user's own subscription (#4)
 
@@ -236,7 +236,7 @@ It is an open source alternative to Granola.
 ### D17. Settings live in one file and apply without a restart
 
 - The settings window holds the user's choices: the microphone, the output, the global recording and pause shortcuts, who writes meeting notes (D4), and the folder ready meetings are saved into (D20). It opens from the tray menu and from the main window.
-- They are stored in `settings.json` in the data folder. The main toolbar switches between light and dark mode for both desktop windows. Dark is the default.
+- They are stored in `settings.json` in the data folder, which the Tauri app also reads (D21). The main toolbar switches between light and dark mode for both desktop windows. Dark is the default.
 - A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
 - The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
 - **Built:**
@@ -249,7 +249,7 @@ It is an open source alternative to Granola.
 
 ### D18. Pausing stops capture and the meeting clock (#15)
 
-- Pause and resume come from the tray menu, the window's header and a global shortcut. On Linux the shortcut is a compositor binding to `monday-desktop pause`.
+- Pause and resume come from the tray menu, the window's header and a global shortcut. On Linux the shortcut is a compositor binding to `monday-native pause`.
 - **Pausing stops capture.** The cpal streams are dropped, so the devices are released and the system shows the microphone as unused. Nothing is captured, written or transcribed on either track until resume starts capture again into the same track workers.
 - **Meeting time is recorded time.** The meeting clock (`clock::MeetingClock`) stands still while paused. Resuming moves its origin forward by the pause. So the audio files, segment times and playback agree with each other without knowing about pauses, and seeking a track needs no mapping.
 - **The clock measures the pause.** A pause's length is how far resuming moved the origin, so the recorded time and the stored pauses always add up to the meeting's wall-clock length. The time spent stopping and starting capture counts once, as recorded time.
@@ -293,13 +293,28 @@ It is an open source alternative to Granola.
 - **Save…** suggests a file name such as `2026-11-22 1400 Standup.md`: the date first so a folder sorts by time, and the title with characters Windows refuses replaced by `-`. A `.txt` name saves plain text, and any other name saves Markdown.
 - **Export folder:** when one is chosen in settings, the shell saves each meeting as Markdown into it once it becomes `Ready`, and again once its notes are written, such as into an Obsidian vault. The same file is replaced if the meeting becomes `Ready` again (a retry), as long as its title has not changed. The write goes through a temporary file. A failure shows as a problem; the meeting itself is unaffected. Later renames are not exported again on their own; **Save…** writes a fresh copy.
 
+### D21. A Tauri desktop app, to replace the GPUI one
+
+- `crates/monday` is a React page in a Tauri window, with a transcript-first layout. It is meant to replace `monday-native`, leaving the core, the CLI and this app. D6 still holds: each UI is a thin shell over the core.
+- **It has its own copy of the GPUI app's plain-Rust modules** (`state`, `library`, `settings`, `single_instance`) and of its shortcut and tray rules. Rejected: a crate shared by both apps, which would outlive its reason once `monday-native` is removed. Until then, a change to `settings.json` must suit both apps: each drops fields it does not know when it saves.
+- **One desktop app at a time.** Both use the default data folder and take the same lock file. Two engines on one folder are not safe: a start marks any `Recording` meeting `Interrupted`, and both would process the same `Processing` meeting. With `MONDAY_DATA_DIR`, the Tauri app locks that folder instead, so a test copy can run beside the user's app.
+- **Outside the root workspace.** Building it needs Node and, on Linux, WebKitGTK. `cargo build --workspace` must need neither. It has its own `Cargo.lock`, started from the root one.
+- **State flow:** the bridge thread applies each engine event to `AppState`, and pushes a small `Overview` (meeting list, recording, processing, settings, problems) to the page. Transcripts are not pushed. The page reads the open meeting from the store when the `Overview`'s revision changes, which includes every live line, since a line is stored before its event. So live and past meetings take one path.
+- The engine and `AppState` have separate locks, and neither is taken while holding the other. `Engine::send` can wait for the engine, which can wait for the bridge thread to take an event, which needs the state. The bridge thread never waits for the main thread, so quitting can join it there.
+- **The page is not trusted with files or the network.** It calls a fixed set of commands that take ids. File dialogs and drops are handled in Rust, and the content policy allows only the page itself. The UI SDK agent bridge is inside the page, limited to searching and opening meetings, and registered with nothing.
+- **Playback belongs to Rust.** A line takes a moment to decode and its device to open, so each request has a number and only the latest may start (`player.rs`). A finished line closes its device. Starting a recording stops playback, which would otherwise be recorded as the computer's audio.
+- The data types the page gets are generated from Rust (`ts-rs`), so they cannot drift.
+- `MONDAY_REPLAY_MIC` and `MONDAY_REPLAY_SYSTEM` replay WAV files through the whole app. `verify/verify.mjs` uses them to check the real app with real models and no audio device.
+- **Not carried over:** the dark theme, and showing, writing and setting up notes (D4). Their settings are kept in the file. Notes that the user turned on for `monday-native` to write on the device are written here too, and copies and exports include any notes a meeting has. Nothing here can send a transcript to Claude or Codex. Dates show in local time, not UTC. Built and checked on Windows only.
+
 ## Crate layout
 
 ```
 crates/
   core/      monday-core     Engine, pipeline, capture, inference, storage. No UI deps.
-  desktop/   monday-desktop  Binary. GPUI window, tray, global hotkeys. Depends on core.
+  native/    monday-native   Binary. GPUI window, tray, global hotkeys. Depends on core.
   cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, import a file, write notes, run the pipeline headless.
+  monday/    monday          Tauri desktop app (D21). Its own workspace.
   (later) ffi/  monday-ffi   UniFFI bindings for Android.
 ```
 
@@ -341,7 +356,7 @@ enum Event {
     Processing { meeting: MeetingId, progress: f32 },
     MeetingReady { meeting: MeetingId },
     MeetingFailed { meeting: MeetingId, error: String },
-    MeetingChanged { meeting: MeetingId },  // after a rename, merge or move
+    MeetingChanged { meeting: MeetingId },  // after a rename, merge, move or retry
     MeetingDeleted { meeting: MeetingId },
     Importing { file: PathBuf, progress: f32 },  // decoding and transcribing; no meeting yet
     Imported { meeting: MeetingId },        // now Processing; Processing and MeetingReady follow
@@ -437,7 +452,8 @@ Spikes first, because each one can invalidate a decision.
 10. **Import an audio file** (#16, D19). **Done.**
 11. **Export** to Markdown and text (#24, D20). **Done.**
 12. **Meeting notes** (#4, D4). **Done.**
-13. **Later.** Note templates (#13), source links (#14), re-transcribe action, Android via `monday-ffi`.
+13. **Tauri desktop app** (D21). **Done** on Windows, without notes.
+14. **Later.** Note templates (#13), source links (#14), re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 
@@ -459,7 +475,7 @@ Building needs the MSVC tools and CMake (for libopus). The first build downloads
 
 ## Deployment (Linux)
 
-Not packaged in v1. The binary links `libpipewire`, `libasound`, `libfontconfig`, `libfreetype` and `libssl` dynamically, and loads Wayland, xkbcommon and Vulkan with `dlopen`; the flake's shell puts those on `LD_LIBRARY_PATH`. A package must provide them and install a `.desktop` file named after the app id, `monday-desktop`.
+Not packaged in v1. The binary links `libpipewire`, `libasound`, `libfontconfig`, `libfreetype` and `libssl` dynamically, and loads Wayland, xkbcommon and Vulkan with `dlopen`; the flake's shell puts those on `LD_LIBRARY_PATH`. A package must provide them and install a `.desktop` file named after the app id, `monday-native`.
 
 The prebuilt ONNX Runtime that `ort` downloads needs AVX2 on every platform. On an older CPU, inference crashes with an illegal instruction. A system ONNX Runtime can be linked instead (`ORT_LIB_PATH=<dir> ORT_PREFER_DYNAMIC_LINK=1`), but it must offer the API version `ort` asks for: 31 for `ort` 2.0.0-rc.15. Nixpkgs' 1.27 offers only 27, so it does not work.
 

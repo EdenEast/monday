@@ -1,0 +1,590 @@
+//! What the window is told, as plain data. `cargo test` writes the matching
+//! TypeScript types to `src/bindings.ts`.
+//!
+//! Times are milliseconds. Ids are SQLite row ids, far below the 2^53 that
+//! JavaScript numbers hold exactly.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::library;
+use crate::settings::{self, SettingsChange, Shortcut};
+use crate::state::{AppState, ModelState};
+use monday_core::capture::cpal;
+use monday_core::meeting::{self, Voice};
+use monday_core::store::SearchHit;
+use monday_core::transcript::{self, Row};
+use monday_core::{Compute, GPU_SUPPORTED};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Everything but transcripts, sent on every change.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Overview {
+    /// Grows with every overview.
+    pub seq: u32,
+    /// Grows when a stored meeting changes.
+    pub revision: u32,
+    /// The meeting on screen: the one selected, or else the live one, the
+    /// last one recorded, or the newest.
+    #[ts(type = "number | null")]
+    pub shown: Option<u64>,
+    /// Newest first.
+    pub meetings: Vec<MeetingItem>,
+    pub recording: Option<Recording>,
+    pub processing: Vec<Processing>,
+    pub import: Option<Import>,
+    pub models: Models,
+    /// Newest first.
+    pub problems: Vec<String>,
+    /// The latest capture notice, such as a device switch.
+    pub notice: Option<String>,
+    /// The line being played.
+    #[ts(type = "number | null")]
+    pub playing: Option<u64>,
+    pub settings: Settings,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct MeetingItem {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub title: String,
+    /// Since 1970, UTC.
+    #[ts(type = "number")]
+    pub started_at: u64,
+    /// Wall-clock length, pauses included. `null` until it has ended.
+    #[ts(type = "number | null")]
+    pub length: Option<u64>,
+    pub state: MeetingState,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum MeetingState {
+    Recording,
+    Interrupted,
+    Processing,
+    Ready,
+    Failed { error: String },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Recording {
+    #[ts(type = "number")]
+    pub meeting: u64,
+    pub paused: bool,
+    /// Time recorded when this was sent, pauses excluded.
+    #[ts(type = "number")]
+    pub recorded: u64,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Processing {
+    #[ts(type = "number")]
+    pub meeting: u64,
+    /// From 0 to 1.
+    pub progress: f32,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Import {
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum Models {
+    Ready,
+    Missing {
+        failed: Option<String>,
+    },
+    /// In bytes.
+    Downloading {
+        #[ts(type = "number")]
+        done: u64,
+        #[ts(type = "number")]
+        total: u64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Settings {
+    pub mic: Option<String>,
+    pub output: Option<String>,
+    pub gpu: bool,
+    pub gpu_supported: bool,
+    pub export_folder: Option<String>,
+    /// Whether Monday registers its shortcuts itself.
+    pub own_shortcuts: bool,
+    pub record: ShortcutSetting,
+    pub pause: ShortcutSetting,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct ShortcutSetting {
+    pub keys: String,
+    pub default_keys: String,
+    /// Why the system last refused it.
+    pub error: Option<String>,
+    /// Monday is waiting for new keys.
+    pub capturing: bool,
+}
+
+/// One meeting with its transcript.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Detail {
+    pub meeting: MeetingItem,
+    /// The title the user gave, if any. The meeting's own falls back to
+    /// "Meeting N".
+    pub given_title: Option<String>,
+    #[ts(type = "number")]
+    pub paused: u64,
+    pub speakers: Vec<Speaker>,
+    pub rows: Vec<TranscriptRow>,
+}
+
+/// A remote speaker.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Speaker {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub name: String,
+    /// The name the user gave, if any. `name` falls back to "Speaker N".
+    pub given_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum TranscriptRow {
+    Line {
+        #[ts(type = "number")]
+        id: u64,
+        #[ts(type = "number")]
+        at: u64,
+        text: String,
+        voice: LineVoice,
+        /// "Me", the speaker's name, or "Remote" before speakers are known.
+        name: String,
+    },
+    Pause {
+        #[ts(type = "number")]
+        at: u64,
+        /// `null` while still paused, or if the app stopped during it.
+        #[ts(type = "number | null")]
+        length: Option<u64>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum LineVoice {
+    Me,
+    Remote {
+        #[ts(type = "number | null")]
+        speaker: Option<u64>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Hit {
+    #[ts(type = "number")]
+    pub meeting: u64,
+    #[ts(type = "number")]
+    pub segment: u64,
+    #[ts(type = "number")]
+    pub at: u64,
+    /// The matches are wrapped in `[` and `]`.
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Devices {
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum ShortcutName {
+    Record,
+    Pause,
+}
+
+/// A preference the window may set directly. A new shortcut and the export
+/// folder have their own commands, which check or ask for the value.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum SettingChange {
+    Mic { device: Option<String> },
+    Output { device: Option<String> },
+    Gpu { on: bool },
+    ExportOff,
+    DefaultShortcut { which: ShortcutName },
+}
+
+/// Keys held with a key press.
+#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+#[expect(clippy::struct_excessive_bools, reason = "one flag per modifier key")]
+pub struct HeldKeys {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub platform: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum ExportFormat {
+    Markdown,
+    Text,
+}
+
+impl From<ShortcutName> for Shortcut {
+    fn from(name: ShortcutName) -> Self {
+        match name {
+            ShortcutName::Record => Self::Record,
+            ShortcutName::Pause => Self::Pause,
+        }
+    }
+}
+
+impl From<SettingChange> for SettingsChange {
+    fn from(change: SettingChange) -> Self {
+        match change {
+            SettingChange::Mic { device } => Self::Mic(device),
+            SettingChange::Output { device } => Self::Output(device),
+            SettingChange::Gpu { on } => {
+                Self::Compute(if on { Compute::Gpu } else { Compute::Cpu })
+            }
+            SettingChange::ExportOff => Self::ExportFolder(None),
+            SettingChange::DefaultShortcut { which } => {
+                let which = Shortcut::from(which);
+                Self::Hotkey(which, which.default_keys().to_owned())
+            }
+        }
+    }
+}
+
+impl From<HeldKeys> for settings::Held {
+    fn from(keys: HeldKeys) -> Self {
+        Self {
+            control: keys.control,
+            alt: keys.alt,
+            shift: keys.shift,
+            platform: keys.platform,
+        }
+    }
+}
+
+impl From<ExportFormat> for transcript::Format {
+    fn from(format: ExportFormat) -> Self {
+        match format {
+            ExportFormat::Markdown => Self::Markdown,
+            ExportFormat::Text => Self::Text,
+        }
+    }
+}
+
+impl From<cpal::Devices> for Devices {
+    fn from(devices: cpal::Devices) -> Self {
+        Self {
+            inputs: devices.inputs,
+            outputs: devices.outputs,
+        }
+    }
+}
+
+impl From<SearchHit> for Hit {
+    fn from(hit: SearchHit) -> Self {
+        Self {
+            meeting: hit.meeting.get(),
+            segment: hit.segment.get(),
+            at: ms(hit.start),
+            snippet: hit.snippet,
+        }
+    }
+}
+
+impl Overview {
+    pub fn new(state: &AppState, seq: u32, revision: u32) -> Self {
+        let live = state.recording.as_ref();
+        // The last recording may have been deleted since.
+        let shown = [
+            state.library.selected,
+            live.map(|live| live.meeting),
+            state.last,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|&id| state.library.contains(id))
+        .or_else(|| Some(state.library.meetings.first()?.id));
+        Self {
+            seq,
+            revision,
+            shown: shown.map(meeting::MeetingId::get),
+            meetings: state
+                .library
+                .meetings
+                .iter()
+                .map(MeetingItem::new)
+                .collect(),
+            recording: live.map(|live| Recording {
+                meeting: live.meeting.get(),
+                paused: live.is_paused(),
+                recorded: ms(live.recorded()),
+            }),
+            processing: state
+                .processing
+                .iter()
+                .map(|p| Processing {
+                    meeting: p.meeting.get(),
+                    progress: p.progress,
+                })
+                .collect(),
+            import: state.import.as_ref().map(|import| Import {
+                status: import.status(&state.processing),
+            }),
+            models: match &state.models {
+                ModelState::Ready => Models::Ready,
+                ModelState::Missing { failed } => Models::Missing {
+                    failed: failed.clone(),
+                },
+                ModelState::Downloading(progress) => Models::Downloading {
+                    done: progress.done,
+                    total: progress.total,
+                },
+            },
+            problems: state.problems.clone(),
+            notice: state.notice.clone(),
+            playing: state.playing.map(meeting::SegmentId::get),
+            settings: Settings::new(state),
+        }
+    }
+}
+
+impl MeetingItem {
+    fn new(meeting: &meeting::Meeting) -> Self {
+        Self {
+            id: meeting.id.get(),
+            title: transcript::meeting_title(meeting),
+            started_at: unix_ms(meeting.started_at),
+            length: meeting
+                .state
+                .ended_at()
+                .and_then(|end| end.duration_since(meeting.started_at).ok())
+                .map(ms),
+            state: match &meeting.state {
+                meeting::MeetingState::Recording => MeetingState::Recording,
+                meeting::MeetingState::Interrupted => MeetingState::Interrupted,
+                meeting::MeetingState::Processing { .. } => MeetingState::Processing,
+                meeting::MeetingState::Ready { .. } => MeetingState::Ready,
+                meeting::MeetingState::Failed { error, .. } => MeetingState::Failed {
+                    error: error.clone(),
+                },
+            },
+        }
+    }
+}
+
+impl Settings {
+    fn new(state: &AppState) -> Self {
+        let settings = &state.settings;
+        let shortcut = |which: Shortcut| ShortcutSetting {
+            keys: settings.hotkey(which).to_owned(),
+            default_keys: which.default_keys().to_owned(),
+            error: state.hotkey_errors.get(which).clone(),
+            capturing: state.capturing_shortcut == Some(which),
+        };
+        Self {
+            mic: settings.mic.clone(),
+            output: settings.output.clone(),
+            gpu: settings.gpu,
+            gpu_supported: GPU_SUPPORTED,
+            export_folder: settings
+                .export_folder
+                .as_ref()
+                .map(|folder| folder.display().to_string()),
+            own_shortcuts: settings::OWN_SHORTCUT,
+            record: shortcut(Shortcut::Record),
+            pause: shortcut(Shortcut::Pause),
+        }
+    }
+}
+
+impl Detail {
+    pub fn new(detail: &library::Detail) -> Self {
+        Self {
+            meeting: MeetingItem::new(&detail.meeting),
+            given_title: detail.meeting.title.clone(),
+            paused: ms(detail.pauses.iter().filter_map(|p| p.length).sum()),
+            speakers: detail
+                .speakers
+                .iter()
+                .map(|speaker| Speaker {
+                    id: speaker.id.get(),
+                    name: transcript::speaker_name(speaker),
+                    given_name: speaker.name.clone(),
+                })
+                .collect(),
+            rows: transcript::rows(&detail.segments, &detail.pauses)
+                .into_iter()
+                .map(|row| match row {
+                    Row::Line(line) => TranscriptRow::Line {
+                        id: line.id.get(),
+                        at: ms(line.span.start),
+                        text: line.text.clone(),
+                        voice: match line.voice {
+                            Voice::Me => LineVoice::Me,
+                            Voice::Remote(speaker) => LineVoice::Remote {
+                                speaker: speaker.map(meeting::SpeakerId::get),
+                            },
+                        },
+                        name: detail.voice_name(line.voice),
+                    },
+                    Row::Pause(pause) => TranscriptRow::Pause {
+                        at: ms(pause.at),
+                        length: pause.length.map(ms),
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+fn ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn unix_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::library::Library;
+    use monday_core::Event;
+    use monday_core::data_dir::DataDir;
+    use monday_core::meeting::{MeetingId, Source, Span};
+    use monday_core::store::Store;
+
+    use super::*;
+
+    fn at(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    fn setup() -> (tempfile::TempDir, Store, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let store = Store::open(&data).unwrap();
+        let library = Library::open(&data).unwrap();
+        let state = AppState::new(true, library, settings::Settings::default());
+        (dir, store, state)
+    }
+
+    fn shown(state: &AppState) -> Option<u64> {
+        Overview::new(state, 0, 0).shown
+    }
+
+    #[test]
+    fn the_meeting_shown_is_the_selected_one_then_the_live_one_then_the_newest() {
+        let (_dir, store, mut state) = setup();
+        assert_eq!(shown(&state), None);
+        let old = store.create_meeting(UNIX_EPOCH).unwrap();
+        let new = store.create_meeting(UNIX_EPOCH + at(60)).unwrap();
+        state.library.reload().unwrap();
+        assert_eq!(shown(&state), Some(new.get()));
+        state.library.selected = Some(old);
+        assert_eq!(shown(&state), Some(old.get()));
+
+        // A recording comes to the front, and stays there once it stops.
+        let live = store.create_meeting(UNIX_EPOCH + at(30)).unwrap();
+        state.apply(&Event::RecordingStarted { meeting: live });
+        assert_eq!(shown(&state), Some(live.get()));
+        state.apply(&Event::RecordingStopped { meeting: live });
+        assert_eq!(shown(&state), Some(live.get()));
+
+        // Until it is deleted.
+        store.delete_meeting(live).unwrap();
+        state.apply(&Event::MeetingDeleted { meeting: live });
+        assert_eq!(shown(&state), Some(new.get()));
+    }
+
+    #[test]
+    fn a_recording_is_described_while_it_lasts() {
+        let (_dir, store, mut state) = setup();
+        let id = store.create_meeting(UNIX_EPOCH).unwrap();
+        state.apply(&Event::RecordingStarted { meeting: id });
+        state.apply(&Event::RecordingPaused {
+            meeting: id,
+            at: at(5),
+        });
+        let overview = Overview::new(&state, 0, 0);
+        let recording = overview.recording.unwrap();
+        assert!(recording.paused);
+        assert_eq!(recording.recorded, 5_000);
+        state.apply(&Event::RecordingStopped { meeting: id });
+        assert!(Overview::new(&state, 0, 0).recording.is_none());
+    }
+
+    #[test]
+    fn a_detail_holds_lines_and_pauses_in_order() {
+        let (_dir, store, state) = setup();
+        let id = store.create_meeting(UNIX_EPOCH).unwrap();
+        for (start, source, text) in [(0, Source::Mic, "Hello."), (9, Source::System, "Hi.")] {
+            let span = Span::between(at(start), at(start + 1));
+            store.insert_segment(id, source, span, text, &[]).unwrap();
+        }
+        store.start_pause(id, at(5)).unwrap();
+        store.end_pause(id, at(30)).unwrap();
+        let detail = Detail::new(&state.library.load(id).unwrap().unwrap());
+        assert_eq!(detail.paused, 30_000);
+        assert_eq!(detail.meeting.title, format!("Meeting {id}"));
+        assert_eq!(detail.given_title, None);
+        let rows: Vec<String> = detail
+            .rows
+            .iter()
+            .map(|row| match row {
+                TranscriptRow::Line { at, text, name, .. } => format!("{at} {name}: {text}"),
+                TranscriptRow::Pause { at, length } => format!("{at} paused {length:?}"),
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "0 Me: Hello.",
+                "5000 paused Some(30000)",
+                "9000 Remote: Hi."
+            ]
+        );
+        let missing = state.library.load(MeetingId::new(99)).unwrap();
+        assert!(missing.is_none());
+    }
+}

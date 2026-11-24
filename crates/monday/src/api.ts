@@ -1,0 +1,57 @@
+// The Rust side, typed. Command names and arguments match
+// src-tauri/src/commands.rs; the data types are generated from views.rs.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Detail, Devices, ExportFormat, HeldKeys, Hit, Overview, SettingChange, ShortcutName } from "./bindings";
+
+export const api = {
+  overview: () => invoke<Overview>("overview"),
+  detail: (meeting: number) => invoke<Detail | null>("detail", { meeting }),
+  search: (query: string) => invoke<Hit[]>("search", { query }),
+  /** `null` goes back to the live meeting. */
+  select: (meeting: number | null) => invoke<void>("select", { meeting }),
+
+  startRecording: () => invoke<void>("start_recording"),
+  stopRecording: () => invoke<void>("stop_recording"),
+  pauseRecording: () => invoke<void>("pause_recording"),
+  resumeRecording: () => invoke<void>("resume_recording"),
+
+  processMeeting: (meeting: number) => invoke<void>("process_meeting", { meeting }),
+  renameMeeting: (meeting: number, title: string) => invoke<void>("rename_meeting", { meeting, title }),
+  renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
+  mergeSpeakers: (from: number, into: number) => invoke<void>("merge_speakers", { from, into }),
+  moveSegment: (segment: number, speaker: number) => invoke<void>("move_segment", { segment, speaker }),
+  deleteMeeting: (meeting: number) => invoke<void>("delete_meeting", { meeting }),
+  render: (meeting: number, format: ExportFormat) => invoke<string>("render", { meeting, format }),
+  /** The path saved to, or `null` if the dialog was closed. */
+  saveMeeting: (meeting: number) => invoke<string | null>("save_meeting", { meeting }),
+  /** The overview's `playing` says while it does. */
+  play: (meeting: number, segment: number) => invoke<void>("play", { meeting, segment }),
+  stopPlayback: () => invoke<void>("stop_playback"),
+
+  downloadModels: () => invoke<void>("download_models"),
+  chooseImport: () => invoke<void>("choose_import"),
+  cancelImport: () => invoke<void>("cancel_import"),
+  dismissProblems: () => invoke<void>("dismiss_problems"),
+
+  devices: () => invoke<Devices>("devices"),
+  gpuProblem: () => invoke<string | null>("gpu_problem"),
+  changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
+  chooseExportFolder: () => invoke<void>("choose_export_folder"),
+  captureShortcut: (which: ShortcutName | null) => invoke<void>("capture_shortcut", { which }),
+  recordShortcut: (which: ShortcutName, held: HeldKeys, code: string) =>
+    invoke<void>("record_shortcut", { which, held, code }),
+};
+
+type Events = {
+  overview: Overview;
+  /** Files are being dragged over the window. */
+  drag: boolean;
+  "open-settings": null;
+};
+
+/** Calls `handler` on every event until the returned function runs. */
+export function on<Name extends keyof Events>(name: Name, handler: (payload: Events[Name]) => void) {
+  const listening = listen<Events[Name]>(name, ({ payload }) => handler(payload));
+  return { ready: listening, stop: () => void listening.then((unlisten) => unlisten()) };
+}

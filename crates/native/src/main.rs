@@ -1,4 +1,4 @@
-//! `monday-desktop`: the tray app (ARCHITECTURE D3).
+//! `monday-native`: the tray app (ARCHITECTURE D3).
 //!
 //! One process, one event loop:
 //! - GPUI's Windows run loop pumps messages for every window on the main
@@ -6,7 +6,7 @@
 //!   create. Their callbacks run on the main thread, inside that loop.
 //! - On Linux the tray is a `StatusNotifierItem` served over D-Bus on
 //!   tray-icon's own thread, and the shortcuts are keys the user binds in
-//!   their compositor to `monday-desktop toggle` and `monday-desktop pause`
+//!   their compositor to `monday-native toggle` and `monday-native pause`
 //!   (see [`remote`]).
 //! - Tray and hotkey callbacks only push an [`Input`] into one futures channel.
 //!   They never touch `App`: they can fire inside the tray menu's modal loop,

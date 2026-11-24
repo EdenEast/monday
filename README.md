@@ -13,8 +13,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decision
 ```
 crates/
   core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
-  desktop/   monday-desktop  Tray app: tray icon, global hotkey, on-demand GPUI windows.
+  native/    monday-native   Tray app: tray icon, global hotkey, on-demand GPUI windows.
   cli/       monday-cli      Headless dev tool: record, import, transcribe, notes, models, meetings.
+  monday/    monday          The Tauri desktop app. Not a workspace member; see its README.
 ```
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
@@ -86,7 +87,7 @@ monday-cli play clip.wav --device Steam     # play into a device, e.g. a silent 
 Desktop app. It starts in the tray with no window:
 
 ```sh
-cargo run -p monday-desktop
+cargo run -p monday-native
 ```
 
 - On first run it downloads the models (about 1.1 GB) and shows the progress in its window.
@@ -102,15 +103,19 @@ cargo run -p monday-desktop
 - Choose "Quit" from the tray menu to exit.
 - Only one copy runs at a time. A second copy exits straight away. On Linux it first asks the running copy to open its window.
 
+### The Tauri app
+
+[crates/monday](crates/monday/README.md) is a desktop app with a transcript-first window, over the same meetings and settings. Run one desktop app at a time: they share one lock. It does not show meeting notes yet.
+
 ### Linux
 
 Linux support targets Wayland with PipeWire. X11 is not supported.
 
-- **Shortcuts.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday-desktop toggle`, such as `Ctrl+Alt+R`, and another that runs `monday-desktop pause`, such as `Ctrl+Alt+P`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
+- **Shortcuts.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday-native toggle`, such as `Ctrl+Alt+R`, and another that runs `monday-native pause`, such as `Ctrl+Alt+P`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
 
 - **Validation.** On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including speaker separation. The desktop toggle started and stopped recording, and the tray icon was visible in Plasma. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
 
-- **Tray.** The tray icon is a StatusNotifierItem over D-Bus. KDE, COSMIC, waybar and DankMaterialShell show it; GNOME needs the AppIndicator extension. Without a tray, run `monday-desktop` again to open the window.
+- **Tray.** The tray icon is a StatusNotifierItem over D-Bus. KDE, COSMIC, waybar and DankMaterialShell show it; GNOME needs the AppIndicator extension. Without a tray, run `monday-native` again to open the window.
 - **System audio.** Monday records what plays on the chosen output through PipeWire. Microphone selection excludes output loopback devices, including when an input and output share a name. Under plain ALSA it can record the mic only.
 
 ## Checks
@@ -134,11 +139,11 @@ cargo test --release -p monday-core --test with_models -- --ignored --test-threa
 cargo test -p monday-core --test devices -- --ignored
 ```
 
-On Windows, `crates/desktop/verify.ps1` drives the built desktop app with synthetic input and checks its log:
+On Windows, `crates/native/verify.ps1` drives the built desktop app with synthetic input and checks its log:
 
 ```powershell
-cargo build -p monday-desktop
-powershell -ExecutionPolicy Bypass -File crates\desktop\verify.ps1
+cargo build -p monday-native
+powershell -ExecutionPolicy Bypass -File crates\native\verify.ps1
 ```
 
 It runs the app on a fresh data folder, with the models hard-linked from `-Models` (default: `%LOCALAPPDATA%\Monday\models`, which must be on the same drive as `%TEMP%`). It records a short meeting with the real models and briefly starts a first-run download. It presses real global hotkeys, so leave the machine alone while it runs (about a minute).

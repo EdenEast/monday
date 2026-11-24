@@ -1,0 +1,174 @@
+//! The meetings as the window shows them, read straight from the store
+//! (ARCHITECTURE "Core API").
+
+use std::path::{Path, PathBuf};
+
+use monday_core::data_dir::DataDir;
+use monday_core::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Track, Voice};
+use monday_core::store::{Store, StoreError};
+use monday_core::transcript::{self, Format, Loaded};
+
+/// One meeting, fully loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    pub meeting: Meeting,
+    pub segments: Vec<Segment>,
+    pub speakers: Vec<Speaker>,
+    pub tracks: Vec<Track>,
+    pub pauses: Vec<Pause>,
+}
+
+impl Detail {
+    /// "Me", the speaker's name, or "Speaker N".
+    pub fn voice_name(&self, voice: Voice) -> String {
+        transcript::voice_name(&self.speakers, voice)
+    }
+}
+
+pub struct Library {
+    store: Store,
+    pub meetings: Vec<Meeting>,
+    /// The meeting the user chose to show.
+    pub selected: Option<MeetingId>,
+}
+
+impl std::fmt::Debug for Library {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Library")
+            .field("meetings", &self.meetings.len())
+            .field("selected", &self.selected)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Library {
+    pub fn open(data_dir: &DataDir) -> Result<Self, StoreError> {
+        let mut library = Self {
+            store: Store::open(data_dir)?,
+            meetings: Vec::new(),
+            selected: None,
+        };
+        library.reload()?;
+        Ok(library)
+    }
+
+    /// Re-reads the list. A selected meeting that was deleted is deselected.
+    pub fn reload(&mut self) -> Result<(), StoreError> {
+        self.meetings = self.store.meetings()?;
+        self.selected = self.selected.filter(|&id| self.contains(id));
+        Ok(())
+    }
+
+    pub fn contains(&self, id: MeetingId) -> bool {
+        self.meetings.iter().any(|m| m.id == id)
+    }
+
+    /// Reads one meeting in full. `None` if it does not exist.
+    pub fn load(&self, id: MeetingId) -> Result<Option<Detail>, StoreError> {
+        let Some(meeting) = self.store.meeting(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(Detail {
+            segments: self.store.transcript(id)?,
+            speakers: self.store.speakers(id)?,
+            tracks: self.store.tracks(id)?,
+            pauses: self.store.pauses(id)?,
+            meeting,
+        }))
+    }
+
+    /// For reads beyond what is shown.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Saves a meeting as Markdown into `folder`, as after each meeting
+    /// becomes ready. Returns the file's path.
+    pub fn save_markdown(
+        &self,
+        meeting: MeetingId,
+        folder: &Path,
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let loaded = Loaded::load(&self.store, meeting)?;
+        Ok(loaded.transcript().save_into(folder, Format::Markdown)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use monday_core::meeting::{Source, Span};
+    use monday_core::store::{Processed, Relabel};
+
+    use super::*;
+
+    fn span(a: u64) -> Span {
+        Span::between(Duration::from_secs(a), Duration::from_secs(a + 1))
+    }
+
+    #[test]
+    fn the_list_the_details_and_the_selection_follow_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let mut library = Library::open(&data).unwrap();
+        assert!(library.meetings.is_empty());
+
+        // Another connection writes, as the engine does.
+        let writer = Store::open(&data).unwrap();
+        let id = writer.create_meeting(UNIX_EPOCH).unwrap();
+        writer
+            .insert_segment(id, Source::Mic, span(0), "Hello there.", &[])
+            .unwrap();
+        writer.start_pause(id, Duration::from_secs(1)).unwrap();
+        writer.end_pause(id, Duration::from_secs(30)).unwrap();
+        let remote = writer
+            .insert_segment(id, Source::System, span(2), "Budget is fine.", &[])
+            .unwrap();
+        writer
+            .finish_processing(
+                id,
+                &Processed {
+                    relabels: vec![Relabel::Whole {
+                        segment: remote.id,
+                        speaker: NonZeroU32::new(1),
+                    }],
+                    duplicates: vec![],
+                },
+                UNIX_EPOCH,
+            )
+            .unwrap();
+
+        library.reload().unwrap();
+        assert_eq!(library.meetings.len(), 1);
+        library.selected = Some(id);
+        let detail = library.load(id).unwrap().unwrap();
+        let names: Vec<_> = detail
+            .segments
+            .iter()
+            .map(|s| detail.voice_name(s.voice))
+            .collect();
+        assert_eq!(names, ["Me", "Speaker 1"]);
+        assert_eq!(
+            detail.pauses,
+            [Pause {
+                at: Duration::from_secs(1),
+                length: Some(Duration::from_secs(30)),
+            }]
+        );
+
+        writer
+            .rename_speaker(detail.speakers[0].id, Some("Ada"))
+            .unwrap();
+        library.reload().unwrap();
+        assert_eq!(library.selected, Some(id));
+        let detail = library.load(id).unwrap().unwrap();
+        assert_eq!(detail.voice_name(detail.segments[1].voice), "Ada");
+
+        writer.delete_meeting(id).unwrap();
+        library.reload().unwrap();
+        assert_eq!(library.selected, None);
+        assert!(library.load(id).unwrap().is_none());
+    }
+}

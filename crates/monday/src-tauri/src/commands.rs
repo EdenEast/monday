@@ -1,0 +1,291 @@
+//! What the window may ask for. Each command takes ids and plain values;
+//! files are chosen in dialogs opened here, so the window never names a path.
+//!
+//! Commands that change a meeting only queue the change. Its outcome arrives
+//! as an engine event, then as a new overview.
+//!
+//! `(async)` runs a command off the main thread, so a slow read never holds
+//! up the window.
+
+use crate::settings::{self, SettingsChange, Shortcut};
+use monday_core::Command;
+use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
+use monday_core::transcript::{Format, Loaded};
+use tauri::{AppHandle, Manager, State, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
+
+use crate::shell::Shell;
+use crate::views::{
+    Detail, Devices, ExportFormat, HeldKeys, Hit, Overview, SettingChange, ShortcutName,
+};
+
+/// Search results read at most. The window groups them by meeting, so one
+/// long meeting must not crowd the others out.
+const HITS: usize = 500;
+
+type Answer<T> = Result<T, String>;
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+#[tauri::command(async)]
+pub fn overview(shell: State<'_, Shell>) -> Overview {
+    shell.overview()
+}
+
+/// `null` if the meeting does not exist.
+#[tauri::command(async)]
+pub fn detail(shell: State<'_, Shell>, meeting: u64) -> Answer<Option<Detail>> {
+    shell.read(|state| {
+        let detail = state.library.load(MeetingId::new(meeting)).map_err(text)?;
+        Ok(detail.as_ref().map(Detail::new))
+    })
+}
+
+#[tauri::command(async)]
+pub fn search(shell: State<'_, Shell>, query: &str) -> Answer<Vec<Hit>> {
+    shell.read(|state| {
+        let hits = state.library.store().search(query, HITS).map_err(text)?;
+        Ok(hits.into_iter().map(Hit::from).collect())
+    })
+}
+
+/// Shows a meeting. `null` goes back to the live one.
+#[tauri::command(async)]
+pub fn select(shell: State<'_, Shell>, meeting: Option<u64>) {
+    shell.stop_playback();
+    shell.change(|state| state.library.selected = meeting.map(MeetingId::new));
+}
+
+#[tauri::command(async)]
+pub fn start_recording(shell: State<'_, Shell>) {
+    shell.send(Command::StartRecording);
+}
+
+#[tauri::command(async)]
+pub fn stop_recording(shell: State<'_, Shell>) {
+    shell.send(Command::StopRecording);
+}
+
+#[tauri::command(async)]
+pub fn pause_recording(shell: State<'_, Shell>) {
+    shell.send(Command::PauseRecording);
+}
+
+#[tauri::command(async)]
+pub fn resume_recording(shell: State<'_, Shell>) {
+    shell.send(Command::ResumeRecording);
+}
+
+/// Finalises an interrupted meeting or retries a failed one.
+#[tauri::command(async)]
+pub fn process_meeting(shell: State<'_, Shell>, meeting: u64) {
+    shell.send(Command::ProcessMeeting(MeetingId::new(meeting)));
+}
+
+/// A blank title goes back to "Meeting N".
+#[tauri::command(async)]
+pub fn rename_meeting(shell: State<'_, Shell>, meeting: u64, title: &str) {
+    shell.send(Command::RenameMeeting {
+        meeting: MeetingId::new(meeting),
+        title: given(title),
+    });
+}
+
+/// A blank name goes back to "Speaker N".
+#[tauri::command(async)]
+pub fn rename_speaker(shell: State<'_, Shell>, speaker: u64, name: &str) {
+    shell.send(Command::RenameSpeaker {
+        speaker: SpeakerId::new(speaker),
+        name: given(name),
+    });
+}
+
+#[tauri::command(async)]
+pub fn merge_speakers(shell: State<'_, Shell>, from: u64, into: u64) {
+    shell.send(Command::MergeSpeakers {
+        from: SpeakerId::new(from),
+        into: SpeakerId::new(into),
+    });
+}
+
+#[tauri::command(async)]
+pub fn move_segment(shell: State<'_, Shell>, segment: u64, speaker: u64) {
+    shell.send(Command::MoveSegment {
+        segment: SegmentId::new(segment),
+        speaker: SpeakerId::new(speaker),
+    });
+}
+
+/// The window asks the user first.
+#[tauri::command(async)]
+pub fn delete_meeting(shell: State<'_, Shell>, meeting: u64) {
+    shell.stop_playback();
+    shell.send(Command::DeleteMeeting(MeetingId::new(meeting)));
+}
+
+#[tauri::command(async)]
+pub fn download_models(shell: State<'_, Shell>) {
+    shell.send(Command::DownloadModels);
+}
+
+/// Asks for an audio file and imports it.
+#[tauri::command(async)]
+pub fn choose_import(app: AppHandle) {
+    let chosen = app.clone();
+    file_dialog(&app)
+        .set_title("Import an audio file")
+        .add_filter(
+            "Audio",
+            &[
+                "wav", "mp3", "m4a", "aac", "mp4", "flac", "ogg", "oga", "opus",
+            ],
+        )
+        .add_filter("All files", &["*"])
+        .pick_file(move |file| {
+            if let Some(file) = file.and_then(local) {
+                chosen.state::<Shell>().send(Command::ImportFile(file));
+            }
+        });
+}
+
+#[tauri::command(async)]
+pub fn cancel_import(shell: State<'_, Shell>) {
+    shell.send(Command::CancelImport);
+}
+
+/// The meeting as copied, with speaker names and times.
+#[tauri::command(async)]
+pub fn render(shell: State<'_, Shell>, meeting: u64, format: ExportFormat) -> Answer<String> {
+    let loaded = load(&shell, meeting)?;
+    Ok(loaded.transcript().render(format.into()))
+}
+
+/// Asks where to save the meeting and writes it: plain text for a `.txt`
+/// name, and Markdown otherwise. Returns the path, or `null` if the user
+/// closed the dialog.
+#[tauri::command(async)]
+pub fn save_meeting(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    meeting: u64,
+) -> Answer<Option<String>> {
+    let loaded = load(&shell, meeting)?;
+    let transcript = loaded.transcript();
+    let mut dialog = file_dialog(&app)
+        .set_title("Save the transcript")
+        .set_file_name(transcript.file_name(Format::Markdown))
+        .add_filter("Markdown", &["md"])
+        .add_filter("Plain text", &["txt"]);
+    let folder = shell.read(|state| state.settings.export_folder.clone());
+    if let Some(folder) = folder.or_else(std::env::home_dir) {
+        dialog = dialog.set_directory(folder);
+    }
+    let Some(path) = dialog.blocking_save_file().and_then(local) else {
+        return Ok(None);
+    };
+    std::fs::write(&path, transcript.render(Format::for_path(&path)))
+        .map_err(|error| format!("could not save to {}: {error}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Plays one line. The overview says while it does.
+#[tauri::command(async)]
+pub fn play(shell: State<'_, Shell>, meeting: u64, segment: u64) {
+    shell.play(MeetingId::new(meeting), SegmentId::new(segment));
+}
+
+#[tauri::command(async)]
+pub fn stop_playback(shell: State<'_, Shell>) {
+    shell.stop_playback();
+}
+
+#[tauri::command(async)]
+pub fn dismiss_problems(shell: State<'_, Shell>) {
+    shell.change(|state| state.problems.clear());
+}
+
+#[tauri::command(async)]
+pub fn devices(shell: State<'_, Shell>) -> Answer<Devices> {
+    if shell.is_replaying() {
+        return Ok(Devices::default());
+    }
+    let devices = monday_core::capture::cpal::devices().map_err(text)?;
+    Ok(devices.into())
+}
+
+/// Why the graphics card cannot be used. The first call tries it, and the
+/// result is kept.
+#[tauri::command(async)]
+pub fn gpu_problem() -> Option<String> {
+    monday_core::gpu_ready().err()
+}
+
+#[tauri::command(async)]
+pub fn change_setting(shell: State<'_, Shell>, change: SettingChange) {
+    shell.change_setting(change.into());
+}
+
+/// Asks for the folder ready meetings are saved into.
+#[tauri::command(async)]
+pub fn choose_export_folder(app: AppHandle) {
+    let chosen = app.clone();
+    file_dialog(&app)
+        .set_title("Save meetings here")
+        .pick_folder(move |folder| {
+            if let Some(folder) = folder.and_then(local) {
+                let change = SettingsChange::ExportFolder(Some(folder));
+                chosen.state::<Shell>().change_setting(change);
+            }
+        });
+}
+
+/// Starts waiting for a shortcut's new keys, or stops. No shortcut acts
+/// meanwhile.
+#[tauri::command(async)]
+pub fn capture_shortcut(shell: State<'_, Shell>, which: Option<ShortcutName>) {
+    shell.change(|state| state.capturing_shortcut = which.map(Shortcut::from));
+}
+
+/// Takes a key press as a shortcut's new keys. `code` is the browser's
+/// name of the key, such as `KeyR`. An error says why it cannot be one, and
+/// Monday goes on waiting.
+#[tauri::command(async)]
+pub fn record_shortcut(
+    shell: State<'_, Shell>,
+    which: ShortcutName,
+    held: HeldKeys,
+    code: &str,
+) -> Answer<()> {
+    let key = code
+        .strip_prefix("Key")
+        .or_else(|| code.strip_prefix("Digit"))
+        .unwrap_or(code);
+    let keys = settings::shortcut(held.into(), key)?;
+    shell.change(|state| state.capturing_shortcut = None);
+    shell.change_setting(SettingsChange::Hotkey(which.into(), keys));
+    Ok(())
+}
+
+fn load(shell: &Shell, meeting: u64) -> Answer<Loaded> {
+    shell.read(|state| Loaded::load(state.library.store(), MeetingId::new(meeting)).map_err(text))
+}
+
+fn given(text: &str) -> Option<String> {
+    Some(text.trim().to_owned()).filter(|text| !text.is_empty())
+}
+
+/// A file dialog that belongs to the window.
+fn file_dialog(app: &AppHandle) -> FileDialogBuilder<Wry> {
+    let dialog = app.dialog().file();
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}
+
+/// Desktop dialogs always return local paths.
+fn local(path: FilePath) -> Option<std::path::PathBuf> {
+    path.into_path().ok()
+}

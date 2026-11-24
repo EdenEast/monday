@@ -845,7 +845,7 @@ fn compositor_shortcut(which: Shortcut, palette: &Palette) -> impl IntoElement {
         )
         .child(palette.muted_text(format!(
             "Choose any key combination, such as {}. Monday must be running. \
-             Use the full path to monday-desktop if your desktop cannot find it.",
+             Use the full path to monday-native if your desktop cannot find it.",
             which.default_keys()
         )))
 }

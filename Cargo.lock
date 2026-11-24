@@ -3327,7 +3327,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "monday-desktop"
+name = "monday-native"
 version = "0.0.0"
 dependencies = [
  "futures",

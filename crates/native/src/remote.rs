@@ -1,10 +1,10 @@
-//! Requests from other `monday-desktop` processes, on Linux.
+//! Requests from other `monday-native` processes, on Linux.
 //!
 //! Wayland gives global shortcuts only to the compositor, so an app cannot
 //! grab one itself. Instead the user binds keys in their compositor to
-//! `monday-desktop toggle`, which asks the running copy to start or stop
-//! recording, and `monday-desktop pause`, which pauses or resumes it. A
-//! plain `monday-desktop` started while a copy runs asks it to open its
+//! `monday-native toggle`, which asks the running copy to start or stop
+//! recording, and `monday-native pause`, which pauses or resumes it. A
+//! plain `monday-native` started while a copy runs asks it to open its
 //! window, which also reaches the app on a desktop with no tray.
 //!
 //! The running copy listens on a Unix socket next to its single-instance
@@ -66,7 +66,7 @@ impl Request {
     }
 }
 
-pub const USAGE: &str = "usage: monday-desktop [toggle | pause]
+pub const USAGE: &str = "usage: monday-native [toggle | pause]
   (none)  start Monday, or open the window of the copy that is running
   toggle  start or stop recording in the copy that is running
   pause   pause or resume the recording in the copy that is running";

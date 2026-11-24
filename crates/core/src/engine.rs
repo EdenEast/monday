@@ -221,7 +221,7 @@ pub enum Event {
         meeting: MeetingId,
         error: String,
     },
-    /// A title, speaker or segment changed; re-read the meeting.
+    /// A title, speaker, segment or state changed; re-read the meeting.
     MeetingChanged {
         meeting: MeetingId,
     },
@@ -912,6 +912,8 @@ impl EngineThread {
         };
         self.store
             .set_state(meeting, &MeetingState::Processing { ended_at })?;
+        // It may wait behind another meeting before any progress is sent.
+        self.emit(Event::MeetingChanged { meeting });
         self.queue(Job {
             meeting,
             ended_at,

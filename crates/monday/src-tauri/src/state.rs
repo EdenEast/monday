@@ -1,0 +1,822 @@
+//! What the UI knows, built from engine events and store reads. No Tauri
+//! types, so its rules are unit-tested; the window renders it.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use monday_core::capture::Notice;
+use monday_core::meeting::{MeetingId, SegmentId};
+use monday_core::models::Progress;
+use monday_core::{Command, Compute, EngineError, Event};
+
+use crate::hotkeys::Shortcuts;
+use crate::library::Library;
+use crate::look::Look;
+use crate::settings::{PerShortcut, Settings, SettingsChange, Shortcut};
+
+/// Problems kept for the user, newest first.
+const MAX_PROBLEMS: usize = 5;
+
+/// The models, as far as the UI knows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelState {
+    Ready,
+    /// Some files are missing; `failed` holds the last download error.
+    Missing {
+        failed: Option<String>,
+    },
+    Downloading(Progress),
+}
+
+/// The recording in progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Live {
+    pub meeting: MeetingId,
+    since: Instant,
+    /// How long the pauses so far lasted.
+    paused_for: Duration,
+    /// Where on the meeting clock it is paused; `None` while capturing.
+    paused_at: Option<Duration>,
+}
+
+impl Live {
+    fn new(meeting: MeetingId) -> Self {
+        Self {
+            meeting,
+            since: Instant::now(),
+            paused_for: Duration::ZERO,
+            paused_at: None,
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    /// Time recorded so far, on the meeting clock that the transcript
+    /// times use: where it stopped while paused, otherwise the time since
+    /// the start less the pauses.
+    pub fn recorded(&self) -> Duration {
+        self.paused_at
+            .unwrap_or_else(|| self.since.elapsed().saturating_sub(self.paused_for))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Processing {
+    pub meeting: MeetingId,
+    pub progress: f32,
+}
+
+/// The file being imported (#16).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    /// The file name, for display.
+    pub name: String,
+    /// Transcription progress, from 0 to 1.
+    pub progress: f32,
+    /// Set once the file is a meeting; its speakers are then separated,
+    /// with progress in [`AppState::processing`].
+    pub meeting: Option<MeetingId>,
+}
+
+impl Import {
+    /// One line on how the import is going.
+    pub fn status(&self, processing: &[Processing]) -> String {
+        match self.meeting {
+            None => format!("Importing {} · {:.0}%", self.name, self.progress * 100.0),
+            Some(meeting) => {
+                let progress = processing
+                    .iter()
+                    .find(|p| p.meeting == meeting)
+                    .map_or(0.0, |p| p.progress);
+                format!(
+                    "Importing {} · separating speakers · {:.0}%",
+                    self.name,
+                    progress * 100.0
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct AppState {
+    pub models: ModelState,
+    pub recording: Option<Live>,
+    /// The last meeting recorded in this session, kept on screen while it
+    /// processes.
+    pub last: Option<MeetingId>,
+    pub processing: Vec<Processing>,
+    /// The import in progress, from the moment it is asked for until its
+    /// meeting is ready, it fails or it is cancelled.
+    pub import: Option<Import>,
+    /// Meetings whose notes are being written.
+    pub writing_notes: Vec<MeetingId>,
+    /// Newest first.
+    pub problems: Vec<String>,
+    /// The latest capture notice, such as a device switch.
+    pub notice: Option<String>,
+    /// The line being played, from the moment it is asked for.
+    pub playing: Option<SegmentId>,
+    pub library: Library,
+    /// The settings in effect. Only the shell changes them.
+    pub settings: Settings,
+    /// Why the system last refused each shortcut, if it did.
+    pub hotkey_errors: PerShortcut<Option<String>>,
+    /// The settings window is waiting for new keys for this shortcut, so
+    /// no shortcut may act meanwhile.
+    pub capturing_shortcut: Option<Shortcut>,
+}
+
+/// What the shell should do after an event, beyond re-rendering.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Reaction {
+    /// Something went wrong that the user should see.
+    pub show_window: bool,
+    /// Meetings changed in the store and were re-read.
+    pub reload: bool,
+}
+
+impl AppState {
+    pub fn new(models_ready: bool, library: Library, settings: Settings) -> Self {
+        Self {
+            models: if models_ready {
+                ModelState::Ready
+            } else {
+                ModelState::Missing { failed: None }
+            },
+            recording: None,
+            last: None,
+            processing: Vec::new(),
+            import: None,
+            writing_notes: Vec::new(),
+            problems: Vec::new(),
+            notice: None,
+            playing: None,
+            library,
+            settings,
+            hotkey_errors: PerShortcut::default(),
+            capturing_shortcut: None,
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.recording.as_ref().is_some_and(Live::is_paused)
+    }
+
+    pub fn problem(&mut self, text: String) {
+        self.problems.insert(0, text);
+        self.problems.truncate(MAX_PROBLEMS);
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one match over every event")]
+    pub fn apply(&mut self, event: &Event) -> Reaction {
+        let mut reaction = Reaction::default();
+        match event {
+            Event::RecordingStarted { meeting } => {
+                self.recording = Some(Live::new(*meeting));
+                self.notice = None;
+                // Show the live transcript.
+                self.library.selected = None;
+                reaction.reload = true;
+            }
+            // Already stored; the window reads it from there.
+            Event::Segment(_) => {}
+            Event::Notice(notice) => {
+                if matches!(notice, Notice::NoDevice { .. } | Notice::Dropped { .. }) {
+                    self.problem(notice.to_string());
+                    reaction.show_window = true;
+                }
+                self.notice = Some(notice.to_string());
+            }
+            Event::RecordingPaused { meeting, at } => {
+                if let Some(live) = self.live_mut(*meeting) {
+                    live.paused_at = Some(*at);
+                }
+            }
+            Event::RecordingResumed {
+                meeting,
+                paused_for,
+            } => {
+                if let Some(live) = self.live_mut(*meeting) {
+                    live.paused_at = None;
+                    live.paused_for += *paused_for;
+                }
+            }
+            Event::RecordingStopped { meeting } => {
+                if let Some(live) = self.recording.take_if(|l| l.meeting == *meeting) {
+                    self.last = Some(live.meeting);
+                }
+                self.set_progress(*meeting, 0.0);
+                reaction.reload = true;
+            }
+            Event::Processing { meeting, progress } => self.set_progress(*meeting, *progress),
+            Event::MeetingReady { meeting } => {
+                self.processing.retain(|p| p.meeting != *meeting);
+                reaction.reload = true;
+                // Show the labelled transcript of what was just recorded or
+                // imported.
+                let just_recorded = self.last == Some(*meeting);
+                let just_imported = self.end_import(*meeting);
+                if (just_recorded || just_imported)
+                    && self.library.selected.is_none()
+                    && !self.is_recording()
+                {
+                    self.library.selected = Some(*meeting);
+                }
+            }
+            Event::MeetingFailed { meeting, error } => {
+                self.processing.retain(|p| p.meeting != *meeting);
+                self.end_import(*meeting);
+                self.problem(format!("Processing meeting {meeting} failed: {error}"));
+                reaction.reload = true;
+                reaction.show_window = true;
+            }
+            Event::MeetingChanged { .. } => reaction.reload = true,
+            Event::MeetingDeleted { meeting } => {
+                // A cancelled import can be deleted mid-processing.
+                self.processing.retain(|p| p.meeting != *meeting);
+                reaction.reload = true;
+            }
+            Event::Importing { file, progress } => {
+                let name = file.file_name().map_or_else(
+                    || file.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                self.import = Some(Import {
+                    name,
+                    progress: *progress,
+                    meeting: None,
+                });
+            }
+            Event::Imported { meeting } => {
+                if let Some(import) = &mut self.import {
+                    import.meeting = Some(*meeting);
+                    import.progress = 1.0;
+                }
+                self.set_progress(*meeting, 0.0);
+                reaction.reload = true;
+            }
+            Event::ImportCancelled => self.import = None,
+            Event::ImportFailed { error } => {
+                let name = self
+                    .import
+                    .take()
+                    .map_or_else(|| "the file".to_owned(), |i| i.name);
+                self.problem(format!("Could not import {name}: {error}"));
+                reaction.show_window = true;
+                // A cancelled import that could not be removed is now Failed.
+                reaction.reload = true;
+            }
+            Event::WritingNotes { meeting } => {
+                if !self.writing_notes.contains(meeting) {
+                    self.writing_notes.push(*meeting);
+                }
+            }
+            // The engine logs why notes failed; the window shows no notes yet.
+            Event::NotesReady { meeting } | Event::NotesFailed { meeting, .. } => {
+                self.writing_notes.retain(|m| m != meeting);
+            }
+            Event::ModelDownload(progress) => self.models = ModelState::Downloading(*progress),
+            Event::ModelsReady => self.models = ModelState::Ready,
+            Event::Error(EngineError::Download(error)) => {
+                self.models = ModelState::Missing {
+                    failed: Some(error.clone()),
+                };
+                reaction.show_window = true;
+            }
+            Event::Error(error) => {
+                if *error == EngineError::ModelsMissing && self.models == ModelState::Ready {
+                    self.models = ModelState::Missing { failed: None };
+                }
+                self.problem(error.to_string());
+                reaction.show_window = true;
+            }
+        }
+        if reaction.reload
+            && let Err(error) = self.library.reload()
+        {
+            self.problem(format!("could not read meetings: {error}"));
+        }
+        reaction
+    }
+
+    /// Ends the import if `meeting` is its meeting. Says whether it was.
+    fn end_import(&mut self, meeting: MeetingId) -> bool {
+        self.import
+            .take_if(|import| import.meeting == Some(meeting))
+            .is_some()
+    }
+
+    pub fn is_importing(&self) -> bool {
+        self.import.is_some()
+    }
+
+    /// The meeting being recorded, if it is `meeting`.
+    fn live_mut(&mut self, meeting: MeetingId) -> Option<&mut Live> {
+        self.recording.as_mut().filter(|l| l.meeting == meeting)
+    }
+
+    fn set_progress(&mut self, meeting: MeetingId, progress: f32) {
+        match self.processing.iter_mut().find(|p| p.meeting == meeting) {
+            Some(entry) => entry.progress = progress,
+            None => self.processing.push(Processing { meeting, progress }),
+        }
+    }
+
+    /// What starts a recording, or stops the one in progress.
+    pub fn toggle_recording(&self) -> Command {
+        if self.is_recording() {
+            Command::StopRecording
+        } else {
+            Command::StartRecording
+        }
+    }
+
+    /// What pauses the recording, or resumes a paused one. Without a
+    /// recording there is nothing to pause.
+    pub fn toggle_pause(&self) -> Option<Command> {
+        if !self.is_recording() {
+            log::info!("nothing to pause: not recording");
+            return None;
+        }
+        Some(if self.is_paused() {
+            Command::ResumeRecording
+        } else {
+            Command::PauseRecording
+        })
+    }
+
+    /// Saves a meeting that just became ready into the export folder, if
+    /// one is chosen. A failure is shown as a problem.
+    pub fn export_ready(&mut self, meeting: MeetingId) {
+        let Some(folder) = self.settings.export_folder.clone() else {
+            return;
+        };
+        match self.library.save_markdown(meeting, &folder) {
+            Ok(path) => log::info!("exported meeting {meeting} to {}", path.display()),
+            Err(error) => {
+                log::error!("exporting meeting {meeting}: {error}");
+                self.problem(format!(
+                    "Could not save meeting {meeting} to {}: {error}",
+                    folder.display()
+                ));
+            }
+        }
+    }
+
+    /// Applies one preference at once and saves the settings to `path`.
+    /// Returns what the engine must be told. New devices apply from the next
+    /// recording; playback reads the output each time it starts.
+    ///
+    /// A shortcut that cannot be registered (usually because another app
+    /// owns it) is refused, and the keys that work are kept. If none work
+    /// yet, the new choice is saved anyway, so it is tried again at start.
+    pub fn apply_settings(
+        &mut self,
+        change: SettingsChange,
+        shortcuts: Option<&mut dyn Shortcuts>,
+        path: &Path,
+    ) -> Vec<Command> {
+        let old = self.settings.clone();
+        let new = &mut self.settings;
+        match change {
+            SettingsChange::Mic(mic) => new.mic = mic,
+            SettingsChange::Output(output) => new.output = output,
+            SettingsChange::Hotkey(which, keys) => {
+                let (result, registered) = match shortcuts {
+                    Some(shortcuts) => {
+                        let result = shortcuts.set(which, &keys);
+                        (result, shortcuts.is_registered(which))
+                    }
+                    None => (Err("global shortcuts are unavailable".to_owned()), false),
+                };
+                *self.hotkey_errors.get_mut(which) = match result {
+                    Ok(()) => {
+                        log::info!("{} is now {keys}", which.name());
+                        *new.hotkey_mut(which) = keys;
+                        None
+                    }
+                    Err(error) => {
+                        log::error!("{keys} unavailable: {error}");
+                        let kept = if registered {
+                            format!(" Still using {}.", old.hotkey(which))
+                        } else {
+                            new.hotkey_mut(which).clone_from(&keys);
+                            String::new()
+                        };
+                        Some(format!("{keys} is unavailable: {error}.{kept}"))
+                    }
+                };
+            }
+            SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
+            SettingsChange::ExportFolder(folder) => new.export_folder = folder,
+        }
+        let mut commands = Vec::new();
+        if new.devices() != old.devices() {
+            log::info!("devices: mic {:?}, output {:?}", new.mic, new.output);
+            commands.push(Command::UseDevices(new.devices()));
+        }
+        if new.gpu != old.gpu {
+            log::info!("speech and diarization on the {:?}", new.compute());
+            commands.push(Command::UseCompute(new.compute()));
+        }
+        if let Err(error) = new.save(path) {
+            self.problem(format!("could not save settings: {error}"));
+        }
+        commands
+    }
+
+    /// How the tray shows this.
+    pub fn look(&self) -> Look {
+        if self.is_paused() {
+            Look::Paused
+        } else if self.is_recording() {
+            Look::Recording
+        } else if !self.processing.is_empty()
+            || !self.writing_notes.is_empty()
+            || self.is_importing()
+            || matches!(self.models, ModelState::Downloading(_))
+        {
+            Look::Busy
+        } else {
+            Look::Idle
+        }
+    }
+
+    /// One line for the tray tooltip.
+    pub fn summary(&self) -> String {
+        if let Some(live) = &self.recording {
+            let what = if live.is_paused() {
+                "paused at"
+            } else {
+                "recording"
+            };
+            return format!("Monday: {what} {}", clock(live.recorded().as_secs()));
+        }
+        if let Some(import) = &self.import {
+            return format!("Monday: {}", import.status(&self.processing));
+        }
+        if let Some(p) = self.processing.first() {
+            return format!("Monday: processing {:.0}%", p.progress * 100.0);
+        }
+        if !self.writing_notes.is_empty() {
+            return "Monday: writing notes".into();
+        }
+        match &self.models {
+            ModelState::Downloading(progress) => {
+                format!(
+                    "Monday: downloading models {:.0}%",
+                    progress.fraction() * 100.0
+                )
+            }
+            ModelState::Missing { .. } => "Monday: models needed".into(),
+            ModelState::Ready if !self.problems.is_empty() => "Monday: idle (see problems)".into(),
+            ModelState::Ready => "Monday: idle".into(),
+        }
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` past an hour.
+pub fn clock(seconds: u64) -> String {
+    monday_core::transcript::clock(Duration::from_secs(seconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use monday_core::meeting::Source;
+
+    use super::*;
+
+    const M1: MeetingId = MeetingId::new(1);
+
+    fn state(models_ready: bool) -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(&monday_core::data_dir::DataDir::new(dir.path())).unwrap();
+        (
+            dir,
+            AppState::new(models_ready, library, Settings::default()),
+        )
+    }
+
+    #[test]
+    fn a_stopped_recording_is_the_last_one_and_processes() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        assert!(!state.is_recording());
+        assert_eq!(state.last, Some(M1));
+        assert_eq!(
+            state.processing,
+            [Processing {
+                meeting: M1,
+                progress: 0.0
+            }]
+        );
+    }
+
+    #[test]
+    fn paused_time_is_not_recorded() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        assert!(!state.is_paused());
+        let at = Duration::from_secs(5);
+        // A pause of another meeting changes nothing.
+        state.apply(&Event::RecordingPaused {
+            meeting: MeetingId::new(9),
+            at,
+        });
+        assert!(!state.is_paused());
+        state.apply(&Event::RecordingPaused { meeting: M1, at });
+        assert!(state.is_paused());
+        assert_eq!(state.summary(), "Monday: paused at 0:05");
+        // While paused, the time shown is where the recording stopped.
+        assert_eq!(state.recording.as_ref().unwrap().recorded(), at);
+
+        // The engine's length is the one used.
+        let paused_for = Duration::from_millis(30);
+        state.apply(&Event::RecordingResumed {
+            meeting: M1,
+            paused_for,
+        });
+        assert!(!state.is_paused());
+        assert!(state.summary().starts_with("Monday: recording "));
+        let live = state.recording.as_ref().unwrap();
+        let recorded = live.recorded();
+        assert!(recorded <= live.since.elapsed().saturating_sub(paused_for));
+    }
+
+    #[test]
+    fn processing_progress_then_ready() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        state.apply(&Event::Processing {
+            meeting: M1,
+            progress: 0.4,
+        });
+        assert_eq!(state.summary(), "Monday: processing 40%");
+        let reaction = state.apply(&Event::MeetingReady { meeting: M1 });
+        assert!(reaction.reload);
+        assert!(state.processing.is_empty());
+        assert_eq!(state.summary(), "Monday: idle");
+    }
+
+    #[test]
+    fn errors_are_kept_and_shown() {
+        let (_dir, mut state) = state(true);
+        let reaction = state.apply(&Event::Error(EngineError::Capture("no mic".into())));
+        assert!(reaction.show_window);
+        assert_eq!(state.problems, ["could not start recording: no mic"]);
+        let reaction = state.apply(&Event::MeetingFailed {
+            meeting: M1,
+            error: "boom".into(),
+        });
+        assert!(reaction.show_window);
+        assert_eq!(state.problems[0], "Processing meeting 1 failed: boom");
+        for n in 0..10 {
+            state.problem(format!("p{n}"));
+        }
+        assert_eq!(state.problems.len(), MAX_PROBLEMS);
+        assert_eq!(state.problems[0], "p9");
+    }
+
+    #[test]
+    fn model_download_progress_and_failure() {
+        let (_dir, mut state) = state(false);
+        assert_eq!(state.summary(), "Monday: models needed");
+        state.apply(&Event::ModelDownload(Progress {
+            done: 25,
+            total: 100,
+        }));
+        assert_eq!(state.summary(), "Monday: downloading models 25%");
+        let reaction = state.apply(&Event::Error(EngineError::Download("offline".into())));
+        assert!(reaction.show_window);
+        assert_eq!(
+            state.models,
+            ModelState::Missing {
+                failed: Some("offline".into())
+            }
+        );
+        state.apply(&Event::ModelsReady);
+        assert_eq!(state.models, ModelState::Ready);
+    }
+
+    #[test]
+    fn a_missing_device_is_a_problem_but_a_switch_is_not() {
+        let (_dir, mut state) = state(true);
+        let switched = Notice::Switched {
+            source: Source::System,
+            device: "Headphones".into(),
+        };
+        assert!(!state.apply(&Event::Notice(switched)).show_window);
+        assert!(state.problems.is_empty());
+        let lost = Notice::NoDevice {
+            source: Source::Mic,
+            reason: "unplugged".into(),
+        };
+        assert!(state.apply(&Event::Notice(lost)).show_window);
+        assert_eq!(state.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_tray_and_the_toggles_follow_the_recording() {
+        let (_dir, mut state) = state(true);
+        assert_eq!(state.look(), Look::Idle);
+        assert_eq!(state.toggle_recording(), Command::StartRecording);
+        assert_eq!(state.toggle_pause(), None);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        assert_eq!(state.look(), Look::Recording);
+        assert_eq!(state.toggle_recording(), Command::StopRecording);
+        assert_eq!(state.toggle_pause(), Some(Command::PauseRecording));
+        state.apply(&Event::RecordingPaused {
+            meeting: M1,
+            at: Duration::from_secs(5),
+        });
+        assert_eq!(state.look(), Look::Paused);
+        assert_eq!(state.toggle_pause(), Some(Command::ResumeRecording));
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        assert_eq!(state.look(), Look::Busy);
+        state.apply(&Event::MeetingReady { meeting: M1 });
+        assert_eq!(state.look(), Look::Idle);
+    }
+
+    #[test]
+    fn a_settings_change_is_saved_and_the_engine_told_only_what_changed() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        let mic = || SettingsChange::Mic(Some("Headset".into()));
+        assert_eq!(
+            state.apply_settings(mic(), None, &path),
+            [Command::UseDevices(state.settings.devices())]
+        );
+        assert_eq!(state.apply_settings(mic(), None, &path), []);
+        assert_eq!(
+            state.apply_settings(SettingsChange::Compute(Compute::Gpu), None, &path),
+            [Command::UseCompute(Compute::Gpu)]
+        );
+        let (saved, problem) = Settings::load(&path);
+        assert_eq!(saved, state.settings);
+        assert_eq!(problem, None);
+        assert_eq!(saved.mic.as_deref(), Some("Headset"));
+        assert!(saved.gpu);
+    }
+
+    /// Refuses any keys but the ones it was given.
+    struct Taken {
+        free: &'static str,
+        registered: bool,
+    }
+
+    impl Shortcuts for Taken {
+        fn set(&mut self, _: Shortcut, text: &str) -> Result<(), String> {
+            if text != self.free {
+                return Err("taken".into());
+            }
+            self.registered = true;
+            Ok(())
+        }
+
+        fn is_registered(&self, _: Shortcut) -> bool {
+            self.registered
+        }
+    }
+
+    #[test]
+    fn a_working_shortcut_survives_every_refused_change() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        let mut taken = Taken {
+            free: "Ctrl+Alt+R",
+            registered: true,
+        };
+        for keys in ["Ctrl+Alt+F8", "Ctrl+Alt+F9"] {
+            let change = SettingsChange::Hotkey(Shortcut::Record, keys.into());
+            state.apply_settings(change, Some(&mut taken), &path);
+            assert_eq!(state.settings.hotkey, "Ctrl+Alt+R");
+            let error = state.hotkey_errors.record.clone().unwrap();
+            assert!(error.ends_with("Still using Ctrl+Alt+R."), "{error}");
+        }
+        assert_eq!(Settings::load(&path).0.hotkey, "Ctrl+Alt+R");
+        // Choosing the working keys again clears the message.
+        let change = SettingsChange::Hotkey(Shortcut::Record, "Ctrl+Alt+R".into());
+        state.apply_settings(change, Some(&mut taken), &path);
+        assert_eq!(state.hotkey_errors.record, None);
+    }
+
+    #[test]
+    fn with_no_working_shortcut_a_refused_one_is_kept_to_try_again() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        let mut taken = Taken {
+            free: "",
+            registered: false,
+        };
+        let change = SettingsChange::Hotkey(Shortcut::Record, "Ctrl+Alt+F9".into());
+        state.apply_settings(change, Some(&mut taken), &path);
+        assert_eq!(state.settings.hotkey, "Ctrl+Alt+F9");
+        assert!(state.hotkey_errors.record.is_some());
+    }
+
+    #[test]
+    fn a_ready_meeting_is_exported_only_into_a_chosen_folder() {
+        let (dir, mut state) = state(true);
+        let data = monday_core::data_dir::DataDir::new(dir.path());
+        let store = monday_core::store::Store::open(&data).unwrap();
+        let id = store.create_meeting(std::time::UNIX_EPOCH).unwrap();
+        let folder = dir.path().join("vault");
+        state.export_ready(id);
+        assert!(!folder.exists());
+        state.settings.export_folder = Some(folder.clone());
+        state.export_ready(id);
+        let name = format!("1970-01-01 0000 Meeting {id}.md");
+        assert!(folder.join(name).exists());
+        // A folder that cannot be made is a problem, not a crash.
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        state.settings.export_folder = Some(file.join("inside"));
+        state.export_ready(id);
+        assert!(state.problems[0].starts_with("Could not save meeting"));
+    }
+
+    fn importing(progress: f32) -> Event {
+        Event::Importing {
+            file: std::path::PathBuf::from("phone").join("Standup.m4a"),
+            progress,
+        }
+    }
+
+    #[test]
+    fn an_import_shows_its_progress_until_its_meeting_is_ready() {
+        let (_dir, mut state) = state(true);
+        state.apply(&importing(0.0));
+        state.apply(&importing(0.42));
+        assert!(state.is_importing());
+        assert_eq!(state.summary(), "Monday: Importing Standup.m4a · 42%");
+        state.apply(&Event::Imported { meeting: M1 });
+        state.apply(&Event::Processing {
+            meeting: M1,
+            progress: 0.5,
+        });
+        assert_eq!(
+            state.summary(),
+            "Monday: Importing Standup.m4a · separating speakers · 50%"
+        );
+        // Another meeting finishing does not end the import.
+        state.apply(&Event::MeetingReady {
+            meeting: MeetingId::new(9),
+        });
+        assert!(state.is_importing());
+        state.apply(&Event::MeetingReady { meeting: M1 });
+        assert!(!state.is_importing());
+        assert!(state.processing.is_empty());
+    }
+
+    #[test]
+    fn writing_notes_shows_until_it_ends() {
+        let (_dir, mut state) = state(true);
+        for ended in [
+            Event::NotesReady { meeting: M1 },
+            Event::NotesFailed {
+                meeting: M1,
+                error: "Ollama is not running".into(),
+            },
+        ] {
+            state.apply(&Event::WritingNotes { meeting: M1 });
+            assert_eq!(state.summary(), "Monday: writing notes");
+            assert_eq!(state.look(), Look::Busy);
+            assert!(!state.apply(&ended).show_window);
+            assert_eq!(state.summary(), "Monday: idle");
+        }
+        assert!(state.problems.is_empty());
+    }
+
+    #[test]
+    fn a_failed_import_is_a_problem_and_a_cancelled_one_is_not() {
+        let (_dir, mut state) = state(true);
+        state.apply(&importing(0.1));
+        let reaction = state.apply(&Event::ImportFailed {
+            error: "not a supported audio file".into(),
+        });
+        assert!(reaction.show_window);
+        assert!(!state.is_importing());
+        assert_eq!(
+            state.problems,
+            ["Could not import Standup.m4a: not a supported audio file"]
+        );
+
+        state.apply(&importing(0.1));
+        state.apply(&Event::Imported { meeting: M1 });
+        state.apply(&Event::MeetingDeleted { meeting: M1 });
+        assert!(!state.apply(&Event::ImportCancelled).show_window);
+        assert!(!state.is_importing());
+        assert!(state.processing.is_empty());
+        assert_eq!(state.problems.len(), 1);
+    }
+}

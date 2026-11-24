@@ -1,0 +1,67 @@
+# Monday
+
+Monday's desktop app with a transcript-first layout. It is meant to replace the GPUI app, `monday-native`, and uses the same engine, meetings, models and settings.
+
+**Run one at a time.** Both apps open the same meetings, so the second to start stops: this one with a message, `monday-native` with a line in its log.
+
+## Run on Windows
+
+You need Node.js 22.12+ (or 20.19+), WebView2 (part of Windows 11), and what the [main README](../../README.md#build) lists: Rust, the MSVC build tools and CMake. With [just](https://just.systems), `just run` from the repository root builds and starts it, and `just build` only builds it. Without it, from this folder:
+
+```powershell
+npm.cmd ci
+npm.cmd run tauri -- build --no-bundle -- --locked
+.\src-tauri\target\release\monday.exe
+```
+
+For development, with the page reloading as you edit:
+
+```powershell
+npm.cmd run tauri -- dev
+```
+
+- On first run it downloads the models (about 1.1 GB) if `monday-native` has not already.
+- Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
+- `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it, as in `monday-native`. Change them in Settings.
+- It does not show or write meeting notes on request yet. Use `monday-native` for those.
+- `monday.exe toggle` and `monday.exe pause` do the same to the running app.
+
+## Run it without your meetings
+
+Set `MONDAY_DATA_DIR` to use another folder. It can run beside your own app. To record nothing either, replay two WAV files in place of the devices:
+
+```powershell
+$env:MONDAY_DATA_DIR = "$env:TEMP\monday-try"
+$env:MONDAY_REPLAY_MIC = "mic.wav"
+$env:MONDAY_REPLAY_SYSTEM = "system.wav"
+.\src-tauri\target\release\monday.exe
+```
+
+While files are replayed, no device is listed, opened or played to.
+
+## How it works
+
+- `src-tauri/`: the Rust side. `state.rs` is what the UI knows, built from engine events. `shell.rs` owns it and the engine. `commands.rs` is everything the page may ask for. `views.rs` is everything the page is told.
+- `src/`: the React page. It renders the latest `Overview`, and reads a transcript when the meeting shown or its `revision` changes.
+- `src/bindings.ts` is generated from `views.rs` by `cargo test` in `src-tauri`. Do not edit it.
+- The page cannot name a file: dialogs and dropped files are handled in Rust. Its content policy allows no network.
+- `src/agent.ts` is the UI SDK agent bridge. It runs inside the page, may only search and open meetings, and is connected to nothing outside. **Open best match** uses it.
+
+It is not a member of the root Cargo workspace, so building the rest of Monday needs no Node. It has its own `Cargo.lock`, started from the root one so both build the engine with the same dependencies.
+
+## Checks
+
+```powershell
+npm.cmd run build        # type-checks the page
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+`verify/verify.mjs` runs the built app on a folder of its own, with the real models and synthetic speech, and drives its real window, dialogs, tray and shortcuts. It uses no audio device. Leave the machine alone while it runs (about two minutes):
+
+```powershell
+npm.cmd run tauri -- build --debug --no-bundle -- --locked
+node verify\verify.mjs --models "$env:LOCALAPPDATA\Monday\models"
+```
