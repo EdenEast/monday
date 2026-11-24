@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! <root>/monday.db
+//! <root>/notes-prompt.md     the user's prompt for meeting notes (D4)
 //! <root>/models/...          downloaded model files (D9)
 //! <root>/audio/<meeting>/    mic.opus, system.opus (D10)
 //! <root>/audio/import-*.opus.part  the track of a file being imported (#16)
@@ -41,6 +42,11 @@ impl DataDir {
 
     pub fn models(&self) -> PathBuf {
         self.root.join("models")
+    }
+
+    /// The user's prompt for meeting notes, if they wrote one.
+    pub fn notes_prompt(&self) -> PathBuf {
+        self.root.join("notes-prompt.md")
     }
 
     /// The parent of every meeting's audio folder.

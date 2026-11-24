@@ -77,7 +77,8 @@ impl Shell {
         let (settings, settings_problem) = Settings::load(&settings_path);
         let config = Config::new(data_dir.clone())
             .with_capture(settings.devices())
-            .with_compute(settings.compute());
+            .with_compute(settings.compute())
+            .with_notes(settings.notes_setup());
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(&data_dir)?;
         let models_ready = engine.missing_models().is_empty();
@@ -285,7 +286,8 @@ impl Shell {
             cx.notify();
             reaction
         });
-        if let Event::MeetingReady { meeting } = event {
+        // Notes written later replace the export without them.
+        if let Event::MeetingReady { meeting } | Event::NotesReady { meeting } = event {
             self.export_ready(*meeting, cx);
         }
         self.show_tray(cx);
@@ -358,6 +360,13 @@ impl Shell {
             SettingsChange::Theme(theme) => new.theme = theme,
             SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
             SettingsChange::ExportFolder(folder) => new.export_folder = folder,
+            SettingsChange::Notes(choice) => new.notes = choice,
+            SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
+            SettingsChange::AutoNotes(on) => new.auto_notes = on,
+        }
+        if new.notes_setup() != old.notes_setup() {
+            log!("notes: {:?}", new.notes_setup());
+            self.command(Command::UseNotes(new.notes_setup()));
         }
         if new.devices() != old.devices() {
             log!("devices: mic {:?}, output {:?}", new.mic, new.output);
@@ -393,6 +402,7 @@ impl Shell {
         } else if state.is_recording() {
             Look::Recording
         } else if !state.processing.is_empty()
+            || !state.writing_notes.is_empty()
             || state.is_importing()
             || matches!(state.models, ModelState::Downloading(_))
         {
@@ -443,6 +453,13 @@ impl Shell {
         }
         let state = self.state.clone();
         let inputs = self.inputs.clone();
+        let Some(prompt_path) = self
+            .running
+            .as_ref()
+            .map(|r| r.engine.data_dir().notes_prompt())
+        else {
+            return;
+        };
         let bounds = Bounds::centered(None, size(px(560.), px(620.)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -455,7 +472,7 @@ impl Shell {
             ..Default::default()
         };
         match cx.open_window(options, |window, cx| {
-            cx.new(|cx| SettingsView::new(state, inputs, window, cx))
+            cx.new(|cx| SettingsView::new(state, inputs, prompt_path, window, cx))
         }) {
             Ok(handle) => {
                 cx.activate(true);

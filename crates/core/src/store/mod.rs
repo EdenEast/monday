@@ -1,5 +1,5 @@
-//! The SQLite store (D11): meetings, tracks, segments, words, speakers and
-//! pauses, with FTS5 full-text search over segment text.
+//! The SQLite store (D11): meetings, tracks, segments, words, speakers,
+//! pauses and notes, with FTS5 full-text search over segment text.
 //!
 //! Each actor opens its own [`Store`] (one connection each) on the same file.
 //! The database runs in WAL mode, so readers never block the writer, and a
@@ -21,9 +21,10 @@ use rusqlite::{Connection, OptionalExtension, Row, ToSql, TransactionBehavior, p
 
 use crate::data_dir::DataDir;
 use crate::meeting::{
-    Meeting, MeetingId, MeetingState, Pause, Segment, SegmentId, Source, Span, Speaker, SpeakerId,
-    Track, Voice, Word,
+    Meeting, MeetingId, MeetingState, NoteId, Pause, Segment, SegmentId, Source, Span, Speaker,
+    SpeakerId, Track, Voice, Word,
 };
+use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind};
 
 mod schema;
 
@@ -96,7 +97,7 @@ macro_rules! sql_id {
     )*};
 }
 
-sql_id!(MeetingId, SegmentId, SpeakerId);
+sql_id!(MeetingId, SegmentId, SpeakerId, NoteId);
 
 /// A system segment with its words, as diarization needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -559,7 +560,7 @@ impl Store {
     }
 
     /// Deletes the meeting's rows (segments, words, speakers, tracks,
-    /// pauses), then its audio folder. If removing the folder fails, the
+    /// pauses, notes), then its audio folder. If removing the folder fails, the
     /// rows are already gone and [`Store::remove_orphan_audio`] removes the
     /// folder later.
     pub fn delete_meeting(&self, meeting: MeetingId) -> Result<()> {
@@ -599,6 +600,145 @@ impl Store {
             }
         }
         Ok(removed)
+    }
+
+    // ---- notes ----------------------------------------------------------
+
+    /// Stores a meeting's notes, replacing any it had, edits included.
+    /// They are kept grouped by kind, each kind in the given order.
+    pub fn replace_notes(
+        &self,
+        meeting: MeetingId,
+        author: &Author,
+        written_at: SystemTime,
+        notes: &[NewNote],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        // Removes the old items and their sources too.
+        tx.execute("DELETE FROM notes WHERE meeting_id = ?1", params![meeting])?;
+        tx.execute(
+            "INSERT INTO notes (meeting_id, provider, model, written_at_ms) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                meeting,
+                author.provider.key(),
+                author.model,
+                to_unix_ms(written_at)
+            ],
+        )?;
+        let mut ordered: Vec<&NewNote> = notes.iter().collect();
+        ordered.sort_by_key(|note| NoteKind::ALL.iter().position(|&kind| kind == note.kind));
+        for (position, note) in ordered.into_iter().enumerate() {
+            tx.execute(
+                "INSERT INTO note_items (meeting_id, kind, position, text) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    meeting,
+                    note.kind.key(),
+                    i64::try_from(position).unwrap_or(i64::MAX),
+                    note.text
+                ],
+            )?;
+            let id = NoteId::new(id_from_rowid(tx.last_insert_rowid()));
+            for segment in &note.sources {
+                tx.execute(
+                    "INSERT OR IGNORE INTO note_sources (note_id, segment_id) VALUES (?1, ?2)",
+                    params![id, segment],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The meeting's notes, if any were written.
+    pub fn notes(&self, meeting: MeetingId) -> Result<Option<Notes>> {
+        let header = self
+            .conn
+            .query_row(
+                "SELECT provider, model, written_at_ms, edited FROM notes WHERE meeting_id = ?1",
+                params![meeting],
+                |row| {
+                    let provider: String = row.get(0)?;
+                    let provider = ProviderKind::from_key(&provider).ok_or_else(|| {
+                        rusqlite::Error::InvalidColumnType(
+                            0,
+                            format!("provider {provider}"),
+                            rusqlite::types::Type::Text,
+                        )
+                    })?;
+                    Ok((
+                        Author {
+                            provider,
+                            model: row.get(1)?,
+                        },
+                        from_unix_ms(row.get(2)?),
+                        row.get::<_, i64>(3)? != 0,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((author, written_at, edited)) = header else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, text FROM note_items WHERE meeting_id = ?1 ORDER BY position, id",
+        )?;
+        let rows = stmt.query_map(params![meeting], |row| {
+            let kind: String = row.get(1)?;
+            Ok(Note {
+                id: row.get(0)?,
+                kind: NoteKind::from_key(&kind).ok_or_else(|| {
+                    rusqlite::Error::InvalidColumnType(
+                        1,
+                        format!("note kind {kind}"),
+                        rusqlite::types::Type::Text,
+                    )
+                })?,
+                text: row.get(2)?,
+                sources: Vec::new(),
+            })
+        })?;
+        let mut items = collect(rows)?;
+        let mut sources = self.conn.prepare(
+            "SELECT segment_id FROM note_sources WHERE note_id = ?1 ORDER BY segment_id",
+        )?;
+        for item in &mut items {
+            item.sources = collect(sources.query_map(params![item.id], |row| row.get(0))?)?;
+        }
+        Ok(Some(Notes {
+            author,
+            written_at,
+            edited,
+            items,
+        }))
+    }
+
+    /// Changes one note's text, or removes the note if `text` is blank.
+    /// Its sources stay. Marks the notes edited and returns their meeting.
+    pub fn edit_note(&self, note: NoteId, text: &str) -> Result<MeetingId> {
+        let tx = self.conn.unchecked_transaction()?;
+        let meeting: MeetingId = tx
+            .query_row(
+                "SELECT meeting_id FROM note_items WHERE id = ?1",
+                params![note],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound("note"))?;
+        let text = text.trim();
+        if text.is_empty() {
+            tx.execute("DELETE FROM note_items WHERE id = ?1", params![note])?;
+        } else {
+            tx.execute(
+                "UPDATE note_items SET text = ?2 WHERE id = ?1",
+                params![note, text],
+            )?;
+        }
+        tx.execute(
+            "UPDATE notes SET edited = 1 WHERE meeting_id = ?1",
+            params![meeting],
+        )?;
+        tx.commit()?;
+        Ok(meeting)
     }
 
     // ---- reads -----------------------------------------------------------

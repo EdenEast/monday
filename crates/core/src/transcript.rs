@@ -1,15 +1,18 @@
 //! A meeting's transcript as people read it: speaker names, timestamps,
-//! pauses in order, and export to Markdown or plain text.
+//! pauses in order, and export to Markdown or plain text, with the notes
+//! above the transcript.
 //!
 //! Every UI uses these rules, so a copied or saved transcript reads the
 //! same as the one on screen.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Voice, format_utc};
+use crate::notes::{NoteKind, Notes};
 use crate::store::{Store, StoreError};
 
 /// One row of a transcript: a line, or a mark where the recording paused.
@@ -106,6 +109,7 @@ pub struct Transcript<'a> {
     pub segments: &'a [Segment],
     pub speakers: &'a [Speaker],
     pub pauses: &'a [Pause],
+    pub notes: Option<&'a Notes>,
 }
 
 /// A meeting loaded from the store for export.
@@ -115,6 +119,7 @@ pub struct Loaded {
     pub segments: Vec<Segment>,
     pub speakers: Vec<Speaker>,
     pub pauses: Vec<Pause>,
+    pub notes: Option<Notes>,
 }
 
 impl Loaded {
@@ -126,6 +131,7 @@ impl Loaded {
             segments: store.transcript(meeting)?,
             speakers: store.speakers(meeting)?,
             pauses: store.pauses(meeting)?,
+            notes: store.notes(meeting)?,
         })
     }
 
@@ -135,13 +141,15 @@ impl Loaded {
             segments: &self.segments,
             speakers: &self.speakers,
             pauses: &self.pauses,
+            notes: self.notes.as_ref(),
         }
     }
 }
 
 impl Transcript<'_> {
     /// The whole meeting in `format`: a heading with the title, date,
-    /// length and speakers, then every line with its time and speaker.
+    /// length and speakers, the notes if there are any, then every line
+    /// with its time and speaker.
     pub fn render(&self, format: Format) -> String {
         let markdown = format == Format::Markdown;
         let title = meeting_title(self.meeting);
@@ -160,14 +168,20 @@ impl Transcript<'_> {
 
         let facts = facts.join(" · ");
         let mut out = if markdown {
-            format!(
-                "# {}\n\n{}\n\n## Transcript\n\n",
-                escape(&title),
-                escape(&facts)
-            )
+            format!("# {}\n\n{}\n\n", escape(&title), escape(&facts))
         } else {
             format!("{title}\n{facts}\n\n")
         };
+        let notes = self.notes.filter(|notes| !notes.items.is_empty());
+        if let Some(notes) = notes {
+            out += &render_notes(notes, format);
+        }
+        if markdown {
+            out += "## Transcript\n\n";
+        } else if notes.is_some() {
+            // Plain text needs the heading only to end the notes.
+            out += "Transcript\n";
+        }
         for row in rows(self.segments, self.pauses) {
             let line = match row {
                 Row::Line(segment) => {
@@ -245,6 +259,39 @@ impl Transcript<'_> {
     }
 }
 
+/// The notes, each kind under its own heading, and who wrote them.
+fn render_notes(notes: &Notes, format: Format) -> String {
+    let markdown = format == Format::Markdown;
+    let edited = if notes.edited { ", then edited" } else { "" };
+    let by = format!("Written by {}{edited}.", notes.author);
+    let mut out = if markdown {
+        format!("## Notes\n\n*{}*\n\n", escape(&by))
+    } else {
+        format!("Notes. {by}\n\n")
+    };
+    for kind in NoteKind::ALL {
+        let mut items = notes.of_kind(kind).peekable();
+        if items.peek().is_none() {
+            continue;
+        }
+        if markdown {
+            let _ = write!(out, "### {}\n\n", kind.heading());
+        } else {
+            let _ = writeln!(out, "{}", kind.heading());
+        }
+        for note in items {
+            let text = if markdown {
+                escape(&note.text)
+            } else {
+                note.text.clone()
+            };
+            let _ = writeln!(out, "- {text}");
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Backslash-escapes the characters Markdown would read as formatting.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -263,7 +310,8 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::*;
-    use crate::meeting::{MeetingState, SegmentId, Span, SpeakerId};
+    use crate::meeting::{MeetingState, NoteId, SegmentId, Span, SpeakerId};
+    use crate::notes::{Author, Note, ProviderKind};
 
     const M1: MeetingId = MeetingId::new(1);
 
@@ -328,6 +376,7 @@ mod tests {
         segments: Vec<Segment>,
         speakers: Vec<Speaker>,
         pauses: Vec<Pause>,
+        notes: Option<Notes>,
     }
 
     impl Fixture {
@@ -355,6 +404,7 @@ mod tests {
                     name: Some("Ada".into()),
                 }],
                 pauses: vec![pause(30, Some(90))],
+                notes: None,
             }
         }
 
@@ -364,8 +414,80 @@ mod tests {
                 segments: &self.segments,
                 speakers: &self.speakers,
                 pauses: &self.pauses,
+                notes: self.notes.as_ref(),
             }
         }
+
+        fn with_notes(mut self) -> Self {
+            let note = |id, kind, text: &str| Note {
+                id: NoteId::new(id),
+                kind,
+                text: text.into(),
+                sources: vec![SegmentId::new(2)],
+            };
+            self.notes = Some(Notes {
+                author: Author {
+                    provider: ProviderKind::Ollama,
+                    model: Some("qwen3.5:2b".into()),
+                },
+                written_at: UNIX_EPOCH,
+                edited: true,
+                items: vec![
+                    note(1, NoteKind::Summary, "The *budget* is fine."),
+                    note(2, NoteKind::Action, "Ada: send the budget."),
+                ],
+            });
+            self
+        }
+    }
+
+    #[test]
+    fn notes_go_above_the_transcript() {
+        let fixture = Fixture::new(Some("Standup")).with_notes();
+        let markdown = fixture.transcript().render(Format::Markdown);
+        assert!(
+            markdown.starts_with(
+                "# Standup\n\
+                 \n\
+                 2024-02-29 13:37 UTC · 2:05 · Me, Ada\n\
+                 \n\
+                 ## Notes\n\
+                 \n\
+                 *Written by qwen3.5:2b (Ollama), then edited.*\n\
+                 \n\
+                 ### Summary\n\
+                 \n\
+                 - The \\*budget\\* is fine.\n\
+                 \n\
+                 ### Action items\n\
+                 \n\
+                 - Ada: send the budget.\n\
+                 \n\
+                 ## Transcript\n\
+                 \n\
+                 **[0:03] Me:** Shall we start?\n"
+            ),
+            "{markdown}"
+        );
+        let text = fixture.transcript().render(Format::Text);
+        assert!(
+            text.starts_with(
+                "Standup\n\
+                 2024-02-29 13:37 UTC · 2:05 · Me, Ada\n\
+                 \n\
+                 Notes. Written by qwen3.5:2b (Ollama), then edited.\n\
+                 \n\
+                 Summary\n\
+                 - The *budget* is fine.\n\
+                 \n\
+                 Action items\n\
+                 - Ada: send the budget.\n\
+                 \n\
+                 Transcript\n\
+                 [0:03] Me: Shall we start?\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

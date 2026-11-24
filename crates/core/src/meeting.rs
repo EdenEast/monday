@@ -44,6 +44,10 @@ id_type!(
     /// Identifies one remote speaker within a meeting.
     SpeakerId
 );
+id_type!(
+    /// Identifies one item of a meeting's notes.
+    NoteId
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {

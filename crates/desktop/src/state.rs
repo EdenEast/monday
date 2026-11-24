@@ -95,6 +95,14 @@ pub struct Import {
     pub meeting: Option<MeetingId>,
 }
 
+/// Why a meeting's notes could not be written, until they are asked for
+/// again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotesFailure {
+    pub meeting: MeetingId,
+    pub error: String,
+}
+
 impl Import {
     /// One line on how the import is going.
     pub fn status(&self, processing: &[Processing]) -> String {
@@ -126,6 +134,10 @@ pub struct AppState {
     /// The import in progress, from the moment it is asked for until its
     /// meeting is ready, it fails or it is cancelled.
     pub import: Option<Import>,
+    /// Meetings whose notes are being written.
+    pub writing_notes: Vec<MeetingId>,
+    /// The last notes that could not be written, shown with their meeting.
+    pub notes_failure: Option<NotesFailure>,
     /// Newest first.
     pub problems: Vec<String>,
     /// The latest capture notice, such as a device switch.
@@ -161,6 +173,8 @@ impl AppState {
             last: None,
             processing: Vec::new(),
             import: None,
+            writing_notes: Vec::new(),
+            notes_failure: None,
             problems: Vec::new(),
             notice: None,
             library,
@@ -296,6 +310,26 @@ impl AppState {
                 // A cancelled import that could not be removed is now Failed.
                 reaction.reload = true;
             }
+            Event::WritingNotes { meeting } => {
+                if !self.writing_notes.contains(meeting) {
+                    self.writing_notes.push(*meeting);
+                }
+                self.notes_failure.take_if(|f| f.meeting == *meeting);
+            }
+            Event::NotesReady { meeting } => {
+                self.writing_notes.retain(|m| m != meeting);
+                reaction.reload = true;
+            }
+            Event::NotesFailed { meeting, error } => {
+                self.writing_notes.retain(|m| m != meeting);
+                // Shown with the meeting, not as a problem: a local model
+                // that is not running would otherwise open the window
+                // after every meeting.
+                self.notes_failure = Some(NotesFailure {
+                    meeting: *meeting,
+                    error: error.clone(),
+                });
+            }
             Event::ModelDownload(progress) => self.models = ModelState::Downloading(*progress),
             Event::ModelsReady => self.models = ModelState::Ready,
             Event::Error(EngineError::Download(error)) => {
@@ -358,6 +392,9 @@ impl AppState {
         }
         if let Some(p) = self.processing.first() {
             return format!("Monday: processing {:.0}%", p.progress * 100.0);
+        }
+        if !self.writing_notes.is_empty() {
+            return "Monday: writing notes".into();
         }
         match &self.models {
             ModelState::Downloading(progress) => {
@@ -585,6 +622,34 @@ mod tests {
         state.apply(&Event::MeetingReady { meeting: M1 });
         assert!(!state.is_importing());
         assert!(state.processing.is_empty());
+    }
+
+    #[test]
+    fn writing_notes_shows_until_it_ends_and_a_failure_stays_with_its_meeting() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::WritingNotes { meeting: M1 });
+        assert_eq!(state.writing_notes, [M1]);
+        assert_eq!(state.summary(), "Monday: writing notes");
+        let reaction = state.apply(&Event::NotesFailed {
+            meeting: M1,
+            error: "Ollama is not running".into(),
+        });
+        assert!(!reaction.show_window);
+        assert!(state.writing_notes.is_empty());
+        assert!(state.problems.is_empty());
+        assert_eq!(
+            state.notes_failure,
+            Some(NotesFailure {
+                meeting: M1,
+                error: "Ollama is not running".into()
+            })
+        );
+        // Asking again clears the failure; success re-reads the meeting.
+        state.apply(&Event::WritingNotes { meeting: M1 });
+        assert_eq!(state.notes_failure, None);
+        assert!(state.apply(&Event::NotesReady { meeting: M1 }).reload);
+        assert!(state.writing_notes.is_empty());
+        assert_eq!(state.summary(), "Monday: idle");
     }
 
     #[test]

@@ -13,8 +13,9 @@ use gpui::{
 use monday_core::Command;
 use monday_core::audio::{opus_file, playback};
 use monday_core::meeting::{
-    MeetingId, MeetingState, Segment, SegmentId, SpeakerId, Voice, format_utc,
+    MeetingId, MeetingState, NoteId, Segment, SegmentId, SpeakerId, Voice, format_utc,
 };
+use monday_core::notes::{NoteKind, Notes};
 
 use monday_core::transcript::{self, Format, Row, meeting_title, speaker_name};
 
@@ -35,6 +36,9 @@ pub enum Mode {
     /// Choosing the speaker to give this segment to.
     Move(SegmentId),
     ConfirmDelete,
+    EditNote(NoteId),
+    /// Rewriting would replace notes the user edited.
+    ConfirmRewrite,
 }
 
 pub struct Browse {
@@ -105,6 +109,11 @@ impl MainView {
                 title: name,
             }),
             (Mode::RenameSpeaker(speaker), _) => Some(Command::RenameSpeaker { speaker, name }),
+            // Blank text removes the note.
+            (Mode::EditNote(note), _) => Some(Command::EditNote {
+                note,
+                text: text.trim().to_owned(),
+            }),
             _ => None,
         };
         if let Some(command) = command {
@@ -129,10 +138,13 @@ impl MainView {
     /// Scrolls the selected meeting to a segment and highlights it.
     fn reveal(&mut self, segment: SegmentId, cx: &mut Context<Self>) {
         let index = self.state.read(cx).library.selected.as_ref().and_then(|d| {
-            // The transcript's children include the pause marks.
+            // The transcript's children are the notes, if any, then the
+            // lines and pause marks.
+            let notes = usize::from(d.notes.is_some());
             transcript::rows(&d.segments, &d.pauses)
                 .iter()
                 .position(|row| matches!(row, Row::Line(s) if s.id == segment))
+                .map(|index| index + notes)
         });
         if let Some(index) = index {
             self.browse.revealed = Some(segment);
@@ -369,7 +381,12 @@ impl MainView {
     }
 
     #[expect(clippy::too_many_lines, reason = "one declarative layout")]
-    pub(crate) fn meeting_view(&self, detail: &Detail, cx: &Context<Self>) -> impl IntoElement {
+    pub(crate) fn meeting_view(
+        &self,
+        state: &AppState,
+        detail: &Detail,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let palette = Palette::current(cx);
         let meeting = &detail.meeting;
         let id = meeting.id;
@@ -440,6 +457,7 @@ impl MainView {
                 )
                 .into_any_element(),
         ];
+        actions.extend(self.notes_actions(state, detail, cx));
         match &meeting.state {
             MeetingState::Interrupted => actions.push(
                 palette
@@ -499,6 +517,7 @@ impl MainView {
             }
             _ => None,
         };
+        let notes_status = notes_status(state, id);
 
         // Zero minimum sizes keep the column inside the window, so the
         // transcript scrolls instead of growing past the bottom.
@@ -532,12 +551,145 @@ impl MainView {
                     .when_some(self.browse.exported.clone(), |heading, text| {
                         heading.child(palette.muted_text(text))
                     })
+                    .when_some(notes_status, |heading, (text, warn)| {
+                        heading.child(
+                            div()
+                                .text_sm()
+                                .text_color(if warn { palette.amber } else { palette.muted })
+                                .child(text),
+                        )
+                    })
                     .when_some(failure, |heading, text| {
                         heading.child(div().text_sm().text_color(palette.amber).child(text))
                     }),
             )
             .child(self.speakers(detail, cx))
             .child(self.lines(detail, cx))
+    }
+
+    /// The button that writes notes, for a ready meeting. A provider that
+    /// sends the transcript away names where in its label (D4). Rewriting
+    /// edited notes asks first.
+    fn notes_actions(
+        &self,
+        state: &AppState,
+        detail: &Detail,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let palette = Palette::current(cx);
+        let id = detail.meeting.id;
+        if !matches!(detail.meeting.state, MeetingState::Ready { .. })
+            || state.writing_notes.contains(&id)
+        {
+            return Vec::new();
+        }
+        let Some(provider) = state.settings.notes_provider() else {
+            return vec![
+                palette
+                    .button("setup-notes", "Set up notes…", self.open_settings())
+                    .into_any_element(),
+            ];
+        };
+        if self.browse.mode == Mode::ConfirmRewrite {
+            return vec![
+                palette
+                    .button_with_tone(
+                        "confirm-rewrite",
+                        "Replace my edited notes",
+                        ButtonTone::Danger,
+                        Self::send_then_reset(Command::WriteNotes(id), cx),
+                    )
+                    .into_any_element(),
+                Self::cancel_button(cx).into_any_element(),
+            ];
+        }
+        let label = if !provider.stays_on_device() {
+            format!("Send to {}", provider.kind().name())
+        } else if detail.notes.is_some() {
+            "Rewrite notes".to_owned()
+        } else {
+            "Write notes".to_owned()
+        };
+        let edited = detail.notes.as_ref().is_some_and(|notes| notes.edited);
+        let button = if edited {
+            palette.button(
+                "write-notes",
+                label,
+                cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.browse.mode = Mode::ConfirmRewrite;
+                    cx.notify();
+                }),
+            )
+        } else {
+            palette.button("write-notes", label, self.send(Command::WriteNotes(id)))
+        };
+        vec![button.into_any_element()]
+    }
+
+    /// The meeting's notes, each kind under its heading, with who wrote
+    /// them. Each note can be edited in place.
+    fn notes_card(&self, notes: &Notes, cx: &Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
+        let edited = if notes.edited { ", then edited" } else { "" };
+        let mut card = palette
+            .card()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .mb_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Notes"))
+                    .child(palette.muted_text(format!("Written by {}{edited}", notes.author))),
+            );
+        for kind in NoteKind::ALL {
+            let mut items = notes.of_kind(kind).peekable();
+            if items.peek().is_none() {
+                continue;
+            }
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(palette.muted_text(kind.heading()));
+            for note in items {
+                let id = note.id;
+                let row = div().flex().items_start().gap_2().child("•");
+                let row = if self.browse.mode == Mode::EditNote(id) {
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(self.browse.edit.clone())
+                            .child(palette.muted_text(
+                                "Enter saves. Clear the text to remove the note. Esc cancels.",
+                            )),
+                    )
+                } else {
+                    let text = note.text.clone();
+                    row.child(div().flex_1().min_w(px(0.)).child(note.text.clone()))
+                        .child(palette.button(
+                            format!("edit-note-{id}"),
+                            "Edit",
+                            cx.listener(move |view, _: &ClickEvent, window, cx| {
+                                view.edit(Mode::EditNote(id), &text, window, cx);
+                            }),
+                        ))
+                };
+                section = section.child(row);
+            }
+            card = card.child(section);
+        }
+        card.into_any_element()
     }
 
     fn cancel_button(cx: &Context<Self>) -> impl IntoElement {
@@ -734,6 +886,11 @@ impl MainView {
                 );
             }
         }
+        // First, so `reveal` counts it.
+        let notes = detail
+            .notes
+            .as_ref()
+            .map(|notes| self.notes_card(notes, cx));
         div()
             .id("transcript")
             .flex_1()
@@ -744,6 +901,7 @@ impl MainView {
             .py_4()
             .flex()
             .flex_col()
+            .children(notes)
             .when(rows.is_empty(), |transcript| {
                 transcript.child(
                     palette
@@ -804,6 +962,37 @@ fn list_item(
                     .text_color(palette.muted)
                     .line_clamp(2)
                     .child(detail),
+            )
+        })
+}
+
+/// What is happening with the meeting's notes, if anything worth saying,
+/// and whether it is a warning. While notes are written by a provider that
+/// sends the transcript away, it says where it went (D4).
+fn notes_status(state: &AppState, meeting: MeetingId) -> Option<(String, bool)> {
+    if state.writing_notes.contains(&meeting) {
+        let text = match state.settings.notes_provider() {
+            Some(provider) if provider.stays_on_device() => format!(
+                "Writing notes with {} on this device…",
+                provider.kind().name()
+            ),
+            Some(provider) => format!(
+                "Writing notes with {}. The transcript was sent to {}.",
+                provider.kind().name(),
+                provider.kind().company().unwrap_or("another computer")
+            ),
+            None => "Writing notes…".to_owned(),
+        };
+        return Some((text, false));
+    }
+    state
+        .notes_failure
+        .as_ref()
+        .filter(|failure| failure.meeting == meeting)
+        .map(|failure| {
+            (
+                format!("Notes could not be written: {}", failure.error),
+                true,
             )
         })
 }

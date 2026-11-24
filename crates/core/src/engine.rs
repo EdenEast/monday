@@ -16,7 +16,12 @@
 //! - a download thread while models download;
 //! - an import thread while a file is transcribed (see [`crate::import`]).
 //!   It hands the new meeting to the processor; the import's cancel reaches
-//!   that job too. One import runs at a time.
+//!   that job too. One import runs at a time;
+//! - the notes thread writes meeting notes, one meeting at a time (see
+//!   [`crate::notes`]). It owns the [`NotesSetup`]. When the processor
+//!   finishes a meeting it asks for notes, which are written then only if
+//!   the user turned that on and the provider keeps the transcript on the
+//!   device (D4).
 //!
 //! On start, meetings left `Recording` by a crash become `Interrupted`
 //! (D14) and can be finalised with [`Command::ProcessMeeting`]. Meetings
@@ -38,8 +43,11 @@ use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
 use crate::import;
-use crate::meeting::{MeetingId, MeetingState, Segment, SegmentId, Source, SpeakerId, Track};
+use crate::meeting::{
+    MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, SpeakerId, Track,
+};
 use crate::models::{self, ModelFile, Progress};
+use crate::notes::{self, NotesError, Provider};
 use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
 use crate::store::{self, Store, StoreError};
 use crate::vad::SpeechChunk;
@@ -59,6 +67,18 @@ pub struct Config {
     pub models: Arc<dyn Models>,
     /// Where speech and diarization run. Defaults to the CPU.
     pub compute: Compute,
+    /// Who writes meeting notes, and when. Defaults to nobody.
+    pub notes: NotesSetup,
+}
+
+/// Who writes meeting notes, and whether they are written without asking.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotesSetup {
+    pub provider: Option<Provider>,
+    /// Writes a meeting's notes as soon as it is ready. Only a provider
+    /// that keeps the transcript on the device does this; the others always
+    /// wait to be asked.
+    pub automatic: bool,
 }
 
 impl Config {
@@ -71,6 +91,7 @@ impl Config {
             capture: Arc::new(CpalSource::default()),
             models,
             compute: Compute::Cpu,
+            notes: NotesSetup::default(),
         }
     }
 
@@ -83,6 +104,12 @@ impl Config {
     #[must_use]
     pub fn with_compute(mut self, compute: Compute) -> Self {
         self.compute = compute;
+        self
+    }
+
+    #[must_use]
+    pub fn with_notes(mut self, notes: NotesSetup) -> Self {
+        self.notes = notes;
         self
     }
 
@@ -143,6 +170,16 @@ pub enum Command {
     /// Stops the running import and removes what it made. Does nothing if
     /// no import is running.
     CancelImport,
+    /// Writes notes this way from now on.
+    UseNotes(NotesSetup),
+    /// Writes, or rewrites, a `Ready` meeting's notes with the provider in
+    /// use. Rewriting replaces the user's edits.
+    WriteNotes(MeetingId),
+    /// Changes one note's text; blank text removes the note.
+    EditNote {
+        note: NoteId,
+        text: String,
+    },
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -207,6 +244,19 @@ pub enum Event {
     ImportCancelled,
     /// The file could not be imported; nothing was kept.
     ImportFailed {
+        error: String,
+    },
+    /// Notes are being written for the meeting.
+    WritingNotes {
+        meeting: MeetingId,
+    },
+    /// The meeting's notes were written and stored.
+    NotesReady {
+        meeting: MeetingId,
+    },
+    /// The notes could not be written. Earlier notes are kept.
+    NotesFailed {
+        meeting: MeetingId,
         error: String,
     },
     ModelDownload(Progress),
@@ -433,17 +483,39 @@ struct EngineThread {
     cancel: Arc<AtomicBool>,
     download: Option<JoinHandle<()>>,
     import: Option<ImportRun>,
+    notes: Option<Sender<NotesRequest>>,
+    notes_thread: Option<JoinHandle<()>>,
+}
+
+/// Work for the notes thread.
+enum NotesRequest {
+    /// Write notes this way from now on.
+    Use(NotesSetup),
+    /// The user asked for this meeting's notes.
+    Write(MeetingId),
+    /// The meeting just became ready: write its notes if the setup says to.
+    Ready(MeetingId),
 }
 
 impl EngineThread {
     fn new(config: Config, store: Store, events: SyncSender<Event>) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
+        let (notes, notes_queue) = mpsc::channel();
+        let notes_thread = {
+            let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
+            thread::Builder::new()
+                .name("monday-notes".into())
+                .spawn(move || run_notes(&config, &notes_queue, &events, &cancel))
+                .map_err(|error| log::error!("could not start the notes thread: {error}"))
+                .ok()
+        };
         let (jobs, queue) = mpsc::channel();
         let processor = {
             let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
+            let notes = notes.clone();
             thread::Builder::new()
                 .name("monday-processor".into())
-                .spawn(move || run_processor(&config, &queue, &events, &cancel))
+                .spawn(move || run_processor(&config, &queue, &events, &cancel, &notes))
                 .map_err(|error| log::error!("could not start the processor: {error}"))
                 .ok()
         };
@@ -457,6 +529,8 @@ impl EngineThread {
             cancel,
             download: None,
             import: None,
+            notes: Some(notes),
+            notes_thread,
         }
     }
 
@@ -496,6 +570,14 @@ impl EngineThread {
             && processor.join().is_err()
         {
             log::error!("the processor panicked");
+        }
+        // After the processor, which also sends it work. The cancel above
+        // abandons notes being written.
+        self.notes = None;
+        if let Some(notes) = self.notes_thread.take()
+            && notes.join().is_err()
+        {
+            log::error!("the notes thread panicked");
         }
         if let Some(download) = self.download.take() {
             let _ = download.join();
@@ -546,6 +628,27 @@ impl EngineThread {
                 }
                 Ok(())
             }
+            Command::UseNotes(setup) => {
+                self.ask_notes(NotesRequest::Use(setup));
+                Ok(())
+            }
+            Command::WriteNotes(meeting) => {
+                self.ask_notes(NotesRequest::Write(meeting));
+                Ok(())
+            }
+            Command::EditNote { note, text } => {
+                let meeting = self.store.edit_note(note, &text)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+        }
+    }
+
+    fn ask_notes(&self, request: NotesRequest) {
+        if let Some(notes) = &self.notes
+            && notes.send(request).is_err()
+        {
+            log::error!("the notes thread has stopped");
         }
     }
 
@@ -950,6 +1053,7 @@ fn run_processor(
     queue: &Receiver<Job>,
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
+    notes: &Sender<NotesRequest>,
 ) {
     let store = match Store::open(&config.data_dir) {
         Ok(store) => store,
@@ -987,6 +1091,7 @@ fn run_processor(
                 stop,
             )
         };
+        let ready = matches!(outcome, Some(Event::MeetingReady { .. }));
         match &job.import {
             Some(control) => import::finished(&store, Some(job.meeting), outcome, control, events),
             None => {
@@ -995,5 +1100,64 @@ fn run_processor(
                 }
             }
         }
+        if ready {
+            let _ = notes.send(NotesRequest::Ready(job.meeting));
+        }
+    }
+}
+
+/// The notes thread: writes notes one meeting at a time, with the setup
+/// chosen last and the user's prompt as it is now.
+fn run_notes(
+    config: &Config,
+    queue: &Receiver<NotesRequest>,
+    events: &SyncSender<Event>,
+    cancel: &AtomicBool,
+) {
+    let mut setup = config.notes.clone();
+    let store = Store::open(&config.data_dir).map_err(|error| error.to_string());
+    for request in queue {
+        let meeting = match request {
+            NotesRequest::Use(chosen) => {
+                setup = chosen;
+                continue;
+            }
+            NotesRequest::Ready(meeting) => {
+                let local = setup
+                    .provider
+                    .as_ref()
+                    .is_some_and(Provider::stays_on_device);
+                if !(setup.automatic && local) {
+                    continue;
+                }
+                meeting
+            }
+            NotesRequest::Write(meeting) => meeting,
+        };
+        if cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+        let _ = events.send(Event::WritingNotes { meeting });
+        let result = match (&setup.provider, &store) {
+            (None, _) => Err(NotesError::Provider(
+                "choose who writes notes in the settings first".into(),
+            )),
+            (_, Err(error)) => Err(NotesError::Provider(format!(
+                "could not open the store: {error}"
+            ))),
+            (Some(provider), Ok(store)) => notes::load_prompt(&config.data_dir)
+                .and_then(|prompt| notes::write(store, meeting, provider, &prompt, cancel)),
+        };
+        let _ = events.send(match result {
+            Ok(()) => Event::NotesReady { meeting },
+            Err(NotesError::Cancelled) => continue,
+            Err(error) => {
+                log::warn!("notes for meeting {meeting}: {error}");
+                Event::NotesFailed {
+                    meeting,
+                    error: error.to_string(),
+                }
+            }
+        });
     }
 }

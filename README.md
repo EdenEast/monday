@@ -2,7 +2,7 @@
 
 A privacy-first meeting recorder and transcriber that runs fully on your device.
 
-It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. It can also import a recording made elsewhere, such as on a phone. Nothing leaves the machine by default; the only network call is the one-time model download.
+It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. It can also import a recording made elsewhere, such as on a phone, and write meeting notes: a summary, decisions and action items. Notes come from a local model through Ollama, or from your own Claude or Codex subscription when you ask. Nothing leaves the machine by default; the only network call is the one-time model download.
 
 Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android comes later.
 
@@ -14,7 +14,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decision
 crates/
   core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
   desktop/   monday-desktop  Tray app: tray icon, global hotkey, on-demand GPUI windows.
-  cli/       monday-cli      Headless dev tool: record, import, transcribe, models, meetings.
+  cli/       monday-cli      Headless dev tool: record, import, transcribe, notes, models, meetings.
 ```
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.

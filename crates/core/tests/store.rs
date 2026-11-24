@@ -4,7 +4,8 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{MeetingState, Pause, Source, Span, Track, Voice, Word};
+use monday_core::meeting::{MeetingState, Pause, SegmentId, Source, Span, Track, Voice, Word};
+use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind};
 use monday_core::store::{Processed, Relabel, Store, StoreError};
 
 fn secs(s: f64) -> Duration {
@@ -533,4 +534,140 @@ fn many_connections_can_open_a_new_database_at_once() {
             }
         });
     }
+}
+
+fn note(kind: NoteKind, text: &str, sources: &[SegmentId]) -> NewNote {
+    NewNote {
+        kind,
+        text: text.into(),
+        sources: sources.to_vec(),
+    }
+}
+
+#[test]
+fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
+    let (_dir, _data, store) = open();
+    let id = store.create_meeting(at(1_000)).unwrap();
+    assert_eq!(store.notes(id).unwrap(), None);
+    let hello = store
+        .insert_segment(
+            id,
+            Source::Mic,
+            Span::between(secs(0.0), secs(1.0)),
+            "Hello",
+            &[],
+        )
+        .unwrap()
+        .id;
+    let budget = store
+        .insert_segment(
+            id,
+            Source::Mic,
+            Span::between(secs(2.0), secs(3.0)),
+            "Budget",
+            &[],
+        )
+        .unwrap()
+        .id;
+    let author = Author {
+        provider: ProviderKind::Ollama,
+        model: Some("qwen3.5:2b".into()),
+    };
+    // Out of order: an action before the summary.
+    store
+        .replace_notes(
+            id,
+            &author,
+            at(1_100),
+            &[
+                note(NoteKind::Action, "Ada: send it.", &[budget]),
+                note(NoteKind::Summary, "They met.", &[budget, hello]),
+                note(NoteKind::Summary, "Budget is fine.", &[]),
+            ],
+        )
+        .unwrap();
+    let notes = store.notes(id).unwrap().unwrap();
+    assert_eq!(notes.author, author);
+    assert_eq!(notes.written_at, at(1_100));
+    assert!(!notes.edited);
+    let items: Vec<_> = notes
+        .items
+        .iter()
+        .map(|n| (n.kind, n.text.as_str(), n.sources.clone()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (NoteKind::Summary, "They met.", vec![hello, budget]),
+            (NoteKind::Summary, "Budget is fine.", vec![]),
+            (NoteKind::Action, "Ada: send it.", vec![budget]),
+        ]
+    );
+
+    // Rewriting replaces every item, and forgets the edit.
+    store.edit_note(notes.items[0].id, "Edited").unwrap();
+    let codex = Author {
+        provider: ProviderKind::Codex,
+        model: None,
+    };
+    store
+        .replace_notes(
+            id,
+            &codex,
+            at(1_200),
+            &[note(NoteKind::Decision, "Ship.", &[])],
+        )
+        .unwrap();
+    let notes = store.notes(id).unwrap().unwrap();
+    assert_eq!(notes.author, codex);
+    assert!(!notes.edited);
+    assert_eq!(notes.items.len(), 1);
+    assert_eq!(notes.items[0].text, "Ship.");
+}
+
+#[test]
+fn editing_a_note_keeps_its_sources_and_blank_text_removes_it() {
+    let (_dir, _data, store) = open();
+    let id = store.create_meeting(at(1_000)).unwrap();
+    let line = store
+        .insert_segment(
+            id,
+            Source::Mic,
+            Span::between(secs(0.0), secs(1.0)),
+            "Hi",
+            &[],
+        )
+        .unwrap()
+        .id;
+    let author = Author {
+        provider: ProviderKind::Claude,
+        model: None,
+    };
+    store
+        .replace_notes(
+            id,
+            &author,
+            at(1_100),
+            &[
+                note(NoteKind::Summary, "One.", &[line]),
+                note(NoteKind::Summary, "Two.", &[]),
+            ],
+        )
+        .unwrap();
+    let items = store.notes(id).unwrap().unwrap().items;
+    assert_eq!(store.edit_note(items[0].id, "  One, better. ").unwrap(), id);
+    store.edit_note(items[1].id, "   ").unwrap();
+    let notes = store.notes(id).unwrap().unwrap();
+    assert!(notes.edited);
+    assert_eq!(notes.items.len(), 1);
+    assert_eq!(notes.items[0].text, "One, better.");
+    assert_eq!(notes.items[0].sources, [line]);
+    assert!(matches!(
+        store.edit_note(items[1].id, "gone"),
+        Err(StoreError::NotFound(_))
+    ));
+
+    // Notes go with their meeting.
+    store.delete_meeting(id).unwrap();
+    assert_eq!(store.notes(id).unwrap(), None);
 }

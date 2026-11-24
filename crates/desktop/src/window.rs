@@ -104,6 +104,16 @@ impl MainView {
         let _ = self.commands.unbounded_send(Input::Command(command));
     }
 
+    /// A click handler that opens the settings window.
+    pub(crate) fn open_settings(
+        &self,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+        let inputs = self.commands.clone();
+        move |_, _, _| {
+            let _ = inputs.unbounded_send(Input::OpenSettings);
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "one declarative layout")]
     fn header(&self, state: &AppState, palette: &Palette) -> impl IntoElement {
         // While recording, the chip shows the pause shortcut and says so.
@@ -119,10 +129,7 @@ impl MainView {
         } else {
             format!("{action}{}", state.settings.hotkey(which))
         };
-        let inputs = self.commands.clone();
-        let settings = palette.button("settings", "Settings", move |_, _, _| {
-            let _ = inputs.unbounded_send(Input::OpenSettings);
-        });
+        let settings = palette.button("settings", "Settings", self.open_settings());
         let (dot, label) = if let Some(live) = &state.recording {
             if live.is_paused() {
                 (
@@ -556,7 +563,7 @@ impl Render for MainView {
         let header = self.header(state, palette);
         let models = self.models(state, palette);
         let main: AnyElement = match &state.library.selected {
-            Some(detail) => self.meeting_view(detail, cx).into_any_element(),
+            Some(detail) => self.meeting_view(state, detail, cx).into_any_element(),
             None => self.transcript(state, palette).into_any_element(),
         };
         let sidebar = self.sidebar(state, cx);

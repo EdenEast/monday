@@ -18,6 +18,7 @@
 //! - [`meeting`]: the data model.
 //! - [`transcript`]: names, timestamps and pauses as people read them,
 //!   and export to Markdown or plain text.
+//! - [`notes`]: meeting notes written by a language model.
 
 pub mod asr;
 pub mod audio;
@@ -30,13 +31,14 @@ pub mod engine;
 pub mod import;
 pub mod meeting;
 pub mod models;
+pub mod notes;
 mod onnx;
 pub mod pipeline;
 pub mod store;
 pub mod transcript;
 pub mod vad;
 
-pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event};
+pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event, NotesSetup};
 pub use onnx::{Compute, GPU_SUPPORTED, gpu_ready};
 
 /// The error type the pipeline stages return.

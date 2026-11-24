@@ -22,6 +22,7 @@ use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_utc};
 use monday_core::models::{self, Progress};
+use monday_core::notes::{self, NoteKind, Provider};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::store::{Store, WordedSegment};
 use monday_core::transcript::{Format, Loaded, voice_name};
@@ -54,6 +55,12 @@ Commands:
                           Export a meeting with speaker names and times, as
                           Markdown or, with --text, plain text. Prints it,
                           or writes FILE (a .txt FILE is plain text)
+  notes ID PROVIDER [--model NAME] [--url URL] [--prompt FILE]
+                          Write a ready meeting's notes and print them.
+                          PROVIDER is ollama (needs --model), claude or
+                          codex; claude and codex send the transcript to
+                          Anthropic or OpenAI. --url is where Ollama listens.
+                          --prompt uses FILE instead of notes-prompt.md
   finalise ID             Process an interrupted or failed meeting
   search TEXT             Search every transcript
   devices                 List audio devices
@@ -102,6 +109,9 @@ fn main() -> ExitCode {
         ["meetings"] => meetings(&data_dir),
         ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
         ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
+        ["notes", id, provider, rest @ ..] => {
+            parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
+        }
         ["finalise" | "finalize", id] => {
             parse_id(id).and_then(|id| finalise(&data_dir, compute, id))
         }
@@ -580,6 +590,65 @@ fn export(data_dir: &DataDir, meeting: MeetingId, args: &[&str]) -> Result {
             eprintln!("Wrote {}", path.display());
         }
         None => print!("{rendered}"),
+    }
+    Ok(())
+}
+
+/// Writes a meeting's notes with the provider named, then prints them.
+fn write_notes(data_dir: &DataDir, meeting: MeetingId, provider: &str, args: &[&str]) -> Result {
+    let mut model = None;
+    let mut url = notes::DEFAULT_OLLAMA_URL.to_owned();
+    let mut prompt = None;
+    let mut rest = args.iter();
+    while let Some(&arg) = rest.next() {
+        match arg {
+            "--model" => model = Some((*rest.next().ok_or("--model needs a name")?).to_owned()),
+            "--url" => (*rest.next().ok_or("--url needs an address")?).clone_into(&mut url),
+            "--prompt" => {
+                let file = rest.next().ok_or("--prompt needs a file")?;
+                prompt = Some(
+                    std::fs::read_to_string(file)
+                        .map_err(|error| format!("could not read {file}: {error}"))?,
+                );
+            }
+            other => return Err(format!("unknown option {other}").into()),
+        }
+    }
+    let provider = match provider {
+        "ollama" => Provider::Ollama {
+            url,
+            model: model.ok_or("ollama needs --model; `ollama list` shows yours")?,
+        },
+        "claude" => Provider::Claude { model },
+        "codex" => Provider::Codex { model },
+        other => {
+            return Err(format!("unknown provider {other}: use ollama, claude or codex").into());
+        }
+    };
+    let prompt = match prompt {
+        Some(prompt) => prompt,
+        None => notes::load_prompt(data_dir)?,
+    };
+    let store = Store::open(data_dir)?;
+    let started = Instant::now();
+    eprintln!("Writing notes with {}…", provider.kind().name());
+    notes::write(&store, meeting, &provider, &prompt, &AtomicBool::new(false))?;
+    let written = store.notes(meeting)?.ok_or("the notes were not stored")?;
+    eprintln!(
+        "Written by {} in {:.1} s",
+        written.author,
+        started.elapsed().as_secs_f64()
+    );
+    for kind in NoteKind::ALL {
+        let mut items = written.of_kind(kind).peekable();
+        if items.peek().is_none() {
+            continue;
+        }
+        println!("{}", kind.heading());
+        for note in items {
+            let sources: Vec<String> = note.sources.iter().map(ToString::to_string).collect();
+            println!("- {}  [{}]", note.text, sources.join(", "));
+        }
     }
     Ok(())
 }

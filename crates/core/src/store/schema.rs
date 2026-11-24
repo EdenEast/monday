@@ -81,4 +81,30 @@ CREATE INDEX pauses_by_meeting ON pauses (meeting_id, at_ms);
 -- A meeting has at most one open pause, which end_pause closes.
 CREATE UNIQUE INDEX one_open_pause ON pauses (meeting_id) WHERE length_ms IS NULL;
 ",
+    r"
+-- A meeting's notes: who wrote them, and whether the user edited them.
+CREATE TABLE notes (
+    meeting_id    INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+    provider      TEXT NOT NULL CHECK (provider IN ('ollama', 'claude', 'codex')),
+    model         TEXT,
+    written_at_ms INTEGER NOT NULL,
+    edited        INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1))
+) STRICT;
+-- One summary point, decision or action item.
+CREATE TABLE note_items (
+    id         INTEGER PRIMARY KEY,
+    meeting_id INTEGER NOT NULL REFERENCES notes(meeting_id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('summary', 'decision', 'action')),
+    position   INTEGER NOT NULL,
+    text       TEXT NOT NULL
+) STRICT;
+CREATE INDEX note_items_by_meeting ON note_items (meeting_id, position);
+-- The transcript lines each item is based on, for source links.
+CREATE TABLE note_sources (
+    note_id    INTEGER NOT NULL REFERENCES note_items(id) ON DELETE CASCADE,
+    segment_id INTEGER NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
+    PRIMARY KEY (note_id, segment_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX note_sources_by_segment ON note_sources (segment_id);
+",
 ];

@@ -9,7 +9,7 @@ A privacy-first, open source meeting recorder and note taker. It runs fully on d
 - Records your microphone and your computer's audio.
 - Transcribes live with a local model (Parakeet).
 - After the meeting, separates the remote speakers and lets you label them, so the transcript shows who said what.
-- Later: writes meeting notes from the labelled transcript.
+- Writes meeting notes from the labelled transcript: with a local model, or with the user's own Claude or Codex subscription if they choose.
 
 It is an open source alternative to Granola.
 
@@ -30,6 +30,8 @@ It is an open source alternative to Granola.
                  └──► Opus writer (one file per track)
 
   after stop:  system track ─► diarize (Sortformer) ─► attach speakers to segments ─► Ready
+
+  when Ready:  labelled transcript ─► notes provider (Ollama, or claude / codex on request) ─► SQLite (notes)
 ```
 
 ## Decisions
@@ -76,11 +78,27 @@ It is an open source alternative to Granola.
   - The XDG GlobalShortcuts portal was not used: niri and COSMIC do not implement it, and the compositor binding works everywhere. It could be added for KDE and GNOME later.
   - Windows carry the app id `monday-desktop`. GPUI needs it to ask the compositor to focus a window (xdg-activation). Without a recent key press the compositor may only mark the window as wanting attention.
 
-### D4. Summaries: planned, not built in v1
+### D4. Meeting notes: Ollama on the device, or the user's own subscription (#4)
 
-- A post-processing stage takes the final labelled transcript.
-- The summary provider is pluggable: a local model, or a remote API (Anthropic or OpenAI) using the user's own key.
-- Remote providers are opt-in, because they send transcript text off the device.
+- Notes are a summary, decisions and action items, written from the labelled transcript of a `Ready` meeting.
+- **Providers.** There are three, and none is on by default:
+  - **Ollama**, through its own API (`/api/chat`). This is the local option. Ollama's OpenAI-style API is not used: it keeps a small default context window and silently drops the start of a long transcript. The own API takes `num_ctx`, which Monday sizes from the transcript (about three characters a token, plus room for the reply, from 8,192 to 131,072 tokens). `think` is off, so thinking models spend nothing on it.
+  - **Claude** and **Codex**, by running the user's installed `claude` (Claude Code) or `codex` command. They sign in with the user's own account, so notes count against their subscription, not API billing, and Monday never holds a key. Each runs once in an empty scratch folder: `claude -p` with no tools, MCP servers, user settings or saved session; `codex exec` in a read-only sandbox, `--ephemeral`. The transcript goes in on stdin, because Windows limits a command line to about 32,000 characters. On Windows they start without a console window.
+  - Rejected: embedding llama.cpp. It means a heavy C++ build and a model download of several gigabytes, for the same result Ollama gives. Also rejected: the Anthropic and OpenAI APIs with the user's own key. They bill per token, and the user would rather use the subscription they already pay for.
+- **When notes are written.** By default, only when the user clicks **Write notes** on a meeting. Notes for an hour-long import keep a local model busy for minutes, right after the import itself took a while, so that is not the default. The user can turn on writing them as soon as a meeting becomes `Ready` (`auto_notes`). That applies only to a provider that keeps the transcript on the device: Ollama at a loopback address (`localhost`, `127.0.0.0/8`, `::1`). An Ollama on another computer counts as remote. A remote provider writes notes only when the user clicks **Send to Claude** or **Send to Codex**, so nothing leaves the device without a click.
+- **The prompt.** What the model is asked is in two parts:
+  - Fixed rules, sent as the system prompt: how to read the transcript lines, and that the answer is a summary, decisions and actions, each with source ids. These stay fixed so notes can always be stored, shown and linked to the transcript.
+  - The user's prompt, sent as the user message. It is `notes-prompt.md` in the data folder, or a built-in default when that file is missing or blank. It may use `{{TITLE}}`, `{{DATE}}`, `{{SPEAKERS}}` and `{{TRANSCRIPT}}`, which are replaced by plain text substitution, as in Murmure. A prompt without `{{TRANSCRIPT}}` gets the transcript at the end, since notes are useless without it. Unknown placeholders are left as written.
+  - The file is read each time notes are written, so an edit applies at once. The settings window has **Edit prompt**, which writes the default into the file if needed and opens it in the system's editor for `.md` files, and **Use the default**, which renames the file to `notes-prompt.old.md` so nothing is lost. A multi-line editor inside the app was not built: GPUI has none, and a prompt is easier to write in a real editor.
+  - `monday-cli notes … --prompt FILE` tries a prompt without changing the file.
+  - Checked: a prompt asking for French action items only gave that with Claude. `qwen3.5:2b` kept to actions only but answered in English, so small models follow a custom prompt less closely.
+- **Showing when data leaves the device.** Choosing Claude or Codex in settings shows a warning that names Anthropic or OpenAI. The button on a meeting names where the transcript goes. While a remote provider writes, the meeting says the transcript was sent. Every set of notes records who wrote it, shown as "Written by claude-opus-5-5 (Claude)". For Claude, the model is the one Claude Code names on the reply itself (`--verbose`), since its usage totals also count a small side model; Codex does not report one, so it shows the model chosen in settings, or just "Codex".
+- **Structured output.** Each transcript line goes to the model as `[segment id] m:ss Speaker: text`. The model must answer with JSON that follows a schema: three lists of `{text, sources}`. Ollama's `format`, Claude Code's `--json-schema` and Codex's `--output-schema` all enforce it. Codex requires every field to be required, with no extra fields. The reply is still checked: sources the meeting does not have are dropped, so a model cannot invent one, and a reply with no notes is an error.
+- **One thread.** The engine's notes thread writes notes one meeting at a time and owns the `NotesSetup`: the provider, and whether notes are written without asking. `Command::UseNotes` changes it, `Command::WriteNotes` asks for one meeting, and the processor sends it each meeting that becomes `Ready`. Ollama's request runs on a helper thread and the commands are child processes, so quitting abandons the request or kills the command at once.
+- **Storage and editing.** Notes are stored with the meeting (`notes`, `note_items`, `note_sources`), each item with the segment ids it came from, for source links (#14). Each item can be edited in place; blank text removes it, and its sources stay. Writing notes again replaces them all. If the user edited them, the window asks first.
+- **Export.** The notes go above the transcript (D20). When an export folder is set, a meeting is saved again once its notes are written.
+- **Built and measured** (Windows, a 37-second text-to-speech standup with 11 lines): Ollama `qwen3.5:2b` took 6.2 s and `granite4.1:3b` 14.2 s; Claude Code took 5.6 s and Codex 8.4 s. All four returned a summary, decisions and action items with sources on the right lines. The small local models repeat themselves more and sometimes put a decision under actions. Missing commands, a stopped Ollama, an unknown model and a refused model all show a readable error.
+- Settings: `notes` (`off`, `ollama`, `claude`, `codex`), `auto_notes` (off by default), `ollama_model`, `ollama_url`, `claude_model` and `codex_model`. The window chooses the provider, when a local provider writes, and the Ollama model from the models Ollama lists; the URL and the Claude and Codex models are set in the file. The prompt is its own file, above. Built-in templates chosen per meeting (#13), source links (#14) and typed notes (#27) are follow-ups; #13 can grow the one prompt file into a folder of them.
 
 ### D5. Transcription passes: live pass is final (provisional)
 
@@ -217,7 +235,7 @@ It is an open source alternative to Granola.
 
 ### D17. Settings live in one file and apply without a restart
 
-- The settings window holds the user's choices: the microphone, the output, the global recording and pause shortcuts, and the folder ready meetings are saved into (D20). It opens from the tray menu and from the main window.
+- The settings window holds the user's choices: the microphone, the output, the global recording and pause shortcuts, who writes meeting notes (D4), and the folder ready meetings are saved into (D20). It opens from the tray menu and from the main window.
 - They are stored in `settings.json` in the data folder. The main toolbar switches between light and dark mode for both desktop windows. Dark is the default.
 - A missing file means the defaults. A missing field keeps its default and an unknown one is ignored, so files from other versions still load. A damaged file falls back to the defaults and shows a problem. Saving writes a temporary file and renames it.
 - The desktop crate owns the file. Settings that only the core can apply reach it as commands, so Android can store its settings its own way.
@@ -226,7 +244,8 @@ It is an open source alternative to Granola.
   - Devices are chosen by name, or "System default", which follows the system's default device (D15). On PipeWire, the lists leave out cpal's own follow-the-default devices, and the microphone list leaves out outputs, which cpal also offers as inputs for loopback. A chosen device that is unplugged stays chosen and shows "not connected"; capture retries it as for any missing device. `Command::UseDevices` applies a change from the next recording; a recording in progress keeps its devices. The output is both the loopback source and where meeting audio plays.
   - A device name matches exactly first, then as part of a name, so "Speakers" does not pick "Speakers (2)".
   - A shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, no shortcut acts. The defaults are Ctrl+Alt+R to record and Ctrl+Alt+P to pause; a settings file without the pause shortcut gets the default.
-  - Settings for retention (#23), sounds (#18) and the notes provider (#4) are added with those features.
+  - The notes provider and `auto_notes` reach the engine as `Command::UseNotes` and apply at once (D4). The notes prompt is a separate file, `notes-prompt.md`, because it runs to many lines.
+  - Settings for retention (#23) and sounds (#18) are added with those features.
 
 ### D18. Pausing stops capture and the meeting clock (#15)
 
@@ -269,10 +288,10 @@ It is an open source alternative to Granola.
 
 - One meeting can be copied, or saved as Markdown or plain text, from the meeting view (**Copy Markdown**, **Copy text**, **Save…**). `monday-cli export <meeting>` prints or writes the same.
 - `monday_core::transcript` holds the rules every view shares: speaker names ("Me", the name, "Speaker N", or "Remote" before diarization), `m:ss` timestamps, and where pauses sit between lines. The window, the CLI and the export all use them, so a saved transcript reads like the one on screen.
-- **Markdown:** a `#` title, one line with the UTC start, the length and the speakers, then `## Transcript` with one paragraph per line, as `**[m:ss] Name:** text`. A pause is an italic line. Text that Markdown would read as formatting is backslash-escaped. Notes (#4) will go above the transcript under their own heading.
-- **Plain text:** the same content without markup, one line per transcript line.
+- **Markdown:** a `#` title, one line with the UTC start, the length and the speakers, then `## Transcript` with one paragraph per line, as `**[m:ss] Name:** text`. A pause is an italic line. Text that Markdown would read as formatting is backslash-escaped. A meeting with notes (D4) has `## Notes` before the transcript: who wrote them, then `### Summary`, `### Decisions` and `### Action items` as lists, leaving out empty ones.
+- **Plain text:** the same content without markup, one line per transcript line. Notes come first, then a `Transcript` line.
 - **Save…** suggests a file name such as `2026-11-22 1400 Standup.md`: the date first so a folder sorts by time, and the title with characters Windows refuses replaced by `-`. A `.txt` name saves plain text, and any other name saves Markdown.
-- **Export folder:** when one is chosen in settings, the shell saves each meeting as Markdown into it once it becomes `Ready`, such as into an Obsidian vault. The same file is replaced if the meeting becomes `Ready` again (a retry), as long as its title has not changed. The write goes through a temporary file. A failure shows as a problem; the meeting itself is unaffected. Later renames are not exported again on their own; **Save…** writes a fresh copy.
+- **Export folder:** when one is chosen in settings, the shell saves each meeting as Markdown into it once it becomes `Ready`, and again once its notes are written, such as into an Obsidian vault. The same file is replaced if the meeting becomes `Ready` again (a retry), as long as its title has not changed. The write goes through a temporary file. A failure shows as a problem; the meeting itself is unaffected. Later renames are not exported again on their own; **Save…** writes a fresh copy.
 
 ## Crate layout
 
@@ -280,11 +299,11 @@ It is an open source alternative to Granola.
 crates/
   core/      monday-core     Engine, pipeline, capture, inference, storage. No UI deps.
   desktop/   monday-desktop  Binary. GPUI window, tray, global hotkeys. Depends on core.
-  cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, import a file, run the pipeline headless.
+  cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, import a file, write notes, run the pipeline headless.
   (later) ffi/  monday-ffi   UniFFI bindings for Android.
 ```
 
-- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, playback), `import`, `store` (with its schema), `data_dir`, `models`, `engine`.
+- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, playback), `import`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
 - `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
 
 ## Core API
@@ -308,6 +327,9 @@ engine.send(Command::DeleteMeeting(meeting))?;
 engine.send(Command::UseDevices(devices))?;      // from the next recording
 engine.send(Command::ImportFile(path))?;         // an audio file as a meeting (D19)
 engine.send(Command::CancelImport)?;
+engine.send(Command::UseNotes(setup))?;          // who writes notes, and whether unasked (D4)
+engine.send(Command::WriteNotes(meeting))?;      // write or rewrite a Ready meeting's notes
+engine.send(Command::EditNote { note, text })?;  // blank text removes the note
 
 enum Event {
     RecordingStarted { meeting: MeetingId },
@@ -325,6 +347,9 @@ enum Event {
     Imported { meeting: MeetingId },        // now Processing; Processing and MeetingReady follow
     ImportCancelled,
     ImportFailed { error: String },
+    WritingNotes { meeting: MeetingId },
+    NotesReady { meeting: MeetingId },
+    NotesFailed { meeting: MeetingId, error: String },  // earlier notes are kept
     ModelDownload(Progress),
     ModelsReady,
     Error(EngineError),
@@ -333,6 +358,7 @@ enum Event {
 engine.store().meetings()?;                 // read-only queries
 engine.store().transcript(meeting)?;
 engine.store().search("budget", 50)?;
+engine.store().notes(meeting)?;
 ```
 
 `Config` also takes the capture source and the models, so tests run the whole engine with WAV replay and fake models.
@@ -347,6 +373,9 @@ Track     meeting_id, source (Mic | System), audio_path, sample_rate
 Segment   id, meeting_id, source, start_ms, end_ms, text, speaker_id?
 Speaker   id, meeting_id, ordinal, name?          -- system-track speakers only
 Pause     meeting_id, at_ms, length_ms?            -- length unknown while paused or after a crash
+Notes     meeting_id, provider, model?, written_at, edited
+NoteItem  id, meeting_id, kind (summary | decision | action), position, text
+NoteSource note_id, segment_id                     -- the lines a note came from (#14)
 ```
 
 - Mic segments have `source = Mic` and are shown as "Me". They never get a `speaker_id`.
@@ -407,7 +436,8 @@ Spikes first, because each one can invalidate a decision.
 9. **Pause and resume** (#15, D18). **Done.**
 10. **Import an audio file** (#16, D19). **Done.**
 11. **Export** to Markdown and text (#24, D20). **Done.**
-12. **Later.** Summaries (D4), re-transcribe action, Android via `monday-ffi`.
+12. **Meeting notes** (#4, D4). **Done.**
+13. **Later.** Note templates (#13), source links (#14), re-transcribe action, Android via `monday-ffi`.
 
 ## Risks
 
@@ -440,4 +470,5 @@ The prebuilt ONNX Runtime that `ort` downloads needs AVX2 on every platform. On 
 
 ## Open questions
 
-- Q18. Summary provider design (deferred until D4 is built).
+- Q18. Summary provider design. **Settled by D4:** Ollama through its own API on the device, or the user's `claude` or `codex` command with their own subscription. Still open: keeping API keys, if a provider that needs one is added later.
+- Q19. Whether very long meetings need their transcript split before notes are written. One request has handled every meeting so far; Ollama's context grows with the transcript up to 131,072 tokens.

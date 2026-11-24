@@ -16,7 +16,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use monday_core::Compute;
 use monday_core::asr::{Transcriber, Transcript};
 use monday_core::audio::opus_file;
 use monday_core::capture::replay::{Pace, ReplaySource};
@@ -25,10 +24,12 @@ use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
 use monday_core::models::ModelFile;
+use monday_core::notes::{Author, NoteKind, Provider, ProviderKind};
 use monday_core::pipeline::Models;
 use monday_core::store::Store;
 use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
 use monday_core::{BoxError, Command, Config, Engine, EngineError, Event};
+use monday_core::{Compute, NotesSetup};
 
 /// Loud frames are speech.
 struct Loud;
@@ -1442,5 +1443,219 @@ fn only_stale_import_tracks_are_removed_at_start() {
     let (engine, _events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     assert!(!stale.exists());
     assert!(live.exists());
+    engine.shutdown().unwrap();
+}
+
+/// A stand-in for Ollama on this machine. Each chat request is answered
+/// with one summary point citing the first transcript line, and its body
+/// is kept for the test to read.
+struct FakeOllama {
+    url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeOllama {
+    fn start() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let body = read_request(&mut stream);
+                let line = body
+                    .split('[')
+                    .find_map(|part| part.split(']').next()?.parse::<u64>().ok())
+                    .unwrap_or(0);
+                seen.lock().unwrap().push(body);
+                let notes = format!(
+                    r#"{{"summary":[{{"text":"They counted.","sources":[{line}]}}],"decisions":[],"actions":[]}}"#
+                );
+                let reply = serde_json::json!({ "message": { "content": notes } }).to_string();
+                let _ = std::io::Write::write_all(
+                    &mut stream,
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        Self { url, requests }
+    }
+
+    fn provider(&self) -> Provider {
+        Provider::Ollama {
+            url: self.url.clone(),
+            model: "fake-model".into(),
+        }
+    }
+}
+
+/// Reads one HTTP request and returns its body.
+fn read_request(stream: &mut std::net::TcpStream) -> String {
+    use std::io::{BufRead, BufReader, Read};
+    let mut reader = BufReader::new(stream);
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0; length];
+    let _ = reader.read_exact(&mut body);
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+#[test]
+fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready() {
+    let setup = setup();
+    let ollama = FakeOllama::start();
+    let config = config(&setup, FakeModels::default()).with_notes(NotesSetup {
+        provider: Some(ollama.provider()),
+        automatic: true,
+    });
+    let (engine, events) = Engine::start(config).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    assert_eq!(
+        until(&events, |e| matches!(e, Event::NotesReady { .. })),
+        [
+            Event::WritingNotes { meeting },
+            Event::NotesReady { meeting }
+        ]
+    );
+    let notes = engine.store().notes(meeting).unwrap().unwrap();
+    assert_eq!(
+        notes.author,
+        Author {
+            provider: ProviderKind::Ollama,
+            model: Some("fake-model".into())
+        }
+    );
+    let first_line = engine.store().transcript(meeting).unwrap()[0].id;
+    assert_eq!(notes.items.len(), 1);
+    assert_eq!(notes.items[0].kind, NoteKind::Summary);
+    assert_eq!(notes.items[0].text, "They counted.");
+    assert_eq!(notes.items[0].sources, [first_line]);
+
+    // The model got the transcript, numbered by segment, and a context
+    // window.
+    let requests = ollama.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let request: serde_json::Value = serde_json::from_str(&requests[0]).unwrap();
+    assert_eq!(request["model"], "fake-model");
+    assert!(request["options"]["num_ctx"].as_u64().unwrap() >= 8192);
+    let transcript = request["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        transcript.contains(&format!("[{first_line}] 0:01 Me: one two three four")),
+        "{transcript}"
+    );
+
+    // An edit marks the notes edited; asking again replaces them.
+    engine
+        .send(Command::EditNote {
+            note: notes.items[0].id,
+            text: "They counted to four.".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::MeetingChanged { meeting }]
+    );
+    let edited = engine.store().notes(meeting).unwrap().unwrap();
+    assert!(edited.edited);
+    assert_eq!(edited.items[0].text, "They counted to four.");
+    // The user's prompt is read each time, so an edit applies at once.
+    std::fs::write(
+        engine.data_dir().notes_prompt(),
+        "Only actions, please.
+{{TRANSCRIPT}}",
+    )
+    .unwrap();
+    engine.send(Command::WriteNotes(meeting)).unwrap();
+    until(&events, |e| matches!(e, Event::NotesReady { .. }));
+    let rewritten = engine.store().notes(meeting).unwrap().unwrap();
+    assert!(!rewritten.edited);
+    assert_eq!(rewritten.items[0].text, "They counted.");
+    let requests = ollama.requests.lock().unwrap().clone();
+    let request: serde_json::Value = serde_json::from_str(&requests[1]).unwrap();
+    let prompt = request["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        prompt.starts_with(&format!(
+            "Only actions, please.
+[{first_line}] 0:01 Me: one two three four
+"
+        )),
+        "{prompt}"
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn notes_wait_to_be_asked_for_unless_automatic_and_local() {
+    let ollama = FakeOllama::start();
+    // Automatic notes never send the transcript off the device.
+    notes_wait_to_be_asked_for(
+        &ollama,
+        NotesSetup {
+            provider: Some(Provider::Claude { model: None }),
+            automatic: true,
+        },
+    );
+    // And a local provider waits too unless the user turned them on.
+    notes_wait_to_be_asked_for(
+        &ollama,
+        NotesSetup {
+            provider: Some(ollama.provider()),
+            automatic: false,
+        },
+    );
+}
+
+fn notes_wait_to_be_asked_for(ollama: &FakeOllama, notes: NotesSetup) {
+    let setup = setup();
+    let before = ollama.requests.lock().unwrap().len();
+    let config = config(&setup, FakeModels::default()).with_notes(notes);
+    let (engine, events) = Engine::start(config).unwrap();
+    let (meeting, _) = record(&engine, &events);
+
+    // The notes thread handles requests in order, so if the ready meeting
+    // had started notes, `WritingNotes` would come before this one's.
+    engine
+        .send(Command::UseNotes(NotesSetup {
+            provider: Some(ollama.provider()),
+            automatic: false,
+        }))
+        .unwrap();
+    engine.send(Command::WriteNotes(meeting)).unwrap();
+    assert_eq!(
+        until(&events, |e| matches!(e, Event::NotesReady { .. })),
+        [
+            Event::WritingNotes { meeting },
+            Event::NotesReady { meeting }
+        ]
+    );
+    assert_eq!(ollama.requests.lock().unwrap().len(), before + 1);
+
+    // Without a provider, asking fails and says why.
+    engine
+        .send(Command::UseNotes(NotesSetup::default()))
+        .unwrap();
+    engine.send(Command::WriteNotes(meeting)).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
+    assert!(
+        matches!(seen.last(), Some(Event::NotesFailed { error, .. }) if error.contains("settings")),
+        "{seen:?}"
+    );
+    // The notes already written are kept.
+    assert!(engine.store().notes(meeting).unwrap().is_some());
     engine.shutdown().unwrap();
 }

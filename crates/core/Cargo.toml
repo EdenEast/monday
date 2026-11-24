@@ -15,6 +15,9 @@ ogg = "=0.9.2"
 opus = "=0.4.0"
 parakeet-rs = { version = "=0.4.4", features = ["sortformer"] }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
+# Requests to and replies from the notes providers.
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
 sha2 = "=0.10.9"
 # Decodes imported files (#16): WAV, MP3, M4A/AAC, FLAC and Ogg Vorbis. It has
 # no Opus decoder, so Ogg Opus goes through `audio::opus_file` (libopus).

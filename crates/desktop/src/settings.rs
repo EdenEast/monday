@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use global_hotkey::hotkey::HotKey;
-use monday_core::Compute;
 use monday_core::capture::cpal::CpalSource;
+use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider};
+use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
 
 /// The recording shortcut until the user picks another.
@@ -92,6 +93,23 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Who writes meeting notes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotesChoice {
+    #[default]
+    Off,
+    /// Ollama on this device. Notes are written as soon as a meeting is
+    /// ready if [`Settings::auto_notes`] is on.
+    Ollama,
+    /// The user's `claude` command. The transcript leaves the device, so
+    /// notes are written only on request.
+    Claude,
+    /// The user's `codex` command. The transcript leaves the device, so
+    /// notes are written only on request.
+    Codex,
+}
+
 /// One preference edit, applied to the latest settings by the shell.
 #[derive(Debug)]
 pub enum SettingsChange {
@@ -101,6 +119,9 @@ pub enum SettingsChange {
     Theme(ThemeMode),
     Compute(Compute),
     ExportFolder(Option<PathBuf>),
+    Notes(NotesChoice),
+    OllamaModel(String),
+    AutoNotes(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +144,23 @@ pub struct Settings {
     /// Where each meeting is saved as Markdown once it is ready, such as an
     /// Obsidian vault. `None` saves nothing.
     pub export_folder: Option<PathBuf>,
+    /// Who writes meeting notes.
+    pub notes: NotesChoice,
+    /// Writes notes as soon as a meeting is ready, when Ollama on this
+    /// device writes them. Off by default: notes for a long meeting keep
+    /// the computer busy for minutes.
+    pub auto_notes: bool,
+    /// Where Ollama listens. Only the settings file changes it.
+    pub ollama_url: String,
+    /// The Ollama model that writes notes. Ollama writes none until one is
+    /// chosen.
+    pub ollama_model: Option<String>,
+    /// The model `claude` uses; `None` is its default. Only the settings
+    /// file changes it.
+    pub claude_model: Option<String>,
+    /// The model `codex` uses; `None` is its default. Only the settings
+    /// file changes it.
+    pub codex_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -135,6 +173,12 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             gpu: false,
             export_folder: None,
+            notes: NotesChoice::Off,
+            auto_notes: false,
+            ollama_url: DEFAULT_OLLAMA_URL.to_owned(),
+            ollama_model: None,
+            claude_model: None,
+            codex_model: None,
         }
     }
 }
@@ -166,6 +210,31 @@ impl Settings {
     /// Where these settings run speech and diarization. Stored as `gpu`.
     pub fn compute(&self) -> Compute {
         if self.gpu { Compute::Gpu } else { Compute::Cpu }
+    }
+
+    /// Who writes notes, if anyone can: Ollama needs a model chosen.
+    pub fn notes_provider(&self) -> Option<Provider> {
+        match self.notes {
+            NotesChoice::Off => None,
+            NotesChoice::Ollama => self.ollama_model.clone().map(|model| Provider::Ollama {
+                url: self.ollama_url.clone(),
+                model,
+            }),
+            NotesChoice::Claude => Some(Provider::Claude {
+                model: self.claude_model.clone(),
+            }),
+            NotesChoice::Codex => Some(Provider::Codex {
+                model: self.codex_model.clone(),
+            }),
+        }
+    }
+
+    /// Who writes notes, and whether without asking.
+    pub fn notes_setup(&self) -> NotesSetup {
+        NotesSetup {
+            provider: self.notes_provider(),
+            automatic: self.auto_notes,
+        }
     }
 
     /// Reads the settings. Any problem is returned beside the defaults, so
@@ -292,6 +361,12 @@ mod tests {
             theme: ThemeMode::Light,
             gpu: true,
             export_folder: Some(PathBuf::from("Notes/Meetings")),
+            notes: NotesChoice::Codex,
+            auto_notes: true,
+            ollama_url: "http://127.0.0.1:9999".to_owned(),
+            ollama_model: Some("qwen3.5:2b".to_owned()),
+            claude_model: Some("claude-sonnet-5-5".to_owned()),
+            codex_model: None,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -326,6 +401,43 @@ mod tests {
         assert_eq!(settings.theme, ThemeMode::Dark);
         assert_eq!(settings.compute(), Compute::Cpu);
         assert_eq!(settings.export_folder, None);
+        // A file from before notes existed writes none, and never on its own.
+        assert_eq!(settings.notes_setup(), NotesSetup::default());
+    }
+
+    #[test]
+    fn the_notes_choice_becomes_a_provider() {
+        let mut settings = Settings {
+            notes: NotesChoice::Ollama,
+            ..Settings::default()
+        };
+        // Ollama writes nothing until a model is chosen.
+        assert_eq!(settings.notes_provider(), None);
+        settings.ollama_model = Some("qwen3.5:2b".to_owned());
+        let local = settings.notes_provider().unwrap();
+        assert_eq!(
+            local,
+            Provider::Ollama {
+                url: "http://localhost:11434".to_owned(),
+                model: "qwen3.5:2b".to_owned(),
+            }
+        );
+        assert!(local.stays_on_device());
+        settings.notes = NotesChoice::Claude;
+        settings.claude_model = Some("claude-sonnet-5-5".to_owned());
+        assert_eq!(
+            settings.notes_provider(),
+            Some(Provider::Claude {
+                model: Some("claude-sonnet-5-5".to_owned())
+            })
+        );
+        settings.notes = NotesChoice::Codex;
+        assert_eq!(
+            settings.notes_provider(),
+            Some(Provider::Codex { model: None })
+        );
+        settings.notes = NotesChoice::Off;
+        assert_eq!(settings.notes_provider(), None);
     }
 
     #[test]
