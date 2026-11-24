@@ -7,7 +7,7 @@
 //! `(async)` runs a command off the main thread, so a slow read never holds
 //! up the window.
 
-use crate::settings::{self, SettingsChange, Shortcut};
+use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use monday_core::Command;
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
 use monday_core::transcript::{Format, Loaded};
@@ -82,6 +82,11 @@ pub fn resume_recording(shell: State<'_, Shell>) {
 #[tauri::command(async)]
 pub fn process_meeting(shell: State<'_, Shell>, meeting: u64) {
     shell.send(Command::ProcessMeeting(MeetingId::new(meeting)));
+}
+
+#[tauri::command(async)]
+pub fn write_notes(shell: State<'_, Shell>, meeting: u64, choice: NotesChoice) {
+    shell.write_notes(MeetingId::new(meeting), choice);
 }
 
 /// A blank title goes back to "Meeting N".
@@ -213,6 +218,12 @@ pub fn devices(shell: State<'_, Shell>) -> Answer<Devices> {
     }
     let devices = monday_core::capture::cpal::devices().map_err(text)?;
     Ok(devices.into())
+}
+
+#[tauri::command(async)]
+pub fn ollama_models(shell: State<'_, Shell>) -> Answer<Vec<String>> {
+    let url = shell.read(|state| state.settings.ollama_url.clone());
+    monday_core::notes::ollama::models(&url).map_err(text)
 }
 
 /// Why the graphics card cannot be used. The first call tries it, and the

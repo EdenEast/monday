@@ -87,13 +87,14 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Who writes meeting notes. Chosen in `monday-native`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Who writes meeting notes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
 pub enum NotesChoice {
     #[default]
     Off,
-    /// Ollama on this device.
+    /// Ollama at the configured address.
     Ollama,
     /// The user's `claude` command. The transcript leaves the device.
     Claude,
@@ -109,6 +110,9 @@ pub enum SettingsChange {
     Hotkey(Shortcut, String),
     Compute(Compute),
     ExportFolder(Option<PathBuf>),
+    Notes(NotesChoice),
+    OllamaModel(String),
+    AutoNotes(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,8 +136,7 @@ pub struct Settings {
     /// Where each meeting is saved as Markdown once it is ready, such as an
     /// Obsidian vault. `None` saves nothing.
     pub export_folder: Option<PathBuf>,
-    /// Who writes meeting notes. Only `monday-native` changes this and the
-    /// settings below; kept so a save here does not reset them.
+    /// Who writes meeting notes.
     pub notes: NotesChoice,
     /// Writes notes as soon as a meeting is ready, when Ollama on this
     /// device writes them.

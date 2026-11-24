@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use monday_core::data_dir::DataDir;
 use monday_core::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Track, Voice};
+use monday_core::notes::Notes;
 use monday_core::store::{Store, StoreError};
 use monday_core::transcript::{self, Format, Loaded};
 
@@ -16,6 +17,7 @@ pub struct Detail {
     pub speakers: Vec<Speaker>,
     pub tracks: Vec<Track>,
     pub pauses: Vec<Pause>,
+    pub notes: Option<Notes>,
 }
 
 impl Detail {
@@ -73,6 +75,7 @@ impl Library {
             speakers: self.store.speakers(id)?,
             tracks: self.store.tracks(id)?,
             pauses: self.store.pauses(id)?,
+            notes: self.store.notes(id)?,
             meeting,
         }))
     }

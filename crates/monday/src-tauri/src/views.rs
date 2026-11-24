@@ -7,10 +7,11 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::library;
-use crate::settings::{self, SettingsChange, Shortcut};
+use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use crate::state::{AppState, ModelState};
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
+use monday_core::notes::NoteKind;
 use monday_core::store::SearchHit;
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
@@ -44,6 +45,9 @@ pub struct Overview {
     #[ts(type = "number | null")]
     pub playing: Option<u64>,
     pub settings: Settings,
+    #[ts(type = "number[]")]
+    pub writing_notes: Vec<u64>,
+    pub notes_failure: Option<NotesFailure>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -130,6 +134,17 @@ pub struct Settings {
     pub own_shortcuts: bool,
     pub record: ShortcutSetting,
     pub pause: ShortcutSetting,
+    pub notes: NotesSettings,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct NotesSettings {
+    pub choice: NotesChoice,
+    pub ollama_model: Option<String>,
+    pub auto_notes: bool,
+    pub recipient: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -144,7 +159,7 @@ pub struct ShortcutSetting {
     pub capturing: bool,
 }
 
-/// One meeting with its transcript.
+/// One meeting with its transcript and saved notes.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
@@ -157,6 +172,31 @@ pub struct Detail {
     pub paused: u64,
     pub speakers: Vec<Speaker>,
     pub rows: Vec<TranscriptRow>,
+    pub notes: Option<MeetingNotes>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct MeetingNotes {
+    pub author: String,
+    pub edited: bool,
+    pub sections: Vec<NotesSection>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct NotesSection {
+    pub heading: &'static str,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct NotesFailure {
+    #[ts(type = "number")]
+    pub meeting: u64,
+    pub error: String,
 }
 
 /// A remote speaker.
@@ -244,6 +284,9 @@ pub enum SettingChange {
     Output { device: Option<String> },
     Gpu { on: bool },
     ExportOff,
+    Notes { choice: NotesChoice },
+    OllamaModel { model: String },
+    AutoNotes { on: bool },
     DefaultShortcut { which: ShortcutName },
 }
 
@@ -284,6 +327,9 @@ impl From<SettingChange> for SettingsChange {
                 Self::Compute(if on { Compute::Gpu } else { Compute::Cpu })
             }
             SettingChange::ExportOff => Self::ExportFolder(None),
+            SettingChange::Notes { choice } => Self::Notes(choice),
+            SettingChange::OllamaModel { model } => Self::OllamaModel(model),
+            SettingChange::AutoNotes { on } => Self::AutoNotes(on),
             SettingChange::DefaultShortcut { which } => {
                 let which = Shortcut::from(which);
                 Self::Hotkey(which, which.default_keys().to_owned())
@@ -381,6 +427,14 @@ impl Overview {
                     total: progress.total,
                 },
             },
+            writing_notes: state.writing_notes.iter().map(|id| id.get()).collect(),
+            notes_failure: state
+                .notes_failure
+                .as_ref()
+                .map(|(meeting, error)| NotesFailure {
+                    meeting: meeting.get(),
+                    error: error.clone(),
+                }),
             problems: state.problems.clone(),
             notice: state.notice.clone(),
             playing: state.playing.map(meeting::SegmentId::get),
@@ -416,6 +470,15 @@ impl MeetingItem {
 impl Settings {
     fn new(state: &AppState) -> Self {
         let settings = &state.settings;
+        let recipient = settings.notes_setup().provider.and_then(|provider| {
+            (!provider.stays_on_device()).then(|| {
+                provider
+                    .kind()
+                    .company()
+                    .unwrap_or("another computer")
+                    .to_owned()
+            })
+        });
         let shortcut = |which: Shortcut| ShortcutSetting {
             keys: settings.hotkey(which).to_owned(),
             default_keys: which.default_keys().to_owned(),
@@ -434,6 +497,12 @@ impl Settings {
             own_shortcuts: settings::OWN_SHORTCUT,
             record: shortcut(Shortcut::Record),
             pause: shortcut(Shortcut::Pause),
+            notes: NotesSettings {
+                choice: settings.notes,
+                ollama_model: settings.ollama_model.clone(),
+                auto_notes: settings.auto_notes,
+                recipient,
+            },
         }
     }
 }
@@ -443,6 +512,21 @@ impl Detail {
         Self {
             meeting: MeetingItem::new(&detail.meeting),
             given_title: detail.meeting.title.clone(),
+            notes: detail.notes.as_ref().map(|notes| MeetingNotes {
+                author: notes.author.to_string(),
+                edited: notes.edited,
+                sections: NoteKind::ALL
+                    .into_iter()
+                    .filter_map(|kind| {
+                        let items: Vec<_> =
+                            notes.of_kind(kind).map(|note| note.text.clone()).collect();
+                        (!items.is_empty()).then_some(NotesSection {
+                            heading: kind.heading(),
+                            items,
+                        })
+                    })
+                    .collect(),
+            }),
             paused: ms(detail.pauses.iter().filter_map(|p| p.length).sum()),
             speakers: detail
                 .speakers

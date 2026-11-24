@@ -2,14 +2,20 @@ import {
   AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, ChevronDown, ChevronRight, ChevronUp, Clipboard, Clock3, Ellipsis, FileText, Mic, Pause, Play, Square, Users } from "lucide-react";
-import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Clipboard, Clock3, Ellipsis, FileText, Mic, PanelRight, Pause, Play, Square, Users, X } from "lucide-react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
-import type { Detail, ExportFormat, Hit, LineVoice, Overview, Speaker, TranscriptRow } from "./bindings";
+import type { Detail, ExportFormat, Hit, LineVoice, MeetingNotes, Overview, Speaker, TranscriptRow } from "./bindings";
 import { SpeakersDialog } from "./SpeakersDialog";
 import { clock, day, Highlight, initials, stateLabel, time, tone, voiceKey } from "./text";
 
 type Line = Extract<TranscriptRow, { kind: "line" }>;
+
+export type NotesLayout = { open?: boolean; width?: number };
+
+const minNotesWidth = 240;
+const minSplitWidth = 608;
+const dividerWidth = 8;
 
 type Props = {
   overview: Overview;
@@ -22,9 +28,13 @@ type Props = {
   /** Runs a request, and shows why it failed. */
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
+  openSettings: () => void;
+  notesLayout: NotesLayout;
+  setNotesLayout: Dispatch<SetStateAction<NotesLayout>>;
 };
 
-export function MeetingPane({ overview, detail, query, hits, active, setActive, run, say }: Props) {
+export function MeetingPane({ overview, detail, query, hits, active, setActive, run, say, openSettings,
+  notesLayout, setNotesLayout }: Props) {
   const { meeting, speakers, rows } = detail;
   const isLive = overview.recording?.meeting === meeting.id;
   const title = isLive && detail.givenTitle === null ? "Live recording" : meeting.title;
@@ -38,6 +48,43 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
   const [editingSpeakers, setEditingSpeakers] = useState(false);
   const [moving, setMoving] = useState<number>();
   const [copied, setCopied] = useState(false);
+  const [rewriting, setRewriting] = useState(false);
+
+  const { choice: provider, ollamaModel, recipient: notesRecipient } = overview.settings.notes;
+  const writingNotes = overview.writingNotes.includes(meeting.id);
+  const notesError = overview.notesFailure?.meeting === meeting.id ? overview.notesFailure.error : undefined;
+  const notesConfigured = provider !== "off" && (provider !== "ollama" || ollamaModel !== null);
+  const notesAction = notesRecipient !== null
+    ? `Send to ${provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : "Ollama"}`
+    : detail.notes ? "Rewrite notes" : "Write notes";
+  const writeNotes = () => run(api.writeNotes(meeting.id, provider));
+
+  const content = useRef<HTMLDivElement>(null);
+  const notesToggle = useRef<HTMLButtonElement>(null);
+  const [contentWidth, setContentWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    const measure = () => setContentWidth(Math.floor(element.getBoundingClientRect().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const canWriteNotes = meeting.state.kind === "ready" && lines.length > 0;
+  const hasNotesPanel = canWriteNotes || detail.notes !== null || writingNotes || notesError !== undefined;
+  const compactNotes = contentWidth < minSplitWidth;
+  const notesOpen = hasNotesPanel && (notesLayout.open ?? !compactNotes);
+  const notesMax = Math.max(0, contentWidth - dividerWidth);
+  const notesMin = Math.min(minNotesWidth, notesMax);
+  const clampNotesWidth = (width: number) => Math.min(notesMax, Math.max(notesMin, width));
+  const notesWidth = clampNotesWidth(notesLayout.width ?? 320);
+  const transcriptCovered = notesOpen && (compactNotes || notesWidth === notesMax);
+  function closeNotes() {
+    setNotesLayout((layout) => ({ ...layout, open: false }));
+    notesToggle.current?.focus();
+  }
 
   const pane = useRef<HTMLElement>(null);
   /** Whether the live transcript follows new lines. Scrolling up stops it. */
@@ -96,6 +143,10 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
                 save={(text) => run(api.renameMeeting(meeting.id, text))} />
             : <h1>{title}</h1>}
           <div className="title-actions">
+            {hasNotesPanel && <button ref={notesToggle} className="secondary notes-toggle" aria-controls="meeting-notes"
+              aria-expanded={notesOpen} onClick={() => setNotesLayout((layout) => ({ ...layout, open: !notesOpen }))}>
+              <PanelRight size={15} aria-hidden="true" /> {notesOpen ? "Hide notes" : "Show notes"}
+            </button>}
             {lines.length > 0 && <button className="secondary copy-button" onClick={() => run(copy("text"))}>
               {copied ? <Check size={15} /> : <Clipboard size={15} />}
               {copied ? "Copied" : "Copy transcript"}
@@ -136,42 +187,92 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
         </p>}
       </div>
 
-      <div className="transcript-toolbar">
-        <h2><FileText size={16} /> Transcript</h2>
-        {hits.length > 0 && <div className="matches" role="group" aria-label="Matching lines">
-          <span>{found < 0 ? hits.length : `${found + 1} of ${hits.length}`} {hits.length === 1 ? "match" : "matches"}</span>
-          <button onClick={() => step(-1)} aria-label="Previous match"><ChevronUp size={15} /></button>
-          <button onClick={() => step(1)} aria-label="Next match"><ChevronDown size={15} /></button>
-        </div>}
-        <div className="speaker-tools" role="group" aria-label="Jump to speaker">
-          {voices.map(({ voice, name }) => <button key={voiceKey(voice)} className="speaker-jump"
-            onClick={() => {
-              const first = lines.find((line) => voiceKey(line.voice) === voiceKey(voice));
-              if (first) jumpTo(first.id);
-            }} aria-label={`Jump to ${name}`} title={`Jump to ${name}`}>
-            <span className={`avatar ${tone(voice, speakers)}`}>{initials(name)}</span>
-          </button>)}
-          {speakers.length > 0 && <button className="secondary speakers-button" onClick={() => setEditingSpeakers(true)}>
-            <Users size={14} /> Speakers
-          </button>}
+      <div ref={content} className="meeting-content" data-overlay={compactNotes}>
+        <div className="transcript-pane" inert={transcriptCovered}>
+          <div className="transcript-toolbar">
+            <h2><FileText size={16} /> Transcript</h2>
+            {hits.length > 0 && <div className="matches" role="group" aria-label="Matching lines">
+              <span>{found < 0 ? hits.length : `${found + 1} of ${hits.length}`} {hits.length === 1 ? "match" : "matches"}</span>
+              <button onClick={() => step(-1)} aria-label="Previous match"><ChevronUp size={15} /></button>
+              <button onClick={() => step(1)} aria-label="Next match"><ChevronDown size={15} /></button>
+            </div>}
+            <div className="speaker-tools" role="group" aria-label="Jump to speaker">
+              {voices.map(({ voice, name }) => <button key={voiceKey(voice)} className="speaker-jump"
+                onClick={() => {
+                  const first = lines.find((line) => voiceKey(line.voice) === voiceKey(voice));
+                  if (first) jumpTo(first.id);
+                }} aria-label={`Jump to ${name}`} title={`Jump to ${name}`}>
+                <span className={`avatar ${tone(voice, speakers)}`}>{initials(name)}</span>
+              </button>)}
+              {speakers.length > 0 && <button className="secondary speakers-button" onClick={() => setEditingSpeakers(true)}>
+                <Users size={14} /> Speakers
+              </button>}
+            </div>
+          </div>
+
+          <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0} onScroll={({ currentTarget: at }) => {
+            following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
+          }}>
+            {rows.map((row) => row.kind === "pause"
+              ? <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
+              : <TranscriptLine key={row.id} line={row} speakers={speakers} query={query} active={active === row.id}
+                  playing={overview.playing === row.id} canPlay={!isLive} moving={moving === row.id}
+                  jump={jump} toggle={toggle} move={startMoving} run={run} />)}
+            {!lines.length && <p className="empty-transcript">
+              {isLive ? overview.recording?.paused ? "Nothing is being recorded. Resume to carry on." : "Listening… speech appears here as it is transcribed."
+                : meeting.state.kind === "processing" ? "Still transcribing this meeting." : "Nothing was said in this meeting."}
+            </p>}
+          </section>
         </div>
+        {compactNotes && notesOpen && <button className="notes-scrim" tabIndex={-1} aria-label="Dismiss meeting notes" onClick={closeNotes} />}
+        {hasNotesPanel && <div className="notes-dock" hidden={!notesOpen} style={{ width: notesWidth + dividerWidth }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              closeNotes();
+            }
+          }}>
+          <NotesResizeHandle width={notesWidth} min={notesMin} max={notesMax}
+            resize={(width) => setNotesLayout((layout) => ({ ...layout, width: clampNotesWidth(width) }))} />
+          <aside id="meeting-notes" className="notes-panel" aria-labelledby="meeting-notes-title">
+            <header className="notes-header">
+              <h2 id="meeting-notes-title">Meeting notes</h2>
+              <button className="secondary icon-button" aria-label="Close meeting notes" onClick={closeNotes}><X size={15} /></button>
+            </header>
+            <div className="notes-body">
+              <div className="notes-tools">
+                {writingNotes ? <p role="status">Writing notes…</p> : canWriteNotes && (notesConfigured
+                  ? <>
+                      <button className="secondary" onClick={() => detail.notes?.edited ? setRewriting(true) : writeNotes()}>{notesAction}</button>
+                      {notesRecipient !== null && <p>Sends this transcript to {notesRecipient}.</p>}
+                    </>
+                  : <button className="secondary" onClick={openSettings}>Set up notes…</button>)}
+                {notesError !== undefined && <p className="notes-error" role="alert">Could not write notes. {notesError}</p>}
+              </div>
+              {detail.notes ? <NotesContent notes={detail.notes} />
+                : <p className="notes-byline">No meeting notes yet.</p>}
+            </div>
+          </aside>
+        </div>}
       </div>
 
-      <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0} onScroll={({ currentTarget: at }) => {
-        following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
-      }}>
-        {rows.map((row) => row.kind === "pause"
-          ? <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
-          : <TranscriptLine key={row.id} line={row} speakers={speakers} query={query} active={active === row.id}
-              playing={overview.playing === row.id} canPlay={!isLive} moving={moving === row.id}
-              jump={jump} toggle={toggle} move={startMoving} run={run} />)}
-        {!lines.length && <p className="empty-transcript">
-          {isLive ? overview.recording?.paused ? "Nothing is being recorded. Resume to carry on." : "Listening… speech appears here as it is transcribed."
-            : meeting.state.kind === "processing" ? "Still transcribing this meeting." : "Nothing was said in this meeting."}
-        </p>}
-      </section>
-
       <SpeakersDialog open={editingSpeakers} setOpen={setEditingSpeakers} speakers={speakers} run={run} />
+      <AlertDialog open={rewriting} onOpenChange={setRewriting}>
+        <AlertDialogBackdrop className="backdrop" />
+        <AlertDialogContent className="dialog small" data-agent-hidden="">
+          <AlertDialogTitle>Replace your edited notes?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Writing new notes replaces your edits.
+            {notesRecipient !== null && ` This sends the transcript to ${notesRecipient}.`}
+          </AlertDialogDescription>
+          <div className="dialog-actions">
+            <AlertDialogClose className="secondary">Cancel</AlertDialogClose>
+            <AlertDialogClose className="primary stop" disabled={writingNotes || !notesConfigured} onClick={writeNotes}>
+              Replace notes
+            </AlertDialogClose>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogBackdrop className="backdrop" />
         <AlertDialogContent className="dialog small" data-agent-hidden="">
@@ -185,6 +286,47 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
       </AlertDialog>
     </main>
   );
+}
+
+function NotesResizeHandle({ width, min, max, resize }: {
+  width: number; min: number; max: number; resize: (width: number) => void;
+}) {
+  const drag = useRef<{ x: number; width: number }>(null);
+  return <div className="notes-resizer" role="separator" aria-orientation="vertical" aria-label="Resize meeting notes"
+    aria-controls="meeting-notes" aria-valuemin={min} aria-valuemax={max} aria-valuenow={width}
+    aria-valuetext={`${width} pixels`} tabIndex={0} style={{ width: dividerWidth }}
+    onPointerDown={(event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      event.currentTarget.focus();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { x: event.clientX, width };
+    }}
+    onPointerMove={(event) => {
+      if (drag.current && event.currentTarget.hasPointerCapture(event.pointerId)) {
+        resize(drag.current.width + drag.current.x - event.clientX);
+      }
+    }}
+    onLostPointerCapture={() => { drag.current = null; }}
+    onKeyDown={(event) => {
+      const next = event.key === "ArrowLeft" ? width + 20
+        : event.key === "ArrowRight" ? width - 20
+        : event.key === "Home" ? min
+        : event.key === "End" ? max : undefined;
+      if (next === undefined) return;
+      event.preventDefault();
+      resize(next);
+    }} />;
+}
+
+function NotesContent({ notes }: { notes: MeetingNotes }) {
+  return <div className="notes-content">
+    <p className="notes-byline">Written by {notes.author}{notes.edited ? ", then edited" : ""}</p>
+    {notes.sections.map(({ heading, items }) => <section key={heading}>
+      <h3>{heading}</h3>
+      <ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    </section>)}
+  </div>;
 }
 
 function TitleField({ title, placeholder, save, close }: {

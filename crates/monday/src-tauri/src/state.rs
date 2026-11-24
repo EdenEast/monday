@@ -113,6 +113,8 @@ pub struct AppState {
     pub import: Option<Import>,
     /// Meetings whose notes are being written.
     pub writing_notes: Vec<MeetingId>,
+    /// The last notes error, shown with its meeting until retry.
+    pub notes_failure: Option<(MeetingId, String)>,
     /// Newest first.
     pub problems: Vec<String>,
     /// The latest capture notice, such as a device switch.
@@ -151,6 +153,7 @@ impl AppState {
             processing: Vec::new(),
             import: None,
             writing_notes: Vec::new(),
+            notes_failure: None,
             problems: Vec::new(),
             notice: None,
             playing: None,
@@ -241,6 +244,7 @@ impl AppState {
             Event::MeetingDeleted { meeting } => {
                 // A cancelled import can be deleted mid-processing.
                 self.processing.retain(|p| p.meeting != *meeting);
+                self.notes_failure.take_if(|(id, _)| id == meeting);
                 reaction.reload = true;
             }
             Event::Importing { file, progress } => {
@@ -274,13 +278,16 @@ impl AppState {
                 reaction.reload = true;
             }
             Event::WritingNotes { meeting } => {
-                if !self.writing_notes.contains(meeting) {
-                    self.writing_notes.push(*meeting);
-                }
+                self.start_writing_notes(*meeting);
             }
-            // The engine logs why notes failed; the window shows no notes yet.
-            Event::NotesReady { meeting } | Event::NotesFailed { meeting, .. } => {
+            Event::NotesReady { meeting } => {
                 self.writing_notes.retain(|m| m != meeting);
+            }
+            Event::NotesFailed { meeting, error } => {
+                self.writing_notes.retain(|m| m != meeting);
+                if self.library.contains(*meeting) {
+                    self.notes_failure = Some((*meeting, error.clone()));
+                }
             }
             Event::ModelDownload(progress) => self.models = ModelState::Downloading(*progress),
             Event::ModelsReady => self.models = ModelState::Ready,
@@ -304,6 +311,14 @@ impl AppState {
             self.problem(format!("could not read meetings: {error}"));
         }
         reaction
+    }
+
+    /// Marks the meeting busy as soon as a request is queued.
+    pub fn start_writing_notes(&mut self, meeting: MeetingId) {
+        if !self.writing_notes.contains(&meeting) {
+            self.writing_notes.push(meeting);
+        }
+        self.notes_failure.take_if(|(id, _)| *id == meeting);
     }
 
     /// Ends the import if `meeting` is its meeting. Says whether it was.
@@ -416,6 +431,9 @@ impl AppState {
             }
             SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
             SettingsChange::ExportFolder(folder) => new.export_folder = folder,
+            SettingsChange::Notes(choice) => new.notes = choice,
+            SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
+            SettingsChange::AutoNotes(on) => new.auto_notes = on,
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -425,6 +443,10 @@ impl AppState {
         if new.gpu != old.gpu {
             log::info!("speech and diarization on the {:?}", new.compute());
             commands.push(Command::UseCompute(new.compute()));
+        }
+        let notes = new.notes_setup();
+        if notes != old.notes_setup() {
+            commands.push(Command::UseNotes(notes));
         }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));

@@ -2,7 +2,7 @@
 // src-tauri/src/commands.rs; the data types are generated from views.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Detail, Devices, ExportFormat, HeldKeys, Hit, Overview, SettingChange, ShortcutName } from "./bindings";
+import type { Detail, Devices, ExportFormat, HeldKeys, Hit, NotesChoice, Overview, SettingChange, ShortcutName } from "./bindings";
 
 export const api = {
   overview: () => invoke<Overview>("overview"),
@@ -17,6 +17,7 @@ export const api = {
   resumeRecording: () => invoke<void>("resume_recording"),
 
   processMeeting: (meeting: number) => invoke<void>("process_meeting", { meeting }),
+  writeNotes: (meeting: number, choice: NotesChoice) => invoke<void>("write_notes", { meeting, choice }),
   renameMeeting: (meeting: number, title: string) => invoke<void>("rename_meeting", { meeting, title }),
   renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
   mergeSpeakers: (from: number, into: number) => invoke<void>("merge_speakers", { from, into }),
@@ -35,6 +36,7 @@ export const api = {
   dismissProblems: () => invoke<void>("dismiss_problems"),
 
   devices: () => invoke<Devices>("devices"),
+  ollamaModels: () => invoke<string[]>("ollama_models"),
   gpuProblem: () => invoke<string | null>("gpu_problem"),
   changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
   chooseExportFolder: () => invoke<void>("choose_export_folder"),

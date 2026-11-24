@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, on } from "./api";
 import type { Detail, Hit, Models, Overview } from "./bindings";
 import { Library, type Result } from "./Library";
-import { MeetingPane } from "./MeetingPane";
+import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { RecordBar } from "./RecordBar";
 import { SettingsDialog } from "./SettingsDialog";
 import { percent } from "./text";
@@ -17,6 +17,7 @@ export function App() {
   const [detail, setDetail] = useState<Detail>();
   const [active, setActive] = useState<number>();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notesLayout, setNotesLayout] = useState<NotesLayout>({});
   const [dragging, setDragging] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
 
@@ -79,7 +80,7 @@ export function App() {
         <div className="brand"><span className="brand-icon"><AudioLines size={20} /></span>Monday</div>
         <span className="topbar-divider" />
         <span className="workspace-label">Meeting workspace</span>
-        <span className="preview-label"><span />{overview.import?.status ?? "On this device"}</span>
+        <span className="preview-label"><span />{overview.import?.status ?? "Local transcription"}</span>
         {overview.import
           ? <button className="secondary" onClick={() => run(api.cancelImport())}><X size={15} /> Cancel import</button>
           : <button className="secondary" disabled={overview.models.kind !== "ready"} onClick={() => run(api.chooseImport())}><FileUp size={15} /> Import file</button>}
@@ -103,10 +104,11 @@ export function App() {
           open={open} openLive={() => { setActive(undefined); run(api.select(null)); }} />
         {detail && detail.meeting.id === shown
           ? <MeetingPane key={shown} overview={overview} detail={detail} query={found.query} hits={hits}
-              active={active} setActive={setActive} run={run} say={say} />
+              active={active} setActive={setActive} run={run} say={say} openSettings={() => setSettingsOpen(true)}
+              notesLayout={notesLayout} setNotesLayout={setNotesLayout} />
           : <main className="meeting-pane">{shown === null && <div className="welcome">
               <h1>Ready to record</h1>
-              <p>Start a recording to see the live transcript here, or import an audio file. Everything stays on this device.</p>
+              <p>Start a recording to see the live transcript here, or import an audio file. Transcription runs on this device.</p>
             </div>}</main>}
       </div>
 
@@ -153,7 +155,7 @@ function ModelBanner({ models, download }: { models: Models; download: () => voi
     const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
     return <div className="banner">
       <span>Downloading the speech models: {megabytes(models.done)} of {megabytes(models.total)} MB.
-        <small> This happens once; nothing else leaves your device.</small></span>
+        <small> This happens once. Transcription runs on this device.</small></span>
       <progress value={models.done} max={models.total} aria-label="Model download">{percent(models.done / models.total)}</progress>
     </div>;
   }

@@ -16,13 +16,13 @@ use std::time::Duration;
 use crate::hotkeys::{Hotkeys, Shortcuts};
 use crate::library::Library;
 use crate::look::Look;
-use crate::settings::{self, PerShortcut, Settings, SettingsChange, Shortcut};
+use crate::settings::{self, NotesChoice, PerShortcut, Settings, SettingsChange, Shortcut};
 use crate::state::{AppState, ModelState};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use monday_core::audio::{opus_file, playback};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{MeetingId, SegmentId};
+use monday_core::meeting::{MeetingId, MeetingState, SegmentId};
 use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -202,10 +202,13 @@ impl Shell {
         } else {
             log::info!("engine: {event:?}");
         }
-        // These change the open transcript without changing the list.
-        let transcript = matches!(
+        // These change the open meeting's details without changing the list.
+        let detail_changed = matches!(
             event,
-            Event::Segment(_) | Event::RecordingPaused { .. } | Event::RecordingResumed { .. }
+            Event::Segment(_)
+                | Event::RecordingPaused { .. }
+                | Event::RecordingResumed { .. }
+                | Event::NotesReady { .. }
         );
         let reaction = self.change_meetings(|state| {
             let reaction = state.apply(event);
@@ -213,7 +216,7 @@ impl Shell {
             if let Event::MeetingReady { meeting } | Event::NotesReady { meeting } = event {
                 state.export_ready(*meeting);
             }
-            (reaction, transcript || reaction.reload)
+            (reaction, detail_changed || reaction.reload)
         });
         if reaction.show_window {
             self.show_window();
@@ -289,6 +292,37 @@ impl Shell {
                 if !(shell.replaying && matches!(command, Command::UseDevices(_))) {
                     shell.send(command);
                 }
+            }
+        });
+    }
+
+    pub fn write_notes(&self, meeting: MeetingId, choice: NotesChoice) {
+        // Keep provider changes and requests in order on the main thread.
+        self.on_main_thread(move |shell| {
+            let queued = shell.change(|state| {
+                if state.writing_notes.contains(&meeting) {
+                    return false;
+                }
+                if state.settings.notes != choice || state.settings.notes_setup().provider.is_none()
+                {
+                    state.problem(
+                        "The notes provider changed. Check Settings and try again.".into(),
+                    );
+                    return false;
+                }
+                if !state.library.meetings.iter().any(|item| {
+                    item.id == meeting && matches!(item.state, MeetingState::Ready { .. })
+                }) {
+                    state.problem(
+                        "Meeting notes can be written once the transcript is ready.".into(),
+                    );
+                    return false;
+                }
+                state.start_writing_notes(meeting);
+                true
+            });
+            if queued {
+                shell.send(Command::WriteNotes(meeting));
             }
         });
     }

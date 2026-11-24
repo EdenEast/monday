@@ -23,7 +23,8 @@ npm.cmd run tauri -- dev
 - On first run it downloads the models (about 1.1 GB) if `monday-native` has not already.
 - Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
 - `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it, as in `monday-native`. Change them in Settings.
-- It does not show or write meeting notes on request yet. Use `monday-native` for those.
+- Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
+- Use **Show notes** or **Hide notes** in the meeting header to toggle the right panel. Drag its left edge or focus the divider and use the arrow keys to resize it.
 - `monday.exe toggle` and `monday.exe pause` do the same to the running app.
 
 ## Run it without your meetings
@@ -42,7 +43,7 @@ While files are replayed, no device is listed, opened or played to.
 ## How it works
 
 - `src-tauri/`: the Rust side. `state.rs` is what the UI knows, built from engine events. `shell.rs` owns it and the engine. `commands.rs` is everything the page may ask for. `views.rs` is everything the page is told.
-- `src/`: the React page. It renders the latest `Overview`, and reads a transcript when the meeting shown or its `revision` changes.
+- `src/`: the React page. It renders the latest `Overview`, and reads the transcript and notes when the meeting shown or its `revision` changes.
 - `src/bindings.ts` is generated from `views.rs` by `cargo test` in `src-tauri`. Do not edit it.
 - The page cannot name a file: dialogs and dropped files are handled in Rust. Its content policy allows no network.
 - `src/agent.ts` is the UI SDK agent bridge. It runs inside the page, may only search and open meetings, and is connected to nothing outside. **Open best match** uses it.

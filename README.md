@@ -105,7 +105,7 @@ cargo run -p monday-native
 
 ### The Tauri app
 
-[crates/monday](crates/monday/README.md) is a desktop app with a transcript-first window, over the same meetings and settings. Run one desktop app at a time: they share one lock. It does not show meeting notes yet.
+[crates/monday](crates/monday/README.md) is a desktop app with a transcript-first window that uses the same meetings, notes and settings. Run one desktop app at a time because they share one lock.
 
 ### Linux
 

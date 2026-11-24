@@ -8,7 +8,9 @@
 // It briefly registers Ctrl+Alt+Shift+F8 to F10 and presses some of them, so
 // leave the machine alone while it runs (about two minutes).
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -29,8 +31,40 @@ const file = (name) => path.join(out, name);
 for (const old of ["data", "webview", "app.log", "vault"]) fs.rmSync(file(old), { recursive: true, force: true });
 fs.mkdirSync(data, { recursive: true });
 fs.cpSync(options.models, path.join(data, "models"), { recursive: true });
+
+// Exercise the real Ollama adapter with deterministic replies on a private port.
+const notesRequests = [];
+const ollama = createServer(async (request, response) => {
+  response.setHeader("Content-Type", "application/json");
+  const reply = (body) => response.end(JSON.stringify(body));
+  if (request.url === "/api/tags") {
+    return reply({ models: [{ name: "test-notes" }] });
+  }
+  if (request.url !== "/api/chat") {
+    response.statusCode = 404;
+    return reply({ error: "Unknown endpoint" });
+  }
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const { model, messages } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const transcript = messages.find(({ role }) => role === "user").content;
+  notesRequests.push({ model, transcript });
+  await sleep(500);
+  if (notesRequests.length === 1) {
+    response.statusCode = 503;
+    return reply({ error: "Test provider unavailable" });
+  }
+  const notes = /cardboard/i.test(transcript)
+    ? { summary: ["Warehouse inventory reviewed."], decisions: [], actions: ["Order cardboard boxes."] }
+    : { summary: ["The team reviewed the launch budget."], decisions: ["The pilot starts Monday."], actions: ["Send the meeting notes."] };
+  return reply({ message: { content: JSON.stringify(notes) } });
+});
+ollama.listen(0, "127.0.0.1");
+await once(ollama, "listening");
+ollama.unref();
 fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({
-  hotkey: "Ctrl+Alt+Shift+F8", pause_hotkey: "Ctrl+Alt+Shift+F9", export_folder: file("vault"), theme: "dark", notes: "ollama", ollama_model: "kept",
+  hotkey: "Ctrl+Alt+Shift+F8", pause_hotkey: "Ctrl+Alt+Shift+F9", export_folder: file("vault"), theme: "dark",
+  ollama_url: `http://127.0.0.1:${ollama.address().port}`,
 }));
 
 // Two remote voices on the system track, and one at the microphone.
@@ -206,6 +240,89 @@ await check("the transcript saves as plain text through the file dialog", async 
   await until("the file", () => fs.existsSync(saved));
   if (!fs.readFileSync(saved, "utf8").startsWith("Budget review\n")) throw new Error("not plain text");
 });
+await check("notes can be configured, retried, and written into the meeting and its export", async () => {
+  async function select(selector, value) {
+    await app.evaluate(`(() => {
+      const select = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(value)});
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+  }
+  await app.press(".notes-tools button", "Set up notes");
+  for (const [choice, provider, recipient] of [["claude", "Claude", "Anthropic"], ["codex", "Codex", "OpenAI"]]) {
+    await select("[aria-label='Notes provider']", choice);
+    await app.shows(`The transcript goes to ${recipient}`, ".settings");
+    await app.press(".dialog-close");
+    await closedDialog();
+    await app.shows(`Send to ${provider}`, ".notes-tools");
+    await app.shows(`Sends this transcript to ${recipient}.`, ".notes-tools");
+    await app.press("[aria-label='Settings']");
+  }
+  await select("[aria-label='Notes provider']", "ollama");
+  await until("the Ollama model list", () => app.count(".note-model option[value='test-notes']"));
+  await select(".note-model select", "test-notes");
+  await until("the provider and model to be saved", () => settings().notes === "ollama" && settings().ollama_model === "test-notes");
+  await app.press(".dialog-close");
+  await closedDialog();
+  same(notesRequests.length, 0);
+  await app.press(".notes-tools button", "Write notes");
+  await app.shows("Writing notes", ".notes-tools");
+  await app.shows("Test provider unavailable", ".notes-tools");
+  await app.press(".notes-tools button", "Write notes");
+  await app.shows("The team reviewed the launch budget.", ".notes-panel");
+  await app.shows("The pilot starts Monday.", ".notes-panel");
+  await app.shows("Send the meeting notes.", ".notes-panel");
+  await app.shows("test-notes (Ollama)", ".notes-panel");
+  await app.shows("Rewrite notes", ".notes-tools");
+  same(notesRequests.map(({ model }) => model), ["test-notes", "test-notes"]);
+  const { transcript } = notesRequests[1];
+  if (!transcript.includes("Ada Lovelace:") || !/launch budget/i.test(transcript)) throw new Error("missing labelled transcript");
+  await until("the export to include the notes", () => vault().some((name) =>
+    fs.readFileSync(path.join(file("vault"), name), "utf8").includes("The pilot starts Monday.")));
+
+  await app.press("[aria-label='Settings']");
+  await app.press(".settings input[type='checkbox']");
+  await until("automatic notes to be saved", () => settings().auto_notes);
+  await app.press(".dialog-close");
+  await closedDialog();
+});
+await check("meeting notes dock on the right, resize, and reopen at the new width", async () => {
+  const width = (selector) => app.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`);
+  const separator = "[aria-label='Resize meeting notes']";
+  const initial = await width(".notes-panel");
+  const transcriptWidth = await width(".transcript-pane");
+  same(await app.evaluate(`document.querySelector(".transcript-pane").getBoundingClientRect().right <
+    document.querySelector(".notes-panel").getBoundingClientRect().left &&
+    !document.querySelector(".transcript").textContent.includes("The pilot starts Monday.")`), true);
+
+  const { x, y } = await app.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(separator)}).getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  await app.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await app.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x - 60, y, button: "left", buttons: 1 });
+  await app.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x - 60, y, button: "left", clickCount: 1 });
+  await until("the notes panel to grow by 60 pixels", async () => await width(".notes-panel") === initial + 60);
+  same(await width(".transcript-pane"), transcriptWidth - 60);
+  await app.key("ArrowRight", { keyCode: 39 });
+  same(await width(".notes-panel"), initial + 40);
+
+  await app.press("[aria-label='Close meeting notes']");
+  same(await width(".notes-panel"), 0);
+  same(await app.evaluate(`document.activeElement.matches(".notes-toggle")`), true);
+  same(await width(".transcript-pane") > transcriptWidth, true);
+  await app.press(".notes-toggle", "Show notes");
+  same(await width(".notes-panel"), initial + 40);
+  await app.shows("The pilot starts Monday.", ".notes-panel");
+
+  await app.press(separator);
+  await app.key("End", { keyCode: 35 });
+  const availableWidth = (await width(".meeting-content")) - (await width(separator));
+  same(Math.round(await width(".notes-panel")), Math.floor(availableWidth));
+  same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
+  await app.key("Home", { keyCode: 36 });
+  same(await width(".transcript-pane") > transcriptWidth, true);
+});
 await check("an audio file imports through the file dialog", async () => {
   await app.press(".topbar .secondary", "Import file");
   await choose(app.pid, "Import an audio file", file("Warehouse memo.wav"));
@@ -216,6 +333,10 @@ await check("an audio file imports through the file dialog", async () => {
   await app.press(".meeting", "Warehouse memo");
   await app.shows("Warehouse memo", "h1");
   await app.shows("cardboard", ".transcript");
+});
+await check("Ollama writes notes automatically after import", async () => {
+  await app.shows("Warehouse inventory reviewed.", ".notes-panel");
+  same(notesRequests.length, 3);
 });
 
 await check("a line that cannot play says why and gives its button back", async () => {
@@ -231,6 +352,7 @@ await check("search finds a quote and opens its line", async () => {
   same(await app.evaluate(`document.querySelector(".snippet mark")?.innerText`), "pilot");
   await app.press(".meeting", "Budget review");
   await app.shows("Budget review", "h1");
+  await app.shows("The team reviewed the launch budget.", ".notes-panel");
   await until("the line", () => app.evaluate(`document.querySelector(".line[data-active='true']")?.innerText.includes("pilot program")`));
   await app.shot(file("search.png"));
 });
@@ -269,9 +391,9 @@ await check("settings record a new shortcut and refuse a bare key", async () => 
   await app.key("F10", { modifiers: 1 | 2 | 8 });
   await app.shows("Ctrl+Alt+Shift+F10", ".settings kbd");
   same(settings().hotkey, "Ctrl+Alt+Shift+F10");
-  // The other app's choices survive a save from this one.
+  // Changing a shortcut preserves the theme and notes preferences.
   same(settings().theme, "dark");
-  same([settings().notes, settings().ollama_model], ["ollama", "kept"]);
+  same([settings().notes, settings().ollama_model], ["ollama", "test-notes"]);
 });
 await check("Escape cancels a shortcut without closing the settings", async () => {
   await app.press(".setting:nth-of-type(2) .secondary", "Change");
@@ -358,10 +480,20 @@ await check("a meeting is deleted only after asking", async () => {
 });
 await check("the layout holds in a narrow window", async () => {
   await app.send("Emulation.setDeviceMetricsOverride", { width: 440, height: 760, deviceScaleFactor: 1, mobile: false });
-  await sleep(300);
-  await app.shot(file("narrow.png"));
-  same(await app.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
-  await app.send("Emulation.clearDeviceMetricsOverride");
+  try {
+    await app.press(".notes-toggle", "Show notes");
+    await until("notes to open over the transcript", () => app.evaluate(`document.querySelector(".transcript-pane").inert`));
+    await app.shot(file("narrow.png"));
+    await app.press("[aria-label='Resize meeting notes']");
+    await app.key("End", { keyCode: 35 });
+    same(await app.evaluate(`Math.abs(document.querySelector(".notes-dock").getBoundingClientRect().width -
+      document.querySelector(".meeting-content").getBoundingClientRect().width) < 1`), true);
+    same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
+    await app.key("Escape");
+    same(await app.evaluate(`document.querySelector(".transcript-pane").inert`), false);
+  } finally {
+    await app.send("Emulation.clearDeviceMetricsOverride");
+  }
 });
 await check("quitting from the tray while recording keeps the meeting", async () => {
   await app.press(".record-bar .primary", "New recording");
@@ -381,5 +513,6 @@ await check("no errors reached the console", () => same(app.consoleErrors, []));
 
 app.close();
 if (!app.exited()) app.kill();
+ollama.close();
 console.log(`log: ${app.log}\n${failures} failure(s)`);
 process.exit(failures ? 1 : 0);

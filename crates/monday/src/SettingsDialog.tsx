@@ -2,7 +2,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { Devices, Overview, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
+import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
 
 type Run = (request: Promise<unknown>) => void;
 
@@ -47,6 +47,7 @@ function Settings({ overview: { settings, recording }, run }: { overview: Overvi
         {recording && <small>Device changes apply to the next recording.</small>}
       </div>
     </Section>
+    <NotesSettings settings={settings.notes} change={change} />
     <Section title="Save meetings as Markdown" hint="Each meeting is saved in this folder once it is ready, such as an Obsidian vault.">
       <p className="setting-value">{settings.exportFolder ?? "Off"}</p>
       <div className="setting-row">
@@ -62,6 +63,66 @@ function Settings({ overview: { settings, recording }, run }: { overview: Overvi
       </select>
       {settings.gpu && gpuProblem !== null && <p className="setting-problem">The CPU will be used: {gpuProblem}</p>}
     </Section>}
+  </>;
+}
+
+const notesChoices: ReadonlyArray<{ value: NotesChoice; label: string }> = [
+  { value: "off", label: "Off" },
+  { value: "ollama", label: "Ollama" },
+  { value: "claude", label: "Claude" },
+  { value: "codex", label: "Codex" },
+];
+
+function NotesSettings({ settings, change }: { settings: NotesPreferences; change: (change: SettingChange) => void }) {
+  return <Section title="Meeting notes" hint="Write a summary, decisions and action items from a completed transcript.">
+    <select aria-label="Notes provider" value={settings.choice} onChange={({ currentTarget }) => {
+      const choice = notesChoices.find(({ value }) => value === currentTarget.value);
+      if (choice) change({ kind: "notes", choice: choice.value });
+    }}>
+      {notesChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+    </select>
+    {settings.choice === "ollama" && <OllamaSettings settings={settings} change={change} />}
+    {(settings.choice === "claude" || settings.choice === "codex") && <p className="setting-row">
+      Uses your signed-in {settings.choice === "claude" ? "Claude Code" : "Codex"} CLI. The transcript goes to {settings.recipient} when you send it from a meeting.
+    </p>}
+  </Section>;
+}
+
+function OllamaSettings({ settings, change }: { settings: NotesPreferences; change: (change: SettingChange) => void }) {
+  const [result, setResult] = useState<{ models: string[] } | { error: string }>();
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setResult(undefined);
+    api.ollamaModels().then(
+      (models) => { if (current) setResult({ models }); },
+      (error: unknown) => { if (current) setResult({ error: String(error) }); },
+    );
+    return () => { current = false; };
+  }, [refresh]);
+
+  const chosen = settings.ollamaModel;
+  const models = result && "models" in result ? result.models : [];
+  return <>
+    <div className="setting-row">
+      <label className="note-model">Ollama model
+        <select value={chosen ?? ""} onChange={({ currentTarget }) => change({ kind: "ollamaModel", model: currentTarget.value })}>
+          <option value="" disabled>Choose an Ollama model</option>
+          {models.map((model) => <option key={model} value={model}>{model}</option>)}
+          {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
+        </select>
+      </label>
+      <button className="secondary" onClick={() => setRefresh((count) => count + 1)} disabled={result === undefined}>Refresh models</button>
+    </div>
+    {result === undefined && <p role="status">Looking for Ollama models…</p>}
+    {result && "error" in result && <p className="setting-problem" role="alert">{result.error}</p>}
+    {result && "models" in result && models.length === 0 && <p>Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</p>}
+    {chosen !== null && (settings.recipient === null
+      ? <label className="setting-row"><input type="checkbox" checked={settings.autoNotes}
+          onChange={({ currentTarget }) => change({ kind: "autoNotes", on: currentTarget.checked })} />
+          Write notes automatically when a meeting is ready
+        </label>
+      : <p className="setting-row">This Ollama runs on another computer. The transcript goes there when you send it from a meeting.</p>)}
   </>;
 }
 
