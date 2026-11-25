@@ -225,7 +225,15 @@ pub struct MeetingNotes {
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct NotesSection {
     pub heading: &'static str,
-    pub items: Vec<String>,
+    pub items: Vec<NoteItem>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct NoteItem {
+    pub text: String,
+    #[ts(type = "number[]")]
+    pub sources: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -584,8 +592,13 @@ impl Detail {
                 sections: NoteKind::ALL
                     .into_iter()
                     .filter_map(|kind| {
-                        let items: Vec<_> =
-                            notes.of_kind(kind).map(|note| note.text.clone()).collect();
+                        let items: Vec<_> = notes
+                            .of_kind(kind)
+                            .map(|note| NoteItem {
+                                text: note.text.clone(),
+                                sources: note.sources.iter().map(|id| id.get()).collect(),
+                            })
+                            .collect();
                         (!items.is_empty()).then_some(NotesSection {
                             heading: kind.heading(),
                             items,
@@ -642,6 +655,7 @@ mod tests {
     use monday_core::Event;
     use monday_core::data_dir::DataDir;
     use monday_core::meeting::{MeetingId, Source, Span};
+    use monday_core::notes::{Author, NewNote, ProviderKind};
     use monday_core::store::Store;
 
     use super::*;
@@ -736,5 +750,48 @@ mod tests {
         );
         let missing = state.library.load(MeetingId::new(99)).unwrap();
         assert!(missing.is_none());
+    }
+
+    #[test]
+    fn note_sources_identify_saved_lines_even_when_they_share_a_timestamp() {
+        let (_dir, store, state) = setup();
+        let meeting = store.create_meeting(UNIX_EPOCH).unwrap();
+        let span = Span::between(at(15), at(16));
+        let first = store
+            .insert_segment(meeting, Source::Mic, span, "Can we start Monday?", &[])
+            .unwrap();
+        let second = store
+            .insert_segment(meeting, Source::System, span, "Yes, Monday works.", &[])
+            .unwrap();
+        store
+            .replace_notes(
+                meeting,
+                &Author {
+                    provider: ProviderKind::Ollama,
+                    model: None,
+                },
+                None,
+                UNIX_EPOCH,
+                &[NewNote {
+                    kind: NoteKind::Decision,
+                    text: "The pilot starts Monday.".into(),
+                    sources: vec![first.id, second.id],
+                }],
+            )
+            .unwrap();
+
+        let detail = Detail::new(&state.library.load(meeting).unwrap().unwrap());
+        let notes = serde_json::to_value(detail.notes.unwrap()).unwrap();
+        assert_eq!(
+            notes["sections"][0]["items"][0],
+            serde_json::json!({
+                "text": "The pilot starts Monday.",
+                "sources": [first.id.get(), second.id.get()],
+            })
+        );
+        assert!(detail.rows.iter().any(|row| matches!(row,
+            TranscriptRow::Line { id, at: 15_000, text, .. }
+                if *id == second.id.get() && text == "Yes, Monday works."
+        )));
     }
 }

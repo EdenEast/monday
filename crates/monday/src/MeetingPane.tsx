@@ -93,14 +93,20 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
   }
 
   const pane = useRef<HTMLElement>(null);
+  const focusSource = useRef(false);
   /** Whether the live transcript follows new lines. Scrolling up stops it. */
   const following = useRef(true);
   useLayoutEffect(() => {
     const element = pane.current;
     if (!element) return;
-    const row = active === undefined ? null : element.querySelector(`[data-segment="${active}"]`);
-    if (row) row.scrollIntoView({ block: "center" });
-  }, [active]);
+    const row = active === undefined ? null : element.querySelector<HTMLElement>(`[data-segment="${active}"]`);
+    if (!row || transcriptCovered) return;
+    row.scrollIntoView({ block: "center" });
+    if (focusSource.current) {
+      focusSource.current = false;
+      row.focus({ preventScroll: true });
+    }
+  }, [active, transcriptCovered]);
   useLayoutEffect(() => {
     const element = pane.current;
     if (element && isLive && following.current) element.scrollTop = element.scrollHeight;
@@ -109,6 +115,16 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
   function jumpTo(segment: number) {
     setActive(segment);
     pane.current?.querySelector(`[data-segment="${segment}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  function openSource(segment: number) {
+    if (transcriptCovered) {
+      focusSource.current = true;
+      setNotesLayout((layout) => ({ ...layout, open: false }));
+      setActive(segment);
+    } else {
+      jumpTo(segment);
+    }
   }
 
   async function copy(format: ExportFormat) {
@@ -256,7 +272,7 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
                   : <button className="secondary" onClick={openSettings}>Set up notes…</button>)}
                 {notesError !== undefined && <p className="notes-error" role="alert">Could not write notes. {notesError}</p>}
               </div>
-              {detail.notes ? <NotesContent notes={detail.notes} template={writtenWith?.name} />
+              {detail.notes ? <NotesContent notes={detail.notes} template={writtenWith?.name} lines={lines} openSource={openSource} />
                 : <p className="notes-byline">No meeting notes yet.</p>}
             </div>
           </aside>
@@ -326,12 +342,29 @@ function NotesResizeHandle({ width, min, max, resize }: {
     }} />;
 }
 
-function NotesContent({ notes, template }: { notes: MeetingNotes; template: string | undefined }) {
+function NotesContent({ notes, template, lines, openSource }: {
+  notes: MeetingNotes;
+  template: string | undefined;
+  lines: readonly Line[];
+  openSource: (segment: number) => void;
+}) {
+  const byId = new Map(lines.map((line) => [line.id, line]));
   return <div className="notes-content">
     <p className="notes-byline">Written by {notes.author}{template !== undefined && `, ${template} template`}{notes.edited ? ", then edited" : ""}</p>
     {notes.sections.map(({ heading, items }) => <section key={heading}>
       <h3>{heading}</h3>
-      <ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      <ul>{items.map(({ text, sources }, index) => {
+        const cited = sources.map((id) => byId.get(id)).filter((line) => line !== undefined)
+          .sort((a, b) => a.at - b.at);
+        return <li key={index}>
+          {text}
+          <span className="note-sources">
+            {cited.length === 0 ? "No transcript reference" : cited.map(({ id, at, name }) =>
+              <button key={id} className="note-source" aria-label={`Show transcript at ${clock(at)}, ${name}`}
+                onClick={() => openSource(id)}>{clock(at)}</button>)}
+          </span>
+        </li>;
+      })}</ul>
     </section>)}
   </div>;
 }
@@ -378,7 +411,7 @@ const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
   const current = speakerOf(line.voice);
   const others = speakers.filter(({ id }) => id !== current);
   const movable = line.voice.kind === "remote" && others.length > 0;
-  return <article className="line" data-segment={line.id} data-active={active}>
+  return <article className="line" tabIndex={-1} data-segment={line.id} data-active={active}>
     <button className="timestamp" aria-label={`Highlight line at ${clock(line.at)}`} onClick={() => jump(line.id)}>{clock(line.at)}</button>
     <span className={`avatar ${tone(line.voice, speakers)}`} aria-hidden="true">{initials(line.name)}</span>
     <div className="line-body">

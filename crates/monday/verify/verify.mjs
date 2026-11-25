@@ -54,9 +54,17 @@ const ollama = createServer(async (request, response) => {
     response.statusCode = 503;
     return reply({ error: "Test provider unavailable" });
   }
+  const source = (phrase) => Number(transcript.split("\n").find((line) =>
+    line.startsWith("[") && line.toLowerCase().includes(phrase))?.match(/^\[(\d+)\]/)?.[1]);
+  const pilot = source("pilot program");
+  const kickoff = source("kickoff");
   const notes = /cardboard/i.test(transcript)
     ? { summary: ["Warehouse inventory reviewed."], decisions: [], actions: ["Order cardboard boxes."] }
-    : { summary: ["The team reviewed the launch budget."], decisions: ["The pilot starts Monday."], actions: ["Send the meeting notes."] };
+    : {
+      summary: [{ text: "The team reviewed the launch budget.", sources: [pilot, kickoff] }],
+      decisions: [{ text: "The pilot starts Monday.", sources: [pilot] }],
+      actions: ["Send the meeting notes."],
+    };
   return reply({ message: { content: JSON.stringify(notes) } });
 });
 ollama.listen(0, "127.0.0.1");
@@ -381,6 +389,17 @@ await check("meeting notes dock on the right, resize, and reopen at the new widt
   await app.key("Home", { keyCode: 36 });
   same(await width(".transcript-pane") > transcriptWidth, true);
 });
+await check("a note can open each of its transcript sources", async () => {
+  const summary = ".notes-content section:first-of-type";
+  same(await app.count(`${summary} .note-source`), 2);
+  await app.shows("No transcript reference", ".notes-content section:last-of-type");
+  await app.press(`${summary} .note-source:first-child`);
+  await app.shows("pilot program", ".line[data-active='true']");
+  await app.press(`${summary} .note-source:last-child`);
+  await app.shows("kickoff", ".line[data-active='true']");
+  same(await app.count(".play[data-playing='true']"), 0);
+  same(await app.evaluate(`document.querySelector(".transcript-pane").inert`), false);
+});
 await check("an audio file imports through the file dialog", async () => {
   await app.press(".topbar .secondary", "Import file");
   await choose(app.pid, "Import an audio file", file("Warehouse memo.wav"));
@@ -549,6 +568,16 @@ await check("the layout holds in a narrow window", async () => {
     same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
     await app.key("Escape");
     same(await app.evaluate(`document.querySelector(".transcript-pane").inert`), false);
+    await app.press(".notes-toggle", "Show notes");
+    await app.press(".notes-content section:nth-of-type(2) .note-source");
+    await app.shows("pilot program", ".line[data-active='true']");
+    same(await app.evaluate(`(() => {
+      const row = document.activeElement;
+      const target = row.getBoundingClientRect();
+      const transcript = document.querySelector(".transcript").getBoundingClientRect();
+      return document.querySelector(".notes-dock").hidden && row.matches(".line[data-active='true']") &&
+        target.top < transcript.bottom && target.bottom > transcript.top;
+    })()`), true);
   } finally {
     await app.send("Emulation.clearDeviceMetricsOverride");
   }

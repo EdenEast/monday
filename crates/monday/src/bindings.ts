@@ -49,6 +49,8 @@ export type MeetingState = { "kind": "recording" } | { "kind": "interrupted" } |
 
 export type Models = { "kind": "ready" } | { "kind": "missing", failed: string | null, } | { "kind": "downloading", done: number, total: number, };
 
+export type NoteItem = { text: string, sources: number[], };
+
 /**
  * Who writes meeting notes.
  */
@@ -56,7 +58,7 @@ export type NotesChoice = "off" | "ollama" | "claude" | "codex";
 
 export type NotesFailure = { meeting: number, error: string, };
 
-export type NotesSection = { heading: string, items: Array<string>, };
+export type NotesSection = { heading: string, items: Array<NoteItem>, };
 
 export type NotesSettings = { choice: NotesChoice, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
 /**

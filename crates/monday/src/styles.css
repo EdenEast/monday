@@ -180,6 +180,12 @@ button:disabled { cursor: default; }
 .notes-byline { color: var(--muted); font-size: 12px; }
 .notes-content ul { margin: 4px 0 0; padding-inline-start: 20px; }
 .notes-content li + li { margin-top: 4px; }
+.note-sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.note-source {
+  min-height: 24px; padding: 0 6px; border: 0; border-radius: 5px;
+  color: var(--green); background: #e8efe4; font: inherit; font-variant-numeric: tabular-nums;
+}
+.note-source:hover { background: #dce9d9; text-decoration: underline; }
 .notes-scrim { position: absolute; inset: 0; z-index: 1; border: 0; background: rgb(34 46 39 / .25); }
 .meeting-content[data-overlay="true"] .notes-dock {
   position: absolute; inset: 0 0 0 auto; z-index: 2; box-shadow: -8px 0 20px rgb(34 46 39 / .16);
