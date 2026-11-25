@@ -66,6 +66,7 @@ impl log::Log for Logger {
     fn flush(&self) {}
 }
 
+#[expect(clippy::too_many_lines, reason = "one list of every command")]
 fn main() {
     START.get_or_init(Instant::now);
     if log::set_logger(&Logger).is_ok() {
@@ -116,7 +117,9 @@ fn main() {
             commands::cancel_import,
             commands::render,
             commands::save_meeting,
-            commands::play,
+            commands::seek,
+            commands::pause_playback,
+            commands::resume_playback,
             commands::stop_playback,
             commands::dismiss_problems,
             commands::devices,

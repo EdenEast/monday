@@ -33,8 +33,11 @@ export const api = {
   render: (meeting: number, format: ExportFormat) => invoke<string>("render", { meeting, format }),
   /** The path saved to, or `null` if the dialog was closed. */
   saveMeeting: (meeting: number) => invoke<string | null>("save_meeting", { meeting }),
-  /** The overview's `playing` says while it does. */
-  play: (meeting: number, segment: number) => invoke<void>("play", { meeting, segment }),
+  /** Puts the player at a point in a meeting. The overview's `playhead` says where it is. */
+  seek: (meeting: number, at: number, playing: boolean) => invoke<void>("seek", { meeting, at, playing }),
+  pausePlayback: () => invoke<void>("pause_playback"),
+  resumePlayback: () => invoke<void>("resume_playback"),
+  /** Leaves the meeting being listened to. */
   stopPlayback: () => invoke<void>("stop_playback"),
 
   downloadModels: () => invoke<void>("download_models"),
@@ -54,6 +57,8 @@ export const api = {
 
 type Events = {
   overview: Overview;
+  /** Where the player has got to, many times a second. */
+  playhead: number;
   /** Files are being dragged over the window. */
   drag: boolean;
   "open-settings": null;

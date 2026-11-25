@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::library;
 use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use crate::state::{AppState, ModelState};
+use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
 use monday_core::notes::{NoteKind, TemplateId};
@@ -27,8 +28,7 @@ pub struct Overview {
     pub seq: u32,
     /// Grows when a stored meeting changes.
     pub revision: u32,
-    /// The meeting on screen: the one selected, or else the live one, the
-    /// last one recorded, or the newest.
+    /// The meeting on screen.
     #[ts(type = "number | null")]
     pub shown: Option<u64>,
     /// Newest first.
@@ -41,9 +41,8 @@ pub struct Overview {
     pub problems: Vec<String>,
     /// The latest capture notice, such as a device switch.
     pub notice: Option<String>,
-    /// The line being played.
-    #[ts(type = "number | null")]
-    pub playing: Option<u64>,
+    /// The meeting being listened to.
+    pub playhead: Option<Playhead>,
     pub settings: Settings,
     #[ts(type = "number[]")]
     pub writing_notes: Vec<u64>,
@@ -87,6 +86,19 @@ pub struct Recording {
     /// Time recorded when this was sent, pauses excluded.
     #[ts(type = "number")]
     pub recorded: u64,
+}
+
+/// Where the player is in a meeting. While it plays, `playhead` events say
+/// where it has got to.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Playhead {
+    #[ts(type = "number")]
+    pub meeting: u64,
+    #[ts(type = "number")]
+    pub at: u64,
+    /// False while paused.
+    pub playing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -135,6 +147,8 @@ pub struct Settings {
     pub record: ShortcutSetting,
     pub pause: ShortcutSetting,
     pub notes: NotesSettings,
+    /// In percent.
+    pub playback_speed: u16,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -204,6 +218,10 @@ pub struct Detail {
     pub given_title: Option<String>,
     #[ts(type = "number")]
     pub paused: u64,
+    /// Where its audio ends on the meeting clock, or its last line while it
+    /// is being recorded.
+    #[ts(type = "number")]
+    pub end: u64,
     pub speakers: Vec<Speaker>,
     pub rows: Vec<TranscriptRow>,
     pub notes: Option<MeetingNotes>,
@@ -351,6 +369,9 @@ pub enum SettingChange {
     DefaultShortcut {
         which: ShortcutName,
     },
+    PlaybackSpeed {
+        percent: u16,
+    },
 }
 
 /// Keys held with a key press.
@@ -398,6 +419,7 @@ impl From<SettingChange> for SettingsChange {
                 let which = Shortcut::from(which);
                 Self::Hotkey(which, which.default_keys().to_owned())
             }
+            SettingChange::PlaybackSpeed { percent } => Self::PlaybackSpeed(percent),
         }
     }
 }
@@ -444,28 +466,17 @@ impl From<SearchHit> for Hit {
 
 impl Overview {
     pub fn new(state: &AppState, seq: u32, revision: u32) -> Self {
-        let live = state.recording.as_ref();
-        // The last recording may have been deleted since.
-        let shown = [
-            state.library.selected,
-            live.map(|live| live.meeting),
-            state.last,
-        ]
-        .into_iter()
-        .flatten()
-        .find(|&id| state.library.contains(id))
-        .or_else(|| Some(state.library.meetings.first()?.id));
         Self {
             seq,
             revision,
-            shown: shown.map(meeting::MeetingId::get),
+            shown: state.shown().map(meeting::MeetingId::get),
             meetings: state
                 .library
                 .meetings
                 .iter()
                 .map(MeetingItem::new)
                 .collect(),
-            recording: live.map(|live| Recording {
+            recording: state.recording.as_ref().map(|live| Recording {
                 meeting: live.meeting.get(),
                 paused: live.is_paused(),
                 recorded: ms(live.recorded()),
@@ -501,7 +512,11 @@ impl Overview {
                 }),
             problems: state.problems.clone(),
             notice: state.notice.clone(),
-            playing: state.playing.map(meeting::SegmentId::get),
+            playhead: state.playhead.map(|playhead| Playhead {
+                meeting: playhead.meeting.get(),
+                at: ms(playhead.at),
+                playing: playhead.playing,
+            }),
             settings: Settings::new(state),
         }
     }
@@ -576,14 +591,26 @@ impl Settings {
                     })
                     .collect(),
             },
+            playback_speed: settings.playback_speed,
         }
     }
 }
 
 impl Detail {
     pub fn new(detail: &library::Detail) -> Self {
+        let meeting = MeetingItem::new(&detail.meeting);
+        let paused = ms(detail.pauses.iter().filter_map(|p| p.length).sum());
+        let last_line = detail.segments.iter().map(|s| ms(s.span.end())).max();
+        let recorded = match meeting.state {
+            MeetingState::Interrupted => {
+                let paths = detail.tracks.iter().map(|track| &track.audio_path);
+                Some(ms(opus_file::longest(paths)))
+            }
+            _ => meeting.length.map(|length| length.saturating_sub(paused)),
+        };
         Self {
-            meeting: MeetingItem::new(&detail.meeting),
+            end: recorded.max(last_line).unwrap_or(0),
+            meeting,
             given_title: detail.meeting.title.clone(),
             notes: detail.notes.as_ref().map(|notes| MeetingNotes {
                 author: notes.author.to_string(),
@@ -606,7 +633,7 @@ impl Detail {
                     })
                     .collect(),
             }),
-            paused: ms(detail.pauses.iter().filter_map(|p| p.length).sum()),
+            paused,
             speakers: detail
                 .speakers
                 .iter()
@@ -641,7 +668,7 @@ impl Detail {
     }
 }
 
-fn ms(duration: Duration) -> u64 {
+pub fn ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -651,14 +678,18 @@ fn unix_ms(time: SystemTime) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::num::{NonZeroU16, NonZeroU32};
+
     use crate::library::Library;
     use monday_core::Event;
+    use monday_core::audio::opus_file::OpusWriter;
     use monday_core::data_dir::DataDir;
-    use monday_core::meeting::{MeetingId, Source, Span};
+    use monday_core::meeting::{MeetingId, Source, Span, Track};
     use monday_core::notes::{Author, NewNote, ProviderKind};
-    use monday_core::store::Store;
+    use monday_core::store::{Processed, Store, track_path};
 
     use super::*;
+    use crate::state::Playhead;
 
     fn at(seconds: u64) -> Duration {
         Duration::from_secs(seconds)
@@ -793,5 +824,70 @@ mod tests {
             TranscriptRow::Line { id, at: 15_000, text, .. }
                 if *id == second.id.get() && text == "Yes, Monday works."
         )));
+    }
+
+    #[test]
+    fn only_the_meeting_on_screen_can_be_listened_to() {
+        let (_dir, store, mut state) = setup();
+        let left = store.create_meeting(UNIX_EPOCH).unwrap();
+        let opened = store.create_meeting(UNIX_EPOCH + at(60)).unwrap();
+        state.library.reload().unwrap();
+        let playhead = |meeting| Playhead {
+            meeting,
+            at: at(3),
+            playing: true,
+        };
+        state.library.selected = Some(opened);
+        // A request on its way when its meeting was left.
+        assert!(!state.place_player(playhead(left)));
+        assert_eq!(state.playhead, None);
+        assert!(state.place_player(playhead(opened)));
+        assert_eq!(state.playhead, Some(playhead(opened)));
+        assert!(!state.place_player(playhead(left)));
+        assert_eq!(state.playhead, Some(playhead(opened)));
+    }
+
+    #[test]
+    fn a_meeting_plays_to_the_end_of_what_was_recorded() {
+        let (dir, store, mut state) = setup();
+        let meeting = store.create_meeting(UNIX_EPOCH).unwrap();
+        let end = |state: &mut AppState| {
+            state.library.reload().unwrap();
+            Detail::new(&state.library.load(meeting).unwrap().unwrap()).end
+        };
+        assert_eq!(end(&mut state), 0);
+        let span = Span::between(at(8), at(10));
+        store
+            .insert_segment(meeting, Source::Mic, span, "Hello.", &[])
+            .unwrap();
+        assert_eq!(end(&mut state), 10_000);
+        // After a crash, the audio runs on past the last line.
+        store.recover().unwrap();
+        assert_eq!(end(&mut state), 10_000);
+        let data = DataDir::new(dir.path());
+        for (source, seconds) in [(Source::Mic, 12), (Source::System, 11)] {
+            let audio_path = track_path(&data, meeting, source);
+            std::fs::create_dir_all(audio_path.parent().unwrap()).unwrap();
+            let mut writer = OpusWriter::create(&audio_path, 1).unwrap();
+            writer.write_silence(seconds * 48_000).unwrap();
+            writer.finish().unwrap();
+            store
+                .add_track(&Track {
+                    meeting,
+                    source,
+                    audio_path,
+                    sample_rate_hz: NonZeroU32::new(48_000).unwrap(),
+                    channels: NonZeroU16::MIN,
+                })
+                .unwrap();
+        }
+        assert_eq!(end(&mut state), 12_000);
+        // Paused time is in its length and not in its audio.
+        store.start_pause(meeting, at(12)).unwrap();
+        store.end_pause(meeting, at(30)).unwrap();
+        store
+            .finish_processing(meeting, &Processed::default(), UNIX_EPOCH + at(50))
+            .unwrap();
+        assert_eq!(end(&mut state), 20_000);
     }
 }

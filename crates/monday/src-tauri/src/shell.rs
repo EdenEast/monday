@@ -17,19 +17,20 @@ use crate::hotkeys::{Hotkeys, Shortcuts};
 use crate::library::Library;
 use crate::look::Look;
 use crate::settings::{self, NotesChoice, PerShortcut, Settings, SettingsChange, Shortcut};
-use crate::state::{AppState, ModelState};
+use crate::state::{AppState, ModelState, Playhead};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
-use monday_core::audio::{opus_file, playback};
+use monday_core::audio::mix::Mix;
+use monday_core::audio::playback;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{MeetingId, MeetingState, SegmentId};
+use monday_core::meeting::{MeetingId, MeetingState};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::player::Player;
 use crate::tray::Tray;
-use crate::views::Overview;
+use crate::views::{self, Overview};
 
 thread_local! {
     /// Used on the main thread only: Windows delivers shortcuts to the
@@ -37,9 +38,9 @@ thread_local! {
     static HOTKEYS: RefCell<Option<Hotkeys>> = const { RefCell::new(None) };
 }
 
-/// Audio played around a line, so its first and last words are whole.
+/// Audio played before the point asked for, so a line's first word is whole.
 const PLAY_MARGIN: Duration = Duration::from_millis(250);
-/// How often a playing line is checked for its end.
+/// How often the window is told where the player is.
 const PLAY_POLL: Duration = Duration::from_millis(100);
 
 pub struct Shell {
@@ -157,7 +158,7 @@ impl Shell {
 
     /// Queues a command. Its outcome arrives as an engine event.
     pub fn send(&self, command: Command) {
-        // A line playing would be recorded as the computer's audio.
+        // A meeting playing would be recorded as the computer's audio.
         if command == Command::StartRecording {
             self.stop_playback();
         }
@@ -227,6 +228,16 @@ impl Shell {
             }
             (reaction, detail_changed || reaction.reload)
         });
+        // Another meeting may have come on screen, which leaves nothing to
+        // stop this one with.
+        let hidden = self.read(|state| {
+            state
+                .playhead
+                .is_some_and(|playhead| state.shown() != Some(playhead.meeting))
+        });
+        if hidden {
+            self.stop_playback();
+        }
         if reaction.show_window {
             self.show_window();
         }
@@ -290,6 +301,7 @@ impl Shell {
     /// shortcuts are. The outcome shows in the next overview.
     pub fn change_setting(&self, change: SettingsChange) {
         self.on_main_thread(move |shell| {
+            let speed_changed = matches!(change, SettingsChange::PlaybackSpeed(_));
             let commands = HOTKEYS.with_borrow_mut(|hotkeys| {
                 shell.change(|state| {
                     let shortcuts = hotkeys.as_mut().map(|h| h as &mut dyn Shortcuts);
@@ -301,6 +313,10 @@ impl Shell {
                 if !(shell.replaying && matches!(command, Command::UseDevices(_))) {
                     shell.send(command);
                 }
+            }
+            // A stream keeps its speed, so carry on with a new one.
+            if speed_changed && shell.read(|state| state.playhead.is_some_and(|p| p.playing)) {
+                shell.resume_playback();
             }
         });
     }
@@ -350,71 +366,124 @@ impl Shell {
         self.replaying
     }
 
-    /// Plays one line of a meeting from its track, on its own thread.
+    /// Puts the player at a point in the meeting on screen, playing or paused.
     /// Anything already playing stops. A failure is shown as a problem.
-    pub fn play(&self, meeting: MeetingId, segment: SegmentId) {
+    /// Another meeting is ignored: it was left while this was on its way.
+    pub fn seek(&self, meeting: MeetingId, at: Duration, playing: bool) {
+        self.start_playback(&mut locked(&self.player), meeting, at, playing);
+    }
+
+    /// Plays on from where the player is.
+    pub fn resume_playback(&self) {
         let mut player = locked(&self.player);
-        let request = player.begin();
-        self.change(|state| state.playing = Some(segment));
-        drop(player);
-        let app = self.app.clone();
-        let spawned = thread::Builder::new()
-            .name("playback".into())
-            .spawn(move || {
-                app.state::<Self>().run_playback(request, meeting, segment);
-            });
-        if let Err(error) = spawned {
-            self.end_playback(request, Some(error.to_string()));
+        if let Some(Playhead { meeting, at, .. }) = self.read(|state| state.playhead) {
+            self.start_playback(&mut player, meeting, at, true);
         }
+    }
+
+    /// Closes the device and keeps the place.
+    pub fn pause_playback(&self) {
+        let mut player = locked(&self.player);
+        player.stop();
+        self.change(|state| {
+            if let Some(playhead) = &mut state.playhead {
+                playhead.playing = false;
+            }
+        });
     }
 
     pub fn stop_playback(&self) {
         let mut player = locked(&self.player);
         player.stop();
-        if self.read(|state| state.playing.is_some()) {
-            self.change(|state| state.playing = None);
+        if self.read(|state| state.playhead.is_some()) {
+            self.change(|state| state.playhead = None);
+        }
+    }
+
+    /// Reads and plays the meeting on its own thread.
+    fn start_playback(
+        &self,
+        player: &mut Player<playback::Playback>,
+        meeting: MeetingId,
+        at: Duration,
+        playing: bool,
+    ) {
+        let placed = self.change(|state| {
+            state.place_player(Playhead {
+                meeting,
+                at,
+                playing,
+            })
+        });
+        if !placed {
+            return;
+        }
+        let request = player.begin();
+        if !playing {
+            return;
+        }
+        let app = self.app.clone();
+        let spawned = thread::Builder::new()
+            .name("playback".into())
+            .spawn(move || {
+                app.state::<Self>().run_playback(request, meeting, at);
+            });
+        if let Err(error) = spawned {
+            self.end_playback(player, request, Some(error.to_string()));
         }
     }
 
     /// Plays a request until it finishes or another replaces it.
-    fn run_playback(&self, request: u64, meeting: MeetingId, segment: SegmentId) {
+    fn run_playback(&self, request: u64, meeting: MeetingId, at: Duration) {
+        let from = at.saturating_sub(PLAY_MARGIN);
         let started = self
-            .load_line(meeting, segment)
-            .and_then(|(audio, output)| {
+            .load_meeting(meeting, from)
+            .and_then(|(mix, speed, output)| {
                 locked(&self.player).start(request, || {
-                    playback::play(
-                        &audio.samples,
-                        opus_file::RATE,
-                        audio.channels,
-                        output.as_deref(),
-                    )
-                    .map_err(|e| e.to_string())
+                    playback::play_mix(mix, speed, output.as_deref()).map_err(|e| e.to_string())
                 })
             });
         if let Err(error) = started {
-            return self.end_playback(request, Some(error));
+            return self.end_playback(&mut locked(&self.player), request, Some(error));
         }
         loop {
-            let player = locked(&self.player);
+            let mut player = locked(&self.player);
             if !player.is_latest(request) {
                 return;
             }
-            let finished = player.stream().is_none_or(playback::Playback::is_finished);
+            let Some(stream) = player.stream().filter(|stream| !stream.is_finished()) else {
+                return self.end_playback(&mut player, request, None);
+            };
+            // The lead-in belongs to what was asked for.
+            self.move_playhead(at.max(from + stream.played()));
             drop(player);
-            if finished {
-                return self.end_playback(request, None);
-            }
             thread::sleep(PLAY_POLL);
         }
     }
 
-    /// Closes the device and clears the window's Stop button, unless another
-    /// request has taken over.
-    fn end_playback(&self, request: u64, error: Option<String>) {
-        let mut player = locked(&self.player);
+    /// Tells the window only where the player is: this happens many times a
+    /// second. Call it with the player locked, so a move never arrives after
+    /// the seek or the stop that outdates it.
+    fn move_playhead(&self, at: Duration) {
+        if let Some(playhead) = &mut locked(&self.ui).state.playhead {
+            playhead.at = at;
+        }
+        if let Err(error) = self.app.emit("playhead", views::ms(at)) {
+            log::error!("could not update the window: {error}");
+        }
+    }
+
+    /// Closes the device and leaves the meeting, unless another request has
+    /// taken over.
+    fn end_playback(
+        &self,
+        player: &mut Player<playback::Playback>,
+        request: u64,
+        error: Option<String>,
+    ) {
         if player.finish(request) {
             self.change(|state| {
-                state.playing = None;
+                state.playhead = None;
                 if let Some(error) = error {
                     state.problem(format!("could not play: {error}"));
                 }
@@ -422,38 +491,31 @@ impl Shell {
         }
     }
 
-    /// Decodes one line, and says which output to play it on.
-    fn load_line(
+    /// Opens a meeting's tracks, and says how fast and on which output to
+    /// play them.
+    fn load_meeting(
         &self,
         meeting: MeetingId,
-        segment: SegmentId,
-    ) -> Result<(opus_file::Decoded, Option<String>), String> {
+        from: Duration,
+    ) -> Result<(Mix, f64, Option<String>), String> {
         if self.replaying {
             return Err("nothing plays while files replace the audio devices".into());
         }
-        let (track, span, output) = self.read(|state| {
-            let detail = state
+        let (tracks, speed, output) = self.read(|state| {
+            let tracks = state
                 .library
-                .load(meeting)
-                .map_err(|e| e.to_string())?
-                .ok_or("the meeting no longer exists")?;
-            let line = detail
-                .segments
-                .iter()
-                .find(|s| s.id == segment)
-                .ok_or("the line no longer exists")?;
-            let track = detail
-                .tracks
-                .iter()
-                .find(|t| t.source == line.voice.source())
-                .ok_or("this meeting has no audio for that track")?;
-            let output = state.settings.output.clone();
-            Ok::<_, String>((track.audio_path.clone(), line.span, output))
+                .store()
+                .tracks(meeting)
+                .map_err(|e| e.to_string())?;
+            let speed = state.settings.playback_speed();
+            Ok::<_, String>((tracks, speed, state.settings.output.clone()))
         })?;
-        let from = span.start.saturating_sub(PLAY_MARGIN);
-        let audio = opus_file::read_range(&track, from, span.end() + PLAY_MARGIN)
-            .map_err(|e| e.to_string())?;
-        Ok((audio, output))
+        if tracks.is_empty() {
+            return Err("this meeting has no audio".into());
+        }
+        let paths: Vec<_> = tracks.iter().map(|track| &track.audio_path).collect();
+        let mix = Mix::open(&paths, from).map_err(|e| e.to_string())?;
+        Ok((mix, speed, output))
     }
 
     /// Stops and joins the engine, on the main thread. A recording is

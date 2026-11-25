@@ -8,7 +8,12 @@ export type Detail = { meeting: MeetingItem,
  * The title the user gave, if any. The meeting's own falls back to
  * "Meeting N".
  */
-givenTitle: string | null, paused: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, };
+givenTitle: string | null, paused: number, 
+/**
+ * Where its audio ends on the meeting clock, or its last line while it
+ * is being recorded.
+ */
+end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, };
 
 export type Devices = { inputs: Array<string>, outputs: Array<string>, };
 
@@ -83,8 +88,7 @@ seq: number,
  */
 revision: number, 
 /**
- * The meeting on screen: the one selected, or else the live one, the
- * last one recorded, or the newest.
+ * The meeting on screen.
  */
 shown: number | null, 
 /**
@@ -100,9 +104,9 @@ problems: Array<string>,
  */
 notice: string | null, 
 /**
- * The line being played.
+ * The meeting being listened to.
  */
-playing: number | null, settings: Settings, writingNotes: number[], notesFailure: NotesFailure | null, };
+playhead: Playhead | null, settings: Settings, writingNotes: number[], notesFailure: NotesFailure | null, };
 
 /**
  * Text in a prompt that is replaced when notes are written.
@@ -112,6 +116,16 @@ export type Placeholder = { text: string,
  * What it becomes, such as "the meeting's title".
  */
 meaning: string, };
+
+/**
+ * Where the player is in a meeting. While it plays, `playhead` events say
+ * where it has got to.
+ */
+export type Playhead = { meeting: number, at: number, 
+/**
+ * False while paused.
+ */
+playing: boolean, };
 
 export type Processing = { meeting: number, 
 /**
@@ -129,13 +143,17 @@ recorded: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
  * Whether Monday registers its shortcuts itself.
  */
-ownShortcuts: boolean, record: ShortcutSetting, pause: ShortcutSetting, notes: NotesSettings, };
+ownShortcuts: boolean, record: ShortcutSetting, pause: ShortcutSetting, notes: NotesSettings, 
+/**
+ * In percent.
+ */
+playbackSpeed: number, };
 
 export type ShortcutName = "record" | "pause";
 

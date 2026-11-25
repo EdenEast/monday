@@ -932,13 +932,8 @@ impl EngineThread {
     /// How long an interrupted meeting ran: its longest track, or its last
     /// segment if the audio is shorter.
     fn recorded_length(&self, meeting: MeetingId) -> Result<Duration, EngineError> {
-        let audio = self
-            .store
-            .tracks(meeting)?
-            .iter()
-            .filter_map(|track| opus_file::duration(&track.audio_path).ok())
-            .max()
-            .unwrap_or_default();
+        let tracks = self.store.tracks(meeting)?;
+        let audio = opus_file::longest(tracks.iter().map(|track| &track.audio_path));
         let speech = self
             .store
             .transcript(meeting)?

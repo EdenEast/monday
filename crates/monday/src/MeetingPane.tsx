@@ -2,10 +2,11 @@ import {
   AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, ChevronDown, ChevronRight, ChevronUp, Clipboard, Clock3, Ellipsis, FileText, Mic, PanelRight, Pause, Play, Square, Users, X } from "lucide-react";
-import { memo, useCallback, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Clipboard, Clock3, Ellipsis, FileText, Mic, PanelRight, Pause, Play, Users, X } from "lucide-react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
 import type { Detail, ExportFormat, Hit, LineVoice, MeetingNotes, Overview, Speaker, TranscriptRow } from "./bindings";
+import { PlayerBar, usePlayhead } from "./PlayerBar";
 import { SpeakersDialog } from "./SpeakersDialog";
 import { TemplateSelect } from "./Templates";
 import { clock, day, Highlight, initials, stateLabel, time, tone, voiceKey } from "./text";
@@ -40,7 +41,7 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
   const isLive = overview.recording?.meeting === meeting.id;
   const title = isLive && detail.givenTitle === null ? "Live recording" : meeting.title;
   const state = stateLabel(meeting, overview.processing);
-  const lines = rows.filter((row): row is Line => row.kind === "line");
+  const lines = useMemo(() => rows.filter((row): row is Line => row.kind === "line"), [rows]);
   const voices = [...new Map(lines.map((line) => [voiceKey(line.voice), line])).values()];
   const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing";
 
@@ -101,6 +102,7 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
     if (!element) return;
     const row = active === undefined ? null : element.querySelector<HTMLElement>(`[data-segment="${active}"]`);
     if (!row || transcriptCovered) return;
+    ownScroll.current = true;
     row.scrollIntoView({ block: "center" });
     if (focusSource.current) {
       focusSource.current = false;
@@ -112,7 +114,42 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
     if (element && isLive && following.current) element.scrollTop = element.scrollHeight;
   }, [rows, isLive]);
 
+  const playhead = overview.playhead?.meeting === meeting.id ? overview.playhead : null;
+  // The line that started last, so there is one even while two people talk.
+  const lineAt = useCallback((at: number) => lines.findLast((line) => line.at <= at)?.id, [lines]);
+  const currentId = usePlayhead(playhead, lineAt);
+  const current = lines.find(({ id }) => id === currentId);
+  /** Whether the transcript moves with the audio. */
+  const reading = useRef(true);
+  /** Whether the last scroll was the person's, not the player's. */
+  const ownScroll = useRef(false);
+  const [away, setAway] = useState(false);
+
+  function currentInView() {
+    const row = pane.current?.querySelector(".line[data-current]")?.getBoundingClientRect();
+    const view = pane.current?.getBoundingClientRect();
+    if (!row || !view) return true;
+    return row.bottom > view.top && row.top < view.bottom;
+  }
+
+  /** Scrolls to the line being heard, and stays with the audio from there. */
+  function showCurrent() {
+    reading.current = true;
+    ownScroll.current = false;
+    setAway(false);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    pane.current?.querySelector(".line[data-current]")?.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+  }
+
+  useLayoutEffect(() => {
+    if (currentId === undefined || transcriptCovered) return;
+    // Scrolled away, until the audio catches up with what is on screen.
+    if (reading.current || currentInView()) showCurrent();
+    else setAway(true);
+  }, [currentId, transcriptCovered]);
+
   function jumpTo(segment: number) {
+    ownScroll.current = true;
     setActive(segment);
     pane.current?.querySelector(`[data-segment="${segment}"]`)?.scrollIntoView({ block: "nearest" });
   }
@@ -142,10 +179,21 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
     if (path !== null) say(`Saved to ${path}.`);
   }
 
-  /** Plays a line, or stops the one playing. */
-  const toggle = useCallback((segment: number, stop: boolean) => {
-    run(stop ? api.stopPlayback() : api.play(meeting.id, segment));
-  }, [meeting.id, run]);
+  const seek = useCallback((at: number, playing: boolean) => {
+    reading.current = true;
+    return api.seek(meeting.id, at, playing);
+  }, [meeting.id]);
+  /** Plays on from a line, or pauses or resumes the one being heard. */
+  const play = useCallback((line: Line, heard: Heard) => {
+    reading.current = true;
+    run(heard === "playing" ? api.pausePlayback() : heard === "paused" ? api.resumePlayback() : seek(line.at, true));
+  }, [seek, run]);
+  function closePlayer() {
+    run(api.stopPlayback());
+    if (active === currentId) setActive(undefined);
+    // The button pressed goes away with the player.
+    pane.current?.focus({ preventScroll: true });
+  }
   const startMoving = useCallback((segment: number) => setMoving((now) => (now === segment ? undefined : segment)), []);
   const jump = useCallback((segment: number) => setActive(segment), [setActive]);
 
@@ -232,19 +280,29 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
             </div>
           </div>
 
-          <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0} onScroll={({ currentTarget: at }) => {
-            following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
-          }}>
+          <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0}
+            onWheel={() => { ownScroll.current = true; }} onTouchMove={() => { ownScroll.current = true; }}
+            onPointerDown={() => { ownScroll.current = true; }} onKeyDown={() => { ownScroll.current = true; }}
+            onScroll={({ currentTarget: at }) => {
+              following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
+              if (ownScroll.current && playhead) {
+                reading.current = currentInView();
+                setAway(!reading.current);
+              }
+            }}>
             {rows.map((row) => row.kind === "pause"
               ? <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
               : <TranscriptLine key={row.id} line={row} speakers={speakers} query={query} active={active === row.id}
-                  playing={overview.playing === row.id} canPlay={!isLive} moving={moving === row.id}
-                  jump={jump} toggle={toggle} move={startMoving} run={run} />)}
+                  heard={row.id !== currentId ? undefined : playhead?.playing ? "playing" : "paused"} canPlay={!isLive}
+                  moving={moving === row.id} jump={jump} play={play} move={startMoving} run={run} />)}
             {!lines.length && <p className="empty-transcript">
               {isLive ? overview.recording?.paused ? "Nothing is being recorded. Resume to carry on." : "Listening… speech appears here as it is transcribed."
                 : meeting.state.kind === "processing" ? "Still transcribing this meeting." : "Nothing was said in this meeting."}
             </p>}
           </section>
+          {away && current && <div className="back-to-line">
+            <button className="primary" onClick={showCurrent}>Back to current line</button>
+          </div>}
         </div>
         {compactNotes && notesOpen && <button className="notes-scrim" tabIndex={-1} aria-label="Dismiss meeting notes" onClick={closeNotes} />}
         {hasNotesPanel && <div className="notes-dock" hidden={!notesOpen} style={{ width: notesWidth + dividerWidth }}
@@ -278,6 +336,8 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
           </aside>
         </div>}
       </div>
+      {playhead && <PlayerBar playhead={playhead} end={detail.end} name={current?.name}
+        speed={overview.settings.playbackSpeed} seek={seek} close={closePlayer} run={run} />}
 
       <SpeakersDialog open={editingSpeakers} setOpen={setEditingSpeakers} speakers={speakers} run={run} />
       <AlertDialog open={rewriting} onOpenChange={setRewriting}>
@@ -390,16 +450,19 @@ function PauseMark({ at, length, live }: { at: number; length: number | null; li
   </div>;
 }
 
+/** How a line is being listened to, if it is the current one. */
+type Heard = "playing" | "paused" | undefined;
+
 type LineProps = {
   line: Line;
   speakers: readonly Speaker[];
   query: string;
   active: boolean;
-  playing: boolean;
+  heard: Heard;
   canPlay: boolean;
   moving: boolean;
   jump: (segment: number) => void;
-  toggle: (segment: number, stop: boolean) => void;
+  play: (line: Line, heard: Heard) => void;
   move: (segment: number) => void;
   run: (request: Promise<unknown>) => void;
 };
@@ -407,11 +470,13 @@ type LineProps = {
 const speakerOf = (voice: LineVoice) => (voice.kind === "remote" ? voice.speaker : null);
 
 const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
-  const { line, speakers, query, active, playing, canPlay, moving, jump, toggle, move, run } = props;
+  const { line, speakers, query, active, heard, canPlay, moving, jump, play, move, run } = props;
+  const playing = heard === "playing";
   const current = speakerOf(line.voice);
   const others = speakers.filter(({ id }) => id !== current);
   const movable = line.voice.kind === "remote" && others.length > 0;
-  return <article className="line" tabIndex={-1} data-segment={line.id} data-active={active}>
+  return <article className="line" tabIndex={-1} data-segment={line.id} data-active={active}
+    data-current={heard} aria-current={heard !== undefined || undefined}>
     <button className="timestamp" aria-label={`Highlight line at ${clock(line.at)}`} onClick={() => jump(line.id)}>{clock(line.at)}</button>
     <span className={`avatar ${tone(line.voice, speakers)}`} aria-hidden="true">{initials(line.name)}</span>
     <div className="line-body">
@@ -427,8 +492,9 @@ const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
         <button className="secondary" onClick={() => move(line.id)}>Cancel</button>
       </div>}
     </div>
-    {canPlay && <button className="play" data-playing={playing} aria-label={playing ? "Stop playing" : `Play line at ${clock(line.at)}`} onClick={() => toggle(line.id, playing)}>
-      {playing ? <Square size={12} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+    {canPlay && <button className="play" data-playing={playing} onClick={() => play(line, heard)}
+      aria-label={playing ? "Pause" : heard === "paused" ? "Resume" : `Play from ${clock(line.at)}`}>
+      {playing ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
     </button>}
   </article>;
 });

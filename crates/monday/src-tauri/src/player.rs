@@ -1,6 +1,6 @@
-//! Playing one line at a time.
+//! Playing one thing at a time.
 //!
-//! A line takes a moment to decode and its device to open. A request that is
+//! A meeting takes a moment to read and its device to open. A request that is
 //! stopped or replaced in that time must never start, so each has a number
 //! and only the latest counts.
 

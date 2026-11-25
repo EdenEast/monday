@@ -203,8 +203,34 @@ button:disabled { cursor: default; }
 .speaker-name:hover { text-decoration: underline; }
 .move-to { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .play { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: #365745; opacity: 0; }
-.line:hover .play, .play:focus-visible, .play[data-playing="true"] { opacity: 1; }
+.line:hover .play, .play:focus-visible { opacity: 1; }
 .play:hover { background: #dfe9dc; }
+/* The line being heard. Stands out from the one selected. */
+.line[data-current] { background: var(--accent); border-radius: 8px; border-bottom-color: transparent; box-shadow: inset 4px 0 0 var(--green); }
+.line[data-current] .timestamp { color: var(--green); font-weight: 700; }
+.line[data-current] .line-body p { color: var(--ink); }
+.line[data-current] mark { background: rgb(255 255 255 / .65); }
+.line[data-current] .play { opacity: 1; color: var(--accent); background: var(--green); }
+.line[data-current] .play:hover { background: #365745; }
+.player-bar {
+  flex: none; display: grid; grid-template-columns: 28px 38px auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  padding: 10px clamp(18px, 4vw, 53px); background: #eef1e9; border-top: 1px solid var(--line);
+}
+.player-close { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
+.player-close:hover { color: var(--green); background: #dfe9dc; }
+.player-toggle {
+  display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
+  color: var(--accent); background: var(--green); border: 0; border-radius: 50%;
+}
+.player-toggle:hover { background: #365745; }
+.player-time { font-size: 12px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.player-end { color: var(--muted); font-weight: 530; }
+.player-position input { display: block; width: 100%; margin: 0; accent-color: var(--green); cursor: pointer; }
+.player-position small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-speed { padding: 4px 6px; font-size: 12px; font-weight: 680; color: var(--green); background: #fff; border: 1px solid #cfd8ce; border-radius: 7px; }
+.back-to-line { position: relative; flex: none; height: 0; }
+.back-to-line button { position: absolute; bottom: 12px; left: 50%; translate: -50%; color: var(--accent); background: var(--green); border-radius: 99px; box-shadow: 0 4px 14px rgb(34 46 39 / .25); }
+.back-to-line button:hover { background: #365745; }
 .pause-mark { display: flex; align-items: center; gap: 10px; padding: 10px; color: var(--muted); font-size: 12px; font-weight: 570; }
 .pause-mark .timestamp { width: 45px; }
 .pause-mark .timestamp:hover { text-decoration: none; }
@@ -286,6 +312,7 @@ kbd { padding: 5px 9px; font: inherit; font-size: 12px; font-weight: 620; color:
   .detail-header { padding: 10px 15px; }
   .title-row { margin-block: 4px; }
   .transcript-toolbar { min-height: 40px; padding-block: 4px; }
+  .player-bar { gap: 8px; padding: 6px 12px; }
   .notes-header { min-height: 40px; padding-block: 4px; }
   .line { gap: 6px; grid-template-columns: 33px 30px minmax(0, 1fr) 28px; padding-inline: 4px; }
   .banner { padding-inline: 12px; }

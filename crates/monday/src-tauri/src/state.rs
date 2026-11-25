@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use monday_core::capture::Notice;
-use monday_core::meeting::{MeetingId, SegmentId};
+use monday_core::meeting::MeetingId;
 use monday_core::models::Progress;
 use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
@@ -61,6 +61,16 @@ impl Live {
         self.paused_at
             .unwrap_or_else(|| self.since.elapsed().saturating_sub(self.paused_for))
     }
+}
+
+/// Where the player is in a meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Playhead {
+    pub meeting: MeetingId,
+    /// On the meeting clock.
+    pub at: Duration,
+    /// False while paused.
+    pub playing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,8 +132,8 @@ pub struct AppState {
     pub problems: Vec<String>,
     /// The latest capture notice, such as a device switch.
     pub notice: Option<String>,
-    /// The line being played, from the moment it is asked for.
-    pub playing: Option<SegmentId>,
+    /// `None` while no meeting is being listened to.
+    pub playhead: Option<Playhead>,
     pub library: Library,
     /// The settings in effect. Only the shell changes them.
     pub settings: Settings,
@@ -165,12 +175,37 @@ impl AppState {
             notes_failure: None,
             problems: Vec::new(),
             notice: None,
-            playing: None,
+            playhead: None,
             library,
             settings,
             hotkey_errors: PerShortcut::default(),
             capturing_shortcut: None,
         }
+    }
+
+    /// The meeting on screen: the one selected, or else the live one, the last
+    /// one recorded, or the newest.
+    pub fn shown(&self) -> Option<MeetingId> {
+        // The last recording may have been deleted since.
+        [
+            self.library.selected,
+            self.recording.as_ref().map(|live| live.meeting),
+            self.last,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|&id| self.library.contains(id))
+        .or_else(|| Some(self.library.meetings.first()?.id))
+    }
+
+    /// Puts the player at a point in a meeting. False, and nothing changes,
+    /// unless it is on screen: only that meeting has controls to stop it.
+    pub fn place_player(&mut self, playhead: Playhead) -> bool {
+        let shown = self.shown() == Some(playhead.meeting);
+        if shown {
+            self.playhead = Some(playhead);
+        }
+        shown
     }
 
     pub fn is_recording(&self) -> bool {
@@ -444,6 +479,7 @@ impl AppState {
             SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
             SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),
+            SettingsChange::PlaybackSpeed(percent) => new.playback_speed = percent,
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {

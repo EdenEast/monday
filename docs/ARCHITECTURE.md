@@ -307,8 +307,10 @@ It is an open source alternative to Granola.
 - **State flow:** the bridge thread applies each engine event to `AppState`, and pushes a small `Overview` (meeting list, recording, processing, settings, problems) to the page. Transcripts are not pushed. The page reads the open meeting from the store when the `Overview`'s revision changes, which includes every live line, since a line is stored before its event. So live and past meetings take one path.
 - The engine and `AppState` have separate locks, and neither is taken while holding the other. `Engine::send` can wait for the engine, which can wait for the bridge thread to take an event, which needs the state. The bridge thread never waits for the main thread, so quitting can join it there.
 - **The page is not trusted with files or the network.** It calls a fixed set of commands that take ids. File dialogs and drops are handled in Rust, and the content policy allows only the page itself. The UI SDK agent bridge is inside the page, limited to searching and opening meetings, and registered with nothing.
-- **Playback belongs to Rust.** A line takes a moment to decode and its device to open, so each request has a number and only the latest may start (`player.rs`). A finished line closes its device. Starting a recording stops playback, which would otherwise be recorded as the computer's audio.
+- **Playback belongs to Rust.** A meeting takes a moment to open and its device too, so each request has a number and only the latest may start (`player.rs`). Pausing or finishing closes the device. Starting a recording stops playback, which would otherwise be recorded as the computer's audio.
 - The data types the page gets are generated from Rust (`ts-rs`), so they cannot drift.
+- **One player for the whole meeting.** Playing a line seeks to it and plays on. Both tracks are mixed, so both sides of a call are heard (`audio::mix`), and decoded half a second ahead of the device, so a long meeting is never in memory. The line that started last is the current one: there is always exactly one, also when people talk over each other. The player's place goes to the page in its own small event ten times a second, since an overview is too much for that. Opening another meeting stops it, because the controls belong to the meeting on screen.
+- **Speed keeps pitch.** `audio::stretch` is WSOLA in plain Rust, about a hundred lines. `playback_speed` in settings holds the speed, in percent, for every meeting. A stream has one speed, so a change starts another where the last one was. Rejected: the page's own `<audio>` element, which keeps pitch by itself but would need the two tracks mixed into a file, and cannot use the output chosen in settings.
 - `MONDAY_REPLAY_MIC` and `MONDAY_REPLAY_SYSTEM` replay WAV files through the whole app. `verify/verify.mjs` uses them to check the real app with real models and no audio device.
 - **Not carried over:** the dark theme, and showing, writing and setting up notes (D4). Their settings are kept in the file. Notes that the user turned on for `monday-native` to write on the device are written here too, and copies and exports include any notes a meeting has. Nothing here can send a transcript to Claude or Codex. Dates show in local time, not UTC. Built and checked on Windows only.
 
@@ -323,7 +325,7 @@ crates/
   (later) ffi/  monday-ffi   UniFFI bindings for Android.
 ```
 
-- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, playback), `import`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
+- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
 - `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
 
 ## Core API
@@ -449,7 +451,7 @@ Spikes first, because each one can invalidate a decision.
 5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript. **Done.**
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete. **Done.**
    - Search uses FTS5: every word must match, as a whole word or a prefix. A hit opens its meeting scrolled to the line.
-   - Playing a line decodes only that part of its track: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
+   - Playing decodes only what is heard: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
    - Meeting dates in the desktop apps and the CLI listing use the system time zone. Exports use UTC (D20).
    - The text field's limits were fixed with the settings window (D17).
 7. **Settings.** A settings window for devices and the recording shortcut, and a full text field (D17). **Done.**

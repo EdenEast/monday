@@ -114,6 +114,8 @@ pub enum SettingsChange {
     OllamaModel(String),
     AutoNotes(bool),
     NotesTemplate(TemplateId),
+    /// In percent.
+    PlaybackSpeed(u16),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +155,8 @@ pub struct Settings {
     pub claude_model: Option<String>,
     /// The model `codex` uses; `None` is its default.
     pub codex_model: Option<String>,
+    /// How fast meetings play, in percent of how fast they were recorded.
+    pub playback_speed: u16,
 }
 
 impl Default for Settings {
@@ -172,6 +176,7 @@ impl Default for Settings {
             ollama_model: None,
             claude_model: None,
             codex_model: None,
+            playback_speed: 100,
         }
     }
 }
@@ -208,6 +213,12 @@ impl Settings {
     /// The template for notes, or the general one if it is not known.
     pub fn notes_template(&self) -> TemplateId {
         self.notes_template.parse().unwrap_or_default()
+    }
+
+    /// How many times as fast as recorded meetings play, within what still
+    /// sounds like speech.
+    pub fn playback_speed(&self) -> f64 {
+        f64::from(self.playback_speed.clamp(50, 300)) / 100.0
     }
 
     /// Who writes notes, and how without asking.
@@ -363,6 +374,7 @@ mod tests {
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
+            playback_speed: 150,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));

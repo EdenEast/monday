@@ -8,6 +8,8 @@
 //! up the window.
 
 use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
+use std::time::Duration;
+
 use monday_core::Command;
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
 use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
@@ -56,8 +58,9 @@ pub fn search(shell: State<'_, Shell>, query: &str) -> Answer<Vec<Hit>> {
 /// Shows a meeting. `null` goes back to the live one.
 #[tauri::command(async)]
 pub fn select(shell: State<'_, Shell>, meeting: Option<u64>) {
-    shell.stop_playback();
+    // In this order, so nothing starts the meeting being left again.
     shell.change(|state| state.library.selected = meeting.map(MeetingId::new));
+    shell.stop_playback();
 }
 
 #[tauri::command(async)]
@@ -266,10 +269,21 @@ pub fn save_meeting(
     Ok(Some(path.display().to_string()))
 }
 
-/// Plays one line. The overview says while it does.
+/// Puts the player `at` ms into a meeting, playing or paused. The overview
+/// says where it is.
 #[tauri::command(async)]
-pub fn play(shell: State<'_, Shell>, meeting: u64, segment: u64) {
-    shell.play(MeetingId::new(meeting), SegmentId::new(segment));
+pub fn seek(shell: State<'_, Shell>, meeting: u64, at: u64, playing: bool) {
+    shell.seek(MeetingId::new(meeting), Duration::from_millis(at), playing);
+}
+
+#[tauri::command(async)]
+pub fn pause_playback(shell: State<'_, Shell>) {
+    shell.pause_playback();
+}
+
+#[tauri::command(async)]
+pub fn resume_playback(shell: State<'_, Shell>) {
+    shell.resume_playback();
 }
 
 #[tauri::command(async)]
