@@ -15,7 +15,7 @@ use monday_core::audio::{opus_file, playback};
 use monday_core::meeting::{
     MeetingId, MeetingState, NoteId, Segment, SegmentId, SpeakerId, Voice, format_local,
 };
-use monday_core::notes::{NoteKind, Notes};
+use monday_core::notes::{NoteKind, Notes, TemplateId};
 
 use monday_core::transcript::{self, Format, Row, meeting_title, speaker_name};
 
@@ -590,6 +590,11 @@ impl MainView {
                     .into_any_element(),
             ];
         };
+        // The only template this app has.
+        let write = Command::WriteNotes {
+            meeting: id,
+            template: TemplateId::default(),
+        };
         if self.browse.mode == Mode::ConfirmRewrite {
             return vec![
                 palette
@@ -597,7 +602,7 @@ impl MainView {
                         "confirm-rewrite",
                         "Replace my edited notes",
                         ButtonTone::Danger,
-                        Self::send_then_reset(Command::WriteNotes(id), cx),
+                        Self::send_then_reset(write, cx),
                     )
                     .into_any_element(),
                 Self::cancel_button(cx).into_any_element(),
@@ -621,7 +626,7 @@ impl MainView {
                 }),
             )
         } else {
-            palette.button("write-notes", label, self.send(Command::WriteNotes(id)))
+            palette.button("write-notes", label, self.send(write))
         };
         vec![button.into_any_element()]
     }

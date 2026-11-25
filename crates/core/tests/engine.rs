@@ -24,7 +24,7 @@ use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
 use monday_core::models::ModelFile;
-use monday_core::notes::{Author, NoteKind, Provider, ProviderKind};
+use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
 use monday_core::store::Store;
 use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
@@ -1452,6 +1452,14 @@ fn only_stale_import_tracks_are_removed_at_start() {
     engine.shutdown().unwrap();
 }
 
+/// Writes notes with the general template.
+fn write_notes(meeting: MeetingId) -> Command {
+    Command::WriteNotes {
+        meeting,
+        template: TemplateId::default(),
+    }
+}
+
 /// A stand-in for Ollama on this machine. Each chat request is answered
 /// with one summary point citing the first transcript line, and its body
 /// is kept for the test to read.
@@ -1528,6 +1536,7 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
     let config = config(&setup, FakeModels::default()).with_notes(NotesSetup {
         provider: Some(ollama.provider()),
         automatic: true,
+        template: TemplateId::BuiltIn(BuiltIn::Standup),
     });
     let (engine, events) = Engine::start(config).unwrap();
     let (meeting, _) = record(&engine, &events);
@@ -1546,6 +1555,8 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
             model: Some("fake-model".into())
         }
     );
+    let standup = TemplateId::BuiltIn(BuiltIn::Standup);
+    assert_eq!(notes.template, Some(standup));
     let first_line = engine.store().transcript(meeting).unwrap()[0].id;
     assert_eq!(notes.items.len(), 1);
     assert_eq!(notes.items[0].kind, NoteKind::Summary);
@@ -1565,6 +1576,11 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
         "{transcript}"
     );
 
+    assert!(
+        transcript.starts_with("Write notes for this standup."),
+        "{transcript}"
+    );
+
     // An edit marks the notes edited; asking again replaces them.
     engine
         .send(Command::EditNote {
@@ -1579,17 +1595,19 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
     let edited = engine.store().notes(meeting).unwrap().unwrap();
     assert!(edited.edited);
     assert_eq!(edited.items[0].text, "They counted to four.");
-    // The user's prompt is read each time, so an edit applies at once.
+    // Another template can be picked. Its prompt is read each time, so an
+    // edit applies at once.
     std::fs::write(
         engine.data_dir().notes_prompt(),
         "Only actions, please.
 {{TRANSCRIPT}}",
     )
     .unwrap();
-    engine.send(Command::WriteNotes(meeting)).unwrap();
+    engine.send(write_notes(meeting)).unwrap();
     until(&events, |e| matches!(e, Event::NotesReady { .. }));
     let rewritten = engine.store().notes(meeting).unwrap().unwrap();
     assert!(!rewritten.edited);
+    assert_eq!(rewritten.template, Some(TemplateId::default()));
     assert_eq!(rewritten.items[0].text, "They counted.");
     let requests = ollama.requests.lock().unwrap().clone();
     let request: serde_json::Value = serde_json::from_str(&requests[1]).unwrap();
@@ -1602,6 +1620,20 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
         )),
         "{prompt}"
     );
+
+    // A template deleted meanwhile says so, and the notes are kept.
+    engine
+        .send(Command::WriteNotes {
+            meeting,
+            template: TemplateId::Own(1),
+        })
+        .unwrap();
+    let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
+    assert!(
+        matches!(seen.last(), Some(Event::NotesFailed { error, .. }) if error.contains("deleted")),
+        "{seen:?}"
+    );
+    assert_eq!(engine.store().notes(meeting).unwrap().unwrap(), rewritten);
     engine.shutdown().unwrap();
 }
 
@@ -1614,6 +1646,7 @@ fn notes_wait_to_be_asked_for_unless_automatic_and_local() {
         NotesSetup {
             provider: Some(Provider::Claude { model: None }),
             automatic: true,
+            ..NotesSetup::default()
         },
     );
     // And a local provider waits too unless the user turned them on.
@@ -1622,6 +1655,7 @@ fn notes_wait_to_be_asked_for_unless_automatic_and_local() {
         NotesSetup {
             provider: Some(ollama.provider()),
             automatic: false,
+            ..NotesSetup::default()
         },
     );
 }
@@ -1639,9 +1673,10 @@ fn notes_wait_to_be_asked_for(ollama: &FakeOllama, notes: NotesSetup) {
         .send(Command::UseNotes(NotesSetup {
             provider: Some(ollama.provider()),
             automatic: false,
+            ..NotesSetup::default()
         }))
         .unwrap();
-    engine.send(Command::WriteNotes(meeting)).unwrap();
+    engine.send(write_notes(meeting)).unwrap();
     assert_eq!(
         until(&events, |e| matches!(e, Event::NotesReady { .. })),
         [
@@ -1655,7 +1690,7 @@ fn notes_wait_to_be_asked_for(ollama: &FakeOllama, notes: NotesSetup) {
     engine
         .send(Command::UseNotes(NotesSetup::default()))
         .unwrap();
-    engine.send(Command::WriteNotes(meeting)).unwrap();
+    engine.send(write_notes(meeting)).unwrap();
     let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
     assert!(
         matches!(seen.last(), Some(Event::NotesFailed { error, .. }) if error.contains("settings")),

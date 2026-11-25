@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! <root>/monday.db
-//! <root>/notes-prompt.md     the user's prompt for meeting notes (D4)
+//! <root>/notes-prompt.md     the user's prompt for general notes (D4)
+//! <root>/note-templates/     the user's other prompts for notes (#13)
 //! <root>/models/...          downloaded model files (D9)
 //! <root>/audio/<meeting>/    mic.opus, system.opus (D10)
 //! <root>/audio/import-*.opus.part  the track of a file being imported (#16)
@@ -44,9 +45,14 @@ impl DataDir {
         self.root.join("models")
     }
 
-    /// The user's prompt for meeting notes, if they wrote one.
+    /// The user's prompt for general meeting notes, if they wrote one.
     pub fn notes_prompt(&self) -> PathBuf {
         self.root.join("notes-prompt.md")
+    }
+
+    /// The built-in templates they edited, and their own.
+    pub fn note_templates(&self) -> PathBuf {
+        self.root.join("note-templates")
     }
 
     /// The parent of every meeting's audio folder.

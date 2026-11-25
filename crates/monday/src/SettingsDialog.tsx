@@ -3,24 +3,57 @@ import { X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
+import { Confirm, TemplateEditor, TemplateList, type EditedTemplate } from "./Templates";
 
 type Run = (request: Promise<unknown>) => void;
 
 export function SettingsDialog({ open, setOpen, overview, run }: {
   open: boolean; setOpen: (open: boolean) => void; overview: Overview; run: Run;
 }) {
-  return <Dialog open={open} onOpenChange={setOpen}>
+  // The template in the editor, which takes the place of the settings.
+  const [editing, setEditing] = useState<EditedTemplate>();
+  // The last one there, which takes the focus back.
+  const [edited, setEdited] = useState<EditedTemplate>();
+  const [dirty, setDirty] = useState(false);
+  const [leaving, setLeaving] = useState<"editor" | "dialog">();
+  function edit(template: EditedTemplate) {
+    setEditing(template);
+    setEdited(template);
+    setDirty(false);
+  }
+  function leave(what: "editor" | "dialog") {
+    setEditing(undefined);
+    setLeaving(undefined);
+    if (what === "dialog") {
+      setEdited(undefined);
+      setOpen(false);
+    }
+  }
+  /** Unsaved changes are never lost without asking. */
+  const askToLeave = (what: "editor" | "dialog") => editing !== undefined && dirty ? setLeaving(what) : leave(what);
+
+  return <Dialog open={open} onOpenChange={(wanted) => wanted ? setOpen(true) : askToLeave("dialog")}>
     <DialogBackdrop className="backdrop" />
     <DialogContent className="dialog settings" data-agent-hidden="">
-      <DialogTitle>Settings</DialogTitle>
-      {/* Reads the devices each time it opens. */}
-      {open && <Settings overview={overview} run={run} />}
+      {editing !== undefined
+        ? <TemplateEditor template={editing} setDirty={setDirty} close={() => leave("editor")} cancel={() => askToLeave("editor")} />
+        : <>
+            <DialogTitle>Settings</DialogTitle>
+            {/* Reads the devices each time it opens. */}
+            {open && <Settings overview={overview} run={run} edit={edit} edited={edited} />}
+          </>}
+      <Confirm open={leaving !== undefined} setOpen={(open) => { if (!open) setLeaving(undefined); }}
+        title="Discard your changes?" action="Discard changes" confirm={() => { if (leaving) leave(leaving); }}>
+        The template keeps its last saved text.
+      </Confirm>
       <DialogClose className="dialog-close" aria-label="Close"><X size={16} /></DialogClose>
     </DialogContent>
   </Dialog>;
 }
 
-function Settings({ overview: { settings, recording }, run }: { overview: Overview; run: Run }) {
+function Settings({ overview: { settings, recording }, run, edit, edited }: {
+  overview: Overview; run: Run; edit: (template: EditedTemplate) => void; edited: EditedTemplate | undefined;
+}) {
   const [devices, setDevices] = useState<Devices>();
   const [gpuProblem, setGpuProblem] = useState<string | null>(null);
   const change = (change: SettingChange) => run(api.changeSetting(change));
@@ -48,6 +81,9 @@ function Settings({ overview: { settings, recording }, run }: { overview: Overvi
       </div>
     </Section>
     <NotesSettings settings={settings.notes} change={change} />
+    <Section title="Note templates" hint="The prompts notes are written with. The default is used for automatic notes, and can be changed for each meeting.">
+      <TemplateList settings={settings.notes} edit={edit} focus={edited} choose={(template) => change({ kind: "notesTemplate", template })} />
+    </Section>
     <Section title="Save meetings as Markdown" hint="Each meeting is saved in this folder once it is ready, such as an Obsidian vault.">
       <p className="setting-value">{settings.exportFolder ?? "Off"}</p>
       <div className="setting-row">

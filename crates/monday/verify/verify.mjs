@@ -138,6 +138,14 @@ const choose = (pid, title, chosen) => until(`the "${title}" dialog`, () => powe
   $d = [W]::Find(${pid}, '#32770', '${title}', $true)
   if ($d -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 600; [W]::Choose($d, '${chosen}') }`) === "True", 20);
 
+async function select(selector, value) {
+  await app.evaluate(`(() => {
+    const select = document.querySelector(${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(value)});
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+}
+
 let failures = 0;
 async function check(name, body) {
   try {
@@ -241,13 +249,6 @@ await check("the transcript saves as plain text through the file dialog", async 
   if (!fs.readFileSync(saved, "utf8").startsWith("Budget review\n")) throw new Error("not plain text");
 });
 await check("notes can be configured, retried, and written into the meeting and its export", async () => {
-  async function select(selector, value) {
-    await app.evaluate(`(() => {
-      const select = document.querySelector(${JSON.stringify(selector)});
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(value)});
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
-  }
   await app.press(".notes-tools button", "Set up notes");
   for (const [choice, provider, recipient] of [["claude", "Claude", "Anthropic"], ["codex", "Codex", "OpenAI"]]) {
     await select("[aria-label='Notes provider']", choice);
@@ -285,6 +286,63 @@ await check("notes can be configured, retried, and written into the meeting and 
   await until("automatic notes to be saved", () => settings().auto_notes);
   await app.press(".dialog-close");
   await closedDialog();
+});
+await check("note templates can be added, edited, restored, picked for a meeting and deleted", async () => {
+  const templates = () => app.evaluate(`[...document.querySelectorAll(".template-list li span")].map((e) => e.textContent).join()`);
+  const builtIn = "General,1:1,Standup,Interview,Client call";
+  const listed = (names) => until(`the templates ${names}`, async () => (await templates()) === names);
+  const promptOf = () => app.evaluate(`document.querySelector(".template-editor textarea")?.value ?? ""`);
+  const standup = path.join(data, "note-templates", "standup.md");
+  await app.press("[aria-label='Settings']");
+  await listed(builtIn);
+
+  // A built-in prompt. Unsaved changes are not lost without asking.
+  await app.press("[aria-label='Edit Standup']");
+  await until("the prompt", async () => (await promptOf()).includes("this standup"));
+  await app.type(".template-editor textarea", "Only blockers, please.");
+  await app.shows("the transcript goes at the end", ".template-editor");
+  await app.press(".template-editor .secondary", "Cancel");
+  await app.shows("Discard your changes?", "[role='alertdialog']");
+  await app.press("[role='alertdialog'] .secondary", "Cancel");
+  same(await promptOf(), "Only blockers, please.");
+  await app.press(".template-editor .primary", "Save");
+  await until("the prompt to be saved", () => fs.existsSync(standup));
+  same(fs.readFileSync(standup, "utf8"), "Only blockers, please.\n");
+  await app.press("[aria-label='Edit Standup']");
+  await until("the saved prompt", async () => (await promptOf()).includes("Only blockers"));
+  await app.press(".template-editor .secondary", "Restore default");
+  same(fs.existsSync(standup), true);
+  await app.press(".template-editor .primary", "Save");
+  await until("the default to be restored", () => !fs.existsSync(standup));
+
+  // A new one, made the default and used for a meeting.
+  await app.press(".settings .secondary", "New template");
+  await app.type(".template-editor input", "Budget: calls");
+  await app.type(".template-editor textarea", "List every amount.");
+  await app.press(".placeholders button", "{{TRANSCRIPT}}");
+  await until("the placeholder", async () => (await promptOf()).includes("{{TRANSCRIPT}}"));
+  await app.press(".template-editor .primary", "Save");
+  await listed(`${builtIn},Budget: calls`);
+  const id = await app.evaluate(`[...document.querySelectorAll(".setting option")].find((o) => o.textContent === "Budget: calls").value`);
+  await app.press(".dialog-close");
+  await closedDialog();
+  same(await app.evaluate(`document.querySelector("[aria-label='Notes template']").value`), "general");
+  await select("[aria-label='Notes template']", id);
+  await app.press(".notes-tools button", "Rewrite notes");
+  await app.shows("Budget: calls template", ".notes-byline");
+  const { transcript } = notesRequests.at(-1);
+  if (!transcript.includes("List every amount.") || !/launch budget/i.test(transcript)) throw new Error(transcript);
+
+  // Its notes outlive it.
+  await app.press("[aria-label='Settings']");
+  await app.press("[aria-label='Edit Budget: calls']");
+  await app.press(".template-editor .secondary", "Delete template");
+  await app.press("[role='alertdialog'] .stop", "Delete template");
+  await listed(builtIn);
+  await app.press(".dialog-close");
+  await closedDialog();
+  await app.shows("The pilot starts Monday.", ".notes-panel");
+  same(await app.evaluate(`document.querySelector("[aria-label='Notes template']").value`), "general");
 });
 await check("meeting notes dock on the right, resize, and reopen at the new width", async () => {
   const width = (selector) => app.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`);
@@ -336,7 +394,7 @@ await check("an audio file imports through the file dialog", async () => {
 });
 await check("Ollama writes notes automatically after import", async () => {
   await app.shows("Warehouse inventory reviewed.", ".notes-panel");
-  same(notesRequests.length, 3);
+  same(notesRequests.length, 4);
 });
 
 await check("a line that cannot play says why and gives its button back", async () => {

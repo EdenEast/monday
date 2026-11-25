@@ -24,7 +24,7 @@ use crate::meeting::{
     Meeting, MeetingId, MeetingState, NoteId, Pause, Segment, SegmentId, Source, Span, Speaker,
     SpeakerId, Track, Voice, Word,
 };
-use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind};
+use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, TemplateId};
 
 mod schema;
 
@@ -610,6 +610,7 @@ impl Store {
         &self,
         meeting: MeetingId,
         author: &Author,
+        template: Option<TemplateId>,
         written_at: SystemTime,
         notes: &[NewNote],
     ) -> Result<()> {
@@ -617,12 +618,14 @@ impl Store {
         // Removes the old items and their sources too.
         tx.execute("DELETE FROM notes WHERE meeting_id = ?1", params![meeting])?;
         tx.execute(
-            "INSERT INTO notes (meeting_id, provider, model, written_at_ms) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO notes (meeting_id, provider, model, written_at_ms, template) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 meeting,
                 author.provider.key(),
                 author.model,
-                to_unix_ms(written_at)
+                to_unix_ms(written_at),
+                template.map(String::from)
             ],
         )?;
         let mut ordered: Vec<&NewNote> = notes.iter().collect();
@@ -654,7 +657,8 @@ impl Store {
         let header = self
             .conn
             .query_row(
-                "SELECT provider, model, written_at_ms, edited FROM notes WHERE meeting_id = ?1",
+                "SELECT provider, model, written_at_ms, edited, template \
+                 FROM notes WHERE meeting_id = ?1",
                 params![meeting],
                 |row| {
                     let provider: String = row.get(0)?;
@@ -672,11 +676,14 @@ impl Store {
                         },
                         from_unix_ms(row.get(2)?),
                         row.get::<_, i64>(3)? != 0,
+                        // One this build does not know counts as unknown.
+                        row.get::<_, Option<String>>(4)?
+                            .and_then(|id| id.parse().ok()),
                     ))
                 },
             )
             .optional()?;
-        let Some((author, written_at, edited)) = header else {
+        let Some((author, written_at, edited, template)) = header else {
             return Ok(None);
         };
         let mut stmt = self.conn.prepare(
@@ -706,6 +713,7 @@ impl Store {
         }
         Ok(Some(Notes {
             author,
+            template,
             written_at,
             edited,
             items,

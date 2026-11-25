@@ -2,7 +2,7 @@
 // src-tauri/src/commands.rs; the data types are generated from views.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Detail, Devices, ExportFormat, HeldKeys, Hit, NotesChoice, Overview, SettingChange, ShortcutName } from "./bindings";
+import type { Detail, Devices, ExportFormat, HeldKeys, Hit, NotesChoice, Overview, SettingChange, ShortcutName, TemplateText } from "./bindings";
 
 export const api = {
   overview: () => invoke<Overview>("overview"),
@@ -17,7 +17,14 @@ export const api = {
   resumeRecording: () => invoke<void>("resume_recording"),
 
   processMeeting: (meeting: number) => invoke<void>("process_meeting", { meeting }),
-  writeNotes: (meeting: number, choice: NotesChoice) => invoke<void>("write_notes", { meeting, choice }),
+  writeNotes: (meeting: number, choice: NotesChoice, template: string) =>
+    invoke<void>("write_notes", { meeting, choice, template }),
+  /** `null` gives the start of a new template. */
+  templateText: (template: string | null) => invoke<TemplateText>("template_text", { template }),
+  /** `null` adds a template. The saved template's id. */
+  saveTemplate: (template: string | null, name: string, prompt: string) =>
+    invoke<string>("save_template", { template, name, prompt }),
+  deleteTemplate: (template: string) => invoke<void>("delete_template", { template }),
   renameMeeting: (meeting: number, title: string) => invoke<void>("rename_meeting", { meeting, title }),
   renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
   mergeSpeakers: (from: number, into: number) => invoke<void>("merge_speakers", { from, into }),

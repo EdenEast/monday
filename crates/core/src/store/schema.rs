@@ -107,4 +107,8 @@ CREATE TABLE note_sources (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX note_sources_by_segment ON note_sources (segment_id);
 ",
+    r"
+-- The template the notes were written with (#13). NULL if not known.
+ALTER TABLE notes ADD COLUMN template TEXT;
+",
 ];

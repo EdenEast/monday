@@ -47,7 +47,7 @@ use crate::meeting::{
     MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, SpeakerId, Track,
 };
 use crate::models::{self, ModelFile, Progress};
-use crate::notes::{self, NotesError, Provider};
+use crate::notes::{self, NotesError, Provider, TemplateId};
 use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
 use crate::store::{self, Store, StoreError};
 use crate::vad::SpeechChunk;
@@ -79,6 +79,8 @@ pub struct NotesSetup {
     /// that keeps the transcript on the device does this; the others always
     /// wait to be asked.
     pub automatic: bool,
+    /// The template automatic notes are written with.
+    pub template: TemplateId,
 }
 
 impl Config {
@@ -174,7 +176,10 @@ pub enum Command {
     UseNotes(NotesSetup),
     /// Writes, or rewrites, a `Ready` meeting's notes with the provider in
     /// use. Rewriting replaces the user's edits.
-    WriteNotes(MeetingId),
+    WriteNotes {
+        meeting: MeetingId,
+        template: TemplateId,
+    },
     /// Changes one note's text; blank text removes the note.
     EditNote {
         note: NoteId,
@@ -492,7 +497,7 @@ enum NotesRequest {
     /// Write notes this way from now on.
     Use(NotesSetup),
     /// The user asked for this meeting's notes.
-    Write(MeetingId),
+    Write(MeetingId, TemplateId),
     /// The meeting just became ready: write its notes if the setup says to.
     Ready(MeetingId),
 }
@@ -632,8 +637,8 @@ impl EngineThread {
                 self.ask_notes(NotesRequest::Use(setup));
                 Ok(())
             }
-            Command::WriteNotes(meeting) => {
-                self.ask_notes(NotesRequest::Write(meeting));
+            Command::WriteNotes { meeting, template } => {
+                self.ask_notes(NotesRequest::Write(meeting, template));
                 Ok(())
             }
             Command::EditNote { note, text } => {
@@ -1109,7 +1114,7 @@ fn run_processor(
 }
 
 /// The notes thread: writes notes one meeting at a time, with the setup
-/// chosen last and the user's prompt as it is now.
+/// chosen last and the template's prompt as it is now.
 fn run_notes(
     config: &Config,
     queue: &Receiver<NotesRequest>,
@@ -1119,7 +1124,7 @@ fn run_notes(
     let mut setup = config.notes.clone();
     let store = Store::open(&config.data_dir).map_err(|error| error.to_string());
     for request in queue {
-        let meeting = match request {
+        let (meeting, template) = match request {
             NotesRequest::Use(chosen) => {
                 setup = chosen;
                 continue;
@@ -1132,9 +1137,9 @@ fn run_notes(
                 if !(setup.automatic && local) {
                     continue;
                 }
-                meeting
+                (meeting, setup.template)
             }
-            NotesRequest::Write(meeting) => meeting,
+            NotesRequest::Write(meeting, template) => (meeting, template),
         };
         if cancel.load(Ordering::Relaxed) {
             continue;
@@ -1147,8 +1152,11 @@ fn run_notes(
             (_, Err(error)) => Err(NotesError::Provider(format!(
                 "could not open the store: {error}"
             ))),
-            (Some(provider), Ok(store)) => notes::load_prompt(&config.data_dir)
-                .and_then(|prompt| notes::write(store, meeting, provider, &prompt, cancel)),
+            (Some(provider), Ok(store)) => {
+                notes::load_prompt(&config.data_dir, template).and_then(|prompt| {
+                    notes::write(store, meeting, provider, Some(template), &prompt, cancel)
+                })
+            }
         };
         let _ = events.send(match result {
             Ok(()) => Event::NotesReady { meeting },

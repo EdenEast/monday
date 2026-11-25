@@ -24,6 +24,7 @@ npm.cmd run tauri -- dev
 - Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
 - `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it, as in `monday-native`. Change them in Settings.
 - Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
+- Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one in a meeting's notes panel.
 - Use **Show notes** or **Hide notes** in the meeting header to toggle the right panel. Drag its left edge or focus the divider and use the arrow keys to resize it.
 - `monday.exe toggle` and `monday.exe pause` do the same to the running app.
 

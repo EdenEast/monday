@@ -28,9 +28,9 @@ You need:
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
 - CMake, to build libopus (the Opus encoder).
-- On Linux, the libraries in `flake.nix`: PipeWire, ALSA, OpenSSL, fontconfig, freetype, Wayland, xkbcommon and Vulkan, plus clang for PipeWire's bindings.
+- On Linux, the libraries in `flake.nix`: PipeWire, ALSA, OpenSSL, fontconfig, freetype, Wayland, xkbcommon and Vulkan, plus clang for PipeWire's bindings. Monday's Tauri app (`crates/monday`) also needs WebKitGTK 4.1, GTK 3 and libsoup 3, which are in the flake, and Node.js, which is not.
 
-On Linux with Nix, the flake gives a shell with all of it. With direnv, allow it once and it loads whenever you enter the folder:
+On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`. With direnv, allow it once and it loads whenever you enter the folder:
 
 ```sh
 direnv allow        # or: nix develop

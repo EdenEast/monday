@@ -39,7 +39,11 @@ startedAt: number,
  */
 length: number | null, state: MeetingState, };
 
-export type MeetingNotes = { author: string, edited: boolean, sections: Array<NotesSection>, };
+export type MeetingNotes = { author: string, 
+/**
+ * The template they were written with, if known. It may be deleted.
+ */
+template: string | null, edited: boolean, sections: Array<NotesSection>, };
 
 export type MeetingState = { "kind": "recording" } | { "kind": "interrupted" } | { "kind": "processing" } | { "kind": "ready" } | { "kind": "failed", error: string, };
 
@@ -54,7 +58,15 @@ export type NotesFailure = { meeting: number, error: string, };
 
 export type NotesSection = { heading: string, items: Array<string>, };
 
-export type NotesSettings = { choice: NotesChoice, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, };
+export type NotesSettings = { choice: NotesChoice, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
+/**
+ * The template used unless another is picked for a meeting.
+ */
+template: string, 
+/**
+ * The built-in ones, then the user's own.
+ */
+templates: Array<Template>, };
 
 /**
  * Everything but transcripts, sent on every change.
@@ -90,6 +102,15 @@ notice: string | null,
  */
 playing: number | null, settings: Settings, writingNotes: number[], notesFailure: NotesFailure | null, };
 
+/**
+ * Text in a prompt that is replaced when notes are written.
+ */
+export type Placeholder = { text: string, 
+/**
+ * What it becomes, such as "the meeting's title".
+ */
+meaning: string, };
+
 export type Processing = { meeting: number, 
 /**
  * From 0 to 1.
@@ -106,7 +127,7 @@ recorded: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "defaultShortcut", which: ShortcutName, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -134,6 +155,17 @@ export type Speaker = { id: number, name: string,
  * The name the user gave, if any. `name` falls back to "Speaker N".
  */
 givenName: string | null, };
+
+export type Template = { id: string, name: string, };
+
+/**
+ * A template as it is edited.
+ */
+export type TemplateText = { name: string, prompt: string, 
+/**
+ * What to restore a built-in template to. `null` for the user's own.
+ */
+builtInPrompt: string | null, placeholders: Array<Placeholder>, };
 
 export type TranscriptRow = { "kind": "line", id: number, at: number, text: string, voice: LineVoice, 
 /**

@@ -430,6 +430,7 @@ mod tests {
                     provider: ProviderKind::Ollama,
                     model: Some("qwen3.5:2b".into()),
                 },
+                template: None,
                 written_at: UNIX_EPOCH,
                 edited: true,
                 items: vec![

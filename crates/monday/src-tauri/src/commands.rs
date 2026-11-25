@@ -10,13 +10,15 @@
 use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use monday_core::Command;
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
+use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
 use monday_core::transcript::{Format, Loaded};
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, HeldKeys, Hit, Overview, SettingChange, ShortcutName,
+    Detail, Devices, ExportFormat, HeldKeys, Hit, Overview, Placeholder, SettingChange,
+    ShortcutName, TemplateText,
 };
 
 /// Search results read at most. The window groups them by meeting, so one
@@ -85,8 +87,77 @@ pub fn process_meeting(shell: State<'_, Shell>, meeting: u64) {
 }
 
 #[tauri::command(async)]
-pub fn write_notes(shell: State<'_, Shell>, meeting: u64, choice: NotesChoice) {
-    shell.write_notes(MeetingId::new(meeting), choice);
+pub fn write_notes(
+    shell: State<'_, Shell>,
+    meeting: u64,
+    choice: NotesChoice,
+    template: TemplateId,
+) {
+    shell.write_notes(MeetingId::new(meeting), choice, template);
+}
+
+/// A template to edit. `null` gives the start of a new one.
+#[tauri::command(async)]
+pub fn template_text(
+    shell: State<'_, Shell>,
+    template: Option<TemplateId>,
+) -> Answer<TemplateText> {
+    let prompt = match template {
+        Some(id) => templates::load_prompt(shell.data_dir(), id).map_err(text)?,
+        None => DEFAULT_PROMPT.to_owned(),
+    };
+    let name = template.and_then(|id| {
+        shell.read(|state| {
+            let listed = state.templates.iter().find(|listed| listed.id == id)?;
+            Some(listed.name.clone())
+        })
+    });
+    Ok(TemplateText {
+        name: name.unwrap_or_default(),
+        prompt,
+        built_in_prompt: match template {
+            Some(TemplateId::BuiltIn(built_in)) => Some(built_in.prompt()),
+            Some(TemplateId::Own(_)) | None => None,
+        },
+        placeholders: PLACEHOLDERS
+            .map(|(text, meaning)| Placeholder { text, meaning })
+            .into(),
+    })
+}
+
+/// Saves a template and returns it. `null` adds one of the user's own. A
+/// built-in template keeps its name.
+#[tauri::command(async)]
+pub fn save_template(
+    shell: State<'_, Shell>,
+    template: Option<TemplateId>,
+    name: &str,
+    prompt: &str,
+) -> Answer<TemplateId> {
+    let data_dir = shell.data_dir();
+    let saved = match template {
+        Some(TemplateId::BuiltIn(built_in)) => templates::save_built_in(data_dir, built_in, prompt)
+            .map(|()| TemplateId::BuiltIn(built_in)),
+        Some(TemplateId::Own(number)) => templates::save_own(data_dir, Some(number), name, prompt),
+        None => templates::save_own(data_dir, None, name, prompt),
+    }
+    .map_err(text)?;
+    shell.reload_templates();
+    Ok(saved)
+}
+
+/// Deletes one of the user's own templates. The window asks first.
+#[tauri::command(async)]
+pub fn delete_template(shell: State<'_, Shell>, template: TemplateId) -> Answer<()> {
+    let TemplateId::Own(number) = template else {
+        return Err("A built-in template cannot be deleted.".into());
+    };
+    templates::delete_own(shell.data_dir(), number).map_err(text)?;
+    shell.reload_templates();
+    if shell.read(|state| state.settings.notes_template()) == template {
+        shell.change_setting(SettingsChange::NotesTemplate(TemplateId::default()));
+    }
+    Ok(())
 }
 
 /// A blank title goes back to "Meeting N".

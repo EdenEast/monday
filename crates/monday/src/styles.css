@@ -147,7 +147,7 @@ button:disabled { cursor: default; }
 .title-form { flex: 1; min-width: 220px; }
 .title-field { flex: 1; min-width: 0; }
 .title-form .title-field { font-size: 26px; font-weight: 690; letter-spacing: -.04em; }
-.title-field, .speaker-list input, .dialog select {
+.title-field, .speaker-list input, .dialog select, .notes-tools select, .template-editor input, .template-editor textarea {
   font: inherit; color: var(--ink); background: #fff; border: 1px solid #cfd8ce; border-radius: 7px; padding: 6px 9px;
 }
 .state { color: #7a5b1e; font-weight: 620; }
@@ -240,7 +240,24 @@ button:disabled { cursor: default; }
 .setting .setting-value { color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
 .setting .setting-problem { margin: 8px 0 0; color: #96382f; }
 .setting .note-model { flex: 1 1 150px; }
+.setting .note-model { font-size: 12px; color: var(--muted); }
 .setting .note-model select { display: block; margin-top: 4px; }
+.template-list { margin: 10px 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.template-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 7px 6px 12px; font-size: 13px; }
+.template-list li + li { border-top: 1px solid var(--line); }
+.template-list span { min-width: 0; overflow-wrap: anywhere; }
+.template-list .secondary { flex: none; min-height: 29px; }
+.template-editor { display: grid; gap: 12px; }
+.template-editor label { display: grid; gap: 4px; font-size: 12px; font-weight: 620; }
+.template-editor input, .template-editor textarea { width: 100%; font-weight: 400; font-size: 13px; }
+.template-editor textarea { min-height: 160px; max-height: 55dvh; resize: vertical; line-height: 1.5; }
+.template-editor p { color: var(--muted); font-size: 12px; }
+.template-editor .setting-problem { color: #96382f; }
+.template-editor .dialog-actions { margin-top: 4px; }
+.template-editor .first { margin-right: auto; }
+.placeholders { display: flex; flex-wrap: wrap; gap: 6px; }
+.placeholders .secondary { min-height: 27px; padding: 0 8px; font-weight: 560; }
+.notes-tools select { max-width: 100%; font-size: 12px; }
 kbd { padding: 5px 9px; font: inherit; font-size: 12px; font-weight: 620; color: var(--ink); background: #fff; border: 1px solid #cfd8ce; border-radius: 7px; }
 .drop-overlay { position: fixed; inset: 0; z-index: 20; display: grid; padding: 22px; background: rgb(248 249 245 / .93); pointer-events: none; }
 .drop-overlay div { display: grid; place-content: center; gap: 6px; text-align: center; border: 2px dashed #42745e; border-radius: 14px; }

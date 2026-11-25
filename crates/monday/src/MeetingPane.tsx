@@ -7,6 +7,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState, type Dispatch, ty
 import { api } from "./api";
 import type { Detail, ExportFormat, Hit, LineVoice, MeetingNotes, Overview, Speaker, TranscriptRow } from "./bindings";
 import { SpeakersDialog } from "./SpeakersDialog";
+import { TemplateSelect } from "./Templates";
 import { clock, day, Highlight, initials, stateLabel, time, tone, voiceKey } from "./text";
 
 type Line = Extract<TranscriptRow, { kind: "line" }>;
@@ -50,14 +51,19 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
   const [copied, setCopied] = useState(false);
   const [rewriting, setRewriting] = useState(false);
 
-  const { choice: provider, ollamaModel, recipient: notesRecipient } = overview.settings.notes;
+  const { choice: provider, ollamaModel, recipient: notesRecipient, templates } = overview.settings.notes;
+  // The one picked here, or the one its notes were written with, unless deleted since.
+  const [pickedTemplate, setPickedTemplate] = useState<string>();
+  const listed = (id: string | null | undefined) => templates.find((template) => template.id === id);
+  const writtenWith = listed(detail.notes?.template);
+  const template = (listed(pickedTemplate) ?? writtenWith)?.id ?? overview.settings.notes.template;
   const writingNotes = overview.writingNotes.includes(meeting.id);
   const notesError = overview.notesFailure?.meeting === meeting.id ? overview.notesFailure.error : undefined;
   const notesConfigured = provider !== "off" && (provider !== "ollama" || ollamaModel !== null);
   const notesAction = notesRecipient !== null
     ? `Send to ${provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : "Ollama"}`
     : detail.notes ? "Rewrite notes" : "Write notes";
-  const writeNotes = () => run(api.writeNotes(meeting.id, provider));
+  const writeNotes = () => run(api.writeNotes(meeting.id, provider, template));
 
   const content = useRef<HTMLDivElement>(null);
   const notesToggle = useRef<HTMLButtonElement>(null);
@@ -243,13 +249,14 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
               <div className="notes-tools">
                 {writingNotes ? <p role="status">Writing notes…</p> : canWriteNotes && (notesConfigured
                   ? <>
+                      <TemplateSelect label="Notes template" settings={overview.settings.notes} value={template} choose={setPickedTemplate} />
                       <button className="secondary" onClick={() => detail.notes?.edited ? setRewriting(true) : writeNotes()}>{notesAction}</button>
                       {notesRecipient !== null && <p>Sends this transcript to {notesRecipient}.</p>}
                     </>
                   : <button className="secondary" onClick={openSettings}>Set up notes…</button>)}
                 {notesError !== undefined && <p className="notes-error" role="alert">Could not write notes. {notesError}</p>}
               </div>
-              {detail.notes ? <NotesContent notes={detail.notes} />
+              {detail.notes ? <NotesContent notes={detail.notes} template={writtenWith?.name} />
                 : <p className="notes-byline">No meeting notes yet.</p>}
             </div>
           </aside>
@@ -319,9 +326,9 @@ function NotesResizeHandle({ width, min, max, resize }: {
     }} />;
 }
 
-function NotesContent({ notes }: { notes: MeetingNotes }) {
+function NotesContent({ notes, template }: { notes: MeetingNotes; template: string | undefined }) {
   return <div className="notes-content">
-    <p className="notes-byline">Written by {notes.author}{notes.edited ? ", then edited" : ""}</p>
+    <p className="notes-byline">Written by {notes.author}{template !== undefined && `, ${template} template`}{notes.edited ? ", then edited" : ""}</p>
     {notes.sections.map(({ heading, items }) => <section key={heading}>
       <h3>{heading}</h3>
       <ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>

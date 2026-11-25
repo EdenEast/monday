@@ -12,7 +12,15 @@
         let
           pkgs = import nixpkgs { inherit system; };
           # Loaded with dlopen at run time, so they must be on the library path.
-          runtimeLibs = with pkgs; [ wayland libxkbcommon vulkan-loader ];
+          runtimeLibs = with pkgs; [
+            wayland
+            libxkbcommon
+            vulkan-loader
+            # Tauri's tray icon.
+            libayatana-appindicator
+            # The Tauri CLI that npm installs links to liblzma.
+            xz
+          ];
         in {
           default = pkgs.mkShell {
             packages = with pkgs; [
@@ -32,6 +40,10 @@
               # GPUI on Wayland.
               fontconfig
               freetype
+              # Tauri's window, dialogs and tray.
+              webkitgtk_4_1
+              gtk3
+              libsoup_3
             ] ++ runtimeLibs;
 
             # Sets LIBCLANG_PATH and the include paths bindgen needs for
@@ -39,6 +51,11 @@
             nativeBuildInputs = [ pkgs.rustPlatform.bindgenHook ];
 
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+
+            # GTK's file picker aborts when it cannot find its settings schema.
+            shellHook = ''
+              export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH:$XDG_DATA_DIRS"
+            '';
           };
         });
     };

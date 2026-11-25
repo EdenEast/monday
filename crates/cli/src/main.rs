@@ -24,7 +24,7 @@ use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
 use monday_core::models::{self, Progress};
-use monday_core::notes::{self, NoteKind, Provider};
+use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::store::{Store, WordedSegment};
 use monday_core::transcript::{Format, Loaded, voice_name};
@@ -62,7 +62,7 @@ Commands:
                           PROVIDER is ollama (needs --model), claude or
                           codex; claude and codex send the transcript to
                           Anthropic or OpenAI. --url is where Ollama listens.
-                          --prompt uses FILE instead of notes-prompt.md
+                          --prompt uses FILE instead of the general template
   finalise ID             Process an interrupted or failed meeting
   search TEXT             Search every transcript
   devices                 List audio devices
@@ -627,14 +627,23 @@ fn write_notes(data_dir: &DataDir, meeting: MeetingId, provider: &str, args: &[&
             return Err(format!("unknown provider {other}: use ollama, claude or codex").into());
         }
     };
-    let prompt = match prompt {
-        Some(prompt) => prompt,
-        None => notes::load_prompt(data_dir)?,
+    let (template, prompt) = if let Some(prompt) = prompt {
+        (None, prompt)
+    } else {
+        let template = TemplateId::default();
+        (Some(template), notes::load_prompt(data_dir, template)?)
     };
     let store = Store::open(data_dir)?;
     let started = Instant::now();
     eprintln!("Writing notes with {}…", provider.kind().name());
-    notes::write(&store, meeting, &provider, &prompt, &AtomicBool::new(false))?;
+    notes::write(
+        &store,
+        meeting,
+        &provider,
+        template,
+        &prompt,
+        &AtomicBool::new(false),
+    )?;
     let written = store.notes(meeting)?.ok_or("the notes were not stored")?;
     eprintln!(
         "Written by {} in {:.1} s",

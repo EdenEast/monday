@@ -11,7 +11,7 @@ use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use crate::state::{AppState, ModelState};
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
-use monday_core::notes::NoteKind;
+use monday_core::notes::{NoteKind, TemplateId};
 use monday_core::store::SearchHit;
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
@@ -145,6 +145,40 @@ pub struct NotesSettings {
     pub ollama_model: Option<String>,
     pub auto_notes: bool,
     pub recipient: Option<String>,
+    /// The template used unless another is picked for a meeting.
+    #[ts(type = "string")]
+    pub template: TemplateId,
+    /// The built-in ones, then the user's own.
+    pub templates: Vec<Template>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Template {
+    #[ts(type = "string")]
+    pub id: TemplateId,
+    pub name: String,
+}
+
+/// A template as it is edited.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct TemplateText {
+    pub name: String,
+    pub prompt: String,
+    /// What to restore a built-in template to. `null` for the user's own.
+    pub built_in_prompt: Option<&'static str>,
+    pub placeholders: Vec<Placeholder>,
+}
+
+/// Text in a prompt that is replaced when notes are written.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Placeholder {
+    pub text: &'static str,
+    /// What it becomes, such as "the meeting's title".
+    pub meaning: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -180,6 +214,9 @@ pub struct Detail {
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct MeetingNotes {
     pub author: String,
+    /// The template they were written with, if known. It may be deleted.
+    #[ts(type = "string | null")]
+    pub template: Option<TemplateId>,
     pub edited: bool,
     pub sections: Vec<NotesSection>,
 }
@@ -280,14 +317,32 @@ pub enum ShortcutName {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub enum SettingChange {
-    Mic { device: Option<String> },
-    Output { device: Option<String> },
-    Gpu { on: bool },
+    Mic {
+        device: Option<String>,
+    },
+    Output {
+        device: Option<String>,
+    },
+    Gpu {
+        on: bool,
+    },
     ExportOff,
-    Notes { choice: NotesChoice },
-    OllamaModel { model: String },
-    AutoNotes { on: bool },
-    DefaultShortcut { which: ShortcutName },
+    Notes {
+        choice: NotesChoice,
+    },
+    OllamaModel {
+        model: String,
+    },
+    AutoNotes {
+        on: bool,
+    },
+    NotesTemplate {
+        #[ts(type = "string")]
+        template: TemplateId,
+    },
+    DefaultShortcut {
+        which: ShortcutName,
+    },
 }
 
 /// Keys held with a key press.
@@ -330,6 +385,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::Notes { choice } => Self::Notes(choice),
             SettingChange::OllamaModel { model } => Self::OllamaModel(model),
             SettingChange::AutoNotes { on } => Self::AutoNotes(on),
+            SettingChange::NotesTemplate { template } => Self::NotesTemplate(template),
             SettingChange::DefaultShortcut { which } => {
                 let which = Shortcut::from(which);
                 Self::Hotkey(which, which.default_keys().to_owned())
@@ -502,6 +558,15 @@ impl Settings {
                 ollama_model: settings.ollama_model.clone(),
                 auto_notes: settings.auto_notes,
                 recipient,
+                template: settings.notes_template(),
+                templates: state
+                    .templates
+                    .iter()
+                    .map(|template| Template {
+                        id: template.id,
+                        name: template.name.clone(),
+                    })
+                    .collect(),
             },
         }
     }
@@ -514,6 +579,7 @@ impl Detail {
             given_title: detail.meeting.title.clone(),
             notes: detail.notes.as_ref().map(|notes| MeetingNotes {
                 author: notes.author.to_string(),
+                template: notes.template,
                 edited: notes.edited,
                 sections: NoteKind::ALL
                     .into_iter()
@@ -589,7 +655,7 @@ mod tests {
         let data = DataDir::new(dir.path());
         let store = Store::open(&data).unwrap();
         let library = Library::open(&data).unwrap();
-        let state = AppState::new(true, library, settings::Settings::default());
+        let state = AppState::new(true, library, settings::Settings::default(), Vec::new());
         (dir, store, state)
     }
 

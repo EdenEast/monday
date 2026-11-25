@@ -4,7 +4,8 @@
 //! - [`Provider`] says which model writes them: Ollama on this device, or the
 //!   user's own `claude` or `codex` command, which signs in with their
 //!   subscription. Only a local Ollama keeps the transcript on the device.
-//! - [`expand`] fills the user's prompt from a meeting, and [`parse_reply`]
+//! - [`templates`] are the prompts to choose from, which the user may edit.
+//! - [`expand`] fills a prompt from a meeting, and [`parse_reply`]
 //!   turns the model's JSON into notes. Both are pure, so they are tested
 //!   without a model.
 //! - [`write`] does the whole job for one meeting and stores the result.
@@ -15,6 +16,7 @@
 
 mod cli;
 pub mod ollama;
+pub mod templates;
 
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
@@ -26,10 +28,11 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::data_dir::DataDir;
 use crate::meeting::{MeetingId, MeetingState, NoteId, SegmentId, format_utc};
 use crate::store::{Store, StoreError};
 use crate::transcript::{Loaded, Transcript, clock, meeting_title, voice_name};
+
+pub use templates::{BuiltIn, DEFAULT_PROMPT, TemplateId, load_prompt};
 
 /// Where Ollama listens unless the settings say otherwise.
 pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
@@ -90,6 +93,9 @@ pub struct NewNote {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notes {
     pub author: Author,
+    /// The template they were written with. `None` for notes from before
+    /// templates, or written with a prompt that is not one.
+    pub template: Option<TemplateId>,
     pub written_at: SystemTime,
     /// The user changed them since they were written.
     pub edited: bool,
@@ -226,6 +232,8 @@ pub enum NotesError {
     Provider(String),
     /// The model's reply was not notes.
     BadReply(String),
+    /// A template could not be read or saved.
+    Template(String),
     Store(StoreError),
 }
 
@@ -235,7 +243,7 @@ impl fmt::Display for NotesError {
             Self::NotReady => f.write_str("notes are written once the meeting is ready"),
             Self::NoTranscript => f.write_str("the meeting has no transcript to write notes from"),
             Self::Cancelled => f.write_str("writing notes was cancelled"),
-            Self::Provider(why) => f.write_str(why),
+            Self::Provider(why) | Self::Template(why) => f.write_str(why),
             Self::BadReply(why) => write!(f, "the model's reply was not usable: {why}"),
             Self::Store(error) => write!(f, "could not save the notes: {error}"),
         }
@@ -263,27 +271,6 @@ Reply with JSON that has three lists: summary, decisions and actions. \
 Each item has its text, and sources: the ids of the transcript lines it is based on. \
 Use only ids that appear in the transcript. A list may be empty.";
 
-/// The prompt used until the user writes their own. See [`expand`] for the
-/// placeholders.
-pub const DEFAULT_PROMPT: &str = "\
-Write notes for this meeting.
-
-- summary: the main points of the meeting, as a few short sentences.
-- decisions: what was agreed or decided. Leave it empty if nothing was.
-- actions: tasks someone will do, each starting with who will do it, such as \"Ada: send the budget\". \
-Leave it empty if there are none.
-
-Write only what the transcript says. Write in the language of the transcript. \
-Keep each item to one or two sentences.
-
-Meeting: {{TITLE}}
-Date: {{DATE}}
-Speakers: {{SPEAKERS}}
-
-Transcript:
-{{TRANSCRIPT}}
-";
-
 /// The placeholders a prompt may use, with what each becomes.
 pub const PLACEHOLDERS: [(&str, &str); 4] = [
     ("{{TITLE}}", "the meeting's title"),
@@ -291,22 +278,6 @@ pub const PLACEHOLDERS: [(&str, &str); 4] = [
     ("{{SPEAKERS}}", "the names of everyone who spoke"),
     ("{{TRANSCRIPT}}", "the transcript, one line per segment"),
 ];
-
-/// The user's prompt: `notes-prompt.md` in the data folder, or
-/// [`DEFAULT_PROMPT`] if that file is missing or blank. Read each time notes
-/// are written, so edits apply without a restart.
-pub fn load_prompt(data_dir: &DataDir) -> Result<String, NotesError> {
-    let path = data_dir.notes_prompt();
-    match std::fs::read_to_string(&path) {
-        Ok(text) if !text.trim().is_empty() => Ok(text),
-        Ok(_) => Ok(DEFAULT_PROMPT.to_owned()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DEFAULT_PROMPT.to_owned()),
-        Err(error) => Err(NotesError::Provider(format!(
-            "could not read the prompt {}: {error}",
-            path.display()
-        ))),
-    }
-}
 
 /// The JSON schema the reply must follow. Every field is required and no
 /// others are allowed, as Codex's structured output demands.
@@ -473,11 +444,13 @@ pub(crate) struct Reply {
 }
 
 /// Writes notes for a `Ready` meeting and stores them, replacing any it
-/// had. Blocks until the model answers. `stop` abandons the work.
+/// had. `template` is recorded as the one `prompt` came from. Blocks until
+/// the model answers. `stop` abandons the work.
 pub fn write(
     store: &Store,
     meeting: MeetingId,
     provider: &Provider,
+    template: Option<TemplateId>,
     prompt: &str,
     stop: &AtomicBool,
 ) -> Result<(), NotesError> {
@@ -503,7 +476,7 @@ pub fn write(
         provider: provider.kind(),
         model: reply.model,
     };
-    store.replace_notes(meeting, &author, SystemTime::now(), &notes)?;
+    store.replace_notes(meeting, &author, template, SystemTime::now(), &notes)?;
     Ok(())
 }
 

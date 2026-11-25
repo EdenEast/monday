@@ -13,7 +13,7 @@ use std::str::FromStr;
 
 use global_hotkey::hotkey::HotKey;
 use monday_core::capture::cpal::CpalSource;
-use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider};
+use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, TemplateId};
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +150,9 @@ pub struct Settings {
     /// device writes them. Off by default: notes for a long meeting keep
     /// the computer busy for minutes.
     pub auto_notes: bool,
+    /// The template for notes. Only `monday` uses it: this app has just the
+    /// general one. Kept so a save here does not reset it.
+    pub notes_template: String,
     /// Where Ollama listens. Only the settings file changes it.
     pub ollama_url: String,
     /// The Ollama model that writes notes. Ollama writes none until one is
@@ -175,6 +178,7 @@ impl Default for Settings {
             export_folder: None,
             notes: NotesChoice::Off,
             auto_notes: false,
+            notes_template: TemplateId::default().to_string(),
             ollama_url: DEFAULT_OLLAMA_URL.to_owned(),
             ollama_model: None,
             claude_model: None,
@@ -234,6 +238,7 @@ impl Settings {
         NotesSetup {
             provider: self.notes_provider(),
             automatic: self.auto_notes,
+            template: TemplateId::default(),
         }
     }
 
@@ -363,6 +368,7 @@ mod tests {
             export_folder: Some(PathBuf::from("Notes/Meetings")),
             notes: NotesChoice::Codex,
             auto_notes: true,
+            notes_template: "standup".to_owned(),
             ollama_url: "http://127.0.0.1:9999".to_owned(),
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),

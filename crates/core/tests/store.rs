@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monday_core::data_dir::DataDir;
 use monday_core::meeting::{MeetingState, Pause, SegmentId, Source, Span, Track, Voice, Word};
-use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind};
+use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind, TemplateId};
 use monday_core::store::{Processed, Relabel, Store, StoreError};
 
 fn secs(s: f64) -> Duration {
@@ -578,6 +578,7 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
         .replace_notes(
             id,
             &author,
+            Some(TemplateId::Own(7)),
             at(1_100),
             &[
                 note(NoteKind::Action, "Ada: send it.", &[budget]),
@@ -588,6 +589,7 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
         .unwrap();
     let notes = store.notes(id).unwrap().unwrap();
     assert_eq!(notes.author, author);
+    assert_eq!(notes.template, Some(TemplateId::Own(7)));
     assert_eq!(notes.written_at, at(1_100));
     assert!(!notes.edited);
     let items: Vec<_> = notes
@@ -614,12 +616,14 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
         .replace_notes(
             id,
             &codex,
+            None,
             at(1_200),
             &[note(NoteKind::Decision, "Ship.", &[])],
         )
         .unwrap();
     let notes = store.notes(id).unwrap().unwrap();
     assert_eq!(notes.author, codex);
+    assert_eq!(notes.template, None);
     assert!(!notes.edited);
     assert_eq!(notes.items.len(), 1);
     assert_eq!(notes.items[0].text, "Ship.");
@@ -647,6 +651,7 @@ fn editing_a_note_keeps_its_sources_and_blank_text_removes_it() {
         .replace_notes(
             id,
             &author,
+            None,
             at(1_100),
             &[
                 note(NoteKind::Summary, "One.", &[line]),

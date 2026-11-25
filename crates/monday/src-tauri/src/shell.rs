@@ -23,6 +23,7 @@ use monday_core::audio::{opus_file, playback};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::meeting::{MeetingId, MeetingState, SegmentId};
+use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -50,6 +51,7 @@ pub struct Shell {
     ui: Mutex<Ui>,
     player: Mutex<Player<playback::Playback>>,
     tray: Tray,
+    data_dir: DataDir,
     settings_path: PathBuf,
     /// Audio comes from files, so no device may be used (see [`replay`]).
     replaying: bool,
@@ -86,7 +88,13 @@ impl Shell {
     pub fn start(app: &AppHandle, data_dir: &DataDir) -> Result<Self, Box<dyn Error>> {
         log::info!("data folder: {}", data_dir.root().display());
         let settings_path = settings::path(data_dir.root());
-        let (settings, settings_problem) = Settings::load(&settings_path);
+        let (mut settings, settings_problem) = Settings::load(&settings_path);
+        let templates = templates::list(data_dir);
+        let chosen = settings.notes_template();
+        if !templates.iter().any(|template| template.id == chosen) {
+            log::warn!("the note template {chosen} is gone; using the general one");
+            settings.notes_template = TemplateId::default().to_string();
+        }
         let replay = replay();
         let replaying = replay.is_some();
         let config = Config::new(data_dir.clone())
@@ -102,7 +110,7 @@ impl Shell {
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
         let models_ready = engine.missing_models().is_empty();
-        let mut state = AppState::new(models_ready, library, settings);
+        let mut state = AppState::new(models_ready, library, settings, templates);
         if let Some(problem) = settings_problem {
             state.problem(problem);
         }
@@ -131,6 +139,7 @@ impl Shell {
             }),
             player: Mutex::new(Player::new()),
             tray: Tray::new(app)?,
+            data_dir: data_dir.clone(),
             settings_path,
             replaying,
         };
@@ -296,7 +305,17 @@ impl Shell {
         });
     }
 
-    pub fn write_notes(&self, meeting: MeetingId, choice: NotesChoice) {
+    pub fn data_dir(&self) -> &DataDir {
+        &self.data_dir
+    }
+
+    /// Lists the templates again after one was saved or deleted.
+    pub fn reload_templates(&self) {
+        let templates = templates::list(&self.data_dir);
+        self.change(|state| state.templates = templates);
+    }
+
+    pub fn write_notes(&self, meeting: MeetingId, choice: NotesChoice, template: TemplateId) {
         // Keep provider changes and requests in order on the main thread.
         self.on_main_thread(move |shell| {
             let queued = shell.change(|state| {
@@ -322,7 +341,7 @@ impl Shell {
                 true
             });
             if queued {
-                shell.send(Command::WriteNotes(meeting));
+                shell.send(Command::WriteNotes { meeting, template });
             }
         });
     }

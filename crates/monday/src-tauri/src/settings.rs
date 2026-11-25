@@ -13,7 +13,7 @@ use std::str::FromStr;
 
 use global_hotkey::hotkey::HotKey;
 use monday_core::capture::cpal::CpalSource;
-use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider};
+use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, TemplateId};
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +113,7 @@ pub enum SettingsChange {
     Notes(NotesChoice),
     OllamaModel(String),
     AutoNotes(bool),
+    NotesTemplate(TemplateId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +142,9 @@ pub struct Settings {
     /// Writes notes as soon as a meeting is ready, when Ollama on this
     /// device writes them.
     pub auto_notes: bool,
+    /// The template for notes unless the user picks another for a meeting.
+    /// Text, so a template this version does not know is kept.
+    pub notes_template: String,
     /// Where Ollama listens.
     pub ollama_url: String,
     /// The Ollama model that writes notes.
@@ -163,6 +167,7 @@ impl Default for Settings {
             export_folder: None,
             notes: NotesChoice::Off,
             auto_notes: false,
+            notes_template: TemplateId::default().to_string(),
             ollama_url: DEFAULT_OLLAMA_URL.to_owned(),
             ollama_model: None,
             claude_model: None,
@@ -200,7 +205,12 @@ impl Settings {
         if self.gpu { Compute::Gpu } else { Compute::Cpu }
     }
 
-    /// Who writes notes, and whether without asking.
+    /// The template for notes, or the general one if it is not known.
+    pub fn notes_template(&self) -> TemplateId {
+        self.notes_template.parse().unwrap_or_default()
+    }
+
+    /// Who writes notes, and how without asking.
     pub fn notes_setup(&self) -> NotesSetup {
         let provider = match self.notes {
             NotesChoice::Off => None,
@@ -218,6 +228,7 @@ impl Settings {
         NotesSetup {
             provider,
             automatic: self.auto_notes,
+            template: self.notes_template(),
         }
     }
 
@@ -347,6 +358,7 @@ mod tests {
             export_folder: Some(PathBuf::from("Notes/Meetings")),
             notes: NotesChoice::Codex,
             auto_notes: true,
+            notes_template: "standup".to_owned(),
             ollama_url: "http://127.0.0.1:9999".to_owned(),
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),
@@ -397,7 +409,20 @@ mod tests {
         fs::write(&file, json).unwrap();
         let setup = Settings::load(&file).0.notes_setup();
         assert!(setup.automatic);
+        assert_eq!(setup.template, TemplateId::default());
         assert!(setup.provider.unwrap().stays_on_device());
+    }
+
+    #[test]
+    fn an_unknown_template_is_the_general_one_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        fs::write(&file, r#"{ "notes_template": "from-the-future" }"#).unwrap();
+        let (settings, problem) = Settings::load(&file);
+        assert_eq!(problem, None);
+        assert_eq!(settings.notes_setup().template, TemplateId::default());
+        settings.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).0, settings);
     }
 
     #[test]

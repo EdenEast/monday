@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use monday_core::capture::Notice;
 use monday_core::meeting::{MeetingId, SegmentId};
 use monday_core::models::Progress;
+use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
 
 use crate::hotkeys::Shortcuts;
@@ -111,6 +112,8 @@ pub struct AppState {
     /// The import in progress, from the moment it is asked for until its
     /// meeting is ready, it fails or it is cancelled.
     pub import: Option<Import>,
+    /// Every note template. Only the shell changes them.
+    pub templates: Vec<Template>,
     /// Meetings whose notes are being written.
     pub writing_notes: Vec<MeetingId>,
     /// The last notes error, shown with its meeting until retry.
@@ -141,7 +144,12 @@ pub struct Reaction {
 }
 
 impl AppState {
-    pub fn new(models_ready: bool, library: Library, settings: Settings) -> Self {
+    pub fn new(
+        models_ready: bool,
+        library: Library,
+        settings: Settings,
+        templates: Vec<Template>,
+    ) -> Self {
         Self {
             models: if models_ready {
                 ModelState::Ready
@@ -152,6 +160,7 @@ impl AppState {
             last: None,
             processing: Vec::new(),
             import: None,
+            templates,
             writing_notes: Vec::new(),
             notes_failure: None,
             problems: Vec::new(),
@@ -434,6 +443,7 @@ impl AppState {
             SettingsChange::Notes(choice) => new.notes = choice,
             SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
+            SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -524,7 +534,7 @@ mod tests {
         let library = Library::open(&monday_core::data_dir::DataDir::new(dir.path())).unwrap();
         (
             dir,
-            AppState::new(models_ready, library, Settings::default()),
+            AppState::new(models_ready, library, Settings::default(), Vec::new()),
         )
     }
 
