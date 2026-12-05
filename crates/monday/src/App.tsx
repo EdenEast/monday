@@ -19,6 +19,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notesLayout, setNotesLayout] = useState<NotesLayout>({});
   const [dragging, setDragging] = useState(false);
+  // At phone width the list and a meeting take turns on screen.
+  const [browsing, setBrowsing] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
 
   const run = useCallback((request: Promise<unknown>) => {
@@ -40,6 +42,7 @@ export function App() {
 
   const shown = overview?.shown ?? null;
   const revision = overview?.revision;
+  useEffect(() => setBrowsing(false), [shown]);
   useEffect(() => {
     if (shown === null) return setDetail(undefined);
     let current = true;
@@ -71,7 +74,13 @@ export function App() {
 
   function open(meeting: number) {
     setActive(results.find((result) => result.meeting.id === meeting)?.hits[0]?.segment);
+    setBrowsing(false);
     run(api.select(meeting));
+  }
+
+  function search(next: string) {
+    setQuery(next);
+    if (next.trim()) setBrowsing(true);
   }
 
   return (
@@ -83,7 +92,7 @@ export function App() {
         <span className="preview-label"><span />{overview.import?.status ?? "Local transcription"}</span>
         {overview.import
           ? <button className="secondary" onClick={() => run(api.cancelImport())}><X size={15} /> Cancel import</button>
-          : <button className="secondary" disabled={overview.models.kind !== "ready"} onClick={() => run(api.chooseImport())}><FileUp size={15} /> Import file</button>}
+          : !overview.settings.mobile && <button className="secondary" disabled={overview.models.kind !== "ready"} onClick={() => run(api.chooseImport())}><FileUp size={15} /> Import file</button>}
         <button className="secondary icon-button" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}><SettingsIcon size={16} /></button>
       </header>
 
@@ -99,16 +108,17 @@ export function App() {
         <ModelBanner models={overview.models} download={() => run(api.downloadModels())} />
       </div>
 
-      <div className="workspace">
-        <Library overview={overview} query={query} setQuery={setQuery} results={results} resultsFor={found.query}
-          open={open} openLive={() => { setActive(undefined); run(api.select(null)); }} />
+      <div className="workspace" data-view={detail && !browsing ? "meeting" : "list"}>
+        <Library overview={overview} query={query} setQuery={search} results={results} resultsFor={found.query}
+          open={open} openLive={() => { setActive(undefined); setBrowsing(false); run(api.select(null)); }}
+          browse={() => setBrowsing(true)} />
         {detail && detail.meeting.id === shown
           ? <MeetingPane key={shown} overview={overview} detail={detail} query={found.query} hits={hits}
               active={active} setActive={setActive} run={run} say={say} openSettings={() => setSettingsOpen(true)}
               notesLayout={notesLayout} setNotesLayout={setNotesLayout} />
           : <main className="meeting-pane">{shown === null && <div className="welcome">
               <h1>Ready to record</h1>
-              <p>Start a recording to see the live transcript here, or import an audio file. Transcription runs on this device.</p>
+              <p>Start a recording to see the live transcript here{overview.settings.mobile ? "" : ", or import an audio file"}. Transcription runs on this device.</p>
             </div>}</main>}
       </div>
 

@@ -1,4 +1,5 @@
 //! The shell: owns the engine, the UI state, the tray and the shortcuts.
+//! On Android the recording notification stands in for the tray.
 //!
 //! The engine and the UI state have separate locks, and neither is taken
 //! while holding the other. Sending a command can wait for the engine, the
@@ -29,6 +30,9 @@ use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::player::Player;
+#[cfg(mobile)]
+use crate::recorder::Recorder;
+#[cfg(desktop)]
 use crate::tray::Tray;
 use crate::views::{self, Overview};
 
@@ -51,6 +55,7 @@ pub struct Shell {
     bridge: Mutex<Option<JoinHandle<()>>>,
     ui: Mutex<Ui>,
     player: Mutex<Player<playback::Playback>>,
+    #[cfg(desktop)]
     tray: Tray,
     data_dir: DataDir,
     settings_path: PathBuf,
@@ -139,6 +144,7 @@ impl Shell {
                 shown: None,
             }),
             player: Mutex::new(Player::new()),
+            #[cfg(desktop)]
             tray: Tray::new(app)?,
             data_dir: data_dir.clone(),
             settings_path,
@@ -200,7 +206,10 @@ impl Shell {
         }
         if tray_changed {
             let (look, summary) = tray;
+            #[cfg(desktop)]
             self.on_main_thread(move |shell| shell.tray.show(look, &summary));
+            #[cfg(mobile)]
+            self.app.state::<Recorder>().show(look, summary);
         }
         result
     }
@@ -264,7 +273,16 @@ impl Shell {
         }
     }
 
+    /// Brings the window forward. On Android the app is its window, which
+    /// the user opens.
+    #[cfg_attr(mobile, expect(clippy::unused_self, reason = "desktop only"))]
     pub fn show_window(&self) {
+        #[cfg(desktop)]
+        self.show_desktop_window();
+    }
+
+    #[cfg(desktop)]
+    fn show_desktop_window(&self) {
         let Some(window) = self.app.get_webview_window("main") else {
             return;
         };

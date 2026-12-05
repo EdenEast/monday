@@ -149,7 +149,12 @@ export type Settings = { mic: string | null, output: string | null, gpu: boolean
 /**
  * Whether Monday registers its shortcuts itself.
  */
-ownShortcuts: boolean, record: ShortcutSetting, pause: ShortcutSetting, notes: NotesSettings, 
+ownShortcuts: boolean, 
+/**
+ * The Android app: no system audio, shortcuts, file dialogs or
+ * command-line notes providers (ARCHITECTURE D6).
+ */
+mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, notes: NotesSettings, 
 /**
  * In percent.
  */
@@ -189,7 +194,8 @@ builtInPrompt: string | null, placeholders: Array<Placeholder>, };
 
 export type TranscriptRow = { "kind": "line", id: number, at: number, text: string, voice: LineVoice, 
 /**
- * "Me", the speaker's name, or "Remote" before speakers are known.
+ * "Me", the speaker's name, or "Remote" (Android: "Room") before speakers
+ * are known.
  */
 name: string, } | { "kind": "pause", at: number, 
 /**

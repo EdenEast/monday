@@ -40,10 +40,14 @@ It is an open source alternative to Granola.
 
 - Windows is the first implemented platform.
 - Linux is second. macOS is welcome but not prioritised.
-- An Android client is planned for later. It is an on-device recorder (mainly mic, for in-person meetings) running the same Rust core. Android blocks capturing most call apps' audio, so it is not a call recorder.
+- The Android app is an on-device recorder (mainly mic, for in-person meetings) running the same Rust core. Android blocks capturing most call apps' audio, so it is not a call recorder.
 - Every OS-specific piece (audio capture, tray, hotkeys) sits behind a trait or in the desktop crate, so other platforms add an implementation rather than change callers.
 - Consequence of Android: the core crate must not depend on GPUI or on desktop-only crates. GPUI does not target Android.
 - **Built (Linux):** Wayland with PipeWire. X11 is not supported: GPUI is built with its Wayland backend only. The platform differences stay small: tray-icon's `ksni` backend (D3), a compositor-bound shortcut (D3), PipeWire loopback (D15), and a shared filter for PipeWire device listing and name lookup (D17). A Nix flake gives the development shell. On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including post-stop speaker separation. The desktop toggle started and stopped a recording with both tracks transcribed, and the tray icon was visible in Plasma. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
+- **Built (Android, emulator):** the Tauri app (D6) records the mic only. The phone sits among the speakers, so no voice is "Me". The mic feeds the system track, the one diarization splits into speakers, as an import does (D19), and the mic track stays silent. Lines read "Room" until speakers are known. On the x86_64 emulator it downloaded the models, recorded with the app in the background (Android reported the mic active and not silenced), and processed the meeting. The emulator has no audio input, so no speech went through the app; the CLI spike below covers transcription.
+- **Spike (Android):** `monday-cli` cross-compiles for `x86_64` and `arm64-v8a` with `cargo-ndk`, from the flake's `android` shell. On an x86_64 emulator on thor (Ivy Bridge: AVX, no AVX2 or BMI), it downloaded and verified the models over HTTPS and transcribed synthetic speech word for word, with speaker separation (RTF 0.15). Not yet run on a phone.
+  - ONNX Runtime comes from Microsoft's `onnxruntime-android` package, linked dynamically, on both ABIs. The build `ort` downloads by default needs AVX2 and BMI on x86_64, so it crashed on thor's emulator at start-up.
+  - Android has no XDG data folder, so `DataDir::default_root` is `None` there. The app passes its own folder, as `--data-dir` does.
 
 ### D2. Capture: two separate streams
 
@@ -112,10 +116,16 @@ It is an open source alternative to Granola.
 - Diarization runs after the meeting and attaches speakers to existing segments.
 - **May change** after real use. The alternative is a fast live draft plus an automatic higher-quality final pass.
 
-### D6. UI: GPUI on desktop, Compose on Android
+### D6. UI: one Tauri app on desktop and Android
 
-- The desktop UI is GPUI, pinned to a specific git revision because its API changes often.
-- The future Android UI is Kotlin with Jetpack Compose, calling the Rust core through UniFFI-generated bindings. Android needs Kotlin anyway for its foreground service, recording notification and permissions.
+- The first desktop UI is GPUI (`monday-native`), pinned to a specific git revision because its API changes often. The Tauri app (D21) is replacing it.
+- Android uses the same Tauri app, built with Tauri 2's Android support. The React page and the Tauri commands are shared, so there is one UI to keep up.
+- Android still needs some Kotlin: the foreground service and notification that keep a recording running, and the microphone permission. It is a small Tauri plugin inside the app's own Android project (`src-tauri/gen/android`): `RecorderPlugin` and `RecordingService`. `src/recorder.rs` drives it where the desktop drives the tray. The service runs with the microphone type while recording or paused, and with the data-sync type while a meeting is processed or models download.
+- `src-tauri` is a library with a mobile entry point (`lib.rs`); `main.rs` only calls it on desktop. `cfg(desktop)` keeps the tray, the single-instance lock and plugin, and the window's close-to-hide off Android. Global shortcuts are off through `OWN_SHORTCUT`.
+- At phone width the window shows the meeting list or one meeting, not both. Search stays on top of each, with a back button beside it on a meeting. Typing a search returns to the list.
+- The window hides what the phone cannot do, from `settings.mobile`: system audio and the output device, shortcuts, file import, **Save as…**, the export folder, and the Claude and Codex notes providers (they run command-line tools). Android's file dialogs return `content://` addresses, not paths, so import and save need more work there.
+- The meetings, models and settings live in the app's private folder (`app_data_dir`). The microphone and notification permissions are asked for at launch.
+- Rejected: Kotlin with Jetpack Compose, calling the core through UniFFI bindings. It would feel more native, but it means a second UI and a bindings crate. It was the plan until the desktop moved to Tauri.
 - Rule: the core crate never depends on a UI library. Each UI is a thin shell over the core's command and event API.
 
 ### D7. Speakers are labelled per meeting; no voice profiles
@@ -321,8 +331,7 @@ crates/
   core/      monday-core     Engine, pipeline, capture, inference, storage. No UI deps.
   native/    monday-native   Binary. GPUI window, tray, global hotkeys. Depends on core.
   cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, import a file, write notes, run the pipeline headless.
-  monday/    monday          Tauri desktop app (D21). Its own workspace.
-  (later) ffi/  monday-ffi   UniFFI bindings for Android.
+  monday/    monday          Tauri app for desktop (D21) and Android (D6). Its own workspace.
 ```
 
 - `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
@@ -385,7 +394,7 @@ engine.store().notes(meeting)?;
 
 `Config` also takes the capture source and the models, so tests run the whole engine with WAV replay and fake models.
 
-This shape maps directly to UniFFI later: commands become methods, events become a callback interface.
+The Tauri app wraps this shape directly, on desktop and Android: commands become Tauri commands, events become Tauri events.
 
 ## Data model
 
@@ -462,7 +471,8 @@ Spikes first, because each one can invalidate a decision.
 12. **Meeting notes** (#4, D4). **Done.**
 13. **Tauri desktop app** (D21). **Done** on Windows, without notes.
 14. **Note templates** (#13, D4). **Done.**
-15. **Later.** Source links (#14), re-transcribe action, Android via `monday-ffi`.
+15. **Android app** (D6). **Built** as a debug APK; tested on an emulator, not yet on a phone.
+16. **Later.** Source links (#14), re-transcribe action, import and save on Android, a release-signed APK.
 
 ## Risks
 

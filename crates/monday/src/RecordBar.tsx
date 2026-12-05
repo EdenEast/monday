@@ -36,7 +36,7 @@ export function RecordBar({ overview, run, started }: {
 function hint({ recording, processing, models, notice, settings }: Overview) {
   if (recording) {
     if (recording.paused) return "Nothing is being recorded";
-    return notice ?? "Your microphone and computer audio, on this device";
+    return notice ?? (settings.mobile ? "The room, through this phone's microphone" : "Your microphone and computer audio, on this device");
   }
   if (processing[0]) return `Processing the last meeting · ${percent(processing[0].progress)}`;
   if (models.kind !== "ready") return "Waiting for the speech models";

@@ -1,6 +1,6 @@
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
-import { ArrowDownRight, ChevronRight, FileText, LibraryBig, Mic, Search, Sparkles, X } from "lucide-react";
+import { ArrowDownRight, ChevronLeft, ChevronRight, FileText, LibraryBig, Mic, Search, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { libraryLabel, openBestMatch, searchLabel } from "./agent";
 import type { Hit, MeetingItem, Overview } from "./bindings";
@@ -18,20 +18,25 @@ type Props = {
   resultsFor: string;
   open: (meeting: number) => void;
   openLive: () => void;
+  /** Back to the list, at phone width. */
+  browse: () => void;
 };
 
-export function Library({ overview, query, setQuery, results, resultsFor, open, openLive }: Props) {
+export function Library({ overview, query, setQuery, results, resultsFor, open, openLive, browse }: Props) {
   const live = overview.recording?.meeting;
   const isLive = live !== undefined && overview.shown === live;
   const list = results.filter(({ meeting }) => meeting.id !== live);
   return (
     <aside className="library" aria-label="Meetings">
       <div className="library-title"><LibraryBig size={17} /><h2>Meetings</h2></div>
-      <InputGroup className="search">
-        <Search size={16} aria-hidden="true" />
-        <Input aria-label={searchLabel} placeholder="Search meetings or transcripts" value={query} onValueChange={setQuery} />
-        {query && <InputClear aria-label="Clear search" className="clear"><X size={15} /></InputClear>}
-      </InputGroup>
+      <div className="search-row">
+        <button type="button" className="secondary icon-button back-link" aria-label="All meetings" title="All meetings" onClick={browse}><ChevronLeft size={16} /></button>
+        <InputGroup className="search">
+          <Search size={16} aria-hidden="true" />
+          <Input aria-label={searchLabel} placeholder="Search meetings or transcripts" value={query} onValueChange={setQuery} />
+          {query && <InputClear aria-label="Clear search" className="clear"><X size={15} /></InputClear>}
+        </InputGroup>
+      </div>
       <div className="list-heading"><span>{query.trim() ? "Search results" : "Recent meetings"}</span><span>{list.length}</span></div>
       {live !== undefined && (
         <button className="live-link" aria-current={isLive ? "true" : undefined} onClick={openLive}>
@@ -60,7 +65,7 @@ export function Library({ overview, query, setQuery, results, resultsFor, open, 
         })}
       </Listbox>
       {!list.length && <p className="no-results">{query.trim() ? "No meetings match your search."
-        : live !== undefined ? "Your recording will appear here when it stops." : "No meetings yet. Start a recording or import a file."}</p>}
+        : live !== undefined ? "Your recording will appear here when it stops." : `No meetings yet. Start a recording${overview.settings.mobile ? "" : " or import a file"}.`}</p>}
       <BestMatch query={query.trim()} />
     </aside>
   );

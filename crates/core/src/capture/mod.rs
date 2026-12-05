@@ -64,8 +64,10 @@ pub enum Notice {
 
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // On Android the mic feeds the system track (see `cpal`).
         let track = |source: &Source| match source {
             Source::Mic => "microphone",
+            Source::System if cfg!(target_os = "android") => "microphone",
             Source::System => "system audio",
         };
         match self {

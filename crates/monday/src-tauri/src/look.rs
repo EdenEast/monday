@@ -1,4 +1,11 @@
 //! How the tray icon shows the app's state.
+//!
+//! Android has no tray: it uses [`Look`] only, for the recording
+//! notification (see `recorder`).
+#![cfg_attr(
+    mobile,
+    expect(dead_code, reason = "the icon and labels are the tray's")
+)]
 
 /// The tray icon's colour and shape, and its menu's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

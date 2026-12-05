@@ -16,6 +16,112 @@ build:
 run: build
     ./src-tauri/target/release/monday
 
+# Android tooling comes from the flake's `android` shell.
+android := "nix develop .#android --command"
+# Where `monday-cli` and its library go on the device.
+android_dir := "/data/local/tmp/monday"
+# Must match the ONNX Runtime version `ort-sys` expects.
+android_ort_version := "1.31.0"
+android_ort_sha256 := "72683787a80d0608a3121b967d8e1239aef48286826661c953211626690540a7"
+
+# Fetch Microsoft's ONNX Runtime for Android
+[unix]
+android-ort:
+    #!/usr/bin/env bash
+    # Used instead of the build `ort` downloads by default: that x86_64 build
+    # needs AVX2 and BMI, so it crashes on emulators on older CPUs. One
+    # source for both ABIs keeps phones and the emulator alike.
+    set -euo pipefail
+    dir=target/android-ort/{{ android_ort_version }}
+    [ -d "$dir/jni" ] && exit 0
+    mkdir -p "$dir"
+    aar="$dir/onnxruntime-android.aar"
+    curl -fsSLo "$aar" "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/{{ android_ort_version }}/onnxruntime-android-{{ android_ort_version }}.aar"
+    echo "{{ android_ort_sha256 }}  $aar" | sha256sum -c --quiet
+    unzip -q "$aar" 'jni/*' -d "$dir"
+    rm "$aar"
+
+# Build monday-cli for Android: abi is x86_64 (emulator) or arm64-v8a (phone)
+[unix]
+android-cli abi="x86_64": android-ort
+    ORT_LIB_PATH="$PWD/target/android-ort/{{ android_ort_version }}/jni/{{ abi }}" ORT_PREFER_DYNAMIC_LINK=1 \
+        {{ android }} cargo ndk -t {{ abi }} -P 26 build --release -p monday-cli
+
+# Build monday-cli and copy it to the connected device or emulator
+[unix]
+android-push abi="x86_64": (android-cli abi)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ abi }}" in
+        x86_64) triple=x86_64-linux-android ;;
+        arm64-v8a) triple=aarch64-linux-android ;;
+        *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
+    esac
+    {{ android }} sh -c '
+        adb shell mkdir -p {{ android_dir }}/data
+        adb push target/'"$triple"'/release/monday-cli {{ android_dir }}/
+        adb push target/android-ort/{{ android_ort_version }}/jni/{{ abi }}/libonnxruntime.so {{ android_dir }}/
+    '
+
+# Run the pushed monday-cli on the device, with its data in the device folder
+[unix]
+android-run *args:
+    {{ android }} adb shell "cd {{ android_dir }} && LD_LIBRARY_PATH=. ./monday-cli --data-dir data {{ args }}"
+
+# Build the Android app as a debug APK: abi is arm64-v8a (phone) or x86_64 (emulator)
+[unix]
+android-apk abi="arm64-v8a": android-ort
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ abi }}" in
+        x86_64) target=x86_64 ;;
+        arm64-v8a) target=aarch64 ;;
+        *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
+    esac
+    # The app links ONNX Runtime dynamically, so the APK carries it. The
+    # other ABI's libraries go, or this APK would carry them too.
+    ort="$PWD/target/android-ort/{{ android_ort_version }}/jni/{{ abi }}"
+    libs=crates/monday/src-tauri/gen/android/app/src/main/jniLibs
+    rm -rf "$libs"
+    mkdir -p "$libs/{{ abi }}"
+    cp "$ort/libonnxruntime.so" "$libs/{{ abi }}/"
+    cd crates/monday
+    # Gradle packs into the old APK in place and keeps its dead space.
+    rm -rf src-tauri/gen/android/app/build/outputs/apk
+    npm install --no-audit --no-fund
+    # Without debug info: with it the Rust library is over 300 MB, too big
+    # to send to a phone.
+    ORT_LIB_PATH="$ort" ORT_PREFER_DYNAMIC_LINK=1 \
+        CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=debuginfo \
+        nix develop ../..#android --command \
+        npm run tauri -- android build --debug --apk --target "$target"
+    # Named by ABI, so the phone's and the emulator's APKs can sit side by side.
+    cd ../..
+    mkdir -p target/android-apk
+    apk=target/android-apk/monday-{{ abi }}-debug.apk
+    cp crates/monday/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$apk"
+    echo "$PWD/$apk"
+
+# Install the debug APK on the connected device or emulator (set ANDROID_SERIAL to pick one)
+[unix]
+android-install abi="arm64-v8a":
+    {{ android }} adb install -r target/android-apk/monday-{{ abi }}-debug.apk
+
+# Start a headless emulator, creating its virtual device on first use
+[unix]
+android-emulator:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ android }} sh -c '
+        if ! avdmanager list avd -c 2>/dev/null | grep -qx monday; then
+            echo no | avdmanager create avd -n monday -d pixel_7 \
+                -k "system-images;android-36;default;x86_64"
+            sed -i "s/^hw.ramSize=.*/hw.ramSize=4096/" ~/.android/avd/monday.avd/config.ini
+        fi
+        exec emulator -avd monday -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -partition-size 8192 -cores 4
+    '
+
 # Cleanup Monday's build directories
 [unix]
 cleanup:

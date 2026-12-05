@@ -136,6 +136,10 @@ pub enum Models {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate fact for the window"
+)]
 pub struct Settings {
     pub mic: Option<String>,
     pub output: Option<String>,
@@ -144,6 +148,9 @@ pub struct Settings {
     pub export_folder: Option<String>,
     /// Whether Monday registers its shortcuts itself.
     pub own_shortcuts: bool,
+    /// The Android app: no system audio, shortcuts, file dialogs or
+    /// command-line notes providers (ARCHITECTURE D6).
+    pub mobile: bool,
     pub record: ShortcutSetting,
     pub pause: ShortcutSetting,
     pub notes: NotesSettings,
@@ -285,7 +292,8 @@ pub enum TranscriptRow {
         at: u64,
         text: String,
         voice: LineVoice,
-        /// "Me", the speaker's name, or "Remote" before speakers are known.
+        /// "Me", the speaker's name, or "Remote" (Android: "Room") before speakers
+        /// are known.
         name: String,
     },
     Pause {
@@ -574,6 +582,7 @@ impl Settings {
                 .as_ref()
                 .map(|folder| folder.display().to_string()),
             own_shortcuts: settings::OWN_SHORTCUT,
+            mobile: cfg!(mobile),
             record: shortcut(Shortcut::Record),
             pause: shortcut(Shortcut::Pause),
             notes: NotesSettings {

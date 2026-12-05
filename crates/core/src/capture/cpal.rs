@@ -15,6 +15,10 @@
 //!   meanwhile (the timeline fills it).
 //! - `Xrun` fires whenever loopback restarts after silence. It marks a gap,
 //!   not lost audio, so it is ignored.
+//! - Android lets no app record what others play, and its app records
+//!   in-person meetings (D1). There the mic feeds the system track, the one
+//!   diarization splits into speakers, as an import does. The mic track
+//!   opens no stream and stays silent, so no one is "Me".
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,6 +203,8 @@ struct Start {
 /// One track's stream and its repair state.
 struct Track {
     source: Source,
+    /// `None` when this platform records nothing on the track.
+    endpoint: Option<Endpoint>,
     filter: Option<String>,
     sink: SyncSender<Feed>,
     stream: Option<Stream>,
@@ -220,9 +226,11 @@ fn run(
     let host = cpal::default_host();
     let mut tracks = [Source::Mic, Source::System].map(|source| Track {
         source,
-        filter: match source {
-            Source::Mic => filters.mic.clone(),
-            Source::System => filters.system.clone(),
+        endpoint: endpoint(source),
+        filter: match endpoint(source) {
+            Some(Endpoint::Mic) => filters.mic.clone(),
+            Some(Endpoint::Loopback) => filters.system.clone(),
+            None => None,
         },
         sink: sinks.track(source).clone(),
         stream: None,
@@ -233,6 +241,9 @@ fn run(
     });
     let mut formats = [FALLBACK; 2];
     for (track, format) in tracks.iter_mut().zip(&mut formats) {
+        if track.endpoint.is_none() {
+            continue;
+        }
         match open(&host, track, start, errors) {
             Ok((stream, found, name)) => {
                 log::info!("{} capture on {name}, {found:?}", track.source.name());
@@ -300,6 +311,24 @@ fn run(
     }
 }
 
+/// What a track records from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Endpoint {
+    Mic,
+    /// An output device, read back.
+    Loopback,
+}
+
+/// What feeds the track on this platform (see the module docs for Android).
+fn endpoint(source: Source) -> Option<Endpoint> {
+    match source {
+        Source::Mic if cfg!(target_os = "android") => None,
+        Source::Mic => Some(Endpoint::Mic),
+        Source::System if cfg!(target_os = "android") => Some(Endpoint::Mic),
+        Source::System => Some(Endpoint::Loopback),
+    }
+}
+
 fn missing(track: &mut Track, reason: String, notices: &Sender<Notice>) {
     track.rebuild_at = Some(Instant::now() + RETRY);
     if !track.reported_missing {
@@ -346,17 +375,18 @@ fn open(
     start: Start,
     errors: &Sender<Control>,
 ) -> Result<(Stream, Format, String), String> {
-    let device = match (&track.filter, track.source) {
-        (Some(name), source) => {
-            find(host, source == Source::System, name).map_err(|e| e.to_string())?
+    let endpoint = track.endpoint.ok_or("this platform records nothing here")?;
+    let device = match (&track.filter, endpoint) {
+        (Some(name), endpoint) => {
+            find(host, endpoint == Endpoint::Loopback, name).map_err(|e| e.to_string())?
         }
-        (None, Source::Mic) => host.default_input_device(),
-        (None, Source::System) => host.default_output_device(),
+        (None, Endpoint::Mic) => host.default_input_device(),
+        (None, Endpoint::Loopback) => host.default_output_device(),
     }
     .ok_or("no such device")?;
-    let config = match track.source {
-        Source::Mic => device.default_input_config(),
-        Source::System => device.default_output_config(),
+    let config = match endpoint {
+        Endpoint::Mic => device.default_input_config(),
+        Endpoint::Loopback => device.default_output_config(),
     }
     .map_err(|e| e.to_string())?;
     let format = Format {

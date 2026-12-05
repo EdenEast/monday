@@ -231,7 +231,7 @@ export function MeetingPane({ overview, detail, query, hits, active, setActive, 
               <MenuContent className="menu">
                 <MenuItem value="rename">Rename meeting</MenuItem>
                 <MenuItem value="markdown">Copy as Markdown</MenuItem>
-                <MenuItem value="save">Save as…</MenuItem>
+                {!overview.settings.mobile && <MenuItem value="save">Save as…</MenuItem>}
                 <MenuSeparator />
                 <MenuItem value="delete" disabled={!deletable} destructive>Delete meeting…</MenuItem>
               </MenuContent>

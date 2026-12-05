@@ -323,18 +323,24 @@ pub fn change_setting(shell: State<'_, Shell>, change: SettingChange) {
     shell.change_setting(change.into());
 }
 
-/// Asks for the folder ready meetings are saved into.
+/// Asks for the folder ready meetings are saved into. Android has no
+/// folder picker; the window does not offer it there.
 #[tauri::command(async)]
 pub fn choose_export_folder(app: AppHandle) {
-    let chosen = app.clone();
-    file_dialog(&app)
-        .set_title("Save meetings here")
-        .pick_folder(move |folder| {
-            if let Some(folder) = folder.and_then(local) {
-                let change = SettingsChange::ExportFolder(Some(folder));
-                chosen.state::<Shell>().change_setting(change);
-            }
-        });
+    #[cfg(desktop)]
+    {
+        let chosen = app.clone();
+        file_dialog(&app)
+            .set_title("Save meetings here")
+            .pick_folder(move |folder| {
+                if let Some(folder) = folder.and_then(local) {
+                    let change = SettingsChange::ExportFolder(Some(folder));
+                    chosen.state::<Shell>().change_setting(change);
+                }
+            });
+    }
+    #[cfg(mobile)]
+    drop(app);
 }
 
 /// Starts waiting for a shortcut's new keys, or stops. No shortcut acts
@@ -375,13 +381,16 @@ fn given(text: &str) -> Option<String> {
 /// A file dialog that belongs to the window.
 fn file_dialog(app: &AppHandle) -> FileDialogBuilder<Wry> {
     let dialog = app.dialog().file();
-    match app.get_webview_window("main") {
-        Some(window) => dialog.set_parent(&window),
-        None => dialog,
+    #[cfg(desktop)]
+    if let Some(window) = app.get_webview_window("main") {
+        return dialog.set_parent(&window);
     }
+    dialog
 }
 
-/// Desktop dialogs always return local paths.
+/// Desktop dialogs always return local paths. Android's return
+/// `content://` addresses, which this skips; the window does not offer
+/// those dialogs there.
 fn local(path: FilePath) -> Option<std::path::PathBuf> {
     path.into_path().ok()
 }

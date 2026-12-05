@@ -63,34 +63,42 @@ function Settings({ overview: { settings, recording }, run, edit, edited }: {
     if (settings.gpu) run(api.gpuProblem().then(setGpuProblem));
   }, [settings.gpu, run]);
 
+  const refreshRow = <div className="setting-row">
+    <button className="secondary" onClick={refresh}>Refresh devices</button>
+    {recording && <small>Device changes apply to the next recording.</small>}
+  </div>;
+  // The phone records only its microphone and has no global shortcuts or
+  // folder picker (ARCHITECTURE D6).
+  const { mobile } = settings;
+
   return <>
-    <Section title="Recording shortcut" hint="Starts and stops recording from any app.">
-      <Shortcut which="record" setting={settings.record} own={settings.ownShortcuts} command="toggle" run={run} change={change} />
-    </Section>
-    <Section title="Pause shortcut" hint="Pauses and resumes a recording. Nothing is recorded while paused.">
-      <Shortcut which="pause" setting={settings.pause} own={settings.ownShortcuts} command="pause" run={run} change={change} />
-    </Section>
+    {!mobile && <>
+      <Section title="Recording shortcut" hint="Starts and stops recording from any app.">
+        <Shortcut which="record" setting={settings.record} own={settings.ownShortcuts} command="toggle" run={run} change={change} />
+      </Section>
+      <Section title="Pause shortcut" hint="Pauses and resumes a recording. Nothing is recorded while paused.">
+        <Shortcut which="pause" setting={settings.pause} own={settings.ownShortcuts} command="pause" run={run} change={change} />
+      </Section>
+    </>}
     <Section title="Microphone" hint="Recorded as “Me”.">
       <DeviceSelect label="Microphone" chosen={settings.mic} names={devices?.inputs ?? []} choose={(device) => change({ kind: "mic", device })} />
+      {mobile && refreshRow}
     </Section>
-    <Section title="Output" hint="Monday records what plays here, and plays meeting audio here.">
+    {!mobile && <Section title="Output" hint="Monday records what plays here, and plays meeting audio here.">
       <DeviceSelect label="Output" chosen={settings.output} names={devices?.outputs ?? []} choose={(device) => change({ kind: "output", device })} />
-      <div className="setting-row">
-        <button className="secondary" onClick={refresh}>Refresh devices</button>
-        {recording && <small>Device changes apply to the next recording.</small>}
-      </div>
-    </Section>
-    <NotesSettings settings={settings.notes} change={change} />
+      {refreshRow}
+    </Section>}
+    <NotesSettings settings={settings.notes} mobile={mobile} change={change} />
     <Section title="Note templates" hint="The prompts notes are written with. The default is used for automatic notes, and can be changed for each meeting.">
       <TemplateList settings={settings.notes} edit={edit} focus={edited} choose={(template) => change({ kind: "notesTemplate", template })} />
     </Section>
-    <Section title="Save meetings as Markdown" hint="Each meeting is saved in this folder once it is ready, such as an Obsidian vault.">
+    {!mobile && <Section title="Save meetings as Markdown" hint="Each meeting is saved in this folder once it is ready, such as an Obsidian vault.">
       <p className="setting-value">{settings.exportFolder ?? "Off"}</p>
       <div className="setting-row">
         <button className="secondary" onClick={() => run(api.chooseExportFolder())}>Choose folder…</button>
         {settings.exportFolder !== null && <button className="secondary" onClick={() => change({ kind: "exportOff" })}>Turn off</button>}
       </div>
-    </Section>
+    </Section>}
     {settings.gpuSupported && <Section title="Speech processing" hint="The graphics card frees up the processor but is rarely faster. Applies to the next recording.">
       <select aria-label="Speech processing" value={settings.gpu ? "gpu" : "cpu"}
         onChange={({ currentTarget }) => change({ kind: "gpu", on: currentTarget.value === "gpu" })}>
@@ -102,20 +110,24 @@ function Settings({ overview: { settings, recording }, run, edit, edited }: {
   </>;
 }
 
-const notesChoices: ReadonlyArray<{ value: NotesChoice; label: string }> = [
-  { value: "off", label: "Off" },
-  { value: "ollama", label: "Ollama" },
-  { value: "claude", label: "Claude" },
-  { value: "codex", label: "Codex" },
+/** `cli` runs a command-line tool, which the phone does not have. */
+const notesChoices: ReadonlyArray<{ value: NotesChoice; label: string; cli: boolean }> = [
+  { value: "off", label: "Off", cli: false },
+  { value: "ollama", label: "Ollama", cli: false },
+  { value: "claude", label: "Claude", cli: true },
+  { value: "codex", label: "Codex", cli: true },
 ];
 
-function NotesSettings({ settings, change }: { settings: NotesPreferences; change: (change: SettingChange) => void }) {
+function NotesSettings({ settings, mobile, change }: {
+  settings: NotesPreferences; mobile: boolean; change: (change: SettingChange) => void;
+}) {
+  const choices = notesChoices.filter(({ cli }) => !(mobile && cli));
   return <Section title="Meeting notes" hint="Write a summary, decisions and action items from a completed transcript.">
     <select aria-label="Notes provider" value={settings.choice} onChange={({ currentTarget }) => {
-      const choice = notesChoices.find(({ value }) => value === currentTarget.value);
+      const choice = choices.find(({ value }) => value === currentTarget.value);
       if (choice) change({ kind: "notes", choice: choice.value });
     }}>
-      {notesChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
     </select>
     {settings.choice === "ollama" && <OllamaSettings settings={settings} change={change} />}
     {(settings.choice === "claude" || settings.choice === "codex") && <p className="setting-row">

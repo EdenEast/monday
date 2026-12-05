@@ -25,8 +25,8 @@ pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Alt+P";
 /// Whether Monday registers its shortcuts itself. Wayland gives global
 /// shortcuts only to the compositor, so on Linux the user binds keys there
 /// to `monday toggle` and `monday pause` instead, and the hotkey
-/// settings are unused.
-pub const OWN_SHORTCUT: bool = cfg!(not(target_os = "linux"));
+/// settings are unused. Android has no global shortcuts.
+pub const OWN_SHORTCUT: bool = cfg!(not(any(target_os = "linux", mobile)));
 
 /// Monday's global shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -57,17 +57,26 @@ pub fn speaker_name(speaker: &Speaker) -> String {
         .unwrap_or_else(|| format!("Speaker {}", speaker.ordinal))
 }
 
-/// "Me", the speaker's name, "Speaker N", or "Remote" before diarization.
+/// "Me", the speaker's name, "Speaker N", or [`UNKNOWN`] before
+/// diarization.
 pub fn voice_name(speakers: &[Speaker], voice: Voice) -> String {
     match voice {
         Voice::Me => "Me".into(),
-        Voice::Remote(None) => "Remote".into(),
+        Voice::Remote(None) => UNKNOWN.into(),
         Voice::Remote(Some(id)) => speakers
             .iter()
             .find(|s| s.id == id)
-            .map_or_else(|| "Remote".into(), speaker_name),
+            .map_or_else(|| UNKNOWN.into(), speaker_name),
     }
 }
+
+/// A system-track speaker not yet told apart. On Android that track is the
+/// room's microphone, not a call (see `capture::cpal`).
+const UNKNOWN: &str = if cfg!(target_os = "android") {
+    "Room"
+} else {
+    "Remote"
+};
 
 /// The meeting's title, or "Meeting N".
 pub fn meeting_title(meeting: &Meeting) -> String {

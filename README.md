@@ -4,7 +4,7 @@ A privacy-first meeting recorder and transcriber that runs fully on your device.
 
 It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. It can also import a recording made elsewhere, such as on a phone, and write meeting notes: a summary, decisions and action items. Notes come from a local model through Ollama, or from your own Claude or Codex subscription when you ask. Nothing leaves the machine by default; the only network call is the one-time model download.
 
-Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android comes later.
+Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android is in progress: the app builds as a debug APK and records, transcribes and processes on an x86_64 emulator. It has not yet run on a phone.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decisions.
 
@@ -117,6 +117,29 @@ Linux support targets Wayland with PipeWire. X11 is not supported.
 
 - **Tray.** The tray icon is a StatusNotifierItem over D-Bus. KDE, COSMIC, waybar and DankMaterialShell show it; GNOME needs the AppIndicator extension. Without a tray, run `monday-native` again to open the window.
 - **System audio.** Monday records what plays on the chosen output through PipeWire. Microphone selection excludes output loopback devices, including when an input and output share a name. Under plain ALSA it can record the mic only.
+
+### Android
+
+Android is in progress. The Android app is the same Tauri app as the desktop one, recording the phone's microphone only. It is for in-person meetings, so every voice is split into speakers; none is "Me". The `android` dev shell has the SDK, NDK, emulator and `cargo-ndk`; the recipes enter it themselves.
+
+```sh
+just android-apk                   # debug APK for a phone (arm64-v8a), in target/android-apk/
+just android-apk x86_64            # the same for the emulator
+just android-install x86_64        # adb install it (the default is arm64-v8a)
+```
+
+On first launch the app asks for the microphone and notifications, then downloads the models (about 1 GB). A notification shows while it records or processes, so Android keeps it running in the background. Import, **Save as…**, the export folder and the Claude and Codex notes providers are desktop-only for now.
+
+`monday-cli` also runs on a device or emulator over `adb`:
+
+```sh
+just android-emulator              # headless x86_64 emulator; leave it running
+just android-push                  # build monday-cli and copy it over (arm64-v8a for a phone)
+just android-run models download
+just android-run transcribe speech.wav --diarize   # after: adb push speech.wav /data/local/tmp/monday/
+```
+
+To use a phone plugged into another machine, run its adb server with `adb -a nodaemon server start` there, and point this machine at it with `export ADB_SERVER_SOCKET=tcp:<that machine>:5037`. Both must run the same adb version.
 
 ## Checks
 

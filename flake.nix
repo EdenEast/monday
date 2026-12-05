@@ -11,6 +11,26 @@
       devShells = forEachSystem (system:
         let
           pkgs = import nixpkgs { inherit system; };
+          # The Android SDK is unfree and needs its licence accepted.
+          pkgsAndroid = import nixpkgs {
+            inherit system;
+            config = {
+              allowUnfree = true;
+              android_sdk.accept_license = true;
+            };
+          };
+          androidSdk = pkgsAndroid.androidenv.composeAndroidPackages {
+            platformVersions = [ "36" ];
+            buildToolsVersions = [ "36.0.0" ];
+            includeNDK = true;
+            ndkVersion = "29.0.14206865";
+            # An x86_64 image so the emulator runs under KVM.
+            includeEmulator = true;
+            includeSystemImages = true;
+            systemImageTypes = [ "default" ];
+            abiVersions = [ "x86_64" ];
+          };
+          sdk = "${androidSdk.androidsdk}/libexec/android-sdk";
           # Loaded with dlopen at run time, so they must be on the library path.
           runtimeLibs = with pkgs; [
             wayland
@@ -21,7 +41,7 @@
             # The Tauri CLI that npm installs links to liblzma.
             xz
           ];
-        in {
+        in rec {
           default = pkgs.mkShell {
             packages = with pkgs; [
               # The toolchain itself comes from rust-toolchain.toml.
@@ -56,6 +76,31 @@
             shellHook = ''
               export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH:$XDG_DATA_DIRS"
             '';
+          };
+
+          # The desktop shell plus the Android SDK, NDK and emulator:
+          # `nix develop .#android`. Build scripts such as ort's and libopus's
+          # still run on the host, so they keep the desktop shell's tools.
+          android = pkgs.mkShell {
+            inputsFrom = [ default ];
+            packages = [
+              androidSdk.androidsdk
+              pkgs.cargo-ndk
+              pkgs.unzip
+              pkgs.jdk17
+            ];
+
+            ANDROID_HOME = sdk;
+            ANDROID_SDK_ROOT = sdk;
+            ANDROID_NDK_HOME = "${sdk}/ndk/29.0.14206865";
+            # Tauri's name for the NDK.
+            NDK_HOME = "${sdk}/ndk/29.0.14206865";
+            JAVA_HOME = pkgs.jdk17.home;
+            # `inputsFrom` passes packages on, not variables: the Tauri CLI
+            # still needs liblzma.
+            LD_LIBRARY_PATH = default.LD_LIBRARY_PATH;
+
+            shellHook = default.shellHook;
           };
         });
     };

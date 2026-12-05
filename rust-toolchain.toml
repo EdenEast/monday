@@ -2,3 +2,5 @@
 # Pinned stable, the version the spikes were built and measured with.
 channel = "1.98.1"
 components = ["rustfmt", "clippy"]
+# The Android app (D6): a phone, and the x86_64 emulator.
+targets = ["aarch64-linux-android", "x86_64-linux-android"]

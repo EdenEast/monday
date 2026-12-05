@@ -42,6 +42,9 @@ button svg, .topbar svg, .library-title svg { flex: none; }
   display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 10px;
   background: #fcfdfb; color: var(--muted); border: 1px solid #cfd8ce; border-radius: 8px;
 }
+.search-row { display: flex; gap: 8px; flex: none; }
+.search-row .search { flex: 1; min-width: 0; }
+.library .back-link { display: none; }
 .search:focus-within { outline: 2px solid #42745e; outline-offset: 2px; }
 .search input { flex: 1; width: 0; min-width: 0; border: 0; background: transparent; outline: none; color: var(--ink); font-size: 12px; }
 .search input::placeholder { color: var(--muted); }
@@ -142,7 +145,8 @@ button:disabled { cursor: default; }
 .banner .secondary { flex: none; }
 .meeting em { font-style: normal; font-weight: 620; color: #7a5b1e; }
 .meeting em[data-state="failed"], .state[data-state="failed"] { color: #96382f; }
-.title-row h1 { flex: 1; min-width: 0; }
+/* Below about 16rem the title would break mid-word, so the actions wrap under it. */
+.title-row h1 { flex: 1 1 16rem; min-width: 0; }
 .title-actions, .title-form, .matches, .setting-row, .move-to, .dialog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .title-form { flex: 1; min-width: 220px; }
 .title-field { flex: 1; min-width: 0; }
@@ -304,11 +308,15 @@ kbd { padding: 5px 9px; font: inherit; font-size: 12px; font-weight: 620; color:
   .app { grid-template-rows: 48px auto minmax(0, 1fr) auto; }
   .topbar { padding-inline: 12px; }
   .topbar-divider, .workspace-label { display: none; }
-  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(110px, 34%) minmax(0, 1fr); }
+  /* The list and a meeting take turns; search stays on top of both. */
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .workspace[data-view="list"] { grid-template-rows: minmax(0, 1fr); }
+  .workspace[data-view="list"] .meeting-pane { display: none; }
+  .workspace[data-view="meeting"] .library > :not(.search-row) { display: none; }
+  .workspace[data-view="meeting"] .back-link { display: grid; place-items: center; }
   .library { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; }
-  .library-title { margin-bottom: 6px; }
+  .library-title, .agent-card { display: none; }
   .list-heading { margin-top: 10px; }
-  .agent-card { margin-top: 0; }
   .detail-header { padding: 10px 15px; }
   .title-row { margin-block: 4px; }
   .transcript-toolbar { min-height: 40px; padding-block: 4px; }
