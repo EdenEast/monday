@@ -28,6 +28,9 @@ pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Alt+P";
 /// settings are unused. Android has no global shortcuts.
 pub const OWN_SHORTCUT: bool = cfg!(not(any(target_os = "linux", mobile)));
 
+/// Whether this build is the mobile (Android) app.
+pub const MOBILE: bool = cfg!(mobile);
+
 /// Monday's global shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
@@ -148,8 +151,9 @@ pub struct Settings {
     /// The template for notes unless the user picks another for a meeting.
     /// Text, so a template this version does not know is kept.
     pub notes_template: String,
-    /// Where Ollama listens.
-    pub ollama_url: String,
+    /// Where Ollama listens. Defaults to localhost on desktop; `None` on
+    /// mobile until the user sets one.
+    pub ollama_url: Option<String>,
     /// The Ollama model that writes notes.
     pub ollama_model: Option<String>,
     /// The model `claude` uses; `None` is its default.
@@ -173,7 +177,7 @@ impl Default for Settings {
             notes: NotesChoice::Off,
             auto_notes: false,
             notes_template: TemplateId::default().to_string(),
-            ollama_url: DEFAULT_OLLAMA_URL.to_owned(),
+            ollama_url: default_ollama_url(MOBILE),
             ollama_model: None,
             claude_model: None,
             codex_model: None,
@@ -222,14 +226,24 @@ impl Settings {
         f64::from(self.playback_speed.clamp(50, 300)) / 100.0
     }
 
+    /// Where Ollama listens, if an address is set. Blank values count as unset.
+    pub fn ollama_url(&self) -> Option<&str> {
+        self.ollama_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+    }
+
     /// Who writes notes, and how without asking.
     pub fn notes_setup(&self) -> NotesSetup {
         let provider = match self.notes {
             NotesChoice::Off => None,
-            NotesChoice::Ollama => self.ollama_model.clone().map(|model| Provider::Ollama {
-                url: self.ollama_url.clone(),
-                model,
-            }),
+            NotesChoice::Ollama => self.ollama_url().zip(self.ollama_model.as_deref()).map(
+                |(url, model)| Provider::Ollama {
+                    url: url.to_owned(),
+                    model: model.to_owned(),
+                },
+            ),
             NotesChoice::Claude => Some(Provider::Claude {
                 model: self.claude_model.clone(),
             }),
@@ -281,16 +295,23 @@ impl Settings {
     }
 }
 
-/// Cleans up a user-entered Ollama address. Blank goes back to the default,
-/// and a bare host gets `http://` so the client can connect.
-pub fn normalize_ollama_url(raw: &str) -> String {
+/// The default Ollama address for a platform: localhost on desktop, none on
+/// mobile (where no Ollama runs on the device).
+pub fn default_ollama_url(mobile: bool) -> Option<String> {
+    (!mobile).then(|| DEFAULT_OLLAMA_URL.to_owned())
+}
+
+/// Cleans up a user-entered Ollama address. Blank goes back to the platform
+/// default (`DEFAULT_OLLAMA_URL` on desktop, `None` on mobile), and a bare
+/// host gets `http://` so the client can connect.
+pub fn normalize_ollama_url(raw: &str, mobile: bool) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        DEFAULT_OLLAMA_URL.to_owned()
+        default_ollama_url(mobile)
     } else if trimmed.contains("://") {
-        trimmed.to_owned()
+        Some(trimmed.to_owned())
     } else {
-        format!("http://{trimmed}")
+        Some(format!("http://{trimmed}"))
     }
 }
 
@@ -384,7 +405,7 @@ mod tests {
             notes: NotesChoice::Codex,
             auto_notes: true,
             notes_template: "standup".to_owned(),
-            ollama_url: "http://127.0.0.1:9999".to_owned(),
+            ollama_url: Some("http://127.0.0.1:9999".to_owned()),
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
@@ -509,15 +530,51 @@ mod tests {
 
     #[test]
     fn ollama_urls_are_normalised() {
-        assert_eq!(normalize_ollama_url(""), DEFAULT_OLLAMA_URL);
-        assert_eq!(normalize_ollama_url("   "), DEFAULT_OLLAMA_URL);
         assert_eq!(
-            normalize_ollama_url(" 192.168.1.10:11434 "),
-            "http://192.168.1.10:11434"
+            normalize_ollama_url("", false),
+            Some(DEFAULT_OLLAMA_URL.to_owned())
         );
         assert_eq!(
-            normalize_ollama_url("https://ollama.example.ts.net"),
-            "https://ollama.example.ts.net"
+            normalize_ollama_url("   ", false),
+            Some(DEFAULT_OLLAMA_URL.to_owned())
+        );
+        assert_eq!(normalize_ollama_url("", true), None);
+        assert_eq!(normalize_ollama_url("   ", true), None);
+        for mobile in [false, true] {
+            assert_eq!(
+                normalize_ollama_url(" 192.168.1.10:11434 ", mobile),
+                Some("http://192.168.1.10:11434".to_owned())
+            );
+            assert_eq!(
+                normalize_ollama_url("https://ollama.example.ts.net", mobile),
+                Some("https://ollama.example.ts.net".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn ollama_notes_stay_off_without_an_address() {
+        let mut settings = Settings {
+            notes: NotesChoice::Ollama,
+            ollama_url: None,
+            ollama_model: Some("qwen3.5:2b".to_owned()),
+            ..Settings::default()
+        };
+        assert_eq!(settings.ollama_url(), None);
+        assert_eq!(settings.notes_setup().provider, None);
+
+        // A blank string from a hand-edited file also counts as unset.
+        settings.ollama_url = Some("   ".to_owned());
+        assert_eq!(settings.ollama_url(), None);
+        assert_eq!(settings.notes_setup().provider, None);
+
+        settings.ollama_url = Some("http://100.64.0.5:11434".to_owned());
+        assert_eq!(
+            settings.notes_setup().provider,
+            Some(Provider::Ollama {
+                url: "http://100.64.0.5:11434".to_owned(),
+                model: "qwen3.5:2b".to_owned(),
+            })
         );
     }
 }

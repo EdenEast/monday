@@ -307,7 +307,9 @@ pub fn devices(shell: State<'_, Shell>) -> Answer<Devices> {
 
 #[tauri::command(async)]
 pub fn ollama_models(shell: State<'_, Shell>) -> Answer<Vec<String>> {
-    let url = shell.read(|state| state.settings.ollama_url.clone());
+    let Some(url) = shell.read(|state| state.settings.ollama_url().map(str::to_owned)) else {
+        return Err("Enter an Ollama server address first.".into());
+    };
     monday_core::notes::ollama::models(&url).map_err(text)
 }
 

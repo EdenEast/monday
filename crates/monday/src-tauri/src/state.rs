@@ -477,7 +477,8 @@ impl AppState {
             SettingsChange::ExportFolder(folder) => new.export_folder = folder,
             SettingsChange::Notes(choice) => new.notes = choice,
             SettingsChange::OllamaUrl(url) => {
-                new.ollama_url = crate::settings::normalize_ollama_url(&url);
+                new.ollama_url =
+                    crate::settings::normalize_ollama_url(&url, crate::settings::MOBILE);
             }
             SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
@@ -889,5 +890,36 @@ mod tests {
         assert!(!state.is_importing());
         assert!(state.processing.is_empty());
         assert_eq!(state.problems.len(), 1);
+    }
+
+    #[test]
+    fn changing_the_ollama_address_updates_the_engine_and_saves() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        state.apply_settings(SettingsChange::Notes(crate::settings::NotesChoice::Ollama), None, &path);
+        state.apply_settings(SettingsChange::OllamaModel("qwen3.5:2b".into()), None, &path);
+
+        let commands = state.apply_settings(
+            SettingsChange::OllamaUrl("100.64.0.5:11434".into()),
+            None,
+            &path,
+        );
+        assert_eq!(
+            state.settings.ollama_url.as_deref(),
+            Some("http://100.64.0.5:11434")
+        );
+        assert_eq!(commands, [Command::UseNotes(state.settings.notes_setup())]);
+        assert_eq!(
+            Settings::load(&path).0.ollama_url.as_deref(),
+            Some("http://100.64.0.5:11434")
+        );
+
+        // Saving the same address again does not resend UseNotes.
+        let commands = state.apply_settings(
+            SettingsChange::OllamaUrl("http://100.64.0.5:11434".into()),
+            None,
+            &path,
+        );
+        assert_eq!(commands, []);
     }
 }

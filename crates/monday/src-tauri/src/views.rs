@@ -163,7 +163,7 @@ pub struct Settings {
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct NotesSettings {
     pub choice: NotesChoice,
-    pub ollama_url: String,
+    pub ollama_url: Option<String>,
     pub ollama_model: Option<String>,
     pub auto_notes: bool,
     pub recipient: Option<String>,
@@ -585,12 +585,14 @@ impl Settings {
         let settings = &state.settings;
         let recipient = match settings.notes {
             NotesChoice::Off => None,
-            NotesChoice::Ollama => (!notes::Provider::Ollama {
-                url: settings.ollama_url.clone(),
-                model: String::new(),
-            }
-            .stays_on_device())
-            .then(|| "another computer".to_owned()),
+            NotesChoice::Ollama => settings.ollama_url().and_then(|url| {
+                (!notes::Provider::Ollama {
+                    url: url.to_owned(),
+                    model: String::new(),
+                }
+                .stays_on_device())
+                .then(|| "another computer".to_owned())
+            }),
             NotesChoice::Claude => notes::ProviderKind::Claude.company().map(str::to_owned),
             NotesChoice::Codex => notes::ProviderKind::Codex.company().map(str::to_owned),
         };
@@ -615,7 +617,7 @@ impl Settings {
             pause: shortcut(Shortcut::Pause),
             notes: NotesSettings {
                 choice: settings.notes,
-                ollama_url: settings.ollama_url.clone(),
+                ollama_url: settings.ollama_url().map(str::to_owned),
                 ollama_model: settings.ollama_model.clone(),
                 auto_notes: settings.auto_notes,
                 recipient,
@@ -929,5 +931,26 @@ mod tests {
             .finish_processing(meeting, &Processed::default(), UNIX_EPOCH + at(50))
             .unwrap();
         assert_eq!(end(&mut state), 20_000);
+    }
+
+    #[test]
+    fn ollama_recipient_reflects_whether_the_address_is_unset_local_or_remote() {
+        let (_dir, _store, mut state) = setup();
+        state.settings.notes = NotesChoice::Ollama;
+
+        state.settings.ollama_url = None;
+        let unset = Overview::new(&state, 0, 0).settings.notes;
+        assert_eq!(unset.ollama_url, None);
+        assert_eq!(unset.recipient, None);
+
+        state.settings.ollama_url = Some("http://localhost:11434".to_owned());
+        let local = Overview::new(&state, 0, 0).settings.notes;
+        assert_eq!(local.ollama_url.as_deref(), Some("http://localhost:11434"));
+        assert_eq!(local.recipient, None);
+
+        state.settings.ollama_url = Some("http://100.64.0.5:11434".to_owned());
+        let remote = Overview::new(&state, 0, 0).settings.notes;
+        assert_eq!(remote.ollama_url.as_deref(), Some("http://100.64.0.5:11434"));
+        assert_eq!(remote.recipient.as_deref(), Some("another computer"));
     }
 }

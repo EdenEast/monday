@@ -234,6 +234,13 @@ function NotesPage({ settings, mobile, change }: {
   const autoNotes = canAutoWriteNotes(settings);
   // `recipient` is for the chosen provider, so it says nothing about Ollama while another is chosen.
   const ollamaRecipient = settings.choice === "ollama" ? settings.recipient : null;
+  const ollamaDestination = settings.ollamaUrl === null
+    ? undefined
+    : ollamaRecipient !== null
+      ? <><Cloud size={13} aria-hidden="true" /> Transcript is sent to {ollamaRecipient}</>
+      : mobile && settings.choice !== "ollama"
+        ? undefined
+        : <><Lock size={13} aria-hidden="true" /> Transcript stays on this device</>;
 
   return (
     <>
@@ -246,9 +253,7 @@ function NotesPage({ settings, mobile, change }: {
 
       <div className="choices" role="radiogroup" aria-label="Notes provider">
         <ProviderChoice choice="ollama" settings={settings} change={change} name="Ollama"
-          destination={ollamaRecipient === null
-            ? <><Lock size={13} aria-hidden="true" /> Transcript stays on this device</>
-            : <><Cloud size={13} aria-hidden="true" /> Transcript is sent to {ollamaRecipient}</>}
+          destination={ollamaDestination}
           detail={mobile || ollamaRecipient !== null ? "Connects to an Ollama server" : "Runs a local model"}>
           {settings.choice === "ollama" && <OllamaModelPicker settings={settings} mobile={mobile} change={change} />}
         </ProviderChoice>
@@ -321,18 +326,31 @@ function ProviderChoice({ choice, settings, change, name, destination, detail, c
   );
 }
 
+const DEFAULT_OLLAMA_URL = "http://localhost:11434";
+
+function normalizeOllamaUrl(raw: string, mobile: boolean): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return mobile ? null : DEFAULT_OLLAMA_URL;
+  return trimmed.includes("://") ? trimmed : `http://${trimmed}`;
+}
+
 function OllamaModelPicker({ settings, mobile, change }: {
   settings: NotesPreferences;
   mobile: boolean;
   change: (change: SettingChange) => void;
 }) {
-  const [url, setUrl] = useState(settings.ollamaUrl);
-  useEffect(() => setUrl(settings.ollamaUrl), [settings.ollamaUrl]);
+  const savedUrl = settings.ollamaUrl;
+  const [url, setUrl] = useState(savedUrl ?? "");
+  useEffect(() => setUrl(savedUrl ?? ""), [savedUrl]);
 
   const [result, setResult] = useState<{ models: string[] } | { error: string }>();
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
+    if (savedUrl === null) {
+      setResult(undefined);
+      return;
+    }
     let current = true;
     setResult(undefined);
     api.ollamaModels().then(
@@ -340,64 +358,71 @@ function OllamaModelPicker({ settings, mobile, change }: {
       (error: unknown) => { if (current) setResult({ error: String(error) }); },
     );
     return () => { current = false; };
-  }, [settings.ollamaUrl, refresh]);
+  }, [savedUrl, refresh]);
 
   const trimmedUrl = url.trim();
-  const normalizedUrl = !trimmedUrl
-    ? "http://localhost:11434"
-    : trimmedUrl.includes("://") ? trimmedUrl : `http://${trimmedUrl}`;
-  const urlDirty = normalizedUrl !== settings.ollamaUrl;
+  const normalizedUrl = normalizeOllamaUrl(url, mobile);
+  const urlDirty = normalizedUrl !== savedUrl;
+  const loading = savedUrl !== null && result === undefined;
 
-  function connect() {
+  function commitUrl() {
     if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
-    else setRefresh((count) => count + 1);
   }
 
-  const connected = result !== undefined && "models" in result;
+  function submit() {
+    if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
+    else if (savedUrl !== null) setRefresh((count) => count + 1);
+  }
+
+  const connected = savedUrl !== null && result !== undefined && "models" in result;
   const models = connected ? result.models : [];
   const chosen = settings.ollamaModel;
   const showModelPicker = connected && models.length > 0;
+  const buttonLabel = urlDirty
+    ? (normalizedUrl === null ? "Clear" : "Connect")
+    : (savedUrl === null ? "Connect" : "Refresh");
+  const buttonDisabled = !urlDirty && (savedUrl === null || loading);
 
   return (
     <>
-      {mobile && (
-        <form className="choice-extra ollama-url-form" onSubmit={(event) => { event.preventDefault(); connect(); }}>
-          <input
-            type="text"
-            inputMode="url"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            aria-label="Ollama server URL"
-            placeholder="http://192.168.1.10:11434"
-            value={url}
-            onChange={({ currentTarget }) => setUrl(currentTarget.value)}
-          />
-          <button type="submit" className="btn" disabled={result === undefined}>
-            <RefreshCw size={13} aria-hidden="true" /> {urlDirty ? "Connect" : "Refresh"}
-          </button>
-        </form>
-      )}
-      {(showModelPicker || !mobile) && (
+      <form className="choice-extra ollama-url-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+        <input
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="Ollama server URL"
+          placeholder={mobile ? "http://192.168.1.10:11434" : DEFAULT_OLLAMA_URL}
+          value={url}
+          onChange={({ currentTarget }) => setUrl(currentTarget.value)}
+          onBlur={(event) => {
+            if (!event.currentTarget.form?.contains(event.relatedTarget as Node | null)) {
+              commitUrl();
+            }
+          }}
+        />
+        <button type="submit" className="btn" disabled={buttonDisabled}>
+          <RefreshCw size={13} aria-hidden="true" /> {buttonLabel}
+        </button>
+      </form>
+      {showModelPicker && (
         <div className="choice-extra">
-          {showModelPicker && (
-            <select aria-label="Ollama model" value={chosen ?? ""}
-              onChange={({ currentTarget }) => change({ kind: "ollamaModel", model: currentTarget.value })}>
-              <option value="" disabled>Choose an Ollama model</option>
-              {models.map((model) => <option key={model} value={model}>{model}</option>)}
-              {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
-            </select>
-          )}
-          {!mobile && (
-            <button type="button" className="btn" disabled={result === undefined}
-              onClick={() => setRefresh((count) => count + 1)}>
-              <RefreshCw size={13} aria-hidden="true" /> Refresh
-            </button>
-          )}
+          <select aria-label="Ollama model" value={chosen ?? ""}
+            onChange={({ currentTarget }) => change({ kind: "ollamaModel", model: currentTarget.value })}>
+            <option value="" disabled>Choose an Ollama model</option>
+            {models.map((model) => <option key={model} value={model}>{model}</option>)}
+            {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
+          </select>
         </div>
       )}
-      {result === undefined && <small className="choice-extra">Looking for Ollama models…</small>}
-      {result && "error" in result && <p className="setting-problem choice-extra" role="alert">{result.error}</p>}
+      {savedUrl === null && (
+        <small className="choice-extra">Enter the address of an Ollama server to load its models.</small>
+      )}
+      {loading && <small className="choice-extra">Looking for Ollama models…</small>}
+      {savedUrl !== null && result && "error" in result && (
+        <p className="setting-problem choice-extra" role="alert">{result.error}</p>
+      )}
       {connected && models.length === 0 && (
         <small className="choice-extra">Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</small>
       )}

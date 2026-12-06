@@ -70,7 +70,7 @@ export type NotesFailure = { meeting: number, error: string, };
 
 export type NotesSection = { kind: NoteKind, heading: string, items: Array<NoteItem>, };
 
-export type NotesSettings = { choice: NotesChoice, ollamaUrl: string, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
+export type NotesSettings = { choice: NotesChoice, ollamaUrl: string | null, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
 /**
  * The template used unless another is picked for a meeting.
  */
