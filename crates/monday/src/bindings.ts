@@ -57,15 +57,20 @@ export type Models = { "kind": "ready" } | { "kind": "missing", failed: string |
 export type NoteItem = { text: string, sources: number[], };
 
 /**
+ * Which part of the notes a section is, so the window need not read its heading.
+ */
+export type NoteKind = "summary" | "decision" | "action";
+
+/**
  * Who writes meeting notes.
  */
 export type NotesChoice = "off" | "ollama" | "claude" | "codex";
 
 export type NotesFailure = { meeting: number, error: string, };
 
-export type NotesSection = { heading: string, items: Array<NoteItem>, };
+export type NotesSection = { kind: NoteKind, heading: string, items: Array<NoteItem>, };
 
-export type NotesSettings = { choice: NotesChoice, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
+export type NotesSettings = { choice: NotesChoice, ollamaUrl: string, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
 /**
  * The template used unless another is picked for a meeting.
  */
@@ -143,7 +148,7 @@ recorded: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**

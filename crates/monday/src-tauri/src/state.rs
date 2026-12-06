@@ -476,6 +476,9 @@ impl AppState {
             SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
             SettingsChange::ExportFolder(folder) => new.export_folder = folder,
             SettingsChange::Notes(choice) => new.notes = choice,
+            SettingsChange::OllamaUrl(url) => {
+                new.ollama_url = crate::settings::normalize_ollama_url(&url);
+            }
             SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
             SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),

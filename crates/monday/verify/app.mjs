@@ -114,7 +114,7 @@ export async function launch({ exe, data, mic, system, port = 9377 }) {
     close: () => socket.close(),
     kill: () => child.kill(),
   };
-  await until("the app's first render", () => app.count(".record-bar"), 30);
+  await until("the app's first render", () => app.count(".library"), 30);
   return app;
 }
 

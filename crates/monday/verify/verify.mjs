@@ -172,33 +172,87 @@ const settings = () => JSON.parse(fs.readFileSync(path.join(data, "settings.json
 const vault = () => (fs.existsSync(file("vault")) ? fs.readdirSync(file("vault")) : []);
 const idle = () => until("processing to finish", async () => !(await app.has("Processing")), 60);
 const closedDialog = () => until("the dialog to close", async () => (await app.evaluate(`[...document.querySelectorAll(".dialog")].filter((d) => d.getClientRects().length).length`)) === 0);
+/** Whether something matching `selector` is laid out on screen. */
+const onScreen = (selector) => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.getClientRects().length > 0)`);
+/** Presses one option of a Reading setting. */
+const pickReading = (group, option) => app.press(`.seg[aria-label='${group}'] button`, option);
+/** The theme, the reading variables, and how the Reading preview and the transcript's text look. */
+const readingLooks = () => app.evaluate(`(() => {
+  const root = document.documentElement;
+  const text = (selector) => {
+    const style = getComputedStyle(document.querySelector(selector));
+    return { size: style.fontSize, leading: style.lineHeight, atkinson: style.fontFamily.includes("Atkinson"), measure: parseFloat(style.maxWidth) };
+  };
+  return {
+    theme: [root.dataset.theme, getComputedStyle(document.body).backgroundColor, document.querySelector('meta[name="theme-color"]').content],
+    vars: ["--read-size", "--read-leading", "--read-measure"].map((name) => root.style.getPropertyValue(name)),
+    preview: document.querySelector(".rpreview p") && text(".rpreview p"),
+    line: text(".line-body p"),
+  };
+})()`);
+/** Opens Settings on one of its pages. */
+async function openSettings(page) {
+  await app.press("[aria-label='Settings']");
+  if (page) await app.press(".dnav button", page);
+}
+async function closeSettings() {
+  await app.press(".dialog-close");
+  await closedDialog();
+}
+/** Runs `body` in a phone-sized window. */
+async function narrow(body) {
+  await app.send("Emulation.setDeviceMetricsOverride", { width: 440, height: 760, deviceScaleFactor: 1, mobile: false });
+  try {
+    await body();
+  } finally {
+    await app.send("Emulation.clearDeviceMetricsOverride");
+  }
+}
+const ctrlK = () => app.key("k", { code: "KeyK", modifiers: 2, keyCode: 75 });
+const searchFocused = () => app.evaluate(`document.activeElement?.getAttribute("aria-label") === "Search meetings"`);
 
 const run = { exe: options.exe, data, mic: file("mic.wav"), system: file("system.wav") };
 let app = await launch(run);
 
-await check("an empty library says how to begin", () => app.shows("Ready to record", ".meeting-pane"));
+await check("an empty library says how to begin", async () => {
+  await app.shows("Ready when you are", ".welcome-pane");
+  // The list has the Settings button at this width.
+  same(await onScreen(".welcome-settings"), false);
+});
+await check("a phone-sized window shows the welcome and its Start recording button", () => narrow(async () => {
+  await app.shows("Start recording", ".welcome-pane");
+  same(await onScreen(".welcome-pane .rec-btn"), true);
+  same(await onScreen(".library"), false);
+  // Settings stay in reach without the list.
+  await app.press(".welcome-settings");
+  same(await onScreen(".dialog.settings"), true);
+  await closeSettings();
+}));
 await check("a recording shows its transcript live", async () => {
-  await app.press(".record-bar .primary", "New recording");
-  await app.shows("Recording in progress", ".record-bar");
+  await app.press(".welcome-pane .rec-btn", "Start recording");
+  await app.shows("Recording", ".livepanel");
+  // The live panel has the controls, so the sidebar does not repeat them.
+  same(await onScreen(".dock"), false);
   await app.shows("launch budget", ".transcript", 40);
   await app.shot(file("live.png"));
 });
 await check("pausing stops the clock and marks the transcript", async () => {
-  await app.press(".record-bar .secondary", "Pause");
-  await app.shows("Recording paused", ".record-bar");
-  await app.shows("Paused now", ".transcript");
-  const before = await app.text(".timer");
+  await app.press(".livepanel button", "Pause");
+  await app.shows("nothing is being recorded", ".livepanel");
+  await app.shows("Not recording while paused", ".livepanel");
+  await app.shows("Paused here", ".transcript");
+  const before = await app.text(".lp-time");
   await sleep(2200);
-  same(await app.text(".timer"), before);
-  await app.press(".record-bar .secondary", "Resume");
+  same(await app.text(".lp-time"), before);
+  await app.press(".livepanel button", "Resume");
   await app.shows("Paused for 00:0", ".transcript");
 });
 await check("the second remote voice appears live", () => app.shows("customer interviews", ".transcript", 40));
 await check("stopping processes the meeting into named voices", async () => {
   await app.shows("meeting notes", ".transcript", 40);
   await app.shows("kickoff", ".transcript", 40);
-  await app.press(".record-bar .stop", "Stop");
-  await app.shows("Ready to record", ".record-bar");
+  await app.press(".livepanel button", "Stop");
+  await app.shows("Start recording", ".dock");
   await idle();
   await app.shows("Speaker 1", ".transcript");
   await app.shows("Speaker 2", ".transcript");
@@ -210,7 +264,7 @@ await check("a meeting can be renamed", async () => {
   await app.press("[aria-label='Meeting actions']");
   await app.press("[role='menuitem']", "Rename");
   await app.type(".title-field", "Budget review");
-  await app.press(".title-form .secondary", "Save");
+  await app.press(".title-form .btn", "Save");
   await app.shows("Budget review", "h1");
   await app.shows("Budget review", ".library");
 });
@@ -218,23 +272,25 @@ await check("a line can move to another speaker and back", async () => {
   const named = () => app.evaluate(`[...document.querySelectorAll(".line")].filter((l) => l.innerText.includes("Speaker 2")).length`);
   const before = await named();
   await app.press(".speaker-name", "Speaker 1");
-  await app.press(".move-to .secondary", "Speaker 2");
+  await app.press(".move-to .btn", "Speaker 2");
   await until("the line to move", async () => (await named()) === before + 1);
   await app.press(".speaker-name", "Speaker 2");
-  await app.press(".move-to .secondary", "Speaker 1");
+  await app.press(".move-to .btn", "Speaker 1");
   await until("the line to move back", async () => (await named()) === before);
 });
 await check("a speaker can be named, then merged", async () => {
   await app.press(".speakers-button");
   await app.type("[aria-label='Name of Speaker 1']", "Ada Lovelace");
   await app.key("Enter");
-  await app.shows("Ada Lovelace", ".transcript");
   await app.shot(file("speakers.png"));
+  await app.press(".tab", "Transcript");
+  await app.shows("Ada Lovelace", ".transcript");
+  await app.press(".speakers-button");
   await app.evaluate(`(() => { const s = document.querySelector("[aria-label='Merge Speaker 2 into']");
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, s.options[1].value); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-  await until("the merge", async () => !(await app.has("Speaker 2", ".transcript")));
-  await app.press(".dialog-close");
-  await closedDialog();
+  await until("the merge", () => app.evaluate(`!document.querySelector("[aria-label='Merge Speaker 2 into']")`));
+  await app.press(".tab", "Transcript");
+  await until("the merge in the transcript", async () => !(await app.has("Speaker 2", ".transcript")));
 });
 
 await check("the transcript copies with names and times", async () => {
@@ -243,36 +299,39 @@ await check("the transcript copies with names and times", async () => {
   await until("the copy", () => app.evaluate("window.copied"));
   const copied = await app.evaluate("window.copied");
   if (!copied.includes("Ada Lovelace: ") || !copied.startsWith("Budget review")) throw new Error(copied);
-  await app.press("[aria-label='Meeting actions']");
+  await app.press(".btn", "Export");
   await app.press("[role='menuitem']", "Copy as Markdown");
   await until("the Markdown", () => app.evaluate(`window.copied.startsWith("# Budget review")`));
 });
 await check("the transcript saves as plain text through the file dialog", async () => {
   const saved = file("saved.txt");
   fs.rmSync(saved, { force: true });
-  await app.press("[aria-label='Meeting actions']");
+  await app.press(".btn", "Export");
   await app.press("[role='menuitem']", "Save as");
   await choose(app.pid, "Save the transcript", saved);
   await until("the file", () => fs.existsSync(saved));
   if (!fs.readFileSync(saved, "utf8").startsWith("Budget review\n")) throw new Error("not plain text");
 });
 await check("notes can be configured, retried, and written into the meeting and its export", async () => {
+  const ollamaCard = ".choices .choice:first-child";
   await app.press(".notes-tools button", "Set up notes");
   for (const [choice, provider, recipient] of [["claude", "Claude", "Anthropic"], ["codex", "Codex", "OpenAI"]]) {
-    await select("[aria-label='Notes provider']", choice);
-    await app.shows(`The transcript goes to ${recipient}`, ".settings");
-    await app.press(".dialog-close");
-    await closedDialog();
+    await app.press(".choice-head", provider);
+    await until(`${provider} to be chosen`, () => settings().notes === choice);
+    await app.shows(`Transcript is sent to ${recipient}`, ".choice.on");
+    // The Ollama card speaks for Ollama, not the provider chosen.
+    if (await app.has(recipient, ollamaCard)) throw new Error(`the Ollama card names ${recipient}`);
+    await closeSettings();
     await app.shows(`Send to ${provider}`, ".notes-tools");
     await app.shows(`Sends this transcript to ${recipient}.`, ".notes-tools");
-    await app.press("[aria-label='Settings']");
+    await openSettings();
   }
-  await select("[aria-label='Notes provider']", "ollama");
-  await until("the Ollama model list", () => app.count(".note-model option[value='test-notes']"));
-  await select(".note-model select", "test-notes");
+  await app.press(".choice-head", "Ollama");
+  await until("the Ollama model list", () => app.count("[aria-label='Ollama model'] option[value='test-notes']"));
+  await select("[aria-label='Ollama model']", "test-notes");
   await until("the provider and model to be saved", () => settings().notes === "ollama" && settings().ollama_model === "test-notes");
-  await app.press(".dialog-close");
-  await closedDialog();
+  await app.shows("Transcript stays on this device", ollamaCard);
+  await closeSettings();
   same(notesRequests.length, 0);
   await app.press(".notes-tools button", "Write notes");
   await app.shows("Writing notes", ".notes-tools");
@@ -289,11 +348,17 @@ await check("notes can be configured, retried, and written into the meeting and 
   await until("the export to include the notes", () => vault().some((name) =>
     fs.readFileSync(path.join(file("vault"), name), "utf8").includes("The pilot starts Monday.")));
 
-  await app.press("[aria-label='Settings']");
-  await app.press(".settings input[type='checkbox']");
+  await openSettings();
+  await app.press("[role='switch'][aria-label='Write notes automatically']");
   await until("automatic notes to be saved", () => settings().auto_notes);
-  await app.press(".dialog-close");
-  await closedDialog();
+  await closeSettings();
+});
+await check("Ctrl+K does nothing while a dialog is open", async () => {
+  await openSettings();
+  await ctrlK();
+  same(await searchFocused(), false);
+  same(await onScreen(".dialog.settings"), true);
+  await closeSettings();
 });
 await check("note templates can be added, edited, restored, picked for a meeting and deleted", async () => {
   const templates = () => app.evaluate(`[...document.querySelectorAll(".template-list li span")].map((e) => e.textContent).join()`);
@@ -301,7 +366,7 @@ await check("note templates can be added, edited, restored, picked for a meeting
   const listed = (names) => until(`the templates ${names}`, async () => (await templates()) === names);
   const promptOf = () => app.evaluate(`document.querySelector(".template-editor textarea")?.value ?? ""`);
   const standup = path.join(data, "note-templates", "standup.md");
-  await app.press("[aria-label='Settings']");
+  await openSettings("Templates");
   await listed(builtIn);
 
   // A built-in prompt. Unsaved changes are not lost without asking.
@@ -309,46 +374,49 @@ await check("note templates can be added, edited, restored, picked for a meeting
   await until("the prompt", async () => (await promptOf()).includes("this standup"));
   await app.type(".template-editor textarea", "Only blockers, please.");
   await app.shows("the transcript goes at the end", ".template-editor");
-  await app.press(".template-editor .secondary", "Cancel");
+  await app.press(".template-editor .btn", "Cancel");
   await app.shows("Discard your changes?", "[role='alertdialog']");
-  await app.press("[role='alertdialog'] .secondary", "Cancel");
+  await app.press("[role='alertdialog'] .btn", "Cancel");
   same(await promptOf(), "Only blockers, please.");
-  await app.press(".template-editor .primary", "Save");
+  // Another page asks first too.
+  await app.press(".dnav button", "Reading");
+  await app.shows("Discard your changes?", "[role='alertdialog']");
+  await app.press("[role='alertdialog'] .btn", "Cancel");
+  same(await promptOf(), "Only blockers, please.");
+  await app.press(".template-editor .btn.primary", "Save");
   await until("the prompt to be saved", () => fs.existsSync(standup));
   same(fs.readFileSync(standup, "utf8"), "Only blockers, please.\n");
   await app.press("[aria-label='Edit Standup']");
   await until("the saved prompt", async () => (await promptOf()).includes("Only blockers"));
-  await app.press(".template-editor .secondary", "Restore default");
+  await app.press(".template-editor .btn", "Restore default");
   same(fs.existsSync(standup), true);
-  await app.press(".template-editor .primary", "Save");
+  await app.press(".template-editor .btn.primary", "Save");
   await until("the default to be restored", () => !fs.existsSync(standup));
 
   // A new one, made the default and used for a meeting.
-  await app.press(".settings .secondary", "New template");
+  await app.press(".settings .btn", "New template");
   await app.type(".template-editor input", "Budget: calls");
   await app.type(".template-editor textarea", "List every amount.");
   await app.press(".placeholders button", "{{TRANSCRIPT}}");
   await until("the placeholder", async () => (await promptOf()).includes("{{TRANSCRIPT}}"));
-  await app.press(".template-editor .primary", "Save");
+  await app.press(".template-editor .btn.primary", "Save");
   await listed(`${builtIn},Budget: calls`);
-  const id = await app.evaluate(`[...document.querySelectorAll(".setting option")].find((o) => o.textContent === "Budget: calls").value`);
-  await app.press(".dialog-close");
-  await closedDialog();
+  const id = await app.evaluate(`[...document.querySelectorAll("[aria-label='Default template'] option")].find((o) => o.textContent === "Budget: calls").value`);
+  await closeSettings();
   same(await app.evaluate(`document.querySelector("[aria-label='Notes template']").value`), "general");
   await select("[aria-label='Notes template']", id);
   await app.press(".notes-tools button", "Rewrite notes");
-  await app.shows("Budget: calls template", ".notes-byline");
+  await app.shows("· Budget: calls", ".notes-src");
   const { transcript } = notesRequests.at(-1);
   if (!transcript.includes("List every amount.") || !/launch budget/i.test(transcript)) throw new Error(transcript);
 
   // Its notes outlive it.
-  await app.press("[aria-label='Settings']");
+  await openSettings("Templates");
   await app.press("[aria-label='Edit Budget: calls']");
-  await app.press(".template-editor .secondary", "Delete template");
-  await app.press("[role='alertdialog'] .stop", "Delete template");
+  await app.press(".template-editor .btn", "Delete template");
+  await app.press("[role='alertdialog'] .danger", "Delete template");
   await listed(builtIn);
-  await app.press(".dialog-close");
-  await closedDialog();
+  await closeSettings();
   await app.shows("The pilot starts Monday.", ".notes-panel");
   same(await app.evaluate(`document.querySelector("[aria-label='Notes template']").value`), "general");
 });
@@ -380,6 +448,13 @@ await check("meeting notes dock on the right, resize, and reopen at the new widt
   await app.press(".notes-toggle", "Show notes");
   same(await width(".notes-panel"), initial + 40);
   await app.shows("The pilot starts Monday.", ".notes-panel");
+  // Escape inside them closes them too, and focus goes back the same way.
+  await app.evaluate(`document.querySelector(".notes-panel .note-source").focus()`);
+  same(await app.evaluate(`!document.querySelector(".notes-dock").hidden && document.activeElement.matches(".notes-panel .note-source")`), true);
+  await app.key("Escape");
+  same(await app.evaluate(`document.querySelector(".notes-dock").hidden`), true);
+  same(await app.evaluate(`document.activeElement.matches(".notes-toggle")`), true);
+  await app.press(".notes-toggle", "Show notes");
 
   await app.press(separator);
   await app.key("End", { keyCode: 35 });
@@ -393,15 +468,25 @@ await check("a note can open each of its transcript sources", async () => {
   const summary = ".notes-content section:first-of-type";
   same(await app.count(`${summary} .note-source`), 2);
   await app.shows("No transcript reference", ".notes-content section:last-of-type");
-  await app.press(`${summary} .note-source:first-child`);
+  await app.press(`${summary} .note-cite:first-child .note-source`);
   await app.shows("pilot program", ".line[data-active='true']");
-  await app.press(`${summary} .note-source:last-child`);
+  await app.press(`${summary} .note-cite:last-child .note-source`);
   await app.shows("kickoff", ".line[data-active='true']");
   same(await app.count(".play[data-playing='true']"), 0);
   same(await app.evaluate(`document.querySelector(".transcript-pane").inert`), false);
+  // From the Speakers tab, a source brings the transcript back at its line.
+  await app.press(".speakers-button");
+  await app.press(`${summary} .note-cite:first-child .note-source`);
+  same(await app.evaluate(`document.querySelector(".tab[aria-selected='true']").innerText.startsWith("Transcript")`), true);
+  await app.shows("pilot program", ".line[data-active='true']");
+  same(await app.evaluate(`(() => {
+    const row = document.querySelector(".line[data-active='true']").getBoundingClientRect();
+    const view = document.querySelector(".transcript").getBoundingClientRect();
+    return row.top < view.bottom && row.bottom > view.top;
+  })()`), true);
 });
 await check("an audio file imports through the file dialog", async () => {
-  await app.press(".topbar .secondary", "Import file");
+  await app.press(".import-btn", "Import");
   await choose(app.pid, "Import an audio file", file("Warehouse memo.wav"));
   await app.shows("Warehouse memo", ".library", 60);
   await idle();
@@ -420,15 +505,17 @@ await check("a line that cannot play says why and gives its button back", async 
   await app.press(".play");
   await app.shows("nothing plays while files replace", ".banner.problem");
   same(await app.count(".play[data-playing='true']"), 0);
-  await app.press(".banner.problem .secondary", "Dismiss");
+  await app.press(".banner.problem .btn", "Dismiss");
 });
-
 await check("search finds a quote and opens its line", async () => {
   await app.type("[aria-label='Search meetings']", "pilot prog");
   await until("one result", async () => (await app.count(".meeting")) === 1);
   same(await app.evaluate(`document.querySelector(".snippet mark")?.innerText`), "pilot");
   await app.press(".meeting", "Budget review");
   await app.shows("Budget review", "h1");
+  // The side panel opens on the matches, and the notes are a tab away.
+  await app.shows("pilot program", ".notes-panel .hits");
+  await app.press(".notes-panel [role='tab']", "Notes");
   await app.shows("The team reviewed the launch budget.", ".notes-panel");
   await until("the line", () => app.evaluate(`document.querySelector(".line[data-active='true']")?.innerText.includes("pilot program")`));
   await app.shot(file("search.png"));
@@ -439,9 +526,9 @@ await check("a search jumps to its line in the meeting already open", async () =
 });
 await check("several matches can be stepped through", async () => {
   await app.type("[aria-label='Search meetings']", "budget");
-  await app.shows("1 of 2", ".matches");
+  await app.shows("1 of 2", ".findbar");
   await app.press("[aria-label='Next match']");
-  await app.shows("2 of 2", ".matches");
+  await app.shows("2 of 2", ".findbar");
 });
 await check("search finds titles and says when nothing matches", async () => {
   await app.type("[aria-label='Search meetings']", "warehouse");
@@ -451,7 +538,7 @@ await check("search finds titles and says when nothing matches", async () => {
 });
 await check("the UI SDK bridge searches and opens the best match", async () => {
   await app.type("[aria-label='Search meetings']", "cardboard");
-  await app.press(".demo-button");
+  await app.press(".agent-card .demo-button");
   await app.shows("Opened Warehouse memo", ".agent-card");
   await app.shows("Warehouse memo", "h1");
   await app.press("[aria-label='Clear search']");
@@ -459,10 +546,10 @@ await check("the UI SDK bridge searches and opens the best match", async () => {
 });
 
 await check("settings record a new shortcut and refuse a bare key", async () => {
-  await app.press("[aria-label='Settings']");
+  await openSettings("Shortcuts");
   await app.shot(file("settings.png"));
-  await app.press(".setting:nth-of-type(1) .secondary", "Change");
-  await app.shows("Press the new shortcut", ".setting");
+  await app.press("[aria-label='Change recording shortcut']");
+  await app.shows("Press new shortcut", ".settings");
   await app.key("a", { code: "KeyA", keyCode: 65 });
   await app.shows("Hold Ctrl, Alt", ".settings");
   await app.key("F10", { modifiers: 1 | 2 | 8 });
@@ -473,17 +560,34 @@ await check("settings record a new shortcut and refuse a bare key", async () => 
   same([settings().notes, settings().ollama_model], ["ollama", "test-notes"]);
 });
 await check("Escape cancels a shortcut without closing the settings", async () => {
-  await app.press(".setting:nth-of-type(2) .secondary", "Change");
-  await app.shows("Press the new shortcut", ".settings");
+  await app.press("[aria-label='Change pause shortcut']");
+  await app.shows("Press new shortcut", ".settings");
   await app.key("Escape");
-  await until("the shortcut to be kept", async () => !(await app.has("Press the new shortcut", ".settings")));
+  await until("the shortcut to be kept", async () => !(await app.has("Press new shortcut", ".settings")));
   same(await app.count(".settings kbd"), 2);
 });
 await check("the export folder can be turned off", async () => {
-  await app.press(".settings .secondary", "Turn off");
+  await app.press(".dnav button", "Storage");
+  await app.press(".settings .btn", "Turn off");
   await until("the setting", () => settings().export_folder === null);
-  await app.press(".dialog-close");
-  await closedDialog();
+  await closeSettings();
+});
+await check("reading preferences restyle the preview and the transcript", async () => {
+  await openSettings("Reading");
+  for (const [group, option] of [["Theme", "Light"], ["Font", "Atkinson"], ["Text size", "20 px"], ["Line spacing", "Loose"], ["Line width", "Wide"]]) {
+    await pickReading(group, option);
+  }
+  const wide = await readingLooks();
+  await pickReading("Line width", "Narrow");
+  const narrowLook = await readingLooks();
+  same(narrowLook.theme, ["light", "rgb(245, 243, 238)", "#f5f3ee"]);
+  same(narrowLook.vars, ["20px", "2", "50ch"]);
+  // Both the Settings preview and the transcript behind it follow the choices.
+  for (const text of [narrowLook.preview, narrowLook.line]) same([text.size, text.leading, text.atkinson], ["20px", "40px", true]);
+  // Narrow is 50 characters, Wide 78.
+  const ratio = wide.line.measure / narrowLook.line.measure;
+  if (ratio < 1.5 || ratio > 1.62) throw new Error(`wide/narrow measure ${ratio}`);
+  await closeSettings();
 });
 
 await check("closing the window hides it and the app goes on", async () => {
@@ -504,13 +608,21 @@ await check("the new global shortcut records with the window hidden", async () =
 await check("a click on the tray icon brings the window back", async () => {
   powershell(`${win32} [void][W]::PostMessage([W]::Find(${app.pid}, 'tray_icon_app', '', $false), 6002, [IntPtr]::Zero, [IntPtr]0x202)`);
   await until("the window", () => windowShown(app.pid));
-  await app.shows("Recording in progress", ".record-bar");
+  await app.shows("Recording", ".livepanel");
 });
 await check("a past meeting can be read while recording", async () => {
   await app.press(".meeting", "Budget review");
   await app.shows("Budget review", "h1");
+  // Away from the live meeting, the sidebar has the controls.
+  await app.shows("Stop", ".dock");
   await app.press(".live-link");
-  await app.shows("Live recording", "h1");
+  await app.shows("Recording", ".livepanel");
+  same(await onScreen(".dock"), false);
+});
+await check("a search keeps the live recording in reach", async () => {
+  await app.type("[aria-label='Search meetings']", "budget");
+  same(await onScreen(".live-link"), true);
+  await app.press("[aria-label='Clear search']");
 });
 await check("a second copy on the same meetings is refused", async () => {
   const second = spawn(options.exe, [], { stdio: "ignore", env: { ...process.env, MONDAY_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: file("webview2") } });
@@ -533,58 +645,90 @@ await check("a crash keeps the recording, which can be finalised", async () => {
   await app.shows("launch budget", ".transcript");
   // The page must show the work, not the old offer to finalise.
   await app.evaluate(`new MutationObserver(() => {
-    if (document.querySelector(".state[data-state='processing']") && !document.querySelector(".callout")) window.sawProcessing = true;
+    if (document.querySelector(".state-pill[data-state='processing']") && !document.querySelector(".callout")) window.sawProcessing = true;
   }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })`);
-  await app.press(".callout .secondary", "Finalise");
+  await app.press(".callout .btn", "Finalise");
   await idle();
   same(await app.evaluate("window.sawProcessing"), true);
   await until("the meeting", async () => !(await app.has("Interrupted")));
+});
+await check("reading preferences survive a restart", async () => {
+  const look = await readingLooks();
+  same([look.theme[0], look.vars, look.line.size, look.line.atkinson], ["light", ["20px", "2", "50ch"], "20px", true]);
+  // Back to the defaults for the checks that follow.
+  await openSettings("Reading");
+  for (const [group, option] of [["Theme", "System"], ["Font", "Inter"], ["Text size", "16 px"], ["Line spacing", "Relaxed"], ["Line width", "Medium"]]) {
+    await pickReading(group, option);
+  }
+  same((await readingLooks()).vars, ["16px", "1.75", "64ch"]);
+  await closeSettings();
 });
 await check("a meeting is deleted only after asking", async () => {
   await app.press("[aria-label='Meeting actions']");
   await app.press("[role='menuitem']", "Delete");
   await app.shows("cannot be undone", ".dialog.small");
   await app.shot(file("delete.png"));
-  await app.press(".dialog.small .secondary", "Cancel");
+  await app.press(".dialog.small .btn", "Cancel");
   await closedDialog();
   same(await app.count(".meeting"), 3);
   await app.press("[aria-label='Meeting actions']");
   await app.press("[role='menuitem']", "Delete");
-  await app.press(".dialog.small .stop", "Delete meeting");
+  await app.press(".dialog.small .danger", "Delete meeting");
   await until("the meeting to go", async () => (await app.count(".meeting")) === 2);
   same(fs.existsSync(path.join(data, "audio/3")), false);
   await app.shows("Budget review", "h1");
 });
-await check("the layout holds in a narrow window", async () => {
-  await app.send("Emulation.setDeviceMetricsOverride", { width: 440, height: 760, deviceScaleFactor: 1, mobile: false });
-  try {
-    await app.press(".notes-toggle", "Show notes");
-    await until("notes to open over the transcript", () => app.evaluate(`document.querySelector(".transcript-pane").inert`));
-    await app.shot(file("narrow.png"));
-    await app.press("[aria-label='Resize meeting notes']");
-    await app.key("End", { keyCode: 35 });
-    same(await app.evaluate(`Math.abs(document.querySelector(".notes-dock").getBoundingClientRect().width -
-      document.querySelector(".meeting-content").getBoundingClientRect().width) < 1`), true);
-    same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
-    await app.key("Escape");
-    same(await app.evaluate(`document.querySelector(".transcript-pane").inert`), false);
-    await app.press(".notes-toggle", "Show notes");
-    await app.press(".notes-content section:nth-of-type(2) .note-source");
-    await app.shows("pilot program", ".line[data-active='true']");
-    same(await app.evaluate(`(() => {
-      const row = document.activeElement;
-      const target = row.getBoundingClientRect();
-      const transcript = document.querySelector(".transcript").getBoundingClientRect();
-      return document.querySelector(".notes-dock").hidden && row.matches(".line[data-active='true']") &&
-        target.top < transcript.bottom && target.bottom > transcript.top;
-    })()`), true);
-  } finally {
-    await app.send("Emulation.clearDeviceMetricsOverride");
-  }
-});
+await check("the layout holds in a narrow window", () => narrow(async () => {
+  // The meeting fills the window; the list is a step back, and notes live in a tab.
+  same(await onScreen(".library"), false);
+  same(await onScreen(".notes-toggle"), false);
+  same(await onScreen(".notes-dock"), false);
+  await app.press(".notes-tab", "Notes");
+  await app.shows("The pilot starts Monday.", ".notes-panel");
+  await until("notes tab to sit over the transcript", () => app.evaluate(`document.querySelector(".transcript-view").inert`));
+  same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
+  await app.shot(file("narrow.png"));
+  await app.press(".notes-content section:nth-of-type(2) .note-source");
+  await app.shows("pilot program", ".line[data-active='true']");
+  same(await app.evaluate(`(() => {
+    const row = document.activeElement;
+    const target = row.getBoundingClientRect();
+    const transcript = document.querySelector(".transcript").getBoundingClientRect();
+    return !document.querySelector(".notes-tab-view") && !document.querySelector(".transcript-view").inert &&
+      row.matches(".line[data-active='true']") &&
+      target.top < transcript.bottom && target.bottom > transcript.top;
+  })()`), true);
+}));
+await check("a narrow window keeps banners and the search shortcut with the list", () => narrow(async () => {
+  await app.evaluate(`navigator.clipboard.writeText = async (text) => { window.copied = text; }`);
+  await app.press(".btn", "Export");
+  await app.press("[role='menuitem']", "Copy as Markdown");
+  await app.shows("Copied as Markdown.", ".banners");
+  await app.press(".mobile-back");
+  same(await onScreen(".library"), true);
+  same(await onScreen(".meeting-pane"), false);
+  same(await onScreen(".banner"), true);
+  await app.press(".meeting", "Budget review");
+  same(await onScreen(".meeting-pane"), true);
+  await ctrlK();
+  same(await onScreen(".library"), true);
+  same(await searchFocused(), true);
+}));
+await check("a narrow window keeps the recording controls with the list", () => narrow(async () => {
+  if (!(await onScreen(".library"))) await app.press(".mobile-back");
+  await app.press(".dock .rec-btn", "Start recording");
+  await app.shows("Recording", ".livepanel");
+  await app.press(".mobile-back");
+  same(await onScreen(".library"), true);
+  await app.shows("Stop", ".dock");
+  await app.press(".dock button", "Stop");
+  // The stopped meeting opens in place of the list.
+  await until("the recording to stop", async () => !(await onScreen(".livepanel")) && (await onScreen(".meeting-pane")));
+  await idle();
+}));
 await check("quitting from the tray while recording keeps the meeting", async () => {
-  await app.press(".record-bar .primary", "New recording");
-  await app.shows("Recording in progress", ".record-bar");
+  await app.press(".dock .rec-btn", "Start recording");
+  await app.shows("Recording", ".livepanel");
   await sleep(1500);
   // Opens the tray menu, then sends its keys to the menu's own window.
   powershell(`${win32}

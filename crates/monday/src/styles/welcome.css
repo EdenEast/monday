@@ -1,0 +1,98 @@
+/* ---------- welcome screen ---------- */
+.welcome-pane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: var(--surface);
+  overflow: auto;
+}
+/* Shown at phone width, where the list and its Settings button are hidden. */
+.welcome-settings {
+  display: none;
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.welcome-in {
+  width: min(520px, 100%);
+  text-align: center;
+}
+.orb {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  margin: 0 auto 26px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.orb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--accent-soft) 0 45%, transparent 46%),
+    repeating-radial-gradient(circle, transparent 0 13px, color-mix(in srgb, var(--accent) 12%, transparent) 13px 14px);
+}
+.orb svg { position: relative; }
+.welcome-in h1 {
+  font: 500 38px/1.15 var(--serif);
+  letter-spacing: -.015em;
+  color: var(--ink);
+}
+.welcome-in p {
+  color: var(--ink-2);
+  margin: 12px auto 26px;
+  max-width: 420px;
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+.welcome-acts {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.welcome-acts .rec-btn {
+  width: auto;
+  padding: 0 18px;
+  height: 42px;
+}
+.welcome-acts .btn {
+  height: 42px;
+  padding: 0 18px;
+  font-size: 14.5px;
+}
+.checks {
+  margin: 32px auto 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+button.check:hover { background: var(--bg); color: var(--ink); }
+.check.borderless { border-color: transparent; }
+.check-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.check-dot.warn { background: var(--warn); }
+

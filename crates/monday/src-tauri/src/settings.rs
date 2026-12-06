@@ -111,6 +111,7 @@ pub enum SettingsChange {
     Compute(Compute),
     ExportFolder(Option<PathBuf>),
     Notes(NotesChoice),
+    OllamaUrl(String),
     OllamaModel(String),
     AutoNotes(bool),
     NotesTemplate(TemplateId),
@@ -277,6 +278,19 @@ impl Settings {
         let temporary = path.with_extension("json.tmp");
         fs::write(&temporary, json)?;
         fs::rename(&temporary, path)
+    }
+}
+
+/// Cleans up a user-entered Ollama address. Blank goes back to the default,
+/// and a bare host gets `http://` so the client can connect.
+pub fn normalize_ollama_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        DEFAULT_OLLAMA_URL.to_owned()
+    } else if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("http://{trimmed}")
     }
 }
 
@@ -491,5 +505,19 @@ mod tests {
         };
         assert!(shortcut(ctrl, "control").is_err());
         assert!(shortcut(ctrl, "not-a-key").is_err());
+    }
+
+    #[test]
+    fn ollama_urls_are_normalised() {
+        assert_eq!(normalize_ollama_url(""), DEFAULT_OLLAMA_URL);
+        assert_eq!(normalize_ollama_url("   "), DEFAULT_OLLAMA_URL);
+        assert_eq!(
+            normalize_ollama_url(" 192.168.1.10:11434 "),
+            "http://192.168.1.10:11434"
+        );
+        assert_eq!(
+            normalize_ollama_url("https://ollama.example.ts.net"),
+            "https://ollama.example.ts.net"
+        );
     }
 }

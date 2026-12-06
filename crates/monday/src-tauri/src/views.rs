@@ -12,7 +12,7 @@ use crate::state::{AppState, ModelState};
 use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
-use monday_core::notes::{NoteKind, TemplateId};
+use monday_core::notes::{self, TemplateId};
 use monday_core::store::SearchHit;
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
@@ -163,6 +163,7 @@ pub struct Settings {
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct NotesSettings {
     pub choice: NotesChoice,
+    pub ollama_url: String,
     pub ollama_model: Option<String>,
     pub auto_notes: bool,
     pub recipient: Option<String>,
@@ -249,8 +250,29 @@ pub struct MeetingNotes {
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct NotesSection {
+    pub kind: NoteKind,
     pub heading: &'static str,
     pub items: Vec<NoteItem>,
+}
+
+/// Which part of the notes a section is, so the window need not read its heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum NoteKind {
+    Summary,
+    Decision,
+    Action,
+}
+
+impl From<notes::NoteKind> for NoteKind {
+    fn from(kind: notes::NoteKind) -> Self {
+        match kind {
+            notes::NoteKind::Summary => Self::Summary,
+            notes::NoteKind::Decision => Self::Decision,
+            notes::NoteKind::Action => Self::Action,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -364,6 +386,9 @@ pub enum SettingChange {
     Notes {
         choice: NotesChoice,
     },
+    OllamaUrl {
+        url: String,
+    },
     OllamaModel {
         model: String,
     },
@@ -420,6 +445,7 @@ impl From<SettingChange> for SettingsChange {
             }
             SettingChange::ExportOff => Self::ExportFolder(None),
             SettingChange::Notes { choice } => Self::Notes(choice),
+            SettingChange::OllamaUrl { url } => Self::OllamaUrl(url),
             SettingChange::OllamaModel { model } => Self::OllamaModel(model),
             SettingChange::AutoNotes { on } => Self::AutoNotes(on),
             SettingChange::NotesTemplate { template } => Self::NotesTemplate(template),
@@ -557,15 +583,17 @@ impl MeetingItem {
 impl Settings {
     fn new(state: &AppState) -> Self {
         let settings = &state.settings;
-        let recipient = settings.notes_setup().provider.and_then(|provider| {
-            (!provider.stays_on_device()).then(|| {
-                provider
-                    .kind()
-                    .company()
-                    .unwrap_or("another computer")
-                    .to_owned()
-            })
-        });
+        let recipient = match settings.notes {
+            NotesChoice::Off => None,
+            NotesChoice::Ollama => (!notes::Provider::Ollama {
+                url: settings.ollama_url.clone(),
+                model: String::new(),
+            }
+            .stays_on_device())
+            .then(|| "another computer".to_owned()),
+            NotesChoice::Claude => notes::ProviderKind::Claude.company().map(str::to_owned),
+            NotesChoice::Codex => notes::ProviderKind::Codex.company().map(str::to_owned),
+        };
         let shortcut = |which: Shortcut| ShortcutSetting {
             keys: settings.hotkey(which).to_owned(),
             default_keys: which.default_keys().to_owned(),
@@ -587,6 +615,7 @@ impl Settings {
             pause: shortcut(Shortcut::Pause),
             notes: NotesSettings {
                 choice: settings.notes,
+                ollama_url: settings.ollama_url.clone(),
                 ollama_model: settings.ollama_model.clone(),
                 auto_notes: settings.auto_notes,
                 recipient,
@@ -625,7 +654,7 @@ impl Detail {
                 author: notes.author.to_string(),
                 template: notes.template,
                 edited: notes.edited,
-                sections: NoteKind::ALL
+                sections: notes::NoteKind::ALL
                     .into_iter()
                     .filter_map(|kind| {
                         let items: Vec<_> = notes
@@ -636,6 +665,7 @@ impl Detail {
                             })
                             .collect();
                         (!items.is_empty()).then_some(NotesSection {
+                            kind: kind.into(),
                             heading: kind.heading(),
                             items,
                         })
@@ -694,7 +724,7 @@ mod tests {
     use monday_core::audio::opus_file::OpusWriter;
     use monday_core::data_dir::DataDir;
     use monday_core::meeting::{MeetingId, Source, Span, Track};
-    use monday_core::notes::{Author, NewNote, ProviderKind};
+    use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind};
     use monday_core::store::{Processed, Store, track_path};
 
     use super::*;
@@ -822,6 +852,7 @@ mod tests {
 
         let detail = Detail::new(&state.library.load(meeting).unwrap().unwrap());
         let notes = serde_json::to_value(detail.notes.unwrap()).unwrap();
+        assert_eq!(notes["sections"][0]["kind"], "decision");
         assert_eq!(
             notes["sections"][0]["items"][0],
             serde_json::json!({

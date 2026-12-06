@@ -2,15 +2,43 @@ import type { LineVoice, MeetingItem, MeetingState, Processing, Speaker } from "
 
 /** `mm:ss`, or `h:mm:ss` past an hour. */
 export function clock(ms: number) {
-  const seconds = Math.floor(ms / 1000);
+  const seconds = Math.max(0, Math.floor(ms / 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
 }
 
+/** Human-friendly duration like "48 min" or "1 hr 12 min". */
+export function durationLabel(ms: number) {
+  const totalMin = Math.round(ms / 60_000);
+  if (totalMin < 1) return "< 1 min";
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs === 0) return `${totalMin} min`;
+  return mins === 0 ? `${hrs} hr` : `${hrs} hr ${mins} min`;
+}
+
 const thisYear = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
 const otherYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const weekdayOnly = new Intl.DateTimeFormat(undefined, { weekday: "long" });
 const timeOfDay = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function startOfDay(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+export type DateBucket = "Today" | "Yesterday" | "Previous 7 days" | "Earlier";
+
+/** Groups a meeting timestamp into calm sidebar headings. Days count back from today, not by calendar week. */
+export function dateGroup(ms: number, now = Date.now()): DateBucket {
+  const todayStart = startOfDay(new Date(now));
+  const targetStart = startOfDay(new Date(ms));
+  const daysAgo = Math.round((todayStart - targetStart) / 86_400_000);
+  if (daysAgo <= 0) return "Today";
+  if (daysAgo === 1) return "Yesterday";
+  if (daysAgo < 7) return "Previous 7 days";
+  return "Earlier";
+}
 
 /** In the person's own time zone. */
 export function day(ms: number) {
@@ -22,8 +50,52 @@ export function time(ms: number) {
   return timeOfDay.format(new Date(ms));
 }
 
+/** The day alone: "Today", "Yesterday", "Tuesday", or "Mar 3". */
+export function relativeDay(ms: number, now = Date.now()) {
+  const bucket = dateGroup(ms, now);
+  if (bucket === "Today" || bucket === "Yesterday") return bucket;
+  if (bucket === "Previous 7 days") return weekdayOnly.format(new Date(ms));
+  return day(ms);
+}
+
+/** Compact timestamp for rows under a date heading ("10:02", "Tuesday", or "Mar 3"). */
+export function listWhen(ms: number, now = Date.now()) {
+  const bucket = dateGroup(ms, now);
+  return bucket === "Today" || bucket === "Yesterday" ? time(ms) : relativeDay(ms, now);
+}
+
+/** Header timestamp ("Today at 10:02", "Yesterday at 4:15 PM", or date + time). */
+export function meetingDateTime(ms: number, now = Date.now()) {
+  const bucket = dateGroup(ms, now);
+  if (bucket === "Today") return `Today at ${time(ms)}`;
+  if (bucket === "Yesterday") return `Yesterday at ${time(ms)}`;
+  return `${day(ms)} at ${time(ms)}`;
+}
+
 export function percent(fraction: number) {
   return `${Math.round(fraction * 100)}%`;
+}
+
+/** The name a voice is shown under. The microphone's "Me" reads as "You". */
+export function displayName(name: string) {
+  return name === "Me" ? "You" : name;
+}
+
+/** Plain-English speaker list ("You, Priya and Jonas"). */
+export function speakerSummary(names: readonly string[], isLive = false) {
+  const clean = names.map(displayName);
+  if (clean.length === 0) return isLive ? "Waiting for voices" : "No speakers";
+  if (isLive) {
+    const hasMe = clean.includes("You");
+    const others = clean.length - (hasMe ? 1 : 0);
+    if (hasMe && others === 0) return "You so far";
+    if (hasMe) return `You and ${others} ${others === 1 ? "other" : "others"} so far`;
+    return `${clean.length} ${clean.length === 1 ? "speaker" : "speakers"} so far`;
+  }
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]}`;
+  if (clean.length <= 4) return `${clean.slice(0, -1).join(", ")} and ${clean[clean.length - 1]}`;
+  return `${clean.slice(0, 3).join(", ")} and ${clean.length - 3} more`;
 }
 
 /** Where a meeting is, unless it is simply ready. */
@@ -58,6 +130,11 @@ export function initials(name: string) {
   return letters.toUpperCase();
 }
 
+/** Compact display for keyboard shortcuts ("Ctrl+Alt+R" -> "Ctrl Alt R"). */
+export function shortKeys(keys: string) {
+  return keys.replace(/\+/g, " ").replace(/Shift/g, "⇧");
+}
+
 /** Marks words that start with a word of `query`, as the search matches them. */
 export function Highlight({ text, query }: { text: string; query: string }) {
   const words = query.match(/[\p{L}\p{N}']+/gu)?.filter((word) => /[\p{L}\p{N}]/u.test(word));
@@ -65,4 +142,9 @@ export function Highlight({ text, query }: { text: string; query: string }) {
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}])((?:${words.join("|")})[\\p{L}\\p{N}']*)`, "giu");
   // The captured matches land at odd positions.
   return text.split(pattern).map((part, n) => (n % 2 ? <mark key={n}>{part}</mark> : part));
+}
+
+/** A search snippet. The store wraps each match in `[` and `]`. */
+export function Snippet({ text }: { text: string }) {
+  return text.split(/\[([^\]]*)\]/).map((part, n) => (n % 2 ? <mark key={n}>{part}</mark> : part));
 }

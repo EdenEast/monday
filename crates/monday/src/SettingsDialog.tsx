@@ -1,144 +1,337 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Cloud, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
-import { Confirm, TemplateEditor, TemplateList, type EditedTemplate } from "./Templates";
+import { canAutoWriteNotes } from "./notes";
+import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
+import { Confirm } from "./Confirm";
+import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
 
 type Run = (request: Promise<unknown>) => void;
+export type SettingsTab = "recording" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
 
-export function SettingsDialog({ open, setOpen, overview, run }: {
-  open: boolean; setOpen: (open: boolean) => void; overview: Overview; run: Run;
+type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
+/** Where the person is going when they leave the template editor. */
+type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: SettingsTab };
+
+const navItems: readonly NavItem[] = [
+  { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
+  { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
+  { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" /> },
+  { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" /> },
+  { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} aria-hidden="true" />, desktopOnly: true },
+  { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true },
+];
+
+export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, updateReading, run }: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  tab: SettingsTab;
+  setTab: (tab: SettingsTab) => void;
+  overview: Overview;
+  reading: ReadingPrefs;
+  updateReading: (patch: Partial<ReadingPrefs>) => void;
+  run: Run;
 }) {
-  // The template in the editor, which takes the place of the settings.
   const [editing, setEditing] = useState<EditedTemplate>();
-  // The last one there, which takes the focus back.
   const [edited, setEdited] = useState<EditedTemplate>();
   const [dirty, setDirty] = useState(false);
-  const [leaving, setLeaving] = useState<"editor" | "dialog">();
+  const [pendingNav, setPendingNav] = useState<Leave>();
+
   function edit(template: EditedTemplate) {
     setEditing(template);
     setEdited(template);
     setDirty(false);
   }
-  function leave(what: "editor" | "dialog") {
+
+  function applyLeave(target: Leave) {
     setEditing(undefined);
-    setLeaving(undefined);
-    if (what === "dialog") {
+    setDirty(false);
+    setPendingNav(undefined);
+    if (target.kind === "dialog") {
       setEdited(undefined);
       setOpen(false);
+    } else if (target.kind === "tab") {
+      setTab(target.tab);
     }
   }
-  /** Unsaved changes are never lost without asking. */
-  const askToLeave = (what: "editor" | "dialog") => editing !== undefined && dirty ? setLeaving(what) : leave(what);
 
-  return <Dialog open={open} onOpenChange={(wanted) => wanted ? setOpen(true) : askToLeave("dialog")}>
-    <DialogBackdrop className="backdrop" />
-    <DialogContent className="dialog settings" data-agent-hidden="">
-      {editing !== undefined
-        ? <TemplateEditor template={editing} setDirty={setDirty} close={() => leave("editor")} cancel={() => askToLeave("editor")} />
-        : <>
-            <DialogTitle>Settings</DialogTitle>
-            {/* Reads the devices each time it opens. */}
-            {open && <Settings overview={overview} run={run} edit={edit} edited={edited} />}
-          </>}
-      <Confirm open={leaving !== undefined} setOpen={(open) => { if (!open) setLeaving(undefined); }}
-        title="Discard your changes?" action="Discard changes" confirm={() => { if (leaving) leave(leaving); }}>
-        The template keeps its last saved text.
-      </Confirm>
-      <DialogClose className="dialog-close" aria-label="Close"><X size={16} /></DialogClose>
-    </DialogContent>
-  </Dialog>;
+  function requestLeave(target: Leave) {
+    if (editing !== undefined && dirty) setPendingNav(target);
+    else applyLeave(target);
+  }
+
+  const visibleNav = navItems.filter((item) => !(overview.settings.mobile && item.desktopOnly));
+  const activeTab: SettingsTab = visibleNav.some((item) => item.id === tab) ? tab : "notes";
+
+  return (
+    <Dialog open={open} onOpenChange={(wanted) => wanted ? setOpen(true) : requestLeave({ kind: "dialog" })}>
+      <DialogBackdrop className="backdrop" />
+      <DialogContent className="dialog settings" data-agent-hidden="">
+        <nav className="dnav" aria-label="Settings sections">
+          <DialogTitle>Settings</DialogTitle>
+          {visibleNav.map((item) => (
+            <button key={item.id} type="button"
+              aria-current={activeTab === item.id ? "page" : undefined}
+              onClick={() => requestLeave({ kind: "tab", tab: item.id })}>
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="dbody">
+          {open && (
+            editing !== undefined && activeTab === "templates" ? (
+              <TemplateEditor template={editing} setDirty={setDirty}
+                close={() => applyLeave({ kind: "editor" })}
+                cancel={() => requestLeave({ kind: "editor" })} />
+            ) : (
+              <SettingsPage
+                tab={activeTab}
+                overview={overview}
+                reading={reading}
+                updateReading={updateReading}
+                run={run}
+                edit={edit}
+                edited={edited}
+              />
+            )
+          )}
+        </div>
+
+        <DialogClose className="icon-btn dialog-close" aria-label="Close"><X size={16} aria-hidden="true" /></DialogClose>
+
+        <Confirm open={pendingNav !== undefined} setOpen={(isOpen) => { if (!isOpen) setPendingNav(undefined); }}
+          title="Discard your changes?" action="Discard changes"
+          confirm={() => { if (pendingNav) applyLeave(pendingNav); }}>
+          The template keeps its last saved text.
+        </Confirm>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
-function Settings({ overview: { settings, recording }, run, edit, edited }: {
-  overview: Overview; run: Run; edit: (template: EditedTemplate) => void; edited: EditedTemplate | undefined;
+function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited }: {
+  tab: SettingsTab;
+  overview: Overview;
+  reading: ReadingPrefs;
+  updateReading: (patch: Partial<ReadingPrefs>) => void;
+  run: Run;
+  edit: (template: EditedTemplate) => void;
+  edited: EditedTemplate | undefined;
+}) {
+  const { settings, recording } = overview;
+  const change = (c: SettingChange) => run(api.changeSetting(c));
+
+  if (tab === "recording") {
+    return <RecordingPage settings={settings} recording={recording !== null} change={change} run={run} />;
+  }
+  if (tab === "notes") {
+    return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} />;
+  }
+  if (tab === "templates") {
+    return (
+      <>
+        <div className="dbody-head">
+          <div>
+            <h3>Templates</h3>
+            <div className="sub">Prompts used to write summaries, decisions and action items.</div>
+          </div>
+        </div>
+        <TemplateList settings={settings.notes} edit={edit} focus={edited}
+          choose={(template) => change({ kind: "notesTemplate", template })} />
+      </>
+    );
+  }
+  if (tab === "reading") {
+    return <ReadingPage reading={reading} updateReading={updateReading} />;
+  }
+  if (tab === "shortcuts") {
+    return <ShortcutsPage settings={settings} change={change} run={run} />;
+  }
+  return <StoragePage settings={settings} change={change} run={run} />;
+}
+
+function RecordingPage({ settings, recording, change, run }: {
+  settings: Overview["settings"];
+  recording: boolean;
+  change: (change: SettingChange) => void;
+  run: Run;
 }) {
   const [devices, setDevices] = useState<Devices>();
   const [gpuProblem, setGpuProblem] = useState<string | null>(null);
-  const change = (change: SettingChange) => run(api.changeSetting(change));
   const refresh = () => run(api.devices().then(setDevices));
+
   useEffect(() => { refresh(); }, []);
   useEffect(() => {
     if (settings.gpu) run(api.gpuProblem().then(setGpuProblem));
   }, [settings.gpu, run]);
 
-  const refreshRow = <div className="setting-row">
-    <button className="secondary" onClick={refresh}>Refresh devices</button>
-    {recording && <small>Device changes apply to the next recording.</small>}
-  </div>;
-  // The phone records only its microphone and has no global shortcuts or
-  // folder picker (ARCHITECTURE D6).
-  const { mobile } = settings;
-
-  return <>
-    {!mobile && <>
-      <Section title="Recording shortcut" hint="Starts and stops recording from any app.">
-        <Shortcut which="record" setting={settings.record} own={settings.ownShortcuts} command="toggle" run={run} change={change} />
-      </Section>
-      <Section title="Pause shortcut" hint="Pauses and resumes a recording. Nothing is recorded while paused.">
-        <Shortcut which="pause" setting={settings.pause} own={settings.ownShortcuts} command="pause" run={run} change={change} />
-      </Section>
-    </>}
-    <Section title="Microphone" hint="Recorded as “Me”.">
-      <DeviceSelect label="Microphone" chosen={settings.mic} names={devices?.inputs ?? []} choose={(device) => change({ kind: "mic", device })} />
-      {mobile && refreshRow}
-    </Section>
-    {!mobile && <Section title="Output" hint="Monday records what plays here, and plays meeting audio here.">
-      <DeviceSelect label="Output" chosen={settings.output} names={devices?.outputs ?? []} choose={(device) => change({ kind: "output", device })} />
-      {refreshRow}
-    </Section>}
-    <NotesSettings settings={settings.notes} mobile={mobile} change={change} />
-    <Section title="Note templates" hint="The prompts notes are written with. The default is used for automatic notes, and can be changed for each meeting.">
-      <TemplateList settings={settings.notes} edit={edit} focus={edited} choose={(template) => change({ kind: "notesTemplate", template })} />
-    </Section>
-    {!mobile && <Section title="Save meetings as Markdown" hint="Each meeting is saved in this folder once it is ready, such as an Obsidian vault.">
-      <p className="setting-value">{settings.exportFolder ?? "Off"}</p>
-      <div className="setting-row">
-        <button className="secondary" onClick={() => run(api.chooseExportFolder())}>Choose folder…</button>
-        {settings.exportFolder !== null && <button className="secondary" onClick={() => change({ kind: "exportOff" })}>Turn off</button>}
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Recording</h3>
+          <div className="sub">Audio devices and on-device speech processing.</div>
+        </div>
       </div>
-    </Section>}
-    {settings.gpuSupported && <Section title="Speech processing" hint="The graphics card frees up the processor but is rarely faster. Applies to the next recording.">
-      <select aria-label="Speech processing" value={settings.gpu ? "gpu" : "cpu"}
-        onChange={({ currentTarget }) => change({ kind: "gpu", on: currentTarget.value === "gpu" })}>
-        <option value="cpu">Processor (CPU)</option>
-        <option value="gpu">Graphics card (GPU)</option>
-      </select>
-      {settings.gpu && gpuProblem !== null && <p className="setting-problem">The CPU will be used: {gpuProblem}</p>}
-    </Section>}
-  </>;
+
+      <div className="field">
+        <div>
+          <strong>Microphone</strong>
+          <small>Recorded as “You”.</small>
+        </div>
+        <DeviceSelect label="Microphone" chosen={settings.mic} names={devices?.inputs ?? []}
+          choose={(device) => change({ kind: "mic", device })} />
+      </div>
+
+      {!settings.mobile && (
+        <div className="field">
+          <div>
+            <strong>System audio output</strong>
+            <small>Monday records what plays here, and plays meeting audio here.</small>
+          </div>
+          <DeviceSelect label="Output" chosen={settings.output} names={devices?.outputs ?? []}
+            choose={(device) => change({ kind: "output", device })} />
+        </div>
+      )}
+
+      <div className="field">
+        <div>
+          <strong>Connected devices</strong>
+          <small>{recording ? "Device changes apply to the next recording." : "Reload if you plugged in a headset or mic."}</small>
+        </div>
+        <button type="button" className="btn" onClick={refresh}>
+          <RefreshCw size={14} aria-hidden="true" /> Refresh devices
+        </button>
+      </div>
+
+      {settings.gpuSupported && (
+        <div className="field">
+          <div>
+            <strong>Speech processing</strong>
+            <small>The graphics card frees up the processor but is rarely faster. Applies to the next recording.</small>
+            {settings.gpu && gpuProblem !== null && <p className="setting-problem">The CPU will be used: {gpuProblem}</p>}
+          </div>
+          <select aria-label="Speech processing" value={settings.gpu ? "gpu" : "cpu"}
+            onChange={({ currentTarget }) => change({ kind: "gpu", on: currentTarget.value === "gpu" })}>
+            <option value="cpu">Processor (CPU)</option>
+            <option value="gpu">Graphics card (GPU)</option>
+          </select>
+        </div>
+      )}
+    </>
+  );
 }
 
-/** `cli` runs a command-line tool, which the phone does not have. */
-const notesChoices: ReadonlyArray<{ value: NotesChoice; label: string; cli: boolean }> = [
-  { value: "off", label: "Off", cli: false },
-  { value: "ollama", label: "Ollama", cli: false },
-  { value: "claude", label: "Claude", cli: true },
-  { value: "codex", label: "Codex", cli: true },
-];
-
-function NotesSettings({ settings, mobile, change }: {
-  settings: NotesPreferences; mobile: boolean; change: (change: SettingChange) => void;
+function NotesPage({ settings, mobile, change }: {
+  settings: NotesPreferences;
+  mobile: boolean;
+  change: (change: SettingChange) => void;
 }) {
-  const choices = notesChoices.filter(({ cli }) => !(mobile && cli));
-  return <Section title="Meeting notes" hint="Write a summary, decisions and action items from a completed transcript.">
-    <select aria-label="Notes provider" value={settings.choice} onChange={({ currentTarget }) => {
-      const choice = choices.find(({ value }) => value === currentTarget.value);
-      if (choice) change({ kind: "notes", choice: choice.value });
-    }}>
-      {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-    </select>
-    {settings.choice === "ollama" && <OllamaSettings settings={settings} change={change} />}
-    {(settings.choice === "claude" || settings.choice === "codex") && <p className="setting-row">
-      Uses your signed-in {settings.choice === "claude" ? "Claude Code" : "Codex"} CLI. The transcript goes to {settings.recipient} when you send it from a meeting.
-    </p>}
-  </Section>;
+  const autoNotes = canAutoWriteNotes(settings);
+  // `recipient` is for the chosen provider, so it says nothing about Ollama while another is chosen.
+  const ollamaRecipient = settings.choice === "ollama" ? settings.recipient : null;
+
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Meeting notes</h3>
+          <div className="sub">Who writes the summary, decisions and action items.</div>
+        </div>
+      </div>
+
+      <div className="choices" role="radiogroup" aria-label="Notes provider">
+        <ProviderChoice choice="ollama" settings={settings} change={change} name="Ollama"
+          destination={ollamaRecipient === null
+            ? <><Lock size={13} aria-hidden="true" /> Transcript stays on this device</>
+            : <><Cloud size={13} aria-hidden="true" /> Transcript is sent to {ollamaRecipient}</>}
+          detail={mobile || ollamaRecipient !== null ? "Connects to an Ollama server" : "Runs a local model"}>
+          {settings.choice === "ollama" && <OllamaModelPicker settings={settings} mobile={mobile} change={change} />}
+        </ProviderChoice>
+
+        {!mobile && (
+          <ProviderChoice choice="claude" settings={settings} change={change} name="Claude"
+            destination={<><Cloud size={13} aria-hidden="true" /> Transcript is sent to Anthropic</>}
+            detail="Uses your Claude subscription · Audio is never sent" />
+        )}
+
+        {!mobile && (
+          <ProviderChoice choice="codex" settings={settings} change={change} name="Codex"
+            destination={<><Cloud size={13} aria-hidden="true" /> Transcript is sent to OpenAI</>}
+            detail="Uses your ChatGPT subscription · Audio is never sent" />
+        )}
+
+        <ProviderChoice choice="off" settings={settings} change={change} name="Off"
+          detail="Don’t write meeting notes. Everything stays on this device." />
+      </div>
+
+      <div className="field" style={{ marginTop: 14 }}>
+        <div>
+          <strong>Write notes automatically</strong>
+          <small>Uses Ollama on this device when a recording stops. Cloud providers always ask before sending.</small>
+        </div>
+        <button type="button" className="toggle" role="switch"
+          aria-label="Write notes automatically"
+          aria-checked={autoNotes && settings.autoNotes}
+          disabled={!autoNotes}
+          onClick={() => change({ kind: "autoNotes", on: !settings.autoNotes })} />
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Default template</strong>
+          <small>You can change it per meeting.</small>
+        </div>
+        <TemplateSelect label="Default template" settings={settings} value={settings.template}
+          choose={(template) => change({ kind: "notesTemplate", template })} />
+      </div>
+    </>
+  );
 }
 
-function OllamaSettings({ settings, change }: { settings: NotesPreferences; change: (change: SettingChange) => void }) {
+/** One notes provider. The label holds only the radio and its text; `children` are its own controls. */
+function ProviderChoice({ choice, settings, change, name, destination, detail, children }: {
+  choice: NotesChoice;
+  settings: NotesPreferences;
+  change: (change: SettingChange) => void;
+  name: string;
+  destination?: ReactNode;
+  detail: string;
+  children?: ReactNode;
+}) {
+  const on = settings.choice === choice;
+  return (
+    <div className={on ? "choice on" : "choice"}>
+      <label className="choice-head">
+        <input type="radio" name="notes-provider" value={choice} checked={on}
+          onChange={() => change({ kind: "notes", choice })} />
+        <span className="radio" aria-hidden="true" />
+        <span>
+          <strong>{name}</strong>
+          {destination !== undefined && <span className="dest">{destination}</span>}
+          <small>{detail}</small>
+        </span>
+      </label>
+      {children}
+    </div>
+  );
+}
+
+function OllamaModelPicker({ settings, mobile, change }: {
+  settings: NotesPreferences;
+  mobile: boolean;
+  change: (change: SettingChange) => void;
+}) {
+  const [url, setUrl] = useState(settings.ollamaUrl);
+  useEffect(() => setUrl(settings.ollamaUrl), [settings.ollamaUrl]);
+
   const [result, setResult] = useState<{ models: string[] } | { error: string }>();
   const [refresh, setRefresh] = useState(0);
+
   useEffect(() => {
     let current = true;
     setResult(undefined);
@@ -147,62 +340,151 @@ function OllamaSettings({ settings, change }: { settings: NotesPreferences; chan
       (error: unknown) => { if (current) setResult({ error: String(error) }); },
     );
     return () => { current = false; };
-  }, [refresh]);
+  }, [settings.ollamaUrl, refresh]);
 
+  const trimmedUrl = url.trim();
+  const normalizedUrl = !trimmedUrl
+    ? "http://localhost:11434"
+    : trimmedUrl.includes("://") ? trimmedUrl : `http://${trimmedUrl}`;
+  const urlDirty = normalizedUrl !== settings.ollamaUrl;
+
+  function connect() {
+    if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
+    else setRefresh((count) => count + 1);
+  }
+
+  const connected = result !== undefined && "models" in result;
+  const models = connected ? result.models : [];
   const chosen = settings.ollamaModel;
-  const models = result && "models" in result ? result.models : [];
-  return <>
-    <div className="setting-row">
-      <label className="note-model">Ollama model
-        <select value={chosen ?? ""} onChange={({ currentTarget }) => change({ kind: "ollamaModel", model: currentTarget.value })}>
-          <option value="" disabled>Choose an Ollama model</option>
-          {models.map((model) => <option key={model} value={model}>{model}</option>)}
-          {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
-        </select>
-      </label>
-      <button className="secondary" onClick={() => setRefresh((count) => count + 1)} disabled={result === undefined}>Refresh models</button>
-    </div>
-    {result === undefined && <p role="status">Looking for Ollama models…</p>}
-    {result && "error" in result && <p className="setting-problem" role="alert">{result.error}</p>}
-    {result && "models" in result && models.length === 0 && <p>Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</p>}
-    {chosen !== null && (settings.recipient === null
-      ? <label className="setting-row"><input type="checkbox" checked={settings.autoNotes}
-          onChange={({ currentTarget }) => change({ kind: "autoNotes", on: currentTarget.checked })} />
-          Write notes automatically when a meeting is ready
-        </label>
-      : <p className="setting-row">This Ollama runs on another computer. The transcript goes there when you send it from a meeting.</p>)}
-  </>;
+  const showModelPicker = connected && models.length > 0;
+
+  return (
+    <>
+      {mobile && (
+        <form className="choice-extra ollama-url-form" onSubmit={(event) => { event.preventDefault(); connect(); }}>
+          <input
+            type="text"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-label="Ollama server URL"
+            placeholder="http://192.168.1.10:11434"
+            value={url}
+            onChange={({ currentTarget }) => setUrl(currentTarget.value)}
+          />
+          <button type="submit" className="btn" disabled={result === undefined}>
+            <RefreshCw size={13} aria-hidden="true" /> {urlDirty ? "Connect" : "Refresh"}
+          </button>
+        </form>
+      )}
+      {(showModelPicker || !mobile) && (
+        <div className="choice-extra">
+          {showModelPicker && (
+            <select aria-label="Ollama model" value={chosen ?? ""}
+              onChange={({ currentTarget }) => change({ kind: "ollamaModel", model: currentTarget.value })}>
+              <option value="" disabled>Choose an Ollama model</option>
+              {models.map((model) => <option key={model} value={model}>{model}</option>)}
+              {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
+            </select>
+          )}
+          {!mobile && (
+            <button type="button" className="btn" disabled={result === undefined}
+              onClick={() => setRefresh((count) => count + 1)}>
+              <RefreshCw size={13} aria-hidden="true" /> Refresh
+            </button>
+          )}
+        </div>
+      )}
+      {result === undefined && <small className="choice-extra">Looking for Ollama models…</small>}
+      {result && "error" in result && <p className="setting-problem choice-extra" role="alert">{result.error}</p>}
+      {connected && models.length === 0 && (
+        <small className="choice-extra">Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</small>
+      )}
+    </>
+  );
 }
 
-function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
-  return <section className="setting"><h3>{title}</h3><p>{hint}</p>{children}</section>;
-}
+/** The Reading page's fields, in order. Each is a row of buttons over `readingOptions`. */
+const readingFields: readonly { key: ReadingKey; title: string; hint: string }[] = [
+  { key: "theme", title: "Theme", hint: "Warm paper in light mode, low-glare charcoal in dark." },
+  { key: "font", title: "Font", hint: "Used for transcripts and meeting notes." },
+  { key: "textSize", title: "Text size", hint: "Applies to transcripts and notes." },
+  { key: "lineSpacing", title: "Line spacing", hint: "Space between lines in a turn." },
+  { key: "lineWidth", title: "Line width", hint: "Shorter lines are easier to track across." },
+];
 
-/** A chosen device that is unplugged stays chosen. */
-function DeviceSelect({ label, chosen, names, choose }: {
-  label: string; chosen: string | null; names: readonly string[]; choose: (device: string | null) => void;
+function ReadingPage({ reading, updateReading }: {
+  reading: ReadingPrefs;
+  updateReading: (patch: Partial<ReadingPrefs>) => void;
 }) {
-  return <select aria-label={label} value={chosen ?? ""} onChange={({ currentTarget }) => choose(currentTarget.value || null)}>
-    <option value="">System default</option>
-    {names.map((name) => <option key={name} value={name}>{name}</option>)}
-    {chosen !== null && !names.includes(chosen) && <option value={chosen}>{chosen} (not connected)</option>}
-  </select>;
+  const label = (key: ReadingKey) => readingOption(key, reading[key])?.label;
+  return (
+    <div className="reading-fields">
+      <div className="dbody-head">
+        <div>
+          <h3>Reading</h3>
+          <div className="sub">Adjust how transcripts and meeting notes appear on screen.</div>
+        </div>
+      </div>
+
+      <div className="rpreview">
+        <div className="rpreview-lbl">
+          <span>Preview</span>
+          <span>
+            {label("font")} · {label("textSize")} · {label("lineSpacing")} · {label("lineWidth")} width
+          </span>
+        </div>
+        <div className="rpreview-col">
+          <div className="rpreview-who">Priya <span>05:26</span></div>
+          <p>
+            Before we start: the sync engine work slipped by about two weeks. I want that on the table early so we plan around it, rather than discovering it in March.
+          </p>
+        </div>
+      </div>
+
+      {readingFields.map(({ key, title, hint }) => (
+        <div key={key} className="field">
+          <div>
+            <strong>{title}</strong>
+            <small>{hint}</small>
+          </div>
+          <div className="seg" role="group" aria-label={title}>
+            {readingOptions[key].map((option) => (
+              <button key={option.value} type="button" aria-pressed={reading[key] === option.value}
+                style={key === "font" && "css" in option ? { fontFamily: option.css } : undefined}
+                onClick={() => updateReading({ [key]: option.value })}>
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const modifierKeys = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph"]);
 
-function Shortcut({ which, setting, own, command, run, change }: {
-  which: ShortcutName; setting: ShortcutSetting; own: boolean; command: string; run: Run; change: (change: SettingChange) => void;
+/**
+ * At most one shortcut is captured at a time. The page owns that capture, so
+ * moving it from one shortcut to the other does not cancel the new one. It is
+ * cancelled by Escape, by leaving the window, or by leaving the page.
+ */
+function ShortcutsPage({ settings, change, run }: {
+  settings: Overview["settings"];
+  change: (change: SettingChange) => void;
+  run: Run;
 }) {
+  const capturing: ShortcutName | null = settings.record.capturing ? "record" : settings.pause.capturing ? "pause" : null;
   const [problem, setProblem] = useState<string>();
-  const { capturing } = setting;
 
   useEffect(() => {
-    if (!capturing) return;
     setProblem(undefined);
+    if (capturing === null) return;
+    const which = capturing;
     const cancel = () => run(api.captureShortcut(null));
     function press(event: KeyboardEvent) {
-      // Before the dialog, which closes on Escape.
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key === "Escape") return cancel();
@@ -215,21 +497,137 @@ function Shortcut({ which, setting, own, command, run, change }: {
     return () => {
       window.removeEventListener("keydown", press, true);
       window.removeEventListener("blur", cancel);
-      // Also when the dialog closes, so the old shortcut works again.
-      cancel();
     };
-  }, [capturing, which, run]);
+  }, [capturing, run]);
+
+  const captured = useRef(capturing);
+  useEffect(() => { captured.current = capturing; }, [capturing]);
+  useEffect(() => () => { if (captured.current !== null) run(api.captureShortcut(null)); }, [run]);
+
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Shortcuts</h3>
+          <div className="sub">Control recording even while Monday is in the background.</div>
+        </div>
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Recording shortcut</strong>
+          <small>Starts and stops recording from any app.</small>
+        </div>
+        <ShortcutControl which="record" name="recording" setting={settings.record} own={settings.ownShortcuts}
+          command="toggle" problem={capturing === "record" ? problem : undefined} run={run} change={change} />
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Pause shortcut</strong>
+          <small>Pauses and resumes a recording. Nothing is recorded while paused.</small>
+        </div>
+        <ShortcutControl which="pause" name="pause" setting={settings.pause} own={settings.ownShortcuts}
+          command="pause" problem={capturing === "pause" ? problem : undefined} run={run} change={change} />
+      </div>
+    </>
+  );
+}
+
+function StoragePage({ settings, change, run }: {
+  settings: Overview["settings"];
+  change: (change: SettingChange) => void;
+  run: Run;
+}) {
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Storage</h3>
+          <div className="sub">Where meetings and automatic Markdown exports live.</div>
+        </div>
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Save meetings as Markdown</strong>
+          <small>Each meeting is saved in this folder once it is ready, such as an Obsidian vault.</small>
+          <p className="setting-value" style={{ marginTop: 6 }}>{settings.exportFolder ?? "Off"}</p>
+        </div>
+        <div className="field-ctl">
+          <button type="button" className="btn" onClick={() => run(api.chooseExportFolder())}>Choose folder…</button>
+          {settings.exportFolder !== null && (
+            <button type="button" className="btn ghost" onClick={() => change({ kind: "exportOff" })}>Turn off</button>
+          )}
+        </div>
+      </div>
+
+      <div className="storage-note">
+        <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
+        <span>
+          Audio recordings, transcripts, and speech models stay in Monday’s local data folder on this device. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider.
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** A chosen device that is unplugged stays chosen. */
+function DeviceSelect({ label, chosen, names, choose }: {
+  label: string;
+  chosen: string | null;
+  names: readonly string[];
+  choose: (device: string | null) => void;
+}) {
+  return (
+    <select aria-label={label} value={chosen ?? ""} onChange={({ currentTarget }) => choose(currentTarget.value || null)}>
+      <option value="">System default</option>
+      {names.map((name) => <option key={name} value={name}>{name}</option>)}
+      {chosen !== null && !names.includes(chosen) && <option value={chosen}>{chosen} (not connected)</option>}
+    </select>
+  );
+}
+
+/** One shortcut: its keys, and a button that captures new ones while `ShortcutsPage` listens. */
+function ShortcutControl({ which, name, setting, own, command, problem, run, change }: {
+  which: ShortcutName;
+  /** Names the shortcut in its buttons' labels. */
+  name: string;
+  setting: ShortcutSetting;
+  own: boolean;
+  command: string;
+  /** Why the keys pressed while capturing were refused. */
+  problem: string | undefined;
+  run: Run;
+  change: (change: SettingChange) => void;
+}) {
+  const { capturing } = setting;
 
   if (!own) {
-    return <p>Wayland gives shortcuts to your desktop. Bind a key there to <code>monday {command}</code>, such as {setting.defaultKeys}.</p>;
+    return (
+      <small style={{ maxWidth: 280 }}>
+        Wayland gives shortcuts to your desktop. Bind a key there to <code>monday {command}</code>, such as {setting.defaultKeys}.
+      </small>
+    );
   }
-  return <>
-    <div className="setting-row">
-      {capturing ? <span className="setting-value">Press the new shortcut… (Esc to cancel)</span> : <kbd>{setting.keys}</kbd>}
-      <button className="secondary" onClick={() => run(api.captureShortcut(capturing ? null : which))}>{capturing ? "Cancel" : "Change"}</button>
-      {!capturing && setting.keys !== setting.defaultKeys &&
-        <button className="secondary" onClick={() => change({ kind: "defaultShortcut", which })}>Use {setting.defaultKeys}</button>}
+
+  return (
+    <div>
+      <div className="field-ctl">
+        {capturing ? <span className="setting-value">Press new shortcut… (Esc to cancel)</span> : <kbd>{setting.keys}</kbd>}
+        <button type="button" className="btn" aria-label={`${capturing ? "Cancel" : "Change"} ${name} shortcut`}
+          onClick={() => run(api.captureShortcut(capturing ? null : which))}>
+          {capturing ? "Cancel" : "Change"}
+        </button>
+        {!capturing && setting.keys !== setting.defaultKeys && (
+          <button type="button" className="btn ghost" onClick={() => change({ kind: "defaultShortcut", which })}>
+            Use {setting.defaultKeys}
+          </button>
+        )}
+      </div>
+      {(capturing ? problem : setting.error) && (
+        <p className="setting-problem">{capturing ? problem : setting.error}</p>
+      )}
     </div>
-    {(capturing ? problem : setting.error) && <p className="setting-problem">{capturing ? problem : setting.error}</p>}
-  </>;
+  );
 }

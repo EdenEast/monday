@@ -1,0 +1,281 @@
+/* ---------- settings modal ---------- */
+.dialog.settings {
+  width: min(980px, calc(100vw - 32px));
+  height: min(680px, calc(100dvh - 48px));
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+.dnav {
+  background: var(--bg);
+  padding: 18px 10px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dnav h2 {
+  font-size: 15px;
+  font-weight: 640;
+  padding: 4px 10px 12px;
+}
+.dnav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.dnav button:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--ink); }
+.dnav button[aria-current="page"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-weight: 560;
+}
+.dbody {
+  padding: 22px 28px;
+  overflow: auto;
+  min-width: 0;
+}
+.dbody-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-right: 34px;
+}
+.dbody h3 {
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 620;
+  letter-spacing: -.01em;
+}
+.dbody .sub {
+  font-size: 13.5px;
+  color: var(--ink-3);
+  margin: 3px 0 16px;
+}
+.choices { display: grid; gap: 8px; }
+.choice {
+  position: relative;
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.choice:hover { border-color: var(--line-2); }
+.choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.choice-head {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 12px;
+  cursor: pointer;
+}
+.choice.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.choice input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.radio {
+  margin-top: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+  flex: none;
+}
+.choice.on .radio { border: 5px solid var(--accent); }
+.choice strong { display: block; font-size: 14px; font-weight: 580; color: var(--ink); }
+.choice .dest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 3px;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.choice small { display: block; font-size: 13px; color: var(--ink-3); }
+/* Lines up with the text, past the 18px radio and its 12px gap. */
+.choice-extra {
+  margin: 10px 0 0 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.choice-extra select { height: 32px; min-width: 190px; max-width: 100%; }
+.ollama-url-form input { flex: 1 1 180px; min-width: 0; height: 32px; font-size: 13.5px; }
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.dbody-head + .field { border-top: 0; padding-top: 4px; }
+.field strong { display: block; font-size: 14px; font-weight: 560; color: var(--ink); }
+.field small { display: block; font-size: 13px; color: var(--ink-3); margin-top: 2px; }
+.field select { height: 34px; min-width: 210px; }
+.field-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.setting-problem { margin-top: 8px; font-size: 13px; color: var(--rec-ink); }
+.setting-value { font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+
+/* Reading segmented controls & preview */
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+.seg button {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent-ink);
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow);
+  font-weight: 620;
+}
+:root[data-theme="dark"] .seg button[aria-pressed="true"] {
+  background: var(--raised);
+}
+.rpreview {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+}
+.rpreview-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rpreview-col {
+  width: fit-content;
+  max-width: 100%;
+  padding-right: 14px;
+  border-right: 1.5px dashed var(--accent-line);
+}
+.rpreview-who {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--ink);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.rpreview-who span {
+  font-size: 12.5px;
+  font-weight: 540;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.rpreview p {
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: var(--read-leading);
+  max-width: var(--read-measure);
+  color: var(--ink-2);
+}
+.reading-fields .field { padding: 11px 0; }
+
+.storage-note {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--r-card);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  display: flex;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  align-items: flex-start;
+}
+
+/* Templates inside Settings */
+.template-list {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+.template-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  font-size: 13.5px;
+}
+.template-list li + li { border-top: 1px solid var(--line); }
+.template-list .btn { height: 28px; font-size: 12.5px; }
+.template-editor { display: grid; gap: 12px; }
+.template-editor label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.template-editor input, .template-editor textarea { width: 100%; font-weight: 400; font-size: 13.5px; }
+.template-editor textarea { min-height: 180px; max-height: 44dvh; resize: vertical; line-height: 1.55; }
+.template-editor p { color: var(--ink-3); font-size: 12.5px; }
+.template-editor .first { margin-right: auto; }
+.placeholders { display: flex; flex-wrap: wrap; gap: 6px; }
+.placeholders .btn { height: 27px; padding: 0 9px; font-size: 12px; }
+
+/* Drop overlay */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  pointer-events: none;
+}
+.drop-overlay div {
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  text-align: center;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+}
+.drop-overlay strong { font-size: 20px; color: var(--ink); }
+.drop-overlay span { color: var(--ink-3); }
+
