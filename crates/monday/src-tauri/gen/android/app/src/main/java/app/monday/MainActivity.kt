@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -11,11 +13,48 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private var webView: WebView? = null
+  private lateinit var backCallback: OnBackPressedCallback
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     keepClearOfSystemBars()
     askForPermissions()
+    registerBackHandler()
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    this.webView = webView
+  }
+
+  /**
+   * Lets the page close an open dialog or return from a meeting to the list
+   * (#52) before Android handles the back gesture and leaves the app.
+   */
+  private fun registerBackHandler() {
+    backCallback = object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val view = webView
+        if (view == null) {
+          passBackToSystem()
+          return
+        }
+        view.evaluateJavascript("window.__mondayBack ? window.__mondayBack() === true : false") { result ->
+          if (result != "true") {
+            passBackToSystem()
+          }
+        }
+      }
+    }
+    onBackPressedDispatcher.addCallback(this, backCallback)
+  }
+
+  private fun passBackToSystem() {
+    if (!moveTaskToBack(false)) {
+      finish()
+    }
   }
 
   /**

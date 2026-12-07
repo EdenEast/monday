@@ -91,3 +91,7 @@ Temporary Items
 *.opus
 # Small test fixtures are the exception.
 !crates/core/tests/fixtures/*.opus
+
+# Android signing keystores stay out of git (#54).
+*.jks
+*.keystore

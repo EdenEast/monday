@@ -49,6 +49,7 @@ Everything lives in one per-user folder: `%LOCALAPPDATA%\Monday` on Windows, and
 - `monday.db`: meetings, transcripts and speakers (SQLite).
 - `models/`: the downloaded models, about 1.1 GB.
 - `audio/<meeting>/mic.opus` and `system.opus`: the recorded tracks.
+- `logs/monday.log`: rotating log files written by the Tauri app, including panics and startup errors.
 
 `monday-cli` takes `--data-dir DIR` or `MONDAY_DATA_DIR` to use another folder.
 
@@ -126,6 +127,9 @@ Android is in progress. The Android app is the same Tauri app as the desktop one
 just android-apk                   # debug APK for a phone (arm64-v8a), in target/android-apk/
 just android-apk x86_64            # the same for the emulator
 just android-install x86_64        # adb install it (the default is arm64-v8a)
+just android-keystore              # create a local release keystore in ~/.config/monday/
+just android-release               # release-signed APK for a phone (arm64-v8a)
+just android-install-release       # adb install the release-signed APK
 ```
 
 On first launch the app asks for the microphone and notifications, then downloads the models (about 1 GB). A notification shows while it records or processes, so Android keeps it running in the background. Import, **Save as…**, the export folder and the Claude and Codex notes providers are desktop-only for now.

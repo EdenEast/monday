@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "monday"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "global-hotkey",
  "log",
@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "monday-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "cpal",

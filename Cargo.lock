@@ -3300,7 +3300,7 @@ dependencies = [
 
 [[package]]
 name = "monday-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "log",
  "monday-core",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "monday-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "cpal",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "monday-native"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "global-hotkey",

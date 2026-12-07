@@ -3,7 +3,7 @@
 [package]
 name = "monday"
 description = "Monday's desktop app: a transcript-first Tauri window over monday-core."
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false

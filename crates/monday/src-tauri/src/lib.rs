@@ -19,6 +19,7 @@
 mod commands;
 mod hotkeys;
 mod library;
+mod logging;
 mod look;
 mod player;
 #[cfg(mobile)]
@@ -34,8 +35,6 @@ mod views;
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::Instant;
 
 use monday_core::data_dir::DataDir;
 use tauri::webview::WebviewWindowBuilder;
@@ -44,45 +43,10 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use shell::Shell;
 
-/// Sends log records to stderr, with milliseconds since start. `MONDAY_LOG`
-/// sets the level; the default is info. Other crates log only warnings and
-/// errors.
-struct Logger;
-
-static START: OnceLock<Instant> = OnceLock::new();
-
-impl log::Log for Logger {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::max_level()
-            && (metadata.target().starts_with("monday") || metadata.level() <= log::Level::Warn)
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!(
-                "[{:>7}ms] {} {}: {}",
-                START.get_or_init(Instant::now).elapsed().as_millis(),
-                record.level(),
-                record.target(),
-                record.args()
-            );
-        }
-    }
-
-    fn flush(&self) {}
-}
-
 #[expect(clippy::too_many_lines, reason = "one list of every command")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    START.get_or_init(Instant::now);
-    if log::set_logger(&Logger).is_ok() {
-        let level = std::env::var("MONDAY_LOG")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(log::LevelFilter::Info);
-        log::set_max_level(level);
-    }
+    logging::init();
     // A test folder is separate from the user's app, so its launch must not
     // be handed over to a running one.
     let test_folder = std::env::var_os("MONDAY_DATA_DIR").map(PathBuf::from);
@@ -194,6 +158,8 @@ pub fn run() {
 struct Held(#[expect(dead_code, reason = "held, not read")] single_instance::InstanceLock);
 
 fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    #[cfg(desktop)]
+    logging::set_app_handle(app.handle().clone());
     // Two engines on one folder would interrupt each other's recordings, so
     // this takes the lock `monday-native` takes. A test folder has its own.
     #[cfg(desktop)]
@@ -212,6 +178,12 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
         Some(folder) => folder,
         None => data_root(app)?,
     };
+    // Attached after the single-instance lock, so a second process never races
+    // on log rotation.
+    match logging::attach(&root.join("logs")) {
+        Ok(path) => log::info!("logging to {}", path.display()),
+        Err(error) => log::warn!("could not open log file: {error}"),
+    }
     let window = app
         .config()
         .app
@@ -242,9 +214,13 @@ fn data_root(app: &App) -> Result<PathBuf, Box<dyn Error>> {
 /// Says why the app could not start, then exits.
 fn fail(app: &AppHandle, error: &str) {
     log::error!("could not start: {error}");
+    let body = match logging::log_path() {
+        Some(path) => format!("{error}\n\nLog file: {}", path.display()),
+        None => error.to_string(),
+    };
     let exit = app.clone();
     app.dialog()
-        .message(error)
+        .message(body)
         .title("Monday could not start")
         .kind(MessageDialogKind::Error)
         .show(move |_| exit.exit(1));

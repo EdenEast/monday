@@ -1,6 +1,7 @@
 import { AudioLines, ChevronDown, Download, Mic, Settings as SettingsIcon, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, on } from "./api";
+import { handleBack } from "./back";
 import type { Detail, Hit, Models, Overview } from "./bindings";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
@@ -125,14 +126,23 @@ export function App() {
     setActive(hits[0]?.segment);
   }, [found.query, hits]);
 
-  if (!overview) return null;
-
-  const isViewingLive = overview.recording !== null && shown === overview.recording.meeting;
+  const isViewingLive = overview !== undefined && overview.recording !== null && shown === overview.recording.meeting;
   // `shown` is null only while the library is empty. Welcome then has its own
   // Start recording button, as the live meeting has its own panel.
   const mainHasControls = isViewingLive || shown === null;
   // At phone width the main column, with the banners, or the list is on screen.
   const view = !browsing && (detail !== undefined || shown === null) ? "main" : "list";
+  const canReturnToList = view === "main" && shown !== null;
+
+  // Keeps Android's back gesture (#52) reading live view state without re-binding.
+  const canReturnRef = useRef(canReturnToList);
+  canReturnRef.current = canReturnToList;
+  useEffect(() => {
+    window.__mondayBack = () => handleBack(canReturnRef.current, () => setBrowsing(true));
+    return () => { delete window.__mondayBack; };
+  }, []);
+
+  if (!overview) return null;
 
   function open(meeting: number) {
     setBrowsing(false);

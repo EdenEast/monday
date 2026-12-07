@@ -107,6 +107,74 @@ android-apk abi="arm64-v8a": android-ort
 android-install abi="arm64-v8a":
     {{ android }} adb install -r target/android-apk/monday-{{ abi }}-debug.apk
 
+# Create a local Android release signing keystore outside the repo (idempotent)
+[unix]
+android-keystore:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="${XDG_CONFIG_HOME:-$HOME/.config}/monday"
+    keystore="$dir/android-release.jks"
+    props="$dir/android-keystore.properties"
+    if [ -e "$keystore" ] || [ -e "$props" ]; then
+        echo "Keystore already exists:"
+        [ -e "$keystore" ] && echo "  $keystore"
+        [ -e "$props" ] && echo "  $props"
+        exit 0
+    fi
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+    password="$(dd if=/dev/urandom bs=24 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    umask 077
+    {{ android }} keytool -genkeypair -v \
+        -keystore "$keystore" \
+        -storetype PKCS12 \
+        -alias monday \
+        -keyalg RSA \
+        -keysize 4096 \
+        -validity 10000 \
+        -storepass "$password" \
+        -keypass "$password" \
+        -dname "CN=Monday, O=Monday"
+    printf 'storeFile=android-release.jks\nstorePassword=%s\nkeyAlias=monday\nkeyPassword=%s\n' \
+        "$password" "$password" > "$props"
+    chmod 600 "$keystore" "$props"
+    echo "Created release keystore at $keystore"
+    echo "Signing properties saved to $props (back both up outside the repo)."
+
+# Build the Android app as a release-signed APK: abi is arm64-v8a (phone) or x86_64 (emulator)
+[unix]
+android-release abi="arm64-v8a": android-ort
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ abi }}" in
+        x86_64) target=x86_64 ;;
+        arm64-v8a) target=aarch64 ;;
+        *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
+    esac
+    ort="$PWD/target/android-ort/{{ android_ort_version }}/jni/{{ abi }}"
+    libs=crates/monday/src-tauri/gen/android/app/src/main/jniLibs
+    rm -rf "$libs"
+    mkdir -p "$libs/{{ abi }}"
+    cp "$ort/libonnxruntime.so" "$libs/{{ abi }}/"
+    cd crates/monday
+    rm -rf src-tauri/gen/android/app/build/outputs/apk
+    npm install --no-audit --no-fund
+    ORT_LIB_PATH="$ort" ORT_PREFER_DYNAMIC_LINK=1 \
+        CARGO_PROFILE_RELEASE_STRIP=symbols \
+        nix develop ../..#android --command \
+        npm run tauri -- android build --apk --target "$target"
+    cd ../..
+    mkdir -p target/android-apk
+    apk=target/android-apk/monday-{{ abi }}-release.apk
+    cp crates/monday/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
+    {{ android }} sh -c '"$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$1"' -- "$apk"
+    ls -lh "$apk"
+
+# Install the release-signed APK on the connected device or emulator (set ANDROID_SERIAL to pick one)
+[unix]
+android-install-release abi="arm64-v8a":
+    {{ android }} adb install -r target/android-apk/monday-{{ abi }}-release.apk
+
 # Start a headless emulator, creating its virtual device on first use
 [unix]
 android-emulator:

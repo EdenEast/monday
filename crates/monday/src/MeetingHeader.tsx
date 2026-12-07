@@ -223,7 +223,7 @@ function TitleField({ title, placeholder, save, close }: {
     <form className="title-form" onSubmit={(event) => { event.preventDefault(); save(text); close(); }}>
       <input className="title-field" aria-label="Meeting title" autoFocus value={text} placeholder={placeholder}
         onFocus={({ currentTarget }) => currentTarget.select()} onChange={({ currentTarget }) => setText(currentTarget.value)}
-        onKeyDown={({ key }) => { if (key === "Escape") close(); }} />
+        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); close(); } }} />
       <button className="btn primary" type="submit">Save</button>
       <button className="btn" type="button" onClick={close}>Cancel</button>
     </form>
