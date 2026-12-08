@@ -48,6 +48,8 @@ export const api = {
   chooseImport: () => invoke<void>("choose_import"),
   cancelImport: () => invoke<void>("cancel_import"),
   dismissProblems: () => invoke<void>("dismiss_problems"),
+  /** Forgets the recent dictations. */
+  clearDictations: () => invoke<void>("clear_dictations"),
 
   devices: () => invoke<Devices>("devices"),
   ollamaModels: () => invoke<string[]>("ollama_models"),

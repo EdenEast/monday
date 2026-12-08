@@ -8,19 +8,27 @@
 //! - The window only renders. It asks for changes through [`commands`].
 //! - The tray and global shortcuts live on the main thread, whose message
 //!   loop Tauri runs.
+//! - Dictation turns speech into text for other apps: the engine
+//!   makes the text, [`paste`] puts it where the user types, and a second
+//!   window, the [`overlay`], says what is happening.
 //!
 //! Closing the window hides it, so a recording keeps going. Quit from the
 //! tray ends the app and waits for the engine.
 //!
-//! On Android there is no tray, no global shortcut and no second instance.
-//! A foreground service ([`recorder`]) keeps a recording alive instead.
+//! On Android there is no tray, no global shortcut, no dictation and no
+//! second instance. A foreground service ([`recorder`]) keeps a recording
+//! alive instead.
 
 mod chime;
 mod commands;
+mod dictation;
 mod hotkeys;
 mod library;
 mod logging;
 mod look;
+#[cfg(desktop)]
+mod overlay;
+mod paste;
 mod player;
 #[cfg(mobile)]
 mod recorder;
@@ -58,6 +66,9 @@ pub fn run() {
                 match args.get(1).map(String::as_str) {
                     Some("toggle") => shell.toggle_recording(),
                     Some("pause") => shell.toggle_pause(),
+                    Some("dictate") => shell.toggle_dictation(),
+                    Some("cancel") => shell.cancel_dictation(),
+                    Some("paste-last") => shell.paste_last(),
                     _ => shell.show_window(),
                 }
             }
@@ -108,6 +119,9 @@ pub fn run() {
             commands::choose_export_folder,
             commands::capture_shortcut,
             commands::record_shortcut,
+            commands::cancel_dictation,
+            commands::clear_dictations,
+            commands::overlay,
         ])
         .setup(move |app| {
             if let Err(error) = start(app, test_folder) {
@@ -197,6 +211,8 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
     let shell = Shell::start(app.handle(), &DataDir::new(root))?;
     app.manage(shell);
     WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
+    #[cfg(desktop)]
+    overlay::create(app.handle())?;
     app.state::<Shell>().first_run();
     log::info!("ready");
     Ok(())

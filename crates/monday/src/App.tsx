@@ -1,11 +1,13 @@
 import { AudioLines, ChevronDown, Download, Mic, Settings as SettingsIcon, Volume2 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
 import type { Detail, Found, Hit, Models, Overview } from "./bindings";
+import { DictationArea } from "./Dictation";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
+import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { percent, shortKeys } from "./text";
 
@@ -15,6 +17,20 @@ const nothingFound: Found = { terms: [], meetings: [] };
 
 /** A search's results, with the text and tag they are for. */
 type Search = { query: string; tag: string | null; found: Found };
+
+/** The two areas of the desktop app. Android has only meetings. */
+type Area = "meetings" | "dictation";
+
+const areaKey = "monday.area";
+
+/** The area used last. The first time, Meetings. */
+function loadArea(): Area {
+  try {
+    return localStorage.getItem(areaKey) === "dictation" ? "dictation" : "meetings";
+  } catch {
+    return "meetings";
+  }
+}
 
 export function App() {
   const overview = useOverview();
@@ -27,6 +43,7 @@ export function App() {
   const [active, setActive] = useState<number>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("notes");
+  const [area, setArea] = useState<Area>(loadArea);
   const [notesLayout, setNotesLayout] = useState<NotesLayout>({});
   const [dragging, setDragging] = useState(false);
   // At phone width the list and a meeting take turns on screen.
@@ -35,6 +52,14 @@ export function App() {
   const searchRef = useRef<HTMLInputElement>(null);
   // Counts the requests to focus search. The field may be hidden until the next render.
   const [searchFocus, setSearchFocus] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(areaKey, area);
+    } catch {
+      // Remembering the area is a convenience.
+    }
+  }, [area]);
 
   const updateReading = useCallback((patch: Partial<ReadingPrefs>) => setReading((prev) => ({ ...prev, ...patch })), []);
 
@@ -81,6 +106,7 @@ export function App() {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       event.preventDefault();
+      setArea("meetings");
       setBrowsing(true);
       setSearchFocus((count) => count + 1);
     }
@@ -159,6 +185,9 @@ export function App() {
   }, []);
 
   if (!overview) return null;
+  // Only the desktop app dictates, so only it has areas.
+  const desktop = !overview.settings.mobile;
+  const showing: Area = desktop ? area : "meetings";
 
   function open(meeting: number) {
     setBrowsing(false);
@@ -173,80 +202,106 @@ export function App() {
     if (next.trim()) setBrowsing(true);
   }
 
-  return (
-    <div className="app" data-view={view}>
-      <Library
-        overview={overview}
-        query={query}
-        setQuery={search}
-        searchRef={searchRef}
-        tag={tag}
-        setTag={setTag}
-        results={results}
-        resultsFor={found.query}
-        open={open}
-        openLive={() => { setActive(undefined); setBrowsing(false); run(api.select(null)); }}
-        openSettings={() => openSettings("notes")}
-        importFile={() => run(api.chooseImport())}
-        cancelImport={() => run(api.cancelImport())}
-        run={run}
-        started={() => setActive(undefined)}
-        dockRedundant={mainHasControls}
-      />
-
-      <div className="main-col">
-        <div className="banners" aria-live="polite">
-          {overview.problems[0] !== undefined && (
-            <div className="banner problem">
-              <span>
-                {overview.problems[0]}
-                {overview.problems.length > 1 && <small> and {overview.problems.length - 1} earlier</small>}
-              </span>
-              <button type="button" className="btn" onClick={() => run(api.dismissProblems())}>Dismiss</button>
-            </div>
-          )}
-          {message !== undefined && (
-            <div className={message.error ? "banner problem" : "banner"}>
-              <span>{message.text}</span>
-              <button type="button" className="btn" onClick={() => setMessage(undefined)}>Dismiss</button>
-            </div>
-          )}
-          <ModelBanner models={overview.models} download={() => run(api.downloadModels())} />
+  const banners = (
+    <div className="banners" aria-live="polite">
+      {overview.problems[0] !== undefined && (
+        <div className="banner problem">
+          <span>
+            {overview.problems[0]}
+            {overview.problems.length > 1 && <small> and {overview.problems.length - 1} earlier</small>}
+          </span>
+          <button type="button" className="btn" onClick={() => run(api.dismissProblems())}>Dismiss</button>
         </div>
+      )}
+      {message !== undefined && (
+        <div className={message.error ? "banner problem" : "banner"}>
+          <span>{message.text}</span>
+          <button type="button" className="btn" onClick={() => setMessage(undefined)}>Dismiss</button>
+        </div>
+      )}
+      <ModelBanner models={overview.models} download={() => run(api.downloadModels())} />
+    </div>
+  );
 
-        {detail && detail.meeting.id === shown ? (
-          <MeetingPane
-            key={shown}
+  const openLive = () => { setActive(undefined); setBrowsing(false); run(api.select(null)); };
+
+  return (
+    <div className="shell">
+      {desktop && (
+        <TopBar area={showing} setArea={setArea} recording={overview.recording !== null}
+          openSettings={() => openSettings("notes")} />
+      )}
+      {showing === "dictation" && overview.recording && (
+        <RecordingStrip overview={overview} recording={overview.recording} run={run}
+          open={() => { setArea("meetings"); openLive(); }} />
+      )}
+
+      {showing === "dictation" ? (
+        <div className="dictation-col">
+          {banners}
+          <DictationArea overview={overview} run={run} openSettings={openSettings} />
+        </div>
+      ) : (
+        <div className="app" data-view={view}>
+          <Library
             overview={overview}
-            detail={detail}
-            query={found.query}
-            terms={found.found.terms}
-            hits={hits}
-            noteMatches={noteMatches}
-            otherMatchCount={otherMatchCount}
-            active={active}
-            setActive={setActive}
+            query={query}
+            setQuery={search}
+            searchRef={searchRef}
+            tag={tag}
+            setTag={setTag}
+            results={results}
+            resultsFor={found.query}
+            open={open}
+            openLive={openLive}
+            openSettings={() => openSettings("notes")}
+            importFile={() => run(api.chooseImport())}
+            cancelImport={() => run(api.cancelImport())}
             run={run}
-            say={say}
-            openSettings={openSettings}
-            browse={() => setBrowsing(true)}
-            notesLayout={notesLayout}
-            setNotesLayout={setNotesLayout}
+            started={() => setActive(undefined)}
+            dockRedundant={mainHasControls}
+            topBar={desktop}
           />
-        ) : (
-          <main className="welcome-pane">
-            {shown === null && (
-              <WelcomeView
+
+          <div className="main-col">
+            {banners}
+
+            {detail && detail.meeting.id === shown ? (
+              <MeetingPane
+                key={shown}
                 overview={overview}
-                startRecording={() => { setActive(undefined); run(api.startRecording()); }}
-                importFile={() => run(api.chooseImport())}
-                openRecordingSettings={() => openSettings("recording")}
-                openSettings={() => openSettings("notes")}
+                detail={detail}
+                query={found.query}
+                terms={found.found.terms}
+                hits={hits}
+                noteMatches={noteMatches}
+                otherMatchCount={otherMatchCount}
+                active={active}
+                setActive={setActive}
+                run={run}
+                say={say}
+                openSettings={openSettings}
+                browse={() => setBrowsing(true)}
+                notesLayout={notesLayout}
+                setNotesLayout={setNotesLayout}
               />
+            ) : (
+              <main className="welcome-pane">
+                {shown === null && (
+                  <WelcomeView
+                    overview={overview}
+                    startRecording={() => { setActive(undefined); run(api.startRecording()); }}
+                    importFile={() => run(api.chooseImport())}
+                    openRecordingSettings={() => openSettings("recording")}
+                    openSettings={() => openSettings("notes")}
+                    openDictation={desktop ? () => setArea("dictation") : undefined}
+                  />
+                )}
+              </main>
             )}
-          </main>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
 
       <SettingsDialog
         open={settingsOpen}
@@ -275,12 +330,44 @@ export function App() {
   );
 }
 
-function WelcomeView({ overview, startRecording, importFile, openRecordingSettings, openSettings }: {
+/** The desktop app's top bar: Meetings and Dictation, and Settings, which belongs to both. */
+function TopBar({ area, setArea, recording, openSettings }: {
+  area: Area;
+  setArea: (area: Area) => void;
+  recording: boolean;
+  openSettings: () => void;
+}) {
+  const tab = (id: Area, label: string, extra?: ReactNode) => (
+    <button type="button" className="tab" role="tab" aria-selected={area === id} onClick={() => setArea(id)}>
+      {label}{extra}
+    </button>
+  );
+  return (
+    <header className="topbar">
+      <span className="top-brand">
+        <span className="mark"><AudioLines size={15} strokeWidth={2.2} aria-hidden="true" /></span>
+        Monday
+      </span>
+      <nav className="tabs" role="tablist" aria-label="Areas">
+        {tab("meetings", "Meetings", recording && <span className="tab-dot" title="A meeting is recording" />)}
+        {tab("dictation", "Dictation")}
+      </nav>
+      <span className="sp" />
+      <button type="button" className="btn ghost" onClick={openSettings}>
+        <SettingsIcon size={16} aria-hidden="true" /> Settings
+      </button>
+    </header>
+  );
+}
+
+function WelcomeView({ overview, startRecording, importFile, openRecordingSettings, openSettings, openDictation }: {
   overview: Overview;
   startRecording: () => void;
   importFile: () => void;
   openRecordingSettings: () => void;
   openSettings: () => void;
+  /** Opens the Dictation area. Only the desktop app has one. */
+  openDictation: (() => void) | undefined;
 }) {
   const { models, settings } = overview;
   const ready = models.kind === "ready";
@@ -332,6 +419,13 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
                 ? `Downloading models (${percent(models.done / Math.max(1, models.total))})`
                 : "Speech models needed"}
           </span>
+          {openDictation && (
+            <button type="button" className="check" onClick={openDictation}>
+              <AudioLines size={14} aria-hidden="true" />
+              <span>Dictate in any app</span>
+              {settings.ownShortcuts && <span className="kbd">{shortKeys(settings.dictate.keys)}</span>}
+            </button>
+          )}
         </div>
       </div>
     </>

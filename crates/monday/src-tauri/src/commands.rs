@@ -20,8 +20,8 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, Found, HeldKeys, Overview, Placeholder, SettingChange,
-    ShortcutName, TemplateText,
+    Detail, Devices, ExportFormat, Found, HeldKeys, OverlayView, Overview, Placeholder,
+    SettingChange, ShortcutName, TemplateText,
 };
 
 /// Lines and notes a search reads at most, each. The window groups them by
@@ -397,6 +397,25 @@ pub fn record_shortcut(
     shell.change(|state| state.capturing_shortcut = None);
     shell.change_setting(SettingsChange::Hotkey(which.into(), keys));
     Ok(())
+}
+
+/// Stops a dictation and pastes nothing: the overlay's ✕.
+#[tauri::command(async)]
+pub fn cancel_dictation(shell: State<'_, Shell>) {
+    shell.cancel_dictation();
+}
+
+/// Forgets the recent dictations.
+#[tauri::command(async)]
+pub fn clear_dictations(shell: State<'_, Shell>) {
+    shell.clear_dictations();
+}
+
+/// What the dictation overlay shows now. Later changes come as `pill`
+/// events.
+#[tauri::command(async)]
+pub fn overlay(shell: State<'_, Shell>) -> Option<OverlayView> {
+    shell.overlay_view()
 }
 
 fn load(shell: &Shell, meeting: u64) -> Answer<Loaded> {

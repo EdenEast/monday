@@ -1,15 +1,16 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { Cloud, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, Cloud, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
+import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
+import { keyLabel } from "./text";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "dictation" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
 
 type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
 /** Where the person is going when they leave the template editor. */
@@ -17,6 +18,7 @@ type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: Setti
 
 const navItems: readonly NavItem[] = [
   { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
+  { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true },
   { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
   { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" /> },
   { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" /> },
@@ -127,6 +129,9 @@ function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited
 
   if (tab === "recording") {
     return <RecordingPage settings={settings} recording={recording !== null} change={change} run={run} />;
+  }
+  if (tab === "dictation") {
+    return <DictationPage settings={settings} change={change} />;
   }
   if (tab === "notes") {
     return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} />;
@@ -243,6 +248,132 @@ function RecordingPage({ settings, recording, change, run }: {
           aria-label="Recording reminder"
           aria-checked={settings.consentReminder}
           onClick={() => change({ kind: "consentReminder", on: !settings.consentReminder })} />
+      </div>
+    </>
+  );
+}
+
+const pasteChoices: readonly { value: PasteWith; label: string }[] = [
+  { value: "ctrlV", label: "Ctrl+V" },
+  { value: "ctrlShiftV", label: "Ctrl+Shift+V" },
+  { value: "shiftInsert", label: "Shift+Insert" },
+  { value: "copyOnly", label: "Copy only" },
+];
+
+/** Minutes unused before the speech model unloads; `null` keeps it loaded. */
+const unloadChoices: readonly { minutes: number | null; label: string }[] = [
+  { minutes: null, label: "Always" },
+  { minutes: 5, label: "Unload after 5 minutes" },
+  { minutes: 30, label: "Unload after 30 minutes" },
+];
+
+function DictationPage({ settings, change }: {
+  settings: Overview["settings"];
+  change: (change: SettingChange) => void;
+}) {
+  const { dictation, dictate } = settings;
+  const copyOnly = dictation.pasteWith === "copyOnly";
+  const unload = unloadChoices.some((choice) => choice.minutes === dictation.unloadSpeechModel)
+    ? dictation.unloadSpeechModel
+    : null;
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Dictation</h3>
+          <div className="sub">Speak into any app. Speech becomes text on this device.</div>
+        </div>
+      </div>
+
+      <p className="settings-note">
+        {settings.ownShortcuts
+          ? <>Hold <kbd>{keyLabel(dictate.keys)}</kbd> to talk and let go to paste. Or tap it to talk hands-free, and tap again to finish. <kbd>Esc</kbd> stops and pastes nothing. Change the key in Shortcuts.</>
+          : <>Bind a key in your desktop to <code>monday dictate</code>. Press it to start, and again to paste. Bind another to <code>monday cancel</code> to stop and paste nothing.</>}
+      </p>
+
+      <div className="settings-group">Pasting</div>
+      <div className="field">
+        <div>
+          <strong>Paste key</strong>
+          <small>Ctrl+Shift+V suits most terminals. “Copy only” leaves the text on the clipboard for you.</small>
+        </div>
+        <select aria-label="Paste key" value={dictation.pasteWith}
+          onChange={({ currentTarget }) => change({ kind: "pasteWith", with: currentTarget.value as PasteWith })}>
+          {pasteChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <div>
+          <strong>Add a space</strong>
+          <small>After the text, so the next dictation does not run into it.</small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Add a space"
+          aria-checked={dictation.pasteSpace}
+          onClick={() => change({ kind: "pasteSpace", on: !dictation.pasteSpace })} />
+      </div>
+      <div className="field">
+        <div>
+          <strong>Press Enter after pasting</strong>
+          <small>{copyOnly ? "Off with “Copy only”." : "Sends a message in chat apps. Monday then puts your clipboard back."}</small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Press Enter after pasting"
+          aria-checked={dictation.pasteEnter && !copyOnly} disabled={copyOnly}
+          onClick={() => change({ kind: "pasteEnter", on: !dictation.pasteEnter })} />
+      </div>
+
+      <div className="settings-group">While you speak</div>
+      <div className="field">
+        <div>
+          <strong>Show the overlay</strong>
+          <small>A small box that says “Listening” and “Transcribing”. Problems show even when it is off.</small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Show the overlay"
+          aria-checked={dictation.overlay}
+          onClick={() => change({ kind: "dictationOverlay", on: !dictation.overlay })} />
+      </div>
+      <div className="field">
+        <div>
+          <strong>Where the overlay shows</strong>
+          <small>Top suits chat apps and terminals, which type at the bottom.</small>
+        </div>
+        <div className="seg" role="group" aria-label="Where the overlay shows">
+          <button type="button" aria-pressed={dictation.overlayAt === "bottom"}
+            onClick={() => change({ kind: "overlayAt", at: "bottom" })}>Bottom</button>
+          <button type="button" aria-pressed={dictation.overlayAt === "top"}
+            onClick={() => change({ kind: "overlayAt", at: "top" })}>Top</button>
+        </div>
+      </div>
+      <div className="field">
+        <div>
+          <strong>Start and stop sounds</strong>
+          <small>Shared with recordings.</small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Start and stop sounds"
+          aria-checked={settings.chimes}
+          onClick={() => change({ kind: "chimes", on: !settings.chimes })} />
+      </div>
+      <div className="field">
+        <div>
+          <strong>Microphone</strong>
+          <small>Dictation uses the Recording microphone: {settings.mic ?? "System default"}. It waits while a meeting records.</small>
+        </div>
+      </div>
+
+      <div className="settings-group">Memory</div>
+      <div className="field">
+        <div>
+          <strong>Keep the speech model loaded</strong>
+          <small>It takes about 1.5 s to load. Unloading it frees memory.</small>
+        </div>
+        <select aria-label="Keep the speech model loaded" value={unload ?? ""}
+          onChange={({ currentTarget }) => change({
+            kind: "unloadSpeechModel",
+            minutes: currentTarget.value === "" ? null : Number(currentTarget.value),
+          })}>
+          {unloadChoices.map((choice) => (
+            <option key={choice.label} value={choice.minutes ?? ""}>{choice.label}</option>
+          ))}
+        </select>
       </div>
     </>
   );
@@ -523,7 +654,11 @@ function ShortcutsPage({ settings, change, run }: {
   change: (change: SettingChange) => void;
   run: Run;
 }) {
-  const capturing: ShortcutName | null = settings.record.capturing ? "record" : settings.pause.capturing ? "pause" : null;
+  const capturing: ShortcutName | null = settings.record.capturing ? "record"
+    : settings.pause.capturing ? "pause"
+    : settings.dictate.capturing ? "dictate"
+    : settings.pasteLast.capturing ? "pasteLast"
+    : null;
   const [problem, setProblem] = useState<string>();
 
   useEffect(() => {
@@ -556,7 +691,7 @@ function ShortcutsPage({ settings, change, run }: {
       <div className="dbody-head">
         <div>
           <h3>Shortcuts</h3>
-          <div className="sub">Control recording even while Monday is in the background.</div>
+          <div className="sub">These work even while Monday is in the background.</div>
         </div>
       </div>
 
@@ -577,6 +712,35 @@ function ShortcutsPage({ settings, change, run }: {
         <ShortcutControl which="pause" name="pause" setting={settings.pause} own={settings.ownShortcuts}
           command="pause" problem={capturing === "pause" ? problem : undefined} run={run} change={change} />
       </div>
+
+      <div className="settings-group">Dictation</div>
+      <div className="field">
+        <div>
+          <strong>Dictate</strong>
+          <small>{settings.ownShortcuts
+            ? "Hold to talk and let go to paste. Tap to talk hands-free, and tap again to finish."
+            : "Press to start, and again to paste."}</small>
+        </div>
+        <ShortcutControl which="dictate" name="dictation" setting={settings.dictate} own={settings.ownShortcuts}
+          command="dictate" problem={capturing === "dictate" ? problem : undefined} run={run} change={change} />
+      </div>
+      <div className="field">
+        <div>
+          <strong>Paste last dictation</strong>
+          <small>Pastes it again where you are typing now.</small>
+        </div>
+        <ShortcutControl which="pasteLast" name="paste last" setting={settings.pasteLast} own={settings.ownShortcuts}
+          command="paste-last" problem={capturing === "pasteLast" ? problem : undefined} run={run} change={change} />
+      </div>
+      {!settings.ownShortcuts && (
+        <div className="field">
+          <div>
+            <strong>Cancel dictation</strong>
+            <small>Stops and pastes nothing. Wayland does not let Monday see Esc, so bind this or click ✕ on the overlay.</small>
+          </div>
+          <small style={{ maxWidth: 280 }}>Bind a key to <code>monday cancel</code>.</small>
+        </div>
+      )}
     </>
   );
 }
@@ -612,7 +776,7 @@ function StoragePage({ settings, change, run }: {
       <div className="storage-note">
         <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
         <span>
-          Audio recordings, transcripts, and speech models stay in Monday’s local data folder on this device. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider.
+          Audio recordings, transcripts, dictation and speech models stay on this device. Dictation keeps no audio. Your last 10 dictations are kept as text in memory, and cleared when Monday quits. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider.
         </span>
       </div>
     </>
@@ -661,14 +825,14 @@ function ShortcutControl({ which, name, setting, own, command, problem, run, cha
   return (
     <div>
       <div className="field-ctl">
-        {capturing ? <span className="setting-value">Press new shortcut… (Esc to cancel)</span> : <kbd>{setting.keys}</kbd>}
+        {capturing ? <span className="setting-value">Press new shortcut… (Esc to cancel)</span> : <kbd>{keyLabel(setting.keys)}</kbd>}
         <button type="button" className="btn" aria-label={`${capturing ? "Cancel" : "Change"} ${name} shortcut`}
           onClick={() => run(api.captureShortcut(capturing ? null : which))}>
           {capturing ? "Cancel" : "Change"}
         </button>
         {!capturing && setting.keys !== setting.defaultKeys && (
           <button type="button" className="btn ghost" onClick={() => change({ kind: "defaultShortcut", which })}>
-            Use {setting.defaultKeys}
+            Use {keyLabel(setting.defaultKeys)}
           </button>
         )}
       </div>

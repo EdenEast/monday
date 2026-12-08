@@ -12,6 +12,7 @@ pub struct Tray {
     icon: TrayIcon,
     toggle: MenuItem<Wry>,
     pause: MenuItem<Wry>,
+    copy: MenuItem<Wry>,
 }
 
 impl Tray {
@@ -22,10 +23,16 @@ impl Tray {
         let toggle = item("toggle", Look::Idle.toggle_label(), true)?;
         // Enabled only while recording.
         let pause = item("pause", Look::Idle.pause_label(), false)?;
+        // Enabled once there is a dictation. It copies rather than pastes:
+        // clicking the tray takes focus from the app the user was in.
+        let copy = item("copy", "Copy last dictation", false)?;
         let settings = item("settings", "Settings", true)?;
         let quit = item("quit", "Quit", true)?;
         let separator = PredefinedMenuItem::separator(app)?;
-        let menu = Menu::with_items(app, &[&open, &toggle, &pause, &settings, &separator, &quit])?;
+        let menu = Menu::with_items(
+            app,
+            &[&open, &toggle, &pause, &copy, &settings, &separator, &quit],
+        )?;
         let icon = TrayIconBuilder::new()
             .menu(&menu)
             .show_menu_on_left_click(false)
@@ -39,6 +46,7 @@ impl Tray {
                     "open" => shell.show_window(),
                     "toggle" => shell.toggle_recording(),
                     "pause" => shell.toggle_pause(),
+                    "copy" => shell.copy_last(),
                     "settings" => {
                         shell.show_window();
                         if let Err(error) = app.emit("open-settings", ()) {
@@ -65,19 +73,21 @@ impl Tray {
             icon,
             toggle,
             pause,
+            copy,
         })
     }
 
     /// Shows the app's state in the icon, tooltip and menu. Call it on the
     /// main thread; from any other, each step would wait for that thread.
-    pub fn show(&self, look: Look, tooltip: &str) {
+    pub fn show(&self, look: Look, tooltip: &str, can_copy: bool) {
         let shown = self
             .icon
             .set_icon(Some(image(look)))
             .and_then(|()| self.icon.set_tooltip(Some(tooltip)))
             .and_then(|()| self.toggle.set_text(look.toggle_label()))
             .and_then(|()| self.pause.set_text(look.pause_label()))
-            .and_then(|()| self.pause.set_enabled(look.can_pause()));
+            .and_then(|()| self.pause.set_enabled(look.can_pause()))
+            .and_then(|()| self.copy.set_enabled(can_copy));
         if let Err(error) = shown {
             log::error!("could not update the tray icon: {error}");
         }

@@ -132,7 +132,17 @@ export function initials(name: string) {
 
 /** Compact display for keyboard shortcuts ("Ctrl+Alt+R" -> "Ctrl Alt R"). */
 export function shortKeys(keys: string) {
-  return keys.replace(/\+/g, " ").replace(/Shift/g, "⇧");
+  return keyLabel(keys).replace(/\+/g, " ").replace(/Shift/g, "⇧");
+}
+
+/**
+ * A shortcut as Windows people write it: the Windows key, stored as
+ * "Super", is called Win and comes first, as in "Win+Alt+V".
+ */
+export function keyLabel(keys: string) {
+  const parts = keys.split("+");
+  const win = parts.includes("Super");
+  return [...(win ? ["Win"] : []), ...parts.filter((part) => part !== "Super")].join("+");
 }
 
 const wordChar = String.raw`[\p{L}\p{N}]`;

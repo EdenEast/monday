@@ -31,6 +31,10 @@ npm.cmd run tauri -- dev
 - Search finds titles, transcripts and notes. A word matches words that start with it, and `"a phrase"` matches whole words in order. Filter with `tag:acme`, `speaker:ada` (`me` is you), `from:2026-03` and `to:2026-03-31`. Matches are marked in the transcript and the notes.
 - Tag a meeting with a project or client under its title, or right-click it in the list (long-press on a phone). Tags appear under the search field; pick one to show only its meetings, as with a folder. It combines with a search.
 - `monday.exe toggle` and `monday.exe pause` do the same to the running app.
+- **Dictate into any app** with `Ctrl+Alt+D`. Hold it while you talk and let go to paste the text where you are typing. A short tap starts hands-free; tap again to finish. Escape cancels. A small overlay shows when it is listening and transcribing.
+- **Settings → Dictation** picks the paste keys, a trailing space, pressing Enter, the overlay and where it sits, and how long the speech model stays loaded. `monday.exe dictate` and `monday.exe cancel` start, finish and cancel from a script.
+- The **Dictation** tab at the top lists your last 10 dictations, in memory only, with Copy. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
+- Windows does not let Monday paste into an app run as administrator. The text then stays on the clipboard, and the overlay says so.
 
 ## Run it without your meetings
 

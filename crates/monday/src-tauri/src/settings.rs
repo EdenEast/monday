@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
 use global_hotkey::hotkey::HotKey;
 use monday_core::capture::cpal::CpalSource;
@@ -21,11 +22,17 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
 /// The pause shortcut until the user picks another.
 pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Alt+P";
+/// The dictation shortcut until the user picks another.
+pub const DEFAULT_DICTATE_HOTKEY: &str = "Ctrl+Alt+D";
+/// The paste-last shortcut until the user picks another: Win+Alt+V, beside
+/// Windows' own Win+V for clipboard history.
+pub const DEFAULT_PASTE_LAST_HOTKEY: &str = "Alt+Super+V";
 
 /// Whether Monday registers its shortcuts itself. Wayland gives global
 /// shortcuts only to the compositor, so on Linux the user binds keys there
-/// to `monday toggle` and `monday pause` instead, and the hotkey
-/// settings are unused. Android has no global shortcuts.
+/// to `monday toggle`, `monday pause`, `monday dictate`, `monday cancel`
+/// and `monday paste-last` instead, and the hotkey settings are unused. Android has no global
+/// shortcuts.
 pub const OWN_SHORTCUT: bool = cfg!(not(any(target_os = "linux", mobile)));
 
 /// Whether this build is the mobile (Android) app.
@@ -38,23 +45,32 @@ pub enum Shortcut {
     Record,
     /// Pauses and resumes a recording (#15).
     Pause,
+    /// Dictates into any app: hold to talk, or tap to talk
+    /// hands-free.
+    Dictate,
+    /// Pastes the last dictation again.
+    PasteLast,
 }
 
 impl Shortcut {
-    pub const ALL: [Self; 2] = [Self::Record, Self::Pause];
+    pub const ALL: [Self; 4] = [Self::Record, Self::Pause, Self::Dictate, Self::PasteLast];
 
     pub fn default_keys(self) -> &'static str {
         match self {
             Self::Record => DEFAULT_HOTKEY,
             Self::Pause => DEFAULT_PAUSE_HOTKEY,
+            Self::Dictate => DEFAULT_DICTATE_HOTKEY,
+            Self::PasteLast => DEFAULT_PASTE_LAST_HOTKEY,
         }
     }
 
-    /// "recording shortcut" or "pause shortcut", for messages.
+    /// "recording shortcut" and the like, for messages.
     pub fn name(self) -> &'static str {
         match self {
             Self::Record => "recording shortcut",
             Self::Pause => "pause shortcut",
+            Self::Dictate => "dictation shortcut",
+            Self::PasteLast => "paste-last shortcut",
         }
     }
 }
@@ -64,6 +80,8 @@ impl Shortcut {
 pub struct PerShortcut<T> {
     pub record: T,
     pub pause: T,
+    pub dictate: T,
+    pub paste_last: T,
 }
 
 impl<T> PerShortcut<T> {
@@ -71,6 +89,8 @@ impl<T> PerShortcut<T> {
         match which {
             Shortcut::Record => &self.record,
             Shortcut::Pause => &self.pause,
+            Shortcut::Dictate => &self.dictate,
+            Shortcut::PasteLast => &self.paste_last,
         }
     }
 
@@ -78,6 +98,8 @@ impl<T> PerShortcut<T> {
         match which {
             Shortcut::Record => &mut self.record,
             Shortcut::Pause => &mut self.pause,
+            Shortcut::Dictate => &mut self.dictate,
+            Shortcut::PasteLast => &mut self.paste_last,
         }
     }
 }
@@ -105,6 +127,31 @@ pub enum NotesChoice {
     Codex,
 }
 
+/// The keys that paste dictated text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum PasteWith {
+    #[default]
+    CtrlV,
+    /// Suits most terminals.
+    CtrlShiftV,
+    ShiftInsert,
+    /// Leaves the text on the clipboard and presses nothing.
+    CopyOnly,
+}
+
+/// Where the dictation overlay shows on the screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum OverlayAt {
+    #[default]
+    Bottom,
+    /// Suits chat apps and terminals, which type at the bottom.
+    Top,
+}
+
 /// One preference edit, applied to the latest settings by the shell.
 #[derive(Debug)]
 pub enum SettingsChange {
@@ -122,6 +169,13 @@ pub enum SettingsChange {
     PlaybackSpeed(u16),
     Chimes(bool),
     ConsentReminder(bool),
+    PasteWith(PasteWith),
+    PasteSpace(bool),
+    PasteEnter(bool),
+    DictationOverlay(bool),
+    OverlayAt(OverlayAt),
+    /// Minutes; `None` keeps the model loaded.
+    UnloadSpeechModel(Option<u16>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +195,10 @@ pub struct Settings {
     pub hotkey: String,
     /// The global shortcut that pauses and resumes a recording.
     pub pause_hotkey: String,
+    /// The global shortcut that dictates into any app.
+    pub dictate_hotkey: String,
+    /// The global shortcut that pastes the last dictation again.
+    pub paste_last_hotkey: String,
     /// Legacy theme preference, preserved when saving existing settings.
     pub theme: ThemeMode,
     /// Runs speech and diarization on the graphics card (#34). Off by
@@ -173,6 +231,19 @@ pub struct Settings {
     /// Reminds the user to tell people they are being recorded, when a
     /// recording starts (#18).
     pub consent_reminder: bool,
+    /// How dictated text is pasted.
+    pub paste_with: PasteWith,
+    /// Adds a space after dictated text.
+    pub paste_space: bool,
+    /// Presses Enter after pasting dictated text.
+    pub paste_enter: bool,
+    /// Shows "Listening" and "Transcribing" while dictating. Problems
+    /// show either way.
+    pub dictation_overlay: bool,
+    pub overlay_at: OverlayAt,
+    /// Unloads dictation's speech model after this many minutes unused;
+    /// `None` keeps it loaded.
+    pub unload_speech_model: Option<u16>,
 }
 
 impl Default for Settings {
@@ -182,6 +253,8 @@ impl Default for Settings {
             output: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
             pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_owned(),
+            dictate_hotkey: DEFAULT_DICTATE_HOTKEY.to_owned(),
+            paste_last_hotkey: DEFAULT_PASTE_LAST_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
             gpu: false,
             export_folder: None,
@@ -195,6 +268,12 @@ impl Default for Settings {
             playback_speed: 100,
             chimes: false,
             consent_reminder: true,
+            paste_with: PasteWith::default(),
+            paste_space: true,
+            paste_enter: false,
+            dictation_overlay: true,
+            overlay_at: OverlayAt::default(),
+            unload_speech_model: None,
         }
     }
 }
@@ -213,6 +292,8 @@ impl Settings {
         match which {
             Shortcut::Record => &self.hotkey,
             Shortcut::Pause => &self.pause_hotkey,
+            Shortcut::Dictate => &self.dictate_hotkey,
+            Shortcut::PasteLast => &self.paste_last_hotkey,
         }
     }
 
@@ -220,7 +301,15 @@ impl Settings {
         match which {
             Shortcut::Record => &mut self.hotkey,
             Shortcut::Pause => &mut self.pause_hotkey,
+            Shortcut::Dictate => &mut self.dictate_hotkey,
+            Shortcut::PasteLast => &mut self.paste_last_hotkey,
         }
+    }
+
+    /// How long dictation keeps its speech model unused; `None` keeps it.
+    pub fn keep_speech_model(&self) -> Option<Duration> {
+        self.unload_speech_model
+            .map(|minutes| Duration::from_secs(u64::from(minutes) * 60))
     }
 
     /// Where these settings run speech and diarization. Stored as `gpu`.
@@ -414,6 +503,8 @@ mod tests {
             output: Some("Speakers".to_owned()),
             hotkey: "Ctrl+Shift+F9".to_owned(),
             pause_hotkey: "Alt+Super+P".to_owned(),
+            dictate_hotkey: "Ctrl+Super+D".to_owned(),
+            paste_last_hotkey: "Ctrl+Super+L".to_owned(),
             theme: ThemeMode::Light,
             gpu: true,
             export_folder: Some(PathBuf::from("Notes/Meetings")),
@@ -427,6 +518,12 @@ mod tests {
             playback_speed: 150,
             chimes: true,
             consent_reminder: false,
+            paste_with: PasteWith::CtrlShiftV,
+            paste_space: false,
+            paste_enter: true,
+            dictation_overlay: false,
+            overlay_at: OverlayAt::Top,
+            unload_speech_model: Some(5),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -466,6 +563,13 @@ mod tests {
         assert!(settings.consent_reminder);
         // A file from before notes existed writes none, and never on its own.
         assert_eq!(settings.notes_setup(), NotesSetup::default());
+        // One from before dictation pastes with Ctrl+V, adds a space, shows
+        // the overlay and keeps the model loaded.
+        assert_eq!(settings.hotkey(Shortcut::Dictate), DEFAULT_DICTATE_HOTKEY);
+        assert_eq!(settings.paste_with, PasteWith::CtrlV);
+        assert!(settings.paste_space && !settings.paste_enter);
+        assert!(settings.dictation_overlay);
+        assert_eq!(settings.keep_speech_model(), None);
     }
 
     #[test]
@@ -507,7 +611,8 @@ mod tests {
         for which in Shortcut::ALL {
             assert!(parse_hotkey(which.default_keys()).is_ok());
         }
-        assert_ne!(DEFAULT_HOTKEY, DEFAULT_PAUSE_HOTKEY);
+        let defaults = Shortcut::ALL.map(Shortcut::default_keys);
+        assert!(!defaults[1..].contains(&defaults[0]) && defaults[1] != defaults[2]);
         assert!(parse_hotkey("Ctrl+Nonsense").is_err());
     }
 

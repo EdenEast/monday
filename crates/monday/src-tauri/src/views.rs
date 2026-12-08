@@ -6,8 +6,9 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::dictation::{Dictated, Pill};
 use crate::library;
-use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
+use crate::settings::{self, NotesChoice, OverlayAt, PasteWith, SettingsChange, Shortcut};
 use crate::state::{AppState, ModelState};
 use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
@@ -54,6 +55,8 @@ pub struct Overview {
     #[ts(type = "number[]")]
     pub writing_notes: Vec<u64>,
     pub notes_failure: Option<NotesFailure>,
+    /// Recent dictations, newest first. Kept in memory only.
+    pub dictations: Vec<Dictated>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -172,6 +175,9 @@ pub struct Settings {
     pub mobile: bool,
     pub record: ShortcutSetting,
     pub pause: ShortcutSetting,
+    pub dictate: ShortcutSetting,
+    pub paste_last: ShortcutSetting,
+    pub dictation: DictationSettings,
     pub notes: NotesSettings,
     /// In percent.
     pub playback_speed: u16,
@@ -179,6 +185,29 @@ pub struct Settings {
     pub chimes: bool,
     /// "Let people know you're recording" when a recording starts.
     pub consent_reminder: bool,
+}
+
+/// How dictated text is pasted, and what shows meanwhile.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct DictationSettings {
+    pub paste_with: PasteWith,
+    pub paste_space: bool,
+    pub paste_enter: bool,
+    pub overlay: bool,
+    pub overlay_at: OverlayAt,
+    /// Minutes; `null` keeps the speech model loaded.
+    pub unload_speech_model: Option<u16>,
+}
+
+/// What the dictation overlay shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct OverlayView {
+    pub pill: Pill,
+    /// Escape stops a dictation; Monday cannot see it on Wayland.
+    pub escape: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -388,6 +417,8 @@ pub struct Devices {
 pub enum ShortcutName {
     Record,
     Pause,
+    Dictate,
+    PasteLast,
 }
 
 /// A preference the window may set directly. A new shortcut and the export
@@ -434,6 +465,24 @@ pub enum SettingChange {
     ConsentReminder {
         on: bool,
     },
+    PasteWith {
+        with: PasteWith,
+    },
+    PasteSpace {
+        on: bool,
+    },
+    PasteEnter {
+        on: bool,
+    },
+    DictationOverlay {
+        on: bool,
+    },
+    OverlayAt {
+        at: OverlayAt,
+    },
+    UnloadSpeechModel {
+        minutes: Option<u16>,
+    },
 }
 
 /// Keys held with a key press.
@@ -460,6 +509,8 @@ impl From<ShortcutName> for Shortcut {
         match name {
             ShortcutName::Record => Self::Record,
             ShortcutName::Pause => Self::Pause,
+            ShortcutName::Dictate => Self::Dictate,
+            ShortcutName::PasteLast => Self::PasteLast,
         }
     }
 }
@@ -485,6 +536,12 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::PlaybackSpeed { percent } => Self::PlaybackSpeed(percent),
             SettingChange::Chimes { on } => Self::Chimes(on),
             SettingChange::ConsentReminder { on } => Self::ConsentReminder(on),
+            SettingChange::PasteWith { with } => Self::PasteWith(with),
+            SettingChange::PasteSpace { on } => Self::PasteSpace(on),
+            SettingChange::PasteEnter { on } => Self::PasteEnter(on),
+            SettingChange::DictationOverlay { on } => Self::DictationOverlay(on),
+            SettingChange::OverlayAt { at } => Self::OverlayAt(at),
+            SettingChange::UnloadSpeechModel { minutes } => Self::UnloadSpeechModel(minutes),
         }
     }
 }
@@ -583,6 +640,7 @@ impl Overview {
                 playing: playhead.playing,
             }),
             settings: Settings::new(state),
+            dictations: state.dictation.recent.iter().cloned().collect(),
         }
     }
 }
@@ -647,6 +705,16 @@ impl Settings {
             mobile: cfg!(mobile),
             record: shortcut(Shortcut::Record),
             pause: shortcut(Shortcut::Pause),
+            dictate: shortcut(Shortcut::Dictate),
+            paste_last: shortcut(Shortcut::PasteLast),
+            dictation: DictationSettings {
+                paste_with: settings.paste_with,
+                paste_space: settings.paste_space,
+                paste_enter: settings.paste_enter,
+                overlay: settings.dictation_overlay,
+                overlay_at: settings.overlay_at,
+                unload_speech_model: settings.unload_speech_model,
+            },
             notes: NotesSettings {
                 choice: settings.notes,
                 ollama_url: settings.ollama_url().map(str::to_owned),

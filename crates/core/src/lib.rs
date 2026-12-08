@@ -11,6 +11,7 @@
 //! - [`pipeline`]: track workers, the transcriber thread and processing.
 //! - [`clock`]: the meeting clock, which stops while paused.
 //! - [`import`]: an audio file made into a meeting.
+//! - [`dictation`]: speech made into text for other apps; not a meeting.
 //! - [`capture`], [`vad`], [`asr`], [`diarize`], [`dedupe`]: the stages.
 //! - [`audio`]: timeline gap fill, resampling, Opus and WAV files.
 //! - [`store`], [`data_dir`]: SQLite and the folder layout.
@@ -28,6 +29,7 @@ pub mod clock;
 pub mod data_dir;
 pub mod dedupe;
 pub mod diarize;
+pub mod dictation;
 pub mod engine;
 pub mod import;
 pub mod meeting;

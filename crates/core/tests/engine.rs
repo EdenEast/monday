@@ -1,6 +1,7 @@
 //! The engine end to end, through its command/event API, with WAV replay
 //! for capture and fake models: lifecycle, live segments, processing,
-//! crash recovery, retries, labelling, pausing, and importing files.
+//! crash recovery, retries, labelling, pausing, importing files, and
+//! dictation.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -22,6 +23,7 @@ use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
+use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
 use monday_core::models::ModelFile;
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
@@ -1723,4 +1725,167 @@ fn notes_wait_to_be_asked_for(ollama: &FakeOllama, notes: NotesSetup) {
     // The notes already written are kept.
     assert!(engine.store().notes(meeting).unwrap().is_some());
     engine.shutdown().unwrap();
+}
+
+/// Waits for the end of a dictation, ignoring its levels. Returns its other
+/// events.
+fn dictation(events: &Receiver<Event>) -> Vec<DictationEvent> {
+    until(events, |e| {
+        matches!(
+            e,
+            Event::Dictation(
+                DictationEvent::Done { .. } | DictationEvent::Cancelled | DictationEvent::Failed(_)
+            )
+        )
+    })
+    .into_iter()
+    .filter_map(|e| match e {
+        Event::Dictation(DictationEvent::Level(_)) => None,
+        Event::Dictation(d) => Some(d),
+        other => panic!("not dictation: {other:?}"),
+    })
+    .collect()
+}
+
+#[test]
+fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let transcribers = models.transcribers.clone();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+
+    // The replayed mic ends on its own, as if the key were let go.
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events),
+        [
+            DictationEvent::Listening { loading: true },
+            DictationEvent::Listening { loading: false },
+            DictationEvent::Transcribing,
+            DictationEvent::Done {
+                text: SOFT_WORDS.join(" ")
+            },
+        ]
+    );
+    // The model stays loaded for the next one.
+    engine.send(Command::StartDictation).unwrap();
+    let second = dictation(&events);
+    assert_eq!(second[0], DictationEvent::Listening { loading: false });
+    assert_eq!(
+        second.last(),
+        Some(&DictationEvent::Done {
+            text: SOFT_WORDS.join(" ")
+        })
+    );
+
+    assert_eq!(engine.store().meetings().unwrap(), []);
+    assert_eq!(*transcribers.lock().unwrap(), [Compute::Cpu]);
+    engine.shutdown().unwrap();
+    // No audio was saved.
+    let saved = std::fs::read_dir(setup.data.audio()).map_or(0, Iterator::count);
+    assert_eq!(saved, 0);
+}
+
+#[test]
+fn a_cancelled_dictation_keeps_nothing() {
+    let setup = setup();
+    wav(&setup.mic, 16_000, 1, &[(30.0, 0.3)]);
+    let config = config(&setup, FakeModels::default()).with_capture(ReplaySource {
+        mic: setup.mic.clone(),
+        system: setup.system.clone(),
+        pace: Pace::RealTime,
+    });
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    until(&events, |e| {
+        matches!(
+            e,
+            Event::Dictation(DictationEvent::Listening { loading: false })
+        )
+    });
+    engine.send(Command::CancelDictation).unwrap();
+    assert_eq!(dictation(&events), [DictationEvent::Cancelled]);
+
+    // A stop says what was heard so far.
+    engine.send(Command::StartDictation).unwrap();
+    thread::sleep(Duration::from_millis(1_500));
+    engine.send(Command::StopDictation).unwrap();
+    let seen = dictation(&events);
+    assert!(
+        matches!(seen.last(), Some(DictationEvent::Done { text }) if text == &SOFT_WORDS.join(" ")),
+        "{seen:?}"
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn dictation_waits_for_a_recording_and_needs_the_models() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let transcribers = models.transcribers.clone();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    dictation(&events);
+
+    engine.send(Command::StartRecording).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events),
+        [DictationEvent::Failed(DictationError::MeetingRecording)]
+    );
+    engine.send(Command::StopRecording).unwrap();
+    until(&events, ready(meeting));
+
+    // The recording unloaded dictation's model, so it loads again.
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events)[0],
+        DictationEvent::Listening { loading: true }
+    );
+    engine.shutdown().unwrap();
+    assert_eq!(transcribers.lock().unwrap().len(), 3);
+
+    let models = FakeModels {
+        missing: true,
+        ..FakeModels::default()
+    };
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events),
+        [DictationEvent::Failed(DictationError::ModelsMissing)]
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn an_unused_speech_model_is_unloaded_when_asked() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let transcribers = models.transcribers.clone();
+    let config = config(&setup, models).with_keep_speech_model(Some(Duration::from_millis(50)));
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    dictation(&events);
+    thread::sleep(Duration::from_millis(300));
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events)[0],
+        DictationEvent::Listening { loading: true }
+    );
+
+    // Kept loaded again from here.
+    engine.send(Command::KeepSpeechModel(None)).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events)[0],
+        DictationEvent::Listening { loading: false }
+    );
+    engine.shutdown().unwrap();
+    assert_eq!(transcribers.lock().unwrap().len(), 2);
 }

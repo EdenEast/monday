@@ -59,11 +59,30 @@ impl CaptureSource for CpalSource {
         from: Duration,
         sinks: Sinks,
     ) -> Result<Box<dyn Capture>, BoxError> {
+        let start = Start {
+            origin,
+            from,
+            mic_only: false,
+        };
+        self.begin(start, sinks)
+    }
+
+    fn start_mic(&self, origin: Instant, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+        let start = Start {
+            origin,
+            from: Duration::ZERO,
+            mic_only: true,
+        };
+        self.begin(start, sinks)
+    }
+}
+
+impl CpalSource {
+    fn begin(&self, start: Start, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
         let (control, inbox) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel(1);
         let filters = self.clone();
         let errors = control.clone();
-        let start = Start { origin, from };
         let thread = thread::Builder::new()
             .name("capture".into())
             .spawn(move || run(start, &sinks, &filters, &ready, &inbox, &errors))?;
@@ -198,6 +217,9 @@ fn index(source: Source) -> usize {
 struct Start {
     origin: Instant,
     from: Duration,
+    /// Opens the microphone and leaves the system output alone, for
+    /// dictation.
+    mic_only: bool,
 }
 
 /// One track's stream and its repair state.
@@ -226,7 +248,7 @@ fn run(
     let host = cpal::default_host();
     let mut tracks = [Source::Mic, Source::System].map(|source| Track {
         source,
-        endpoint: endpoint(source),
+        endpoint: endpoint(source).filter(|&e| !start.mic_only || e == Endpoint::Mic),
         filter: match endpoint(source) {
             Some(Endpoint::Mic) => filters.mic.clone(),
             Some(Endpoint::Loopback) => filters.system.clone(),

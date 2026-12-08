@@ -16,6 +16,8 @@ pub enum Look {
     Paused,
     /// Processing a meeting or downloading models.
     Busy,
+    /// Listening for dictation, or turning it into text.
+    Dictating,
 }
 
 /// The icon's width and height, in pixels.
@@ -25,12 +27,13 @@ const IDLE_RGB: [u8; 3] = [0x9a, 0x9a, 0x9a];
 const RECORDING_RGB: [u8; 3] = [0xe5, 0x48, 0x4d];
 const BUSY_RGB: [u8; 3] = [0xf0, 0xa3, 0x3a];
 const PAUSED_RGB: [u8; 3] = [0x5b, 0x8d, 0xf6];
+const DICTATING_RGB: [u8; 3] = [0x3f, 0x9f, 0x73];
 
 impl Look {
     /// The menu item that starts and stops recording.
     pub fn toggle_label(self) -> &'static str {
         match self {
-            Self::Idle | Self::Busy => "Start recording",
+            Self::Idle | Self::Busy | Self::Dictating => "Start recording",
             Self::Recording | Self::Paused => "Stop recording",
         }
     }
@@ -39,7 +42,7 @@ impl Look {
     pub fn pause_label(self) -> &'static str {
         match self {
             Self::Paused => "Resume recording",
-            Self::Idle | Self::Recording | Self::Busy => "Pause recording",
+            Self::Idle | Self::Recording | Self::Busy | Self::Dictating => "Pause recording",
         }
     }
 
@@ -47,14 +50,15 @@ impl Look {
         matches!(self, Self::Recording | Self::Paused)
     }
 
-    /// The icon's pixels. Paused differs in shape, not only colour, so it
-    /// reads at a glance and without colour vision.
+    /// The icon's pixels. Paused and dictating differ in shape, not only
+    /// colour, so they read at a glance and without colour vision.
     pub fn rgba(self) -> Vec<u8> {
         match self {
             Self::Idle => dot(IDLE_RGB),
             Self::Recording => dot(RECORDING_RGB),
             Self::Paused => bars(PAUSED_RGB),
             Self::Busy => dot(BUSY_RGB),
+            Self::Dictating => ring(DICTATING_RGB),
         }
     }
 }
@@ -66,6 +70,17 @@ fn dot(rgb: [u8; 3]) -> Vec<u8> {
     pixels(rgb, |x, y| {
         let (dx, dy) = (f64::from(x) + 0.5 - center, f64::from(y) + 0.5 - center);
         dx * dx + dy * dy <= radius_sq
+    })
+}
+
+/// A circle's outline in the given colour.
+fn ring(rgb: [u8; 3]) -> Vec<u8> {
+    let center = f64::from(ICON_SIZE) / 2.0;
+    let outer = (center - 2.0).powi(2);
+    let inner = (center - 8.0).powi(2);
+    pixels(rgb, |x, y| {
+        let (dx, dy) = (f64::from(x) + 0.5 - center, f64::from(y) + 0.5 - center);
+        (inner..=outer).contains(&(dx * dx + dy * dy))
     })
 }
 

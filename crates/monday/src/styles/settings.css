@@ -279,3 +279,15 @@
 .drop-overlay strong { font-size: 20px; color: var(--ink); }
 .drop-overlay span { color: var(--ink-3); }
 
+
+/* Dictation settings */
+.settings-note { margin: 0 0 6px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.settings-group {
+  margin: 18px 0 0;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.settings-group + .field { border-top: 0; }

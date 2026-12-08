@@ -17,6 +17,28 @@ end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: Meetin
 
 export type Devices = { inputs: Array<string>, outputs: Array<string>, };
 
+/**
+ * A dictation's text, kept to copy or paste again.
+ */
+export type Dictated = { id: number, 
+/**
+ * When the text was ready, since 1970, UTC.
+ */
+at: number, text: string, 
+/**
+ * How its last paste went. `null` while it is being pasted.
+ */
+pasted: Pasted | null, };
+
+/**
+ * How dictated text is pasted, and what shows meanwhile.
+ */
+export type DictationSettings = { pasteWith: PasteWith, pasteSpace: boolean, pasteEnter: boolean, overlay: boolean, overlayAt: OverlayAt, 
+/**
+ * Minutes; `null` keeps the speech model loaded.
+ */
+unloadSpeechModel: number | null, };
+
 export type ExportFormat = "markdown" | "text";
 
 /**
@@ -104,6 +126,20 @@ template: string,
 templates: Array<Template>, };
 
 /**
+ * Where the dictation overlay shows on the screen.
+ */
+export type OverlayAt = "bottom" | "top";
+
+/**
+ * What the dictation overlay shows.
+ */
+export type OverlayView = { pill: Pill, 
+/**
+ * Escape stops a dictation; Monday cannot see it on Wayland.
+ */
+escape: boolean, };
+
+/**
  * Everything but transcripts, sent on every change.
  */
 export type Overview = { 
@@ -143,7 +179,26 @@ notice: string | null,
 /**
  * The meeting being listened to.
  */
-playhead: Playhead | null, settings: Settings, writingNotes: number[], notesFailure: NotesFailure | null, };
+playhead: Playhead | null, settings: Settings, writingNotes: number[], notesFailure: NotesFailure | null, 
+/**
+ * Recent dictations, newest first. Kept in memory only.
+ */
+dictations: Array<Dictated>, };
+
+/**
+ * The keys that paste dictated text.
+ */
+export type PasteWith = "ctrlV" | "ctrlShiftV" | "shiftInsert" | "copyOnly";
+
+/**
+ * How pasting went.
+ */
+export type Pasted = "sent" | "copied" | "blocked" | "noTool" | "refused" | "keysHeld" | "noClipboard";
+
+/**
+ * What the overlay shows.
+ */
+export type Pill = { "kind": "listening", handsFree: boolean, loading: boolean, } | { "kind": "transcribing" } | { "kind": "pasted", words: number, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" };
 
 /**
  * Text in a prompt that is replaced when notes are written.
@@ -184,7 +239,7 @@ remind: boolean, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -195,7 +250,7 @@ ownShortcuts: boolean,
  * The Android app: no system audio, shortcuts, file dialogs or
  * command-line notes providers (ARCHITECTURE D6).
  */
-mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, notes: NotesSettings, 
+mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, dictate: ShortcutSetting, pasteLast: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, 
 /**
  * In percent.
  */
@@ -209,7 +264,7 @@ chimes: boolean,
  */
 consentReminder: boolean, };
 
-export type ShortcutName = "record" | "pause";
+export type ShortcutName = "record" | "pause" | "dictate" | "pasteLast";
 
 export type ShortcutSetting = { keys: string, defaultKeys: string, 
 /**

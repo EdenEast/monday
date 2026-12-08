@@ -303,7 +303,7 @@ impl SpeechPath {
 /// Converts a device buffer to the track format: 48 kHz, `channels`
 /// channels. `to_file` resamples devices that do not run at 48 kHz; it is
 /// rebuilt if the device rate changes.
-fn to_track_format(
+pub(crate) fn to_track_format(
     buffer: &Buffer,
     channels: usize,
     to_file: &mut Option<(u32, Resampler)>,

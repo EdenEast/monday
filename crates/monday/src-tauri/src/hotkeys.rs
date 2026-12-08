@@ -1,7 +1,7 @@
 //! Monday's global shortcuts, registered with the system.
 
 use global_hotkey::GlobalHotKeyManager;
-use global_hotkey::hotkey::HotKey;
+use global_hotkey::hotkey::{Code, HotKey};
 
 use crate::settings::{self, PerShortcut, Settings, Shortcut};
 
@@ -20,6 +20,8 @@ pub struct Hotkeys {
     manager: GlobalHotKeyManager,
     /// The registered keys of each shortcut, if any.
     keys: PerShortcut<Option<HotKey>>,
+    /// Escape, while it cancels a dictation.
+    escape: Option<HotKey>,
 }
 
 impl Hotkeys {
@@ -32,6 +34,7 @@ impl Hotkeys {
                 let mut hotkeys = Self {
                     manager,
                     keys: PerShortcut::default(),
+                    escape: None,
                 };
                 for which in Shortcut::ALL {
                     *errors.get_mut(which) = hotkeys.set(which, settings.hotkey(which)).err();
@@ -51,6 +54,32 @@ impl Hotkeys {
             }
         }
         (hotkeys, errors)
+    }
+
+    /// Takes Escape from every app while `on`, so it cancels a dictation.
+    /// Other apps keep it the rest of the time.
+    pub fn hold_escape(&mut self, on: bool) {
+        match (on, self.escape) {
+            (true, None) => {
+                let escape = HotKey::new(None, Code::Escape);
+                match self.manager.register(escape) {
+                    Ok(()) => self.escape = Some(escape),
+                    Err(error) => log::warn!("could not take Escape: {error}"),
+                }
+            }
+            (false, Some(escape)) => {
+                if let Err(error) = self.manager.unregister(escape) {
+                    log::error!("could not give Escape back: {error}");
+                }
+                self.escape = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a hotkey event is for Escape.
+    pub fn is_escape(&self, id: u32) -> bool {
+        self.escape.is_some_and(|escape| escape.id() == id)
     }
 
     /// The shortcut a hotkey event is for.

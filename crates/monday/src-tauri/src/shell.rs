@@ -1,5 +1,6 @@
-//! The shell: owns the engine, the UI state, the tray and the shortcuts.
-//! On Android the recording notification stands in for the tray.
+//! The shell: owns the engine, the UI state, the tray, the shortcuts and
+//! the dictation overlay. On Android the recording notification stands in
+//! for the tray, and there is no dictation.
 //!
 //! The engine and the UI state have separate locks, and neither is taken
 //! while holding the other. Sending a command can wait for the engine, the
@@ -13,19 +14,26 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::chime::Chime;
+use crate::dictation::{Dictation, Pasted, Pill};
 use crate::hotkeys::{Hotkeys, Shortcuts};
 use crate::library::Library;
 use crate::look::Look;
-use crate::settings::{self, NotesChoice, PerShortcut, Settings, SettingsChange, Shortcut};
+#[cfg(desktop)]
+use crate::overlay;
+use crate::paste::{self, Paste};
+use crate::settings::{
+    self, NotesChoice, OverlayAt, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
+};
 use crate::state::{AppState, ModelState, Playhead, Start};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use monday_core::audio::mix::Mix;
 use monday_core::audio::playback;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
+use monday_core::dictation::DictationEvent;
 use monday_core::meeting::{MeetingId, MeetingState};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
@@ -36,7 +44,7 @@ use crate::player::Player;
 use crate::recorder::Recorder;
 #[cfg(desktop)]
 use crate::tray::Tray;
-use crate::views::{self, Overview};
+use crate::views::{self, OverlayView, Overview};
 
 thread_local! {
     /// Used on the main thread only: Windows delivers shortcuts to the
@@ -74,8 +82,13 @@ struct Ui {
     revision: u32,
     /// Counts overviews, so the window can ignore one that arrives late.
     seq: u32,
-    /// What the tray shows now.
-    shown: Option<(Look, String)>,
+    /// What the tray shows now: the look, the tooltip, and whether there is
+    /// a dictation to copy.
+    shown: Option<(Look, String, bool)>,
+    /// The dictation pill the overlay was last told about.
+    pill_seq: u32,
+    /// Escape is taken from other apps, to cancel a dictation.
+    escape: bool,
 }
 
 /// `MONDAY_REPLAY_MIC` and `MONDAY_REPLAY_SYSTEM` replay two WAV files in
@@ -109,7 +122,8 @@ impl Shell {
         let replaying = replay.is_some();
         let config = Config::new(data_dir.clone())
             .with_compute(settings.compute())
-            .with_notes(settings.notes_setup());
+            .with_notes(settings.notes_setup())
+            .with_keep_speech_model(settings.keep_speech_model());
         let config = match replay {
             Some(files) => {
                 log::info!("replaying files instead of recording: {files:?}");
@@ -146,6 +160,8 @@ impl Shell {
                 revision: 0,
                 seq: 0,
                 shown: None,
+                pill_seq: 0,
+                escape: false,
             }),
             player: Mutex::new(Player::new()),
             #[cfg(desktop)]
@@ -258,31 +274,77 @@ impl Shell {
         let (result, stored) = f(&mut ui.state);
         ui.revision += u32::from(stored);
         let overview = ui.overview();
-        let tray = (ui.state.look(), ui.state.summary());
+        let tray = (
+            ui.state.look(),
+            ui.state.summary(),
+            ui.state.dictation.last().is_some(),
+        );
         let tray_changed = ui.shown.as_ref() != Some(&tray);
         if tray_changed {
             ui.shown = Some(tray.clone());
         }
+        let dictation = &ui.state.dictation;
+        let pill = (dictation.pill_seq != ui.pill_seq).then_some((
+            dictation.pill_seq,
+            dictation.pill,
+            ui.state.settings.dictation_overlay,
+            ui.state.settings.overlay_at,
+        ));
+        if let Some((seq, ..)) = pill {
+            ui.pill_seq = seq;
+        }
+        // Escape is taken from other apps only while it cancels.
+        let escape = settings::OWN_SHORTCUT && ui.state.dictation.can_cancel();
+        let escape_changed = escape != ui.escape;
+        ui.escape = escape;
         drop(ui);
+        if let Some((seq, pill, overlay_on, at)) = pill {
+            self.show_pill(seq, pill, overlay_on, at);
+        }
+        if escape_changed {
+            self.on_main_thread(move |_| {
+                HOTKEYS.with_borrow_mut(|hotkeys| {
+                    if let Some(hotkeys) = hotkeys {
+                        hotkeys.hold_escape(escape);
+                    }
+                });
+            });
+        }
         if let Err(error) = self.app.emit("overview", overview) {
             log::error!("could not update the window: {error}");
         }
         if tray_changed {
-            let (look, summary) = tray;
             #[cfg(desktop)]
-            self.on_main_thread(move |shell| shell.tray.show(look, &summary));
+            {
+                let (look, summary, can_copy) = tray;
+                self.on_main_thread(move |shell| shell.tray.show(look, &summary, can_copy));
+            }
             #[cfg(mobile)]
-            self.app.state::<Recorder>().show(look, summary);
+            {
+                let (look, summary, _) = tray;
+                self.app.state::<Recorder>().show(look, summary);
+            }
         }
         result
     }
 
     fn on_engine_event(&self, event: &Event) {
-        // Transcripts stay out of the log.
-        if matches!(event, Event::Segment(_)) {
-            log::info!("engine: Segment");
-        } else {
-            log::info!("engine: {event:?}");
+        // Transcripts and dictations stay out of the log.
+        match event {
+            // Many a second, for the overlay only.
+            Event::Dictation(DictationEvent::Level(level)) => {
+                #[cfg(desktop)]
+                if let Err(error) = self.app.emit_to(overlay::LABEL, "level", level) {
+                    log::error!("could not update the dictation overlay: {error}");
+                }
+                return;
+            }
+            Event::Segment(_) => log::info!("engine: Segment"),
+            Event::Dictation(DictationEvent::Done { text }) => log::info!(
+                "engine: dictation done, {} words",
+                text.split_whitespace().count()
+            ),
+            _ => log::info!("engine: {event:?}"),
         }
         // These change the open meeting's details without changing the list.
         let detail_changed = matches!(
@@ -292,13 +354,14 @@ impl Shell {
                 | Event::RecordingResumed { .. }
                 | Event::NotesReady { .. }
         );
-        let reaction = self.change_meetings(|state| {
+        let mut reaction = self.change_meetings(|state| {
             let reaction = state.apply(event);
             // Notes written later replace the export without them.
             if let Event::MeetingReady { meeting } | Event::NotesReady { meeting } = event {
                 state.export_ready(*meeting);
             }
-            (reaction, detail_changed || reaction.reload)
+            let stored = detail_changed || reaction.reload;
+            (reaction, stored)
         });
         // Another meeting may have come on screen, which leaves nothing to
         // stop this one with.
@@ -316,6 +379,9 @@ impl Shell {
         if let Some(chime) = reaction.chime {
             self.play_chime(chime);
         }
+        if let Some(text) = reaction.paste.take() {
+            self.paste(text);
+        }
     }
 
     pub fn toggle_recording(&self) {
@@ -329,12 +395,134 @@ impl Shell {
         }
     }
 
-    fn on_hotkey(&self, which: Shortcut) {
+    /// A shortcut's keys went down (`pressed`) or came up.
+    /// `at` is when the key moved, not when the main thread got to it, so
+    /// a tap stays a tap while the main thread is busy.
+    fn on_hotkey(&self, which: Shortcut, pressed: bool, at: Instant) {
         // While the settings wait for new keys, the old ones must not act.
-        if self.read(|state| state.capturing_shortcut.is_none()) {
-            match which {
-                Shortcut::Record => self.toggle_recording(),
-                Shortcut::Pause => self.toggle_pause(),
+        if self.read(|state| state.capturing_shortcut.is_some()) {
+            return;
+        }
+        match (which, pressed) {
+            (Shortcut::Record, true) => self.toggle_recording(),
+            (Shortcut::Pause, true) => self.toggle_pause(),
+            (Shortcut::Dictate, true) => self.dictate(|d| d.press(at)),
+            (Shortcut::Dictate, false) => self.dictate(|d| d.release(at)),
+            (Shortcut::PasteLast, true) => self.paste_last(),
+            (Shortcut::Record | Shortcut::Pause | Shortcut::PasteLast, false) => {}
+        }
+    }
+
+    /// Starts or finishes a hands-free dictation, as `monday dictate` does.
+    pub fn toggle_dictation(&self) {
+        self.dictate(Dictation::toggle);
+    }
+
+    /// Stops a dictation and pastes nothing.
+    pub fn cancel_dictation(&self) {
+        self.dictate(Dictation::cancel);
+    }
+
+    /// Pastes the last dictation again, where the user is typing now.
+    pub fn paste_last(&self) {
+        if let Some(text) = self.change(|state| state.dictation.paste_last()) {
+            self.paste(text);
+        }
+    }
+
+    /// Copies the last dictation, for the tray. Clicking the tray moves
+    /// focus away from the app the user was in, so it does not paste.
+    pub fn copy_last(&self) {
+        let Some(text) = self.read(|state| state.dictation.last().map(str::to_owned)) else {
+            return;
+        };
+        let request = Paste {
+            text,
+            with: PasteWith::CopyOnly,
+            space: false,
+            enter: false,
+        };
+        let spawned = thread::Builder::new()
+            .name("copy".into())
+            .spawn(move || log::info!("copy last dictation: {:?}", paste::paste(&request)));
+        if let Err(error) = spawned {
+            log::error!("could not copy the last dictation: {error}");
+        }
+    }
+
+    /// Forgets the recent dictations.
+    pub fn clear_dictations(&self) {
+        self.change(|state| state.dictation.clear());
+    }
+
+    /// What the dictation overlay shows now, for its page as it loads.
+    pub fn overlay_view(&self) -> Option<OverlayView> {
+        self.read(|state| state.dictation.pill).map(overlay_view)
+    }
+
+    fn dictate(&self, f: impl FnOnce(&mut Dictation) -> Option<Command>) {
+        let Some(command) = self.change(|state| state.dictate(f)) else {
+            return;
+        };
+        // The chime plays as the microphone opens. Parakeet makes no words
+        // of a tone, so it does not end up in the text.
+        if command == Command::StartDictation && self.read(|state| state.settings.chimes) {
+            self.play_chime(Chime::Start);
+        }
+        self.send_now(command);
+    }
+
+    /// Pastes dictated text on its own thread, which waits for the keys to
+    /// come up and the app to read the clipboard.
+    fn paste(&self, text: String) {
+        let request = self.read(|state| Paste {
+            text,
+            with: state.settings.paste_with,
+            space: state.settings.paste_space,
+            enter: state.settings.paste_enter,
+        });
+        let app = self.app.clone();
+        let spawned = thread::Builder::new().name("paste".into()).spawn(move || {
+            let outcome = paste::paste(&request);
+            log::info!("dictation: {outcome:?}");
+            app.state::<Self>()
+                .change(|state| state.dictation.pasted(outcome));
+        });
+        if let Err(error) = spawned {
+            log::error!("could not paste: {error}");
+            self.change(|state| state.dictation.pasted(Pasted::NoClipboard));
+        }
+    }
+
+    /// Tells the overlay about a new pill and shows or hides it. With the
+    /// overlay turned off, only problems show. A pill that lasts is hidden
+    /// once its time is up, unless another has replaced it.
+    #[cfg_attr(
+        mobile,
+        expect(unused_variables, clippy::unused_self, reason = "desktop only")
+    )]
+    fn show_pill(&self, seq: u32, pill: Option<Pill>, overlay_on: bool, at: OverlayAt) {
+        #[cfg(desktop)]
+        {
+            let shown = pill.filter(|pill| overlay_on || pill.is_problem());
+            if let Some(pill) = shown
+                && let Err(error) = self.app.emit_to(overlay::LABEL, "pill", overlay_view(pill))
+            {
+                log::error!("could not update the dictation overlay: {error}");
+            }
+            self.on_main_thread(move |shell| overlay::show(&shell.app, shown.map(|_| at)));
+            if let Some(lasts) = pill.and_then(Pill::lasts) {
+                let app = self.app.clone();
+                let spawned = thread::Builder::new()
+                    .name("pill-timer".into())
+                    .spawn(move || {
+                        thread::sleep(lasts);
+                        app.state::<Self>()
+                            .change(|state| state.dictation.expire(seq));
+                    });
+                if let Err(error) = spawned {
+                    log::error!("could not time the dictation overlay: {error}");
+                }
             }
         }
     }
@@ -635,6 +823,13 @@ impl Shell {
     }
 }
 
+fn overlay_view(pill: Pill) -> OverlayView {
+    OverlayView {
+        pill,
+        escape: settings::OWN_SHORTCUT,
+    }
+}
+
 impl Ui {
     fn overview(&mut self) -> Overview {
         self.seq += 1;
@@ -652,12 +847,28 @@ fn start_hotkeys(app: &AppHandle, settings: &Settings) -> PerShortcut<Option<Str
     HOTKEYS.set(hotkeys);
     let app = app.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.state != HotKeyState::Pressed {
-            return;
-        }
-        let which = HOTKEYS.with_borrow(|hotkeys| hotkeys.as_ref()?.which(event.id));
-        if let (Some(which), Some(shell)) = (which, app.try_state::<Shell>()) {
-            shell.on_hotkey(which);
+        // A key coming up is reported from a thread of its own, but the
+        // shortcuts belong to the main thread.
+        let at = Instant::now();
+        let handler = app.clone();
+        let queued = app.run_on_main_thread(move || {
+            let pressed = event.state == HotKeyState::Pressed;
+            let (which, escape) = HOTKEYS.with_borrow(|hotkeys| {
+                hotkeys.as_ref().map_or((None, false), |hotkeys| {
+                    (hotkeys.which(event.id), hotkeys.is_escape(event.id))
+                })
+            });
+            let Some(shell) = handler.try_state::<Shell>() else {
+                return;
+            };
+            if escape && pressed {
+                shell.cancel_dictation();
+            } else if let Some(which) = which {
+                shell.on_hotkey(which, pressed, at);
+            }
+        });
+        if let Err(error) = queued {
+            log::error!("the main thread is gone: {error}");
         }
     }));
     errors

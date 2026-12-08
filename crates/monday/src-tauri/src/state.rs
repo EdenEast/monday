@@ -5,12 +5,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use monday_core::capture::Notice;
+use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::MeetingId;
 use monday_core::models::Progress;
 use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
 
 use crate::chime::Chime;
+use crate::dictation::Dictation;
 use crate::hotkeys::Shortcuts;
 use crate::library::Library;
 use crate::look::Look;
@@ -158,10 +160,12 @@ pub struct AppState {
     /// The settings window is waiting for new keys for this shortcut, so
     /// no shortcut may act meanwhile.
     pub capturing_shortcut: Option<Shortcut>,
+    /// Dictation into other apps.
+    pub dictation: Dictation,
 }
 
 /// What the shell should do after an event, beyond re-rendering.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Reaction {
     /// Something went wrong that the user should see.
     pub show_window: bool,
@@ -169,6 +173,8 @@ pub struct Reaction {
     pub reload: bool,
     /// A chime to play. Capture has already stopped (#18).
     pub chime: Option<Chime>,
+    /// Dictated text to paste.
+    pub paste: Option<String>,
 }
 
 impl AppState {
@@ -199,6 +205,7 @@ impl AppState {
             settings,
             hotkey_errors: PerShortcut::default(),
             capturing_shortcut: None,
+            dictation: Dictation::default(),
         }
     }
 
@@ -359,6 +366,17 @@ impl AppState {
             }
             Event::ModelDownload(progress) => self.models = ModelState::Downloading(*progress),
             Event::ModelsReady => self.models = ModelState::Ready,
+            Event::Dictation(event) => {
+                reaction.paste = self.dictation.apply(event);
+                // The microphone has closed. A recording starting cancels
+                // dictation, and must not record its chime.
+                let closed = matches!(
+                    event,
+                    DictationEvent::Transcribing | DictationEvent::Cancelled
+                );
+                let quiet = self.starting || self.is_recording();
+                reaction.chime = (closed && self.settings.chimes && !quiet).then_some(Chime::Stop);
+            }
             Event::Error(EngineError::Download(error)) => {
                 self.models = ModelState::Missing {
                     failed: Some(error.clone()),
@@ -440,6 +458,33 @@ impl AppState {
     pub fn dismiss_reminder(&mut self) {
         if let Some(live) = &mut self.recording {
             live.reminder_dismissed = true;
+        }
+    }
+
+    /// Changes the dictation with `f`, as a key or command asks. A start the
+    /// engine would refuse, during a meeting or without the speech models,
+    /// is refused here instead, before its chime could play into the
+    /// meeting.
+    pub fn dictate(
+        &mut self,
+        f: impl FnOnce(&mut Dictation) -> Option<Command>,
+    ) -> Option<Command> {
+        let command = f(&mut self.dictation)?;
+        let refused = if command != Command::StartDictation {
+            None
+        } else if self.starting || self.is_recording() {
+            Some(DictationError::MeetingRecording)
+        } else if self.models != ModelState::Ready {
+            Some(DictationError::ModelsMissing)
+        } else {
+            None
+        };
+        match refused {
+            Some(error) => {
+                self.dictation.apply(&DictationEvent::Failed(error));
+                None
+            }
+            None => Some(command),
         }
     }
 
@@ -532,6 +577,12 @@ impl AppState {
             SettingsChange::PlaybackSpeed(percent) => new.playback_speed = percent,
             SettingsChange::Chimes(on) => new.chimes = on,
             SettingsChange::ConsentReminder(on) => new.consent_reminder = on,
+            SettingsChange::PasteWith(with) => new.paste_with = with,
+            SettingsChange::PasteSpace(on) => new.paste_space = on,
+            SettingsChange::PasteEnter(on) => new.paste_enter = on,
+            SettingsChange::DictationOverlay(on) => new.dictation_overlay = on,
+            SettingsChange::OverlayAt(at) => new.overlay_at = at,
+            SettingsChange::UnloadSpeechModel(minutes) => new.unload_speech_model = minutes,
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -546,6 +597,9 @@ impl AppState {
         if notes != old.notes_setup() {
             commands.push(Command::UseNotes(notes));
         }
+        if new.unload_speech_model != old.unload_speech_model {
+            commands.push(Command::KeepSpeechModel(new.keep_speech_model()));
+        }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));
         }
@@ -558,6 +612,8 @@ impl AppState {
             Look::Paused
         } else if self.is_recording() {
             Look::Recording
+        } else if self.dictation.is_active() {
+            Look::Dictating
         } else if !self.processing.is_empty()
             || !self.writing_notes.is_empty()
             || self.is_importing()
@@ -578,6 +634,9 @@ impl AppState {
                 "recording"
             };
             return format!("Monday: {what} {}", clock(live.recorded().as_secs()));
+        }
+        if self.dictation.is_active() {
+            return "Monday: dictating".into();
         }
         if let Some(import) = &self.import {
             return format!("Monday: {}", import.status(&self.processing));
@@ -614,6 +673,7 @@ mod tests {
     use monday_core::meeting::Source;
 
     use super::*;
+    use crate::dictation::Pill;
 
     const M1: MeetingId = MeetingId::new(1);
 
@@ -801,6 +861,51 @@ mod tests {
         quiet.apply(&Event::RecordingStarted { meeting: M1 });
         let stopped = quiet.apply(&Event::RecordingStopped { meeting: M1 });
         assert_eq!(stopped.chime, None, "chimes are off by default");
+    }
+
+    #[test]
+    fn dictating_shows_a_ring_and_pastes_what_was_said() {
+        let (_dir, mut state) = state(true);
+        state.settings.chimes = true;
+        assert_eq!(
+            state.dictate(Dictation::toggle),
+            Some(Command::StartDictation)
+        );
+        assert_eq!(state.look(), Look::Dictating);
+        assert_eq!(state.summary(), "Monday: dictating");
+        let closed = state.apply(&Event::Dictation(DictationEvent::Transcribing));
+        assert_eq!(closed.chime, Some(Chime::Stop));
+        let done = state.apply(&Event::Dictation(DictationEvent::Done {
+            text: "Hello there.".into(),
+        }));
+        assert_eq!(done.paste.as_deref(), Some("Hello there."));
+        state.dictation.pasted(crate::dictation::Pasted::Sent);
+        assert_eq!(state.look(), Look::Idle);
+
+        // A recording starting cancels dictation; its chime would be recorded.
+        state.dictate(Dictation::toggle);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        let cancelled = state.apply(&Event::Dictation(DictationEvent::Cancelled));
+        assert_eq!(cancelled.chime, None);
+        assert_eq!(state.look(), Look::Recording);
+
+        // During a meeting the key is refused here, so no chime plays.
+        assert_eq!(state.dictate(Dictation::toggle), None);
+        assert_eq!(state.dictation.pill, Some(Pill::MeetingRecording));
+        assert!(!state.dictation.is_active());
+    }
+
+    #[test]
+    fn dictation_waits_for_the_speech_models() {
+        let (_dir, mut state) = state(true);
+        state.models = ModelState::Missing { failed: None };
+        assert_eq!(state.dictate(Dictation::toggle), None);
+        assert_eq!(state.dictation.pill, Some(Pill::ModelsMissing));
+        state.models = ModelState::Ready;
+        assert_eq!(
+            state.dictate(Dictation::toggle),
+            Some(Command::StartDictation)
+        );
     }
 
     #[test]

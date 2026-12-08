@@ -21,7 +21,11 @@
 //!   [`crate::notes`]). It owns the [`NotesSetup`]. When the processor
 //!   finishes a meeting it asks for notes, which are written then only if
 //!   the user turned that on and the provider keeps the transcript on the
-//!   device (D4).
+//!   device (D4);
+//! - the dictation thread turns speech into text for other apps (see
+//!   [`crate::dictation`]). It keeps its own speech model loaded between
+//!   dictations. Dictation waits while a meeting records: starting a
+//!   recording cancels any dictation and unloads that model.
 //!
 //! On start, meetings left `Recording` by a crash become `Interrupted`
 //! (D14) and can be finalised with [`Command::ProcessMeeting`]. Meetings
@@ -42,6 +46,7 @@ use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
+use crate::dictation::{self, Dictation, DictationError, DictationEvent};
 use crate::import;
 use crate::meeting::{
     MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, SpeakerId, Track,
@@ -69,6 +74,9 @@ pub struct Config {
     pub compute: Compute,
     /// Who writes meeting notes, and when. Defaults to nobody.
     pub notes: NotesSetup,
+    /// How long dictation keeps its speech model loaded when unused;
+    /// `None`, the default, keeps it loaded.
+    pub keep_speech_model: Option<Duration>,
 }
 
 /// Who writes meeting notes, and whether they are written without asking.
@@ -94,6 +102,7 @@ impl Config {
             models,
             compute: Compute::Cpu,
             notes: NotesSetup::default(),
+            keep_speech_model: None,
         }
     }
 
@@ -112,6 +121,12 @@ impl Config {
     #[must_use]
     pub fn with_notes(mut self, notes: NotesSetup) -> Self {
         self.notes = notes;
+        self
+    }
+
+    #[must_use]
+    pub fn with_keep_speech_model(mut self, keep: Option<Duration>) -> Self {
+        self.keep_speech_model = keep;
         self
     }
 
@@ -196,6 +211,16 @@ pub enum Command {
         note: NoteId,
         text: String,
     },
+    /// Listens to the microphone for dictation. Not while a meeting
+    /// records. Its outcome arrives as [`Event::Dictation`].
+    StartDictation,
+    /// Stops listening and turns what was said into text.
+    StopDictation,
+    /// Stops listening and keeps nothing.
+    CancelDictation,
+    /// Unloads dictation's speech model after this long unused; `None`
+    /// keeps it loaded.
+    KeepSpeechModel(Option<Duration>),
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -278,6 +303,8 @@ pub enum Event {
     ModelDownload(Progress),
     /// Every model file is installed.
     ModelsReady,
+    /// A dictation's progress and its text.
+    Dictation(DictationEvent),
     /// Something failed. The engine keeps running.
     Error(EngineError),
 }
@@ -501,6 +528,8 @@ struct EngineThread {
     import: Option<ImportRun>,
     notes: Option<Sender<NotesRequest>>,
     notes_thread: Option<JoinHandle<()>>,
+    /// `None` if its thread could not start.
+    dictation: Option<Dictation>,
 }
 
 /// Work for the notes thread.
@@ -535,6 +564,13 @@ impl EngineThread {
                 .map_err(|error| log::error!("could not start the processor: {error}"))
                 .ok()
         };
+        let dictation = Dictation::start(
+            config.models.clone(),
+            config.keep_speech_model,
+            events.clone(),
+        )
+        .map_err(|error| log::error!("could not start the dictation thread: {error}"))
+        .ok();
         Self {
             config,
             store,
@@ -547,6 +583,7 @@ impl EngineThread {
             import: None,
             notes: Some(notes),
             notes_thread,
+            dictation,
         }
     }
 
@@ -567,6 +604,9 @@ impl EngineThread {
             if let Err(error) = self.handle(command) {
                 self.error(error);
             }
+        }
+        if let Some(dictation) = self.dictation.take() {
+            dictation.shut_down();
         }
         // Abandon diarization, but let queued transcription finish.
         self.cancel.store(true, Ordering::Relaxed);
@@ -667,6 +707,53 @@ impl EngineThread {
                 self.emit(Event::MeetingChanged { meeting });
                 Ok(())
             }
+            Command::StartDictation => {
+                self.start_dictation();
+                Ok(())
+            }
+            Command::StopDictation => {
+                self.dictate(dictation::Request::Stop);
+                Ok(())
+            }
+            Command::CancelDictation => {
+                self.dictate(dictation::Request::Cancel);
+                Ok(())
+            }
+            Command::KeepSpeechModel(keep) => {
+                self.config.keep_speech_model = keep;
+                self.dictate(dictation::Request::Keep(keep));
+                Ok(())
+            }
+        }
+    }
+
+    fn start_dictation(&self) {
+        let refused = if self.recording.is_some() {
+            Some(DictationError::MeetingRecording)
+        } else if !self.config.models.missing().is_empty() {
+            Some(DictationError::ModelsMissing)
+        } else {
+            None
+        };
+        match refused {
+            Some(error) => self.emit(Event::Dictation(DictationEvent::Failed(error))),
+            None => self.dictate(dictation::Request::Start {
+                capture: self.config.capture.clone(),
+                compute: self.config.compute,
+            }),
+        }
+    }
+
+    fn dictate(&self, request: dictation::Request) {
+        match &self.dictation {
+            Some(dictation) => dictation.send(request),
+            None => {
+                if matches!(request, dictation::Request::Start { .. }) {
+                    self.emit(Event::Dictation(DictationEvent::Failed(
+                        DictationError::Transcription("dictation could not start".into()),
+                    )));
+                }
+            }
         }
     }
 
@@ -687,6 +774,10 @@ impl EngineThread {
         if !self.config.models.missing().is_empty() {
             return Err(EngineError::ModelsMissing);
         }
+        // Dictation waits while a meeting records, and its model would
+        // double the memory the recording's own one takes.
+        self.dictate(dictation::Request::Cancel);
+        self.dictate(dictation::Request::Unload);
         let meeting = self.store.create_meeting(SystemTime::now())?;
         match self.start_session(meeting) {
             Ok(session) => {

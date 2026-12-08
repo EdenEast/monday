@@ -40,6 +40,29 @@ function RecordingControls({ recording, run, iconSize }: { recording: Recording;
   );
 }
 
+/**
+ * A recording kept in view outside the Meetings area, with Pause and Stop.
+ * `open` shows the live meeting.
+ */
+export function RecordingStrip({ overview, recording, run, open }: {
+  overview: Overview;
+  recording: Recording;
+  run: Run;
+  open: () => void;
+}) {
+  const title = overview.meetings.find(({ id }) => id === recording.meeting)?.title ?? "Untitled meeting";
+  return (
+    <div className="recstrip" role="group" aria-label="Recording controls">
+      {recording.paused ? <Pause size={14} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}
+      <b>{recording.paused ? "Paused" : "Recording"} · <LiveTimer recording={recording} /></b>
+      <span className="recstrip-title">{title}</span>
+      <span className="sp" />
+      <button type="button" className="btn ghost" onClick={open}>Open meeting</button>
+      <RecordingControls recording={recording} run={run} iconSize={13} />
+    </div>
+  );
+}
+
 /** The latest capture notice, such as a device switch. */
 function CaptureNotice({ notice, className }: { notice: string | null; className: string }) {
   return notice === null ? null : <p className={className} role="status">{notice}</p>;

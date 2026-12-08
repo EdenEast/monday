@@ -120,4 +120,11 @@ pub trait CaptureSource: Send + Sync {
         from: Duration,
         sinks: Sinks,
     ) -> Result<Box<dyn Capture>, BoxError>;
+
+    /// Starts capturing the microphone alone, for dictation, on a
+    /// clock whose zero is `origin`. Only the mic track is read; a source
+    /// that cannot leave the other out may send it audio too.
+    fn start_mic(&self, origin: Instant, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+        self.start(origin, Duration::ZERO, sinks)
+    }
 }

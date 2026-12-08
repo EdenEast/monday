@@ -35,6 +35,8 @@ type Props = {
   started: () => void;
   /** The main column shows its own recording controls. */
   dockRedundant: boolean;
+  /** A top bar above names the app and holds Settings, so the list is headed "Meetings". */
+  topBar: boolean;
 };
 
 const bucketOrder: readonly DateBucket[] = ["Today", "Yesterday", "Previous 7 days", "Earlier"];
@@ -45,7 +47,7 @@ const searchKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl 
 export function Library({
   overview, query, setQuery, searchRef, tag, setTag, results, resultsFor,
   open, openLive, openSettings,
-  importFile, cancelImport, run, started, dockRedundant,
+  importFile, cancelImport, run, started, dockRedundant, topBar,
 }: Props) {
   const live = overview.recording?.meeting;
   const isLive = live !== undefined && overview.shown === live;
@@ -73,10 +75,12 @@ export function Library({
   return (
     <aside className="library" aria-label="Meetings">
       <div className="brand">
-        <span className="brand-name">
-          <span className="mark"><AudioLines size={15} strokeWidth={2.2} aria-hidden="true" /></span>
-          Monday
-        </span>
+        {topBar ? <h2 className="brand-name">Meetings</h2> : (
+          <span className="brand-name">
+            <span className="mark"><AudioLines size={15} strokeWidth={2.2} aria-hidden="true" /></span>
+            Monday
+          </span>
+        )}
         <span className="sp" />
         {overview.import ? (
           <button type="button" className="btn ghost import-btn" onClick={cancelImport} title="Cancel import">
@@ -88,9 +92,11 @@ export function Library({
             <Download size={15} aria-hidden="true" /> Import
           </button>
         )}
-        <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={openSettings}>
-          <SettingsIcon size={16} aria-hidden="true" />
-        </button>
+        {!topBar && (
+          <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={openSettings}>
+            <SettingsIcon size={16} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {overview.import && (
