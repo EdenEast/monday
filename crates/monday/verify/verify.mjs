@@ -458,7 +458,7 @@ await check("meeting notes dock on the right, resize, and reopen at the new widt
 
   await app.press(separator);
   await app.key("End", { keyCode: 35 });
-  const availableWidth = (await width(".meeting-content")) - (await width(separator));
+  const availableWidth = (await width(".meeting-pane")) - (await width(separator));
   same(Math.round(await width(".notes-panel")), Math.floor(availableWidth));
   same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
   await app.key("Home", { keyCode: 36 });

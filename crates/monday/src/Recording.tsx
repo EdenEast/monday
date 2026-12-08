@@ -80,7 +80,7 @@ export function SidebarDock({ overview, run, started, redundant }: {
     ? `Processing · ${percent(processing[0].progress)}`
     : models.kind !== "ready"
       ? "Waiting for speech models"
-      : "Audio stays on this device";
+      : null;
 
   return (
     <div className="dock" role="group" aria-label="Recording controls" data-redundant={redundant || undefined}>
@@ -92,10 +92,12 @@ export function SidebarDock({ overview, run, started, redundant }: {
           <span className="kbd">{shortKeys(settings.record.keys)}</span>
         )}
       </button>
-      <div className="hint">
-        <Lock size={13} aria-hidden="true" />
-        <span>{hintText}</span>
-      </div>
+      {hintText !== null && (
+        <div className="hint">
+          <Lock size={13} aria-hidden="true" />
+          <span>{hintText}</span>
+        </div>
+      )}
     </div>
   );
 }

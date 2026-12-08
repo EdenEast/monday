@@ -80,7 +80,8 @@ export function MeetingPane({
     [lines],
   );
 
-  const content = useRef<HTMLDivElement>(null);
+  // The notes dock runs the full height beside the header and transcript, so it shares the pane's width.
+  const content = useRef<HTMLElement>(null);
   const [contentWidth, setContentWidth] = useState(0);
   useLayoutEffect(() => {
     const element = content.current;
@@ -244,142 +245,144 @@ export function MeetingPane({
   };
 
   return (
-    <main className="meeting-pane">
-      <MeetingHeader
-        overview={overview}
-        detail={detail}
-        lines={lines}
-        voices={voices}
-        isLive={isLive}
-        tab={tab}
-        setTab={setTab}
-        showNotesTab={showNotesTab}
-        noteMatches={noteMatches}
-        canShowNotes={dockedNotes && !notesOpen}
-        notesToggle={notesToggle}
-        openNotes={() => setNotesLayout((layout) => ({ ...layout, open: true }))}
-        browse={browse}
-        run={run}
-        say={say}
-      />
+    <main ref={content} className="meeting-pane">
+      <div className="meeting-main" inert={transcriptCovered}>
+        <MeetingHeader
+          overview={overview}
+          detail={detail}
+          lines={lines}
+          voices={voices}
+          isLive={isLive}
+          tab={tab}
+          setTab={setTab}
+          showNotesTab={showNotesTab}
+          noteMatches={noteMatches}
+          canShowNotes={dockedNotes && !notesOpen}
+          notesToggle={notesToggle}
+          openNotes={() => setNotesLayout((layout) => ({ ...layout, open: true }))}
+          browse={browse}
+          run={run}
+          say={say}
+        />
 
-      <div ref={content} className={isLive ? "meeting-content live-split" : "meeting-content"}>
-        <div className="transcript-pane" inert={transcriptCovered}>
-          <div className="transcript-stack">
-            {/* Kept laid out behind the Speakers and Notes tabs, so its scroll and jumps hold. */}
-            <div className="transcript-view" inert={behindTranscript} data-behind={behindTranscript || undefined}>
-              {hasSearchHits && (
-                <div className="findbar" role="group" aria-label="Matching lines">
-                  <Search size={15} aria-hidden="true" />
-                  <span>
-                    {found < 0
-                      ? <>“{query}” · {hits.length} {hits.length === 1 ? "match" : "matches"} in the transcript</>
-                      : <>“{query}” · match <b>{found + 1}</b> of {hits.length} in the transcript</>}
-                  </span>
-                  <span className="sp" />
-                  <button type="button" className="btn" aria-label="Previous match" title="Previous match" onClick={() => step(-1)}>
-                    <ChevronUp size={15} aria-hidden="true" />
-                  </button>
-                  <button type="button" className="btn" aria-label="Next match" title="Next match" onClick={() => step(1)}>
-                    <ChevronDown size={15} aria-hidden="true" />
-                  </button>
+        <div className={isLive ? "meeting-content live-split" : "meeting-content"}>
+          <div className="transcript-pane">
+            <div className="transcript-stack">
+              {/* Kept laid out behind the Speakers and Notes tabs, so its scroll and jumps hold. */}
+              <div className="transcript-view" inert={behindTranscript} data-behind={behindTranscript || undefined}>
+                {hasSearchHits && (
+                  <div className="findbar" role="group" aria-label="Matching lines">
+                    <Search size={15} aria-hidden="true" />
+                    <span>
+                      {found < 0
+                        ? <>“{query}” · {hits.length} {hits.length === 1 ? "match" : "matches"} in the transcript</>
+                        : <>“{query}” · match <b>{found + 1}</b> of {hits.length} in the transcript</>}
+                    </span>
+                    <span className="sp" />
+                    <button type="button" className="btn" aria-label="Previous match" title="Previous match" onClick={() => step(-1)}>
+                      <ChevronUp size={15} aria-hidden="true" />
+                    </button>
+                    <button type="button" className="btn" aria-label="Next match" title="Next match" onClick={() => step(1)}>
+                      <ChevronDown size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="tx-scroll-fade">
+                  <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0}
+                    onWheel={() => { ownScroll.current = true; }}
+                    onTouchMove={() => { ownScroll.current = true; }}
+                    onPointerDown={() => { ownScroll.current = true; }}
+                    onKeyDown={() => { ownScroll.current = true; }}
+                    onScroll={({ currentTarget: at }) => {
+                      following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
+                      if (ownScroll.current && playhead) {
+                        reading.current = currentInView();
+                        setAway(!reading.current);
+                      }
+                    }}>
+                    {rows.map((row) => row.kind === "pause" ? (
+                      <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
+                    ) : (
+                      <TranscriptLine
+                        key={row.id}
+                        line={row}
+                        speakers={speakers}
+                        terms={terms}
+                        active={active === row.id}
+                        found={found >= 0 && active === row.id}
+                        heard={row.id !== currentId ? undefined : playhead?.playing ? "playing" : "paused"}
+                        citation={lineCitations.get(row.id)}
+                        canPlay={!isLive}
+                        liveTail={isLive && !overview.recording?.paused && row.id === lastLineId}
+                        moving={moving === row.id}
+                        play={play}
+                        move={startMoving}
+                        run={run}
+                      />
+                    ))}
+                    {!lines.length && (
+                      <p className="empty-transcript">
+                        {isLive
+                          ? overview.recording?.paused
+                            ? "Nothing is being recorded. Resume to carry on."
+                            : "Listening… speech appears here as people talk."
+                          : meeting.state.kind === "processing"
+                            ? "Still transcribing this meeting."
+                            : "Nothing was said in this meeting."}
+                      </p>
+                    )}
+                  </section>
                 </div>
-              )}
 
-              <div className="tx-scroll-fade">
-                <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0}
-                  onWheel={() => { ownScroll.current = true; }}
-                  onTouchMove={() => { ownScroll.current = true; }}
-                  onPointerDown={() => { ownScroll.current = true; }}
-                  onKeyDown={() => { ownScroll.current = true; }}
-                  onScroll={({ currentTarget: at }) => {
-                    following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
-                    if (ownScroll.current && playhead) {
-                      reading.current = currentInView();
-                      setAway(!reading.current);
-                    }
-                  }}>
-                  {rows.map((row) => row.kind === "pause" ? (
-                    <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
-                  ) : (
-                    <TranscriptLine
-                      key={row.id}
-                      line={row}
-                      speakers={speakers}
-                      terms={terms}
-                      active={active === row.id}
-                      found={found >= 0 && active === row.id}
-                      heard={row.id !== currentId ? undefined : playhead?.playing ? "playing" : "paused"}
-                      citation={lineCitations.get(row.id)}
-                      canPlay={!isLive}
-                      liveTail={isLive && !overview.recording?.paused && row.id === lastLineId}
-                      moving={moving === row.id}
-                      play={play}
-                      move={startMoving}
-                      run={run}
-                    />
-                  ))}
-                  {!lines.length && (
-                    <p className="empty-transcript">
-                      {isLive
-                        ? overview.recording?.paused
-                          ? "Nothing is being recorded. Resume to carry on."
-                          : "Listening… speech appears here as people talk."
-                        : meeting.state.kind === "processing"
-                          ? "Still transcribing this meeting."
-                          : "Nothing was said in this meeting."}
-                    </p>
-                  )}
-                </section>
+                {away && current && (
+                  <div className="back-to-line">
+                    <button type="button" className="btn primary" onClick={showCurrent}>Back to current line</button>
+                  </div>
+                )}
               </div>
 
-              {away && current && (
-                <div className="back-to-line">
-                  <button type="button" className="btn primary" onClick={showCurrent}>Back to current line</button>
-                </div>
-              )}
+              {viewingNotesTab && <NotesTabPanel {...notesProps} />}
+              {showSpeakers && <SpeakersPanel speakers={speakers} run={run} />}
             </div>
 
-            {viewingNotesTab && <NotesTabPanel {...notesProps} />}
-            {showSpeakers && <SpeakersPanel speakers={speakers} run={run} />}
+            {playhead && !isLive && (
+              <PlayerBar
+                playhead={playhead}
+                end={detail.end}
+                speed={overview.settings.playbackSpeed}
+                activity={playerActivity}
+                pinTimes={hasSearchHits ? hitTimes : citedTimes}
+                pinKind={hasSearchHits ? "match" : "citation"}
+                seek={seek}
+                close={closePlayer}
+                run={run}
+              />
+            )}
           </div>
 
-          {playhead && !isLive && (
-            <PlayerBar
-              playhead={playhead}
-              end={detail.end}
-              speed={overview.settings.playbackSpeed}
-              activity={playerActivity}
-              pinTimes={hasSearchHits ? hitTimes : citedTimes}
-              pinKind={hasSearchHits ? "match" : "citation"}
-              seek={seek}
-              close={closePlayer}
+          {isLive && overview.recording && (
+            <LivePanel
+              overview={overview}
+              recording={overview.recording}
               run={run}
+              openNotesSettings={() => openSettings("notes")}
             />
           )}
         </div>
-
-        {isLive && overview.recording && (
-          <LivePanel
-            overview={overview}
-            recording={overview.recording}
-            run={run}
-            openNotesSettings={() => openSettings("notes")}
-          />
-        )}
-
-        {dockedNotes && (
-          <NotesDock
-            {...notesProps}
-            open={notesOpen}
-            width={notesWidth}
-            min={notesMin}
-            max={notesMax}
-            resize={(width) => setNotesLayout((layout) => ({ ...layout, width: clampNotesWidth(width) }))}
-            close={closeNotes}
-          />
-        )}
       </div>
+
+      {dockedNotes && (
+        <NotesDock
+          {...notesProps}
+          open={notesOpen}
+          width={notesWidth}
+          min={notesMin}
+          max={notesMax}
+          resize={(width) => setNotesLayout((layout) => ({ ...layout, width: clampNotesWidth(width) }))}
+          close={closeNotes}
+        />
+      )}
     </main>
   );
 }

@@ -19,7 +19,7 @@
   place-items: center;
   flex: none;
 }
-.player-toggle:hover { filter: brightness(1.06); }
+.player-toggle:hover { background: color-mix(in srgb, var(--accent) 90%, #fff); }
 .player-skip {
   width: auto;
   height: 32px;
