@@ -4,9 +4,12 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{MeetingState, Pause, SegmentId, Source, Span, Track, Voice, Word};
+use monday_core::meeting::{
+    MeetingId, MeetingState, Pause, SegmentId, Source, Span, Track, Voice, Word,
+};
 use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind, TemplateId};
-use monday_core::store::{Processed, Relabel, Store, StoreError};
+use monday_core::search::Query;
+use monday_core::store::{Place, Processed, Relabel, Store, StoreError};
 
 fn secs(s: f64) -> Duration {
     Duration::from_secs_f64(s)
@@ -391,6 +394,23 @@ fn labelling_rejects_cross_meeting_and_mic_changes() {
     ));
 }
 
+/// Each meeting the search finds, with what its hits point to.
+fn search(store: &Store, query: &str) -> Vec<(MeetingId, Vec<Place>)> {
+    store
+        .find(&Query::parse(query), 50)
+        .unwrap()
+        .into_iter()
+        .map(|found| (found.meeting, found.hits.iter().map(|h| h.place).collect()))
+        .collect()
+}
+
+fn line(segment: &monday_core::meeting::Segment) -> Place {
+    Place::Line {
+        segment: segment.id,
+        start: segment.span.start,
+    }
+}
+
 #[test]
 fn search_finds_words_and_prefixes_across_meetings() {
     let (_dir, _data, store) = open();
@@ -404,14 +424,159 @@ fn search_finds_words_and_prefixes_across_meetings() {
         .insert_segment(two, Source::System, span, "Lunch is at noon.", &[])
         .unwrap();
 
-    let hits = store.search("budg approved", 10).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].meeting, hits[0].segment), (one, budget.id));
-    assert_eq!(hits[0].start, secs(4.0));
-    assert!(hits[0].snippet.contains("[budget]"), "{}", hits[0].snippet);
+    let found = store.find(&Query::parse("budg approved"), 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].meeting, one);
+    assert_eq!(found[0].hits[0].place, line(&budget));
+    let snippet = &found[0].hits[0].snippet;
+    assert!(snippet.contains("[budget]"), "{snippet}");
 
-    assert_eq!(store.search("dinner", 10).unwrap(), []);
-    assert_eq!(store.search("\"", 10).unwrap(), []);
+    assert_eq!(search(&store, "dinner"), []);
+    // Nothing to find and nothing to filter: every meeting, newest first.
+    assert_eq!(search(&store, "\""), [(two, vec![]), (one, vec![])]);
+}
+
+#[test]
+fn a_phrase_matches_whole_words_in_order() {
+    let (_dir, _data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+    let span = Span::between(secs(0.0), secs(1.0));
+    let said = store
+        .insert_segment(id, Source::Mic, span, "Plan for next quarter now.", &[])
+        .unwrap();
+    assert_eq!(
+        search(&store, "\"next quarter\""),
+        [(id, vec![line(&said)])]
+    );
+    assert_eq!(search(&store, "\"quarter next\""), []);
+    assert_eq!(search(&store, "\"next quart\""), []);
+    assert_eq!(search(&store, "\"next\" quart"), [(id, vec![line(&said)])]);
+}
+
+#[test]
+fn search_finds_titles_first_then_lines_and_notes() {
+    let (_dir, _data, store) = open();
+    let titled = store.create_meeting(at(1)).unwrap();
+    store
+        .rename_meeting(titled, Some("Roadmap review"))
+        .unwrap();
+    let noted = store.create_meeting(at(2)).unwrap();
+    let span = Span::between(secs(0.0), secs(1.0));
+    let said = store
+        .insert_segment(noted, Source::Mic, span, "We looked at the roadmap.", &[])
+        .unwrap();
+    let author = Author {
+        provider: ProviderKind::Ollama,
+        model: None,
+    };
+    let written = [
+        note(NoteKind::Summary, "Nothing new.", &[]),
+        note(NoteKind::Decision, "Keep the roadmap.", &[said.id]),
+    ];
+    store
+        .replace_notes(noted, &author, None, at(3), &written)
+        .unwrap();
+    let items = store.notes(noted).unwrap().unwrap().items;
+    let decision = items[1].id;
+
+    assert_eq!(
+        search(&store, "roadmap"),
+        [
+            (titled, vec![]),
+            (noted, vec![line(&said), Place::Note(decision)])
+        ]
+    );
+    let found = store.find(&Query::parse("keep"), 10).unwrap();
+    assert_eq!(found[0].hits[0].snippet, "[Keep] the roadmap.");
+
+    // Edits and removals reach the index.
+    store.edit_note(decision, "Drop it.").unwrap();
+    assert_eq!(search(&store, "keep"), []);
+    assert_eq!(
+        search(&store, "drop"),
+        [(noted, vec![Place::Note(decision)])]
+    );
+    store
+        .replace_notes(noted, &author, None, at(4), &[])
+        .unwrap();
+    assert_eq!(search(&store, "drop"), []);
+}
+
+#[test]
+fn search_filters_by_tag_date_and_speaker() {
+    let (_dir, _data, store) = open();
+    // Midday on 2026-03-10 and 2026-04-10, UTC: that day or the next in any
+    // time zone.
+    let march = store.create_meeting(at(1_773_144_000)).unwrap();
+    let april = store.create_meeting(at(1_775_822_400)).unwrap();
+    let span = |s: f64| Span::between(secs(s), secs(s + 1.0));
+    let mine = store
+        .insert_segment(march, Source::Mic, span(0.0), "Budget first.", &[])
+        .unwrap();
+    let theirs = store
+        .insert_segment(march, Source::System, span(2.0), "Budget second.", &[])
+        .unwrap();
+    let april_line = store
+        .insert_segment(april, Source::Mic, span(0.0), "Budget again.", &[])
+        .unwrap();
+    let processed = Processed {
+        relabels: vec![Relabel::Whole {
+            segment: theirs.id,
+            speaker: ordinal(1),
+        }],
+        duplicates: vec![],
+    };
+    store
+        .finish_processing(march, &processed, at(1_773_147_600))
+        .unwrap();
+    let ada = store.speakers(march).unwrap()[0].id;
+    store.rename_speaker(ada, Some("Ada Lovelace")).unwrap();
+    let theirs = Place::Line {
+        segment: theirs.id,
+        start: secs(2.0),
+    };
+    store.tag_meeting(march, "Acme").unwrap();
+    store.tag_meeting(april, "acme").unwrap();
+    store.tag_meeting(april, "Hiring").unwrap();
+
+    assert_eq!(search(&store, "tag:hiring"), [(april, vec![])]);
+    assert_eq!(
+        search(&store, "budget tag:ACME tag:\"hiring\""),
+        [(april, vec![line(&april_line)])]
+    );
+    assert_eq!(
+        search(&store, "tag:acme"),
+        [(april, vec![]), (march, vec![])]
+    );
+    assert_eq!(search(&store, "tag:nobody"), []);
+
+    assert_eq!(search(&store, "to:2026-03"), [(march, vec![])]);
+    assert_eq!(search(&store, "from:2026-04-10 to:2026"), [(april, vec![])]);
+    assert_eq!(search(&store, "from:2026-03-12 to:2026-04-08"), []);
+
+    assert_eq!(
+        search(&store, "budget speaker:lovelace"),
+        [(march, vec![theirs])]
+    );
+    assert_eq!(search(&store, "speaker:\"ada l\""), [(march, vec![])]);
+    let mut mine_only = search(&store, "budget speaker:You");
+    mine_only.sort_by_key(|(meeting, _)| meeting.get());
+    assert_eq!(
+        mine_only,
+        [(march, vec![line(&mine)]), (april, vec![line(&april_line)])]
+    );
+    // "me" is the microphone, not a name that contains it.
+    store.rename_speaker(ada, Some("James")).unwrap();
+    let mut mine_only = search(&store, "budget speaker:me");
+    mine_only.sort_by_key(|(meeting, _)| meeting.get());
+    assert_eq!(
+        mine_only,
+        [(march, vec![line(&mine)]), (april, vec![line(&april_line)])]
+    );
+    assert_eq!(search(&store, "speaker:jam"), [(march, vec![])]);
+    // Before it was named, a speaker is "Speaker N".
+    store.rename_speaker(ada, None).unwrap();
+    assert_eq!(search(&store, "speaker:\"speaker 1\""), [(march, vec![])]);
 }
 
 #[test]
@@ -439,12 +604,56 @@ fn search_follows_splits_and_deletes() {
         duplicates: vec![],
     };
     store.finish_processing(id, &processed, at(2)).unwrap();
-    let hits = store.search("bravo", 10).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_ne!(hits[0].segment, segment.id);
+    let found = search(&store, "bravo");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1.len(), 1);
+    assert_ne!(found[0].1[0], line(&segment));
 
     store.delete_meeting(id).unwrap();
-    assert_eq!(store.search("bravo", 10).unwrap(), []);
+    assert_eq!(search(&store, "bravo"), []);
+}
+
+#[test]
+fn tags_ignore_case_and_go_with_their_meeting() {
+    let (_dir, _data, store) = open();
+    let one = store.create_meeting(at(1)).unwrap();
+    let two = store.create_meeting(at(2)).unwrap();
+    store.tag_meeting(one, "  Acme ").unwrap();
+    store.tag_meeting(two, "ACME").unwrap();
+    store.tag_meeting(two, "acme").unwrap();
+    store.tag_meeting(two, "beta").unwrap();
+    assert_eq!(store.meeting(two).unwrap().unwrap().tags, ["Acme", "beta"]);
+    let listed: Vec<_> = store
+        .meetings()
+        .unwrap()
+        .into_iter()
+        .map(|m| m.tags)
+        .collect();
+    assert_eq!(listed, [vec!["Acme", "beta"], vec!["Acme"]]);
+    assert_eq!(
+        store.tags().unwrap(),
+        [("Acme".into(), 2), ("beta".into(), 1)]
+    );
+
+    store.untag_meeting(two, "ACME").unwrap();
+    store.untag_meeting(two, "never").unwrap();
+    assert_eq!(store.meeting_tags(two).unwrap(), ["beta"]);
+    assert!(matches!(
+        store.tag_meeting(one, "  "),
+        Err(StoreError::Invalid(_))
+    ));
+    let gone = MeetingId::new(99);
+    assert!(matches!(
+        store.tag_meeting(gone, "x"),
+        Err(StoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.untag_meeting(gone, "x"),
+        Err(StoreError::NotFound(_))
+    ));
+
+    store.delete_meeting(two).unwrap();
+    assert_eq!(store.tags().unwrap(), [("Acme".into(), 1)]);
 }
 
 #[test]

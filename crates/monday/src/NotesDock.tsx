@@ -2,12 +2,12 @@ import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { PanelRight, Pause, Play, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { Detail, Hit, MeetingNotes, Overview } from "./bindings";
+import type { Detail, Hit, MeetingNotes, Overview, Term } from "./bindings";
 import { notesConfigured, providerName } from "./notes";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
-import { clock, displayName, Snippet } from "./text";
+import { clock, displayName, Highlight, Snippet } from "./text";
 import type { Line } from "./TranscriptLine";
 
 type SideTab = "matches" | "notes";
@@ -20,9 +20,13 @@ type ContentProps = {
   detail: Detail;
   lineById: ReadonlyMap<number, Line>;
   query: string;
-  /** This meeting's matches, in time order. */
+  /** What the search looks for, marked in the notes. */
+  terms: readonly Term[];
+  /** This meeting's matching lines, in time order. */
   hits: readonly Hit[];
   hasSearchHits: boolean;
+  /** How many notes match the search. */
+  noteMatches: number;
   otherMatchCount: number;
   active: number | undefined;
   /** The line being listened to, and whether it plays. */
@@ -72,7 +76,7 @@ export function NotesTabPanel(props: ContentProps) {
 }
 
 function NotesSurface({
-  overview, detail, lineById, query, hits, hasSearchHits, otherMatchCount, active, currentId, playing,
+  overview, detail, lineById, query, terms, hits, hasSearchHits, noteMatches, otherMatchCount, active, currentId, playing,
   canWriteNotes, writing, error, openSource, openSettings, run, close, children,
 }: ContentProps & {
   close?: () => void;
@@ -116,7 +120,7 @@ function NotesSurface({
           <Tabs className="ptabs-row" value={rightTab} onValueChange={(value) => { if (value) setRightTab(value); }}>
             <TabsList className="ptabs" aria-label="Side panel view">
               <TabsTab value="matches">Matches <b>{hits.length}</b></TabsTab>
-              <TabsTab value="notes">Notes</TabsTab>
+              <TabsTab value="notes">Notes {noteMatches > 0 && <b>{noteMatches}</b>}</TabsTab>
             </TabsList>
             {closeButton}
           </Tabs>
@@ -168,7 +172,7 @@ function NotesSurface({
             </div>
 
             {notes ? (
-              <NotesContent notes={notes} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
+              <NotesContent notes={notes} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
             ) : (
               <p className="notes-src notes-empty">No meeting notes yet.</p>
             )}
@@ -257,8 +261,9 @@ function NotesResizeHandle({ width, min, max, resize }: {
   );
 }
 
-function NotesContent({ notes, lineById, currentId, playing, openSource }: {
+function NotesContent({ notes, terms, lineById, currentId, playing, openSource }: {
   notes: MeetingNotes;
+  terms: readonly Term[];
   lineById: ReadonlyMap<number, Line>;
   currentId: number | undefined;
   playing: boolean;
@@ -275,7 +280,7 @@ function NotesContent({ notes, lineById, currentId, playing, openSource }: {
               {!isSummary && items.length > 0 && <span className="n">{items.length}</span>}
             </h3>
             {isSummary && items.length === 1 && items[0].sources.length === 0 ? (
-              <p>{items[0].text}</p>
+              <p><Highlight text={items[0].text} terms={terms} /></p>
             ) : (
               <ul>
                 {items.map(({ text, sources }, index) => {
@@ -284,7 +289,7 @@ function NotesContent({ notes, lineById, currentId, playing, openSource }: {
                   return (
                     <li key={index} className={kind === "action" ? "todo" : undefined}>
                       <div>
-                        <span>{text}</span>
+                        <span><Highlight text={text} terms={terms} /></span>
                         <div className="note-meta">
                           {cited.length === 0 ? (
                             <span>No transcript reference</span>

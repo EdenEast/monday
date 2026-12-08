@@ -13,18 +13,19 @@ use std::time::Duration;
 use monday_core::Command;
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
 use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
+use monday_core::search::Query;
 use monday_core::transcript::{Format, Loaded};
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, HeldKeys, Hit, Overview, Placeholder, SettingChange,
+    Detail, Devices, ExportFormat, Found, HeldKeys, Overview, Placeholder, SettingChange,
     ShortcutName, TemplateText,
 };
 
-/// Search results read at most. The window groups them by meeting, so one
-/// long meeting must not crowd the others out.
+/// Lines and notes a search reads at most, each. The window groups them by
+/// meeting, so one long meeting must not crowd the others out.
 const HITS: usize = 500;
 
 type Answer<T> = Result<T, String>;
@@ -47,11 +48,15 @@ pub fn detail(shell: State<'_, Shell>, meeting: u64) -> Answer<Option<Detail>> {
     })
 }
 
+/// Searches with `query`, as `Query::parse` reads it, kept to meetings with
+/// `tag` too.
 #[tauri::command(async)]
-pub fn search(shell: State<'_, Shell>, query: &str) -> Answer<Vec<Hit>> {
+pub fn search(shell: State<'_, Shell>, query: &str, tag: Option<String>) -> Answer<Found> {
+    let mut query = Query::parse(query);
+    query.tags.extend(tag);
     shell.read(|state| {
-        let hits = state.library.store().search(query, HITS).map_err(text)?;
-        Ok(hits.into_iter().map(Hit::from).collect())
+        let found = state.library.store().find(&query, HITS).map_err(text)?;
+        Ok(Found::new(&query, found))
     })
 }
 
@@ -169,6 +174,22 @@ pub fn rename_meeting(shell: State<'_, Shell>, meeting: u64, title: &str) {
     shell.send(Command::RenameMeeting {
         meeting: MeetingId::new(meeting),
         title: given(title),
+    });
+}
+
+#[tauri::command(async)]
+pub fn tag_meeting(shell: State<'_, Shell>, meeting: u64, tag: &str) {
+    shell.send(Command::TagMeeting {
+        meeting: MeetingId::new(meeting),
+        tag: tag.to_owned(),
+    });
+}
+
+#[tauri::command(async)]
+pub fn untag_meeting(shell: State<'_, Shell>, meeting: u64, tag: &str) {
+    shell.send(Command::UntagMeeting {
+        meeting: MeetingId::new(meeting),
+        tag: tag.to_owned(),
     });
 }
 

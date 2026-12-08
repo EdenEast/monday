@@ -3,11 +3,13 @@
 //! the store (ARCHITECTURE "Core API"); plain Rust, so it is unit-tested.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use monday_core::data_dir::DataDir;
-use monday_core::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Track, Voice};
+use monday_core::meeting::{Meeting, MeetingId, Pause, Segment, SegmentId, Speaker, Track, Voice};
 use monday_core::notes::Notes;
-use monday_core::store::{SearchHit, Store, StoreError};
+use monday_core::search::Query;
+use monday_core::store::{Place, Store, StoreError};
 use monday_core::transcript::{self, Format, Loaded, Transcript, meeting_title};
 
 /// Search results shown at most.
@@ -42,12 +44,23 @@ impl Detail {
     }
 }
 
+/// What a search found: a transcript line, or a meeting with no matching
+/// line, found by its title, notes or filters alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub meeting: MeetingId,
+    pub line: Option<(SegmentId, Duration)>,
+    /// The matches are wrapped in `[` and `]`. A meeting without a line
+    /// shows its first note match, or nothing.
+    pub snippet: String,
+}
+
 pub struct Library {
     store: Store,
     pub meetings: Vec<Meeting>,
     pub selected: Option<Detail>,
     pub query: String,
-    pub hits: Vec<SearchHit>,
+    pub hits: Vec<Hit>,
 }
 
 impl std::fmt::Debug for Library {
@@ -80,7 +93,7 @@ impl Library {
         let selected = self.selected.as_ref().map(|d| d.meeting.id);
         self.select(selected)?;
         if !self.query.is_empty() {
-            self.hits = self.store.search(&self.query, HITS)?;
+            self.hits = self.find()?;
         }
         Ok(())
     }
@@ -112,9 +125,38 @@ impl Library {
         self.hits = if self.query.is_empty() {
             Vec::new()
         } else {
-            self.store.search(&self.query, HITS)?
+            self.find()?
         };
         Ok(())
+    }
+
+    fn find(&self) -> Result<Vec<Hit>, StoreError> {
+        let mut hits = Vec::new();
+        for found in self.store.find(&Query::parse(&self.query), HITS)? {
+            let meeting = found.meeting;
+            let mut note = None;
+            let before = hits.len();
+            for hit in found.hits {
+                match hit.place {
+                    Place::Line { segment, start } => hits.push(Hit {
+                        meeting,
+                        line: Some((segment, start)),
+                        snippet: hit.snippet,
+                    }),
+                    Place::Note(_) => {
+                        note.get_or_insert(hit.snippet);
+                    }
+                }
+            }
+            if hits.len() == before {
+                hits.push(Hit {
+                    meeting,
+                    line: None,
+                    snippet: note.unwrap_or_default(),
+                });
+            }
+        }
+        Ok(hits)
     }
 
     /// Saves a meeting as Markdown into `folder`, as after each meeting
@@ -206,6 +248,11 @@ mod tests {
             .unwrap();
         library.search("budg").unwrap();
         assert_eq!(library.hits.len(), 1);
+        // A filter alone finds the meeting, with no line to show.
+        writer.tag_meeting(id, "Acme").unwrap();
+        library.search("tag:acme").unwrap();
+        let found: Vec<_> = library.hits.iter().map(|h| (h.meeting, h.line)).collect();
+        assert_eq!(found, [(id, None)]);
         library.reload().unwrap();
         let detail = library.selected.as_ref().unwrap();
         assert_eq!(detail.voice_name(detail.segments[1].voice), "Ada");

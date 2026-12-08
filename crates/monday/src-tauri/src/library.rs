@@ -30,6 +30,8 @@ impl Detail {
 pub struct Library {
     store: Store,
     pub meetings: Vec<Meeting>,
+    /// Every tag in use, sorted without case, with how many meetings have it.
+    pub tags: Vec<(String, usize)>,
     /// The meeting the user chose to show.
     pub selected: Option<MeetingId>,
 }
@@ -48,6 +50,7 @@ impl Library {
         let mut library = Self {
             store: Store::open(data_dir)?,
             meetings: Vec::new(),
+            tags: Vec::new(),
             selected: None,
         };
         library.reload()?;
@@ -57,6 +60,7 @@ impl Library {
     /// Re-reads the list. A selected meeting that was deleted is deselected.
     pub fn reload(&mut self) -> Result<(), StoreError> {
         self.meetings = self.store.meetings()?;
+        self.tags = self.store.tags()?;
         self.selected = self.selected.filter(|&id| self.contains(id));
         Ok(())
     }

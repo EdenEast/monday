@@ -26,7 +26,8 @@ use monday_core::meeting::{
 use monday_core::models::{self, Progress};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
-use monday_core::store::{Store, WordedSegment};
+use monday_core::search::Query;
+use monday_core::store::{Place, Store, WordedSegment};
 use monday_core::transcript::{Format, Loaded, voice_name};
 use monday_core::vad;
 use monday_core::{Command, Config, Engine, Event};
@@ -52,6 +53,9 @@ Commands:
   models status           Show which model files are installed
   models download         Download missing model files (about 1.1 GB)
   meetings                List meetings
+  tags                    List tags and how many meetings have each
+  tag ID TAG              Tag a meeting, such as with a project or client
+  untag ID TAG            Take a tag off a meeting
   show ID                 Print a meeting's transcript
   export ID [--text] [--out FILE]
                           Export a meeting with speaker names and times, as
@@ -64,7 +68,12 @@ Commands:
                           Anthropic or OpenAI. --url is where Ollama listens.
                           --prompt uses FILE instead of the general template
   finalise ID             Process an interrupted or failed meeting
-  search TEXT             Search every transcript
+  search TEXT             Search every title, transcript and note. A word
+                          matches words that start with it; \"a phrase\"
+                          matches whole words. Filters: tag:NAME,
+                          speaker:NAME (me is the microphone), from:DATE
+                          and to:DATE (2026, 2026-03 or 2026-03-15). Quote
+                          a value with spaces: speaker:\"Ada Lovelace\"
   devices                 List audio devices
   play FILE [--device NAME]
                           Play a WAV or Opus file, for example into a
@@ -109,6 +118,12 @@ fn main() -> ExitCode {
         }
         ["models", "download"] => models_download(&data_dir),
         ["meetings"] => meetings(&data_dir),
+        ["tags"] => tags(&data_dir),
+        ["tag", id, tag @ ..] if !tag.is_empty() => {
+            parse_id(id).and_then(|id| Ok(Store::open(&data_dir)?.tag_meeting(id, &tag.join(" "))?))
+        }
+        ["untag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
+            .and_then(|id| Ok(Store::open(&data_dir)?.untag_meeting(id, &tag.join(" "))?)),
         ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
         ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
         ["notes", id, provider, rest @ ..] => {
@@ -559,6 +574,16 @@ fn meetings(data_dir: &DataDir) -> Result {
             state_name(&meeting.state),
             meeting.title.unwrap_or_default()
         );
+        if !meeting.tags.is_empty() {
+            println!("      tags: {}", meeting.tags.join(", "));
+        }
+    }
+    Ok(())
+}
+
+fn tags(data_dir: &DataDir) -> Result {
+    for (tag, count) in Store::open(data_dir)?.tags()? {
+        println!("{count:>4}  {tag}");
     }
     Ok(())
 }
@@ -694,13 +719,23 @@ fn wait_ready(events: &Receiver<Event>, meeting: MeetingId) -> Result {
 
 fn search(data_dir: &DataDir, query: &str) -> Result {
     let store = Store::open(data_dir)?;
-    for hit in store.search(query, 50)? {
+    for found in store.find(&Query::parse(query), 50)? {
+        let Some(meeting) = store.meeting(found.meeting)? else {
+            continue;
+        };
         println!(
-            "meeting {:>4} [{}] {}",
-            hit.meeting,
-            clock(hit.start),
-            hit.snippet
+            "meeting {:>4}  {}  {}",
+            meeting.id,
+            format_local(meeting.started_at),
+            meeting.title.unwrap_or_default()
         );
+        for hit in found.hits {
+            let place = match hit.place {
+                Place::Line { start, .. } => clock(start),
+                Place::Note(_) => "note".into(),
+            };
+            println!("  [{place}] {}", hit.snippet);
+        }
     }
     Ok(())
 }

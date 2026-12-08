@@ -26,6 +26,7 @@ use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, 
 use monday_core::models::ModelFile;
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
+use monday_core::search::Query;
 use monday_core::store::Store;
 use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
 use monday_core::{BoxError, Command, Config, Engine, EngineError, Event};
@@ -604,8 +605,30 @@ fn labelling_and_deleting() {
             .as_deref(),
         Some("Planning")
     );
-    let hits = engine.store().search("gamma", 10).unwrap();
-    assert_eq!(hits.len(), 1);
+    for tag in [" Acme ", "ACME", "Hiring"] {
+        engine
+            .send(Command::TagMeeting {
+                meeting,
+                tag: tag.into(),
+            })
+            .unwrap();
+        changed(&events);
+    }
+    engine
+        .send(Command::UntagMeeting {
+            meeting,
+            tag: "hiring".into(),
+        })
+        .unwrap();
+    changed(&events);
+    assert_eq!(
+        engine.store().meeting(meeting).unwrap().unwrap().tags,
+        ["Acme"]
+    );
+    let gamma = Query::parse("gamma tag:acme");
+    let found = engine.store().find(&gamma, 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].hits.len(), 1);
 
     let audio = setup.data.meeting_audio(meeting);
     assert!(audio.exists());
@@ -615,7 +638,8 @@ fn labelling_and_deleting() {
         [Event::MeetingDeleted { meeting }]
     );
     assert!(!audio.exists());
-    assert_eq!(engine.store().search("gamma", 10).unwrap(), []);
+    assert_eq!(engine.store().find(&gamma, 10).unwrap(), []);
+    assert_eq!(engine.store().tags().unwrap(), []);
     engine.shutdown().unwrap();
 }
 

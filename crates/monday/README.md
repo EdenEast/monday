@@ -27,6 +27,8 @@ npm.cmd run tauri -- dev
 - Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one in a meeting's notes panel.
 - Press ▶ on a line to listen from there. The line being heard is highlighted and the transcript follows. That opens the player below, which pauses, seeks and sets the playback speed. The speed is remembered. ✕ closes the player.
 - Use **Show notes** or **Hide notes** in the meeting header to toggle the right panel. Drag its left edge or focus the divider and use the arrow keys to resize it.
+- Search finds titles, transcripts and notes. A word matches words that start with it, and `"a phrase"` matches whole words in order. Filter with `tag:acme`, `speaker:ada` (`me` is you), `from:2026-03` and `to:2026-03-31`. Matches are marked in the transcript and the notes.
+- Tag a meeting with a project or client under its title, or right-click it in the list (long-press on a phone). Tags appear under the search field; pick one to show only its meetings, as with a folder. It combines with a search.
 - `monday.exe toggle` and `monday.exe pause` do the same to the running app.
 
 ## Run it without your meetings

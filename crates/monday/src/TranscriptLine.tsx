@@ -1,7 +1,7 @@
 import { Check, Flag, Pause, Play } from "lucide-react";
 import { memo } from "react";
 import { api } from "./api";
-import type { LineVoice, NoteKind, Speaker, TranscriptRow } from "./bindings";
+import type { LineVoice, NoteKind, Speaker, Term, TranscriptRow } from "./bindings";
 import { clock, displayName, Highlight, initials, tone } from "./text";
 
 export type Line = Extract<TranscriptRow, { kind: "line" }>;
@@ -27,7 +27,8 @@ export type Heard = "playing" | "paused" | undefined;
 type LineProps = {
   line: Line;
   speakers: readonly Speaker[];
-  query: string;
+  /** What a search looks for, marked in the text. */
+  terms: readonly Term[];
   active: boolean;
   found: boolean;
   heard: Heard;
@@ -43,7 +44,7 @@ type LineProps = {
 const speakerOf = (voice: LineVoice) => (voice.kind === "remote" ? voice.speaker : null);
 
 export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
-  const { line, speakers, query, active, found, heard, citation, canPlay, liveTail, moving, play, move, run } = props;
+  const { line, speakers, terms, active, found, heard, citation, canPlay, liveTail, moving, play, move, run } = props;
   const playing = heard === "playing";
   const current = speakerOf(line.voice);
   const others = speakers.filter(({ id }) => id !== current);
@@ -103,7 +104,7 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
 
       <div className="line-body">
         <p>
-          <Highlight text={line.text} query={query} />
+          <Highlight text={line.text} terms={terms} />
           {liveTail && <span className="caret" aria-hidden="true" />}
         </p>
         {moving && (

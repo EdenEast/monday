@@ -326,19 +326,26 @@ impl MainView {
         } else {
             for (n, hit) in library.hits.iter().enumerate() {
                 let id = hit.meeting;
-                let title = format!("{} · {}", library.title_of(id), clock(hit.start.as_secs()));
-                let segment = hit.segment;
+                let at_line = hit.line;
+                let title = match at_line {
+                    Some((_, start)) => {
+                        format!("{} · {}", library.title_of(id), clock(start.as_secs()))
+                    }
+                    None => library.title_of(id),
+                };
                 items.push(
                     list_item(
                         palette,
                         format!("hit-{n}"),
                         title,
-                        Some(hit.snippet.clone()),
+                        (!hit.snippet.is_empty()).then(|| hit.snippet.clone()),
                         false,
                     )
                     .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                         view.select(Some(id), cx);
-                        view.reveal(segment, cx);
+                        if let Some((segment, _)) = at_line {
+                            view.reveal(segment, cx);
+                        }
                     }))
                     .into_any_element(),
                 );

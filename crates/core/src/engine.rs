@@ -142,6 +142,17 @@ pub enum Command {
         meeting: MeetingId,
         title: Option<String>,
     },
+    /// Adds a tag, such as a project or client. A tag that differs from
+    /// one in use only by case is that tag.
+    TagMeeting {
+        meeting: MeetingId,
+        tag: String,
+    },
+    /// Takes a tag off, ignoring case.
+    UntagMeeting {
+        meeting: MeetingId,
+        tag: String,
+    },
     /// `None` or blank clears the name back to "Speaker N".
     RenameSpeaker {
         speaker: SpeakerId,
@@ -226,7 +237,7 @@ pub enum Event {
         meeting: MeetingId,
         error: String,
     },
-    /// A title, speaker, segment or state changed; re-read the meeting.
+    /// A title, tag, speaker, segment or state changed; re-read the meeting.
     MeetingChanged {
         meeting: MeetingId,
     },
@@ -599,6 +610,16 @@ impl EngineThread {
             Command::DownloadModels => self.download_models(),
             Command::RenameMeeting { meeting, title } => {
                 self.store.rename_meeting(meeting, title.as_deref())?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::TagMeeting { meeting, tag } => {
+                self.store.tag_meeting(meeting, &tag)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::UntagMeeting { meeting, tag } => {
+                self.store.untag_meeting(meeting, &tag)?;
                 self.emit(Event::MeetingChanged { meeting });
                 Ok(())
             }

@@ -56,6 +56,8 @@ pub struct Meeting {
     pub title: Option<String>,
     pub started_at: SystemTime,
     pub state: MeetingState,
+    /// Its tags, such as a project or client, sorted without case.
+    pub tags: Vec<String>,
 }
 
 /// Where a meeting is in its lifecycle (ARCHITECTURE "Meeting lifecycle").

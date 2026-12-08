@@ -60,6 +60,53 @@
   border-radius: var(--r-ctl);
   padding: 4px 10px;
 }
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.tag-row .tag-chip { padding-right: 3px; }
+.tag-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.tag-remove:hover, .tag-remove:focus-visible { background: var(--sunken); color: var(--ink); }
+.tag-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px dashed var(--line-2);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.tag-add:hover { color: var(--ink); border-color: var(--ink-3); }
+.tag-form { display: inline-flex; }
+.tag-field {
+  height: 26px;
+  width: 180px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.tag-field.wide { width: 100%; height: 34px; border-radius: var(--r-ctl); margin: 12px 0 4px; }
 .facts {
   display: flex;
   align-items: center;

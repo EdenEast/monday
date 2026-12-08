@@ -2,12 +2,13 @@
 // src-tauri/src/commands.rs; the data types are generated from views.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Detail, Devices, ExportFormat, HeldKeys, Hit, NotesChoice, Overview, SettingChange, ShortcutName, TemplateText } from "./bindings";
+import type { Detail, Devices, ExportFormat, Found, HeldKeys, NotesChoice, Overview, SettingChange, ShortcutName, TemplateText } from "./bindings";
 
 export const api = {
   overview: () => invoke<Overview>("overview"),
   detail: (meeting: number) => invoke<Detail | null>("detail", { meeting }),
-  search: (query: string) => invoke<Hit[]>("search", { query }),
+  /** `query` may hold filters such as `tag:` and `from:`. `tag` keeps meetings with that tag too. */
+  search: (query: string, tag: string | null) => invoke<Found>("search", { query, tag }),
   /** `null` goes back to the live meeting. */
   select: (meeting: number | null) => invoke<void>("select", { meeting }),
 
@@ -26,6 +27,8 @@ export const api = {
     invoke<string>("save_template", { template, name, prompt }),
   deleteTemplate: (template: string) => invoke<void>("delete_template", { template }),
   renameMeeting: (meeting: number, title: string) => invoke<void>("rename_meeting", { meeting, title }),
+  tagMeeting: (meeting: number, tag: string) => invoke<void>("tag_meeting", { meeting, tag }),
+  untagMeeting: (meeting: number, tag: string) => invoke<void>("untag_meeting", { meeting, tag }),
   renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
   mergeSpeakers: (from: number, into: number) => invoke<void>("merge_speakers", { from, into }),
   moveSegment: (segment: number, speaker: number) => invoke<void>("move_segment", { segment, speaker }),

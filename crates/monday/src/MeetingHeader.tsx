@@ -6,6 +6,7 @@ import { api } from "./api";
 import type { Detail, ExportFormat, Overview } from "./bindings";
 import { LiveTimer } from "./Recording";
 import { Confirm } from "./Confirm";
+import { TagEditor } from "./Tags";
 import { clock, durationLabel, initials, meetingDateTime, speakerSummary, stateLabel, tone, voiceKey } from "./text";
 import type { Line } from "./TranscriptLine";
 
@@ -22,6 +23,8 @@ type Props = {
   setTab: (tab: MeetingTab) => void;
   /** On narrow widths notes move into the tab bar instead of a side dock. */
   showNotesTab: boolean;
+  /** How many notes match the search. */
+  noteMatches: number;
   /** The notes can open as a dock but are closed, so a button shows them. */
   canShowNotes: boolean;
   notesToggle: RefObject<HTMLButtonElement | null>;
@@ -33,7 +36,7 @@ type Props = {
 
 /** The meeting's title, facts, actions and section tabs. */
 export function MeetingHeader({
-  overview, detail, lines, voices, isLive, tab, setTab, showNotesTab, canShowNotes, notesToggle, openNotes, browse, run, say,
+  overview, detail, lines, voices, isLive, tab, setTab, showNotesTab, noteMatches, canShowNotes, notesToggle, openNotes, browse, run, say,
 }: Props) {
   const { meeting, speakers } = detail;
   const state = stateLabel(meeting, overview.processing);
@@ -169,6 +172,8 @@ export function MeetingHeader({
         {state && !isLive && <span className="state-pill" data-state={meeting.state.kind}>{state}</span>}
       </div>
 
+      <TagEditor meeting={meeting} tags={overview.tags} run={run} />
+
       {meeting.state.kind === "interrupted" && (
         <p className="callout">
           Monday stopped while this was recording. Finalise it to separate the speakers.
@@ -195,7 +200,7 @@ export function MeetingHeader({
             </TabsTab>
             {showNotesTab && (
               <TabsTab value="notes" className="tab notes-tab">
-                Notes
+                Notes {noteMatches > 0 && <span className="n">{noteMatches}</span>}
               </TabsTab>
             )}
             {speakers.length > 0 && (

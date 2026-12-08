@@ -13,11 +13,13 @@ use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
 use monday_core::notes::{self, TemplateId};
-use monday_core::store::SearchHit;
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+mod search;
+pub use search::Found;
 
 /// Everything but transcripts, sent on every change.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -33,6 +35,8 @@ pub struct Overview {
     pub shown: Option<u64>,
     /// Newest first.
     pub meetings: Vec<MeetingItem>,
+    /// Every tag in use, sorted without case.
+    pub tags: Vec<Tag>,
     pub recording: Option<Recording>,
     pub processing: Vec<Processing>,
     pub import: Option<Import>,
@@ -63,6 +67,16 @@ pub struct MeetingItem {
     #[ts(type = "number | null")]
     pub length: Option<u64>,
     pub state: MeetingState,
+    /// Sorted without case.
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Tag {
+    pub name: String,
+    /// How many meetings have it.
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -487,17 +501,6 @@ impl From<cpal::Devices> for Devices {
     }
 }
 
-impl From<SearchHit> for Hit {
-    fn from(hit: SearchHit) -> Self {
-        Self {
-            meeting: hit.meeting.get(),
-            segment: hit.segment.get(),
-            at: ms(hit.start),
-            snippet: hit.snippet,
-        }
-    }
-}
-
 impl Overview {
     pub fn new(state: &AppState, seq: u32, revision: u32) -> Self {
         Self {
@@ -509,6 +512,15 @@ impl Overview {
                 .meetings
                 .iter()
                 .map(MeetingItem::new)
+                .collect(),
+            tags: state
+                .library
+                .tags
+                .iter()
+                .map(|(name, count)| Tag {
+                    name: name.clone(),
+                    count: u32::try_from(*count).unwrap_or(u32::MAX),
+                })
                 .collect(),
             recording: state.recording.as_ref().map(|live| Recording {
                 meeting: live.meeting.get(),
@@ -576,6 +588,7 @@ impl MeetingItem {
                     error: error.clone(),
                 },
             },
+            tags: meeting.tags.clone(),
         }
     }
 }

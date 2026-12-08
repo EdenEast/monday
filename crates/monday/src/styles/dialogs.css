@@ -11,19 +11,26 @@
   outline: none;
   z-index: 30;
 }
-.menu [role="menuitem"] {
+.menu [role="menuitem"], .menu [role="menuitemcheckbox"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 7px 10px;
   border-radius: 6px;
   cursor: pointer;
   outline: none;
 }
 .menu [role="menuitem"]:hover,
+.menu [role="menuitemcheckbox"]:hover,
 .menu [data-highlighted] {
   background: var(--sunken);
 }
 .menu [data-destructive] { color: var(--rec-ink); }
 .menu [aria-disabled="true"] { opacity: .45; cursor: default; }
 .menu [role="separator"] { height: 1px; margin: 5px 0; background: var(--line); }
+/* Keeps checked and unchecked tags lined up. */
+.menu [role="menuitemcheckbox"] { padding-left: 32px; position: relative; }
+.menu-check { position: absolute; left: 10px; display: inline-flex; color: var(--accent); }
 
 .backdrop {
   position: fixed;

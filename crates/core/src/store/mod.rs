@@ -1,5 +1,6 @@
 //! The SQLite store (D11): meetings, tracks, segments, words, speakers,
-//! pauses and notes, with FTS5 full-text search over segment text.
+//! pauses, notes and tags, with FTS5 full-text search over segment and note
+//! text.
 //!
 //! Each actor opens its own [`Store`] (one connection each) on the same file.
 //! The database runs in WAL mode, so readers never block the writer, and a
@@ -17,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
+};
 
 use crate::data_dir::DataDir;
 use crate::meeting::{
@@ -26,8 +29,10 @@ use crate::meeting::{
 };
 use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, TemplateId};
 
+mod find;
 mod schema;
 
+pub use find::{Found, Place, SearchHit};
 use schema::MIGRATIONS;
 
 #[derive(Debug)]
@@ -152,16 +157,6 @@ pub struct Processed {
     pub relabels: Vec<Relabel>,
     /// Mic segments that repeat remote speech (D16).
     pub duplicates: Vec<SegmentId>,
-}
-
-/// A full-text search match.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchHit {
-    pub meeting: MeetingId,
-    pub segment: SegmentId,
-    pub start: Duration,
-    /// Segment text with the matches wrapped in `[` and `]`.
-    pub snippet: String,
 }
 
 /// What [`Store::recover`] found left over from a previous run.
@@ -493,6 +488,48 @@ impl Store {
         found(changed, "meeting")
     }
 
+    /// Adds a tag to a meeting, trimmed. A tag that differs from one in use
+    /// only by case is that tag. Adding a tag it has does nothing.
+    pub fn tag_meeting(&self, meeting: MeetingId, tag: &str) -> Result<()> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err(StoreError::Invalid("a tag needs a name".into()));
+        }
+        // It reads, then writes: take the write lock first, so a write from
+        // another connection in between cannot make the insert fail.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if meeting_exists(&tx, meeting)? {
+            let in_use: Option<String> = tx
+                .query_row(
+                    "SELECT tag FROM meeting_tags WHERE tag = ?1 LIMIT 1",
+                    params![tag],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            tx.execute(
+                "INSERT OR IGNORE INTO meeting_tags (meeting_id, tag) VALUES (?1, ?2)",
+                params![meeting, in_use.as_deref().unwrap_or(tag)],
+            )?;
+            tx.commit()?;
+            Ok(())
+        } else {
+            Err(StoreError::NotFound("meeting"))
+        }
+    }
+
+    /// Takes a tag off a meeting, ignoring case. Removing a tag it does not
+    /// have does nothing.
+    pub fn untag_meeting(&self, meeting: MeetingId, tag: &str) -> Result<()> {
+        if !meeting_exists(&self.conn, meeting)? {
+            return Err(StoreError::NotFound("meeting"));
+        }
+        self.conn.execute(
+            "DELETE FROM meeting_tags WHERE meeting_id = ?1 AND tag = ?2",
+            params![meeting, tag.trim()],
+        )?;
+        Ok(())
+    }
+
     /// Names a speaker; `None` or blank clears the name back to "Speaker N".
     /// Returns the speaker's meeting.
     pub fn rename_speaker(&self, speaker: SpeakerId, name: Option<&str>) -> Result<MeetingId> {
@@ -560,7 +597,7 @@ impl Store {
     }
 
     /// Deletes the meeting's rows (segments, words, speakers, tracks,
-    /// pauses, notes), then its audio folder. If removing the folder fails, the
+    /// pauses, notes, tags), then its audio folder. If removing the folder fails, the
     /// rows are already gone and [`Store::remove_orphan_audio`] removes the
     /// folder later.
     pub fn delete_meeting(&self, meeting: MeetingId) -> Result<()> {
@@ -757,12 +794,21 @@ impl Store {
             "SELECT id, title, started_at_ms, state, ended_at_ms, error
              FROM meetings ORDER BY started_at_ms DESC, id DESC",
         )?;
-        let rows = stmt.query_map([], meeting_row)?;
-        collect(rows)
+        let mut meetings = collect(stmt.query_map([], meeting_row)?)?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT meeting_id, tag FROM meeting_tags ORDER BY tag")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, MeetingId>(0)?, row.get(1)?)))?;
+        for (id, tag) in collect::<(MeetingId, String)>(rows)? {
+            if let Some(meeting) = meetings.iter_mut().find(|m| m.id == id) {
+                meeting.tags.push(tag);
+            }
+        }
+        Ok(meetings)
     }
 
     pub fn meeting(&self, meeting: MeetingId) -> Result<Option<Meeting>> {
-        Ok(self
+        let found = self
             .conn
             .query_row(
                 "SELECT id, title, started_at_ms, state, ended_at_ms, error
@@ -770,7 +816,34 @@ impl Store {
                 params![meeting],
                 meeting_row,
             )
-            .optional()?)
+            .optional()?;
+        let Some(mut found) = found else {
+            return Ok(None);
+        };
+        found.tags = self.meeting_tags(meeting)?;
+        Ok(Some(found))
+    }
+
+    /// The meeting's tags, sorted without case.
+    pub fn meeting_tags(&self, meeting: MeetingId) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tag FROM meeting_tags WHERE meeting_id = ?1 ORDER BY tag")?;
+        collect(stmt.query_map(params![meeting], |row| row.get(0))?)
+    }
+
+    /// Every tag in use, sorted without case, with how many meetings have it.
+    pub fn tags(&self) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tag, count(*) FROM meeting_tags GROUP BY tag ORDER BY tag")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+            ))
+        })?;
+        collect(rows)
     }
 
     pub fn tracks(&self, meeting: MeetingId) -> Result<Vec<Track>> {
@@ -857,44 +930,6 @@ impl Store {
         })?;
         collect(rows)
     }
-
-    /// Full-text search over every transcript, best matches first. Each word
-    /// of `query` must appear, as a whole word or a word prefix.
-    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let Some(query) = fts_query(query) else {
-            return Ok(Vec::new());
-        };
-        let mut stmt = self.conn.prepare(
-            "SELECT s.meeting_id, s.id, s.start_ms,
-                    snippet(segments_fts, 0, '[', ']', '…', 12)
-             FROM segments_fts JOIN segments s ON s.id = segments_fts.rowid
-             WHERE segments_fts MATCH ?1
-             ORDER BY rank LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(
-            params![query, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |row| {
-                Ok(SearchHit {
-                    meeting: row.get(0)?,
-                    segment: row.get(1)?,
-                    start: ms_to_duration(row.get(2)?),
-                    snippet: row.get(3)?,
-                })
-            },
-        )?;
-        collect(rows)
-    }
-}
-
-/// Turns free text into an FTS5 query: every word must match, as a prefix.
-/// Each word is quoted, so FTS5 operators in the input are plain text.
-fn fts_query(input: &str) -> Option<String> {
-    let terms: Vec<String> = input
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|word| word.chars().any(char::is_alphanumeric))
-        .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
-        .collect();
-    (!terms.is_empty()).then(|| terms.join(" "))
 }
 
 /// Joins words that already carry their punctuation.
@@ -965,6 +1000,17 @@ fn insert_segment(
     Ok(id)
 }
 
+fn meeting_exists(conn: &Connection, meeting: MeetingId) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM meetings WHERE id = ?1",
+            params![meeting],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 fn speaker_meeting(conn: &Connection, speaker: SpeakerId) -> Result<MeetingId> {
     conn.query_row(
         "SELECT meeting_id FROM speakers WHERE id = ?1",
@@ -1032,6 +1078,7 @@ fn meeting_row(row: &Row<'_>) -> rusqlite::Result<Meeting> {
         title: row.get(1)?,
         started_at: from_unix_ms(row.get(2)?),
         state,
+        tags: Vec::new(),
     })
 }
 
@@ -1080,19 +1127,4 @@ pub fn track_path(data_dir: &DataDir, meeting: MeetingId, source: Source) -> Pat
     data_dir
         .root()
         .join(DataDir::track_relative(meeting, source))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fts_query_quotes_words_and_drops_operators() {
-        assert_eq!(
-            fts_query("budget OR q3"),
-            Some(r#""budget"* "OR"* "q3"*"#.into())
-        );
-        assert_eq!(fts_query(r#"say "hi""#), Some(r#""say"* "hi"*"#.into()));
-        assert_eq!(fts_query("  -*() "), None);
-    }
 }

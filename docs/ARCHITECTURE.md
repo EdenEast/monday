@@ -191,7 +191,7 @@ It is an open source alternative to Granola.
 
 ### D11. Storage: SQLite + audio folder
 
-- One SQLite database holds meetings, transcript segments and speakers, with full-text search (FTS5) over transcripts.
+- One SQLite database holds meetings, transcript segments, speakers, notes and tags, with full-text search (FTS5) over transcripts and notes.
 - Audio files live in a folder next to it, one folder per meeting.
 - SQLite works on Android too, so the schema is shared.
 - **Built:** `rusqlite` with bundled SQLite (FTS5 included). The data folder is `%LOCALAPPDATA%\Monday` on Windows (the XDG data folder elsewhere): `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. An import in progress writes `audio/import-*.opus.part` (D19). The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
@@ -388,7 +388,7 @@ enum Event {
 
 engine.store().meetings()?;                 // read-only queries
 engine.store().transcript(meeting)?;
-engine.store().search("budget", 50)?;
+engine.store().find(&Query::parse("budget tag:acme"), 50)?;
 engine.store().notes(meeting)?;
 ```
 
@@ -460,6 +460,8 @@ Spikes first, because each one can invalidate a decision.
 5. **Desktop shell.** Tray, hotkeys, model download, a window showing the live transcript. **Done.**
 6. **Labelling.** Post-meeting view to name speakers, play audio by segment, search and delete. **Done.**
    - Search uses FTS5: every word must match, as a whole word or a prefix. A hit opens its meeting scrolled to the line.
+   - Later: quoted phrases match whole words in order, notes are searched too, and `tag:`, `speaker:`, `from:` and `to:` filter the meetings. `search::Query` parses the line once for every UI. Meetings found by title come first, then the rest by their best BM25 rank across lines and notes.
+   - Tags group meetings by project or client, any number per meeting. They compare without case, so a new tag that differs only by case joins the one in use. A tag exists while a meeting has it; there is no separate list to keep.
    - Playing decodes only what is heard: the reader seeks by Ogg granule position, so it is instant anywhere in a long meeting.
    - Meeting dates in the desktop apps and the CLI listing use the system time zone. Exports use UTC (D20).
    - The text field's limits were fixed with the settings window (D17).

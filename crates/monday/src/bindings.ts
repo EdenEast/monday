@@ -20,6 +20,25 @@ export type Devices = { inputs: Array<string>, outputs: Array<string>, };
 export type ExportFormat = "markdown" | "text";
 
 /**
+ * What a search found, best first.
+ */
+export type Found = { 
+/**
+ * The words and phrases it looked for, to mark in what is shown.
+ */
+terms: Array<Term>, meetings: Array<FoundMeeting>, };
+
+export type FoundMeeting = { meeting: number, 
+/**
+ * Transcript lines, in time order.
+ */
+hits: Array<Hit>, 
+/**
+ * Snippets of matching notes, in their order.
+ */
+notes: Array<string>, };
+
+/**
  * Keys held with a key press.
  */
 export type HeldKeys = { control: boolean, alt: boolean, shift: boolean, platform: boolean, };
@@ -42,7 +61,11 @@ startedAt: number,
 /**
  * Wall-clock length, pauses included. `null` until it has ended.
  */
-length: number | null, state: MeetingState, };
+length: number | null, state: MeetingState, 
+/**
+ * Sorted without case.
+ */
+tags: Array<string>, };
 
 export type MeetingNotes = { author: string, 
 /**
@@ -99,7 +122,11 @@ shown: number | null,
 /**
  * Newest first.
  */
-meetings: Array<MeetingItem>, recording: Recording | null, processing: Array<Processing>, import: Import | null, models: Models, 
+meetings: Array<MeetingItem>, 
+/**
+ * Every tag in use, sorted without case.
+ */
+tags: Array<Tag>, recording: Recording | null, processing: Array<Processing>, import: Import | null, models: Models, 
 /**
  * Newest first.
  */
@@ -186,6 +213,12 @@ export type Speaker = { id: number, name: string,
  */
 givenName: string | null, };
 
+export type Tag = { name: string, 
+/**
+ * How many meetings have it.
+ */
+count: number, };
+
 export type Template = { id: string, name: string, };
 
 /**
@@ -196,6 +229,15 @@ export type TemplateText = { name: string, prompt: string,
  * What to restore a built-in template to. `null` for the user's own.
  */
 builtInPrompt: string | null, placeholders: Array<Placeholder>, };
+
+/**
+ * Words next to each other, in order.
+ */
+export type Term = { words: Array<string>, 
+/**
+ * The last word also matches longer words that start with it.
+ */
+prefix: boolean, };
 
 export type TranscriptRow = { "kind": "line", id: number, at: number, text: string, voice: LineVoice, 
 /**

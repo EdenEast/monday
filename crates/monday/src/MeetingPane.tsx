@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
-import type { Detail, Hit, Overview } from "./bindings";
+import type { Detail, Hit, Overview, Term } from "./bindings";
 import { MeetingHeader, type MeetingTab } from "./MeetingHeader";
 import { dividerWidth, NotesDock, NotesTabPanel } from "./NotesDock";
 import { PlayerBar, usePlayhead } from "./PlayerBar";
@@ -20,8 +20,12 @@ type Props = {
   overview: Overview;
   detail: Detail;
   query: string;
-  /** This meeting's matches, in time order. */
+  /** What the search looks for, marked in the transcript and notes. */
+  terms: readonly Term[];
+  /** This meeting's matching lines, in time order. */
   hits: readonly Hit[];
+  /** How many of this meeting's notes match. */
+  noteMatches: number;
   otherMatchCount: number;
   active: number | undefined;
   setActive: (segment: number | undefined) => void;
@@ -35,7 +39,7 @@ type Props = {
 };
 
 export function MeetingPane({
-  overview, detail, query, hits, otherMatchCount, active, setActive,
+  overview, detail, query, terms, hits, noteMatches, otherMatchCount, active, setActive,
   run, say, openSettings, browse, notesLayout, setNotesLayout,
 }: Props) {
   const { meeting, speakers, rows } = detail;
@@ -48,8 +52,9 @@ export function MeetingPane({
   const showSpeakers = tab === "speakers" && !isLive && speakers.length > 0;
   const [moving, setMoving] = useState<number>();
   const hasSearchHits = query.trim().length > 0 && hits.length > 0;
-  // A search shows its lines in the transcript.
-  useEffect(() => { if (query) setTab("transcript"); }, [query]);
+  const notesOnly = query.trim().length > 0 && hits.length === 0 && noteMatches > 0;
+  // A search shows its lines in the transcript, or the notes if only they match.
+  useEffect(() => { if (query) setTab(notesOnly ? "notes" : "transcript"); }, [query, notesOnly]);
 
   const writingNotes = overview.writingNotes.includes(meeting.id);
   const notesError = overview.notesFailure?.meeting === meeting.id ? overview.notesFailure.error : undefined;
@@ -88,7 +93,7 @@ export function MeetingPane({
   }, []);
 
   const canWriteNotes = !isLive && meeting.state.kind === "ready" && lines.length > 0;
-  const hasNotesPanel = !isLive && (canWriteNotes || detail.notes !== null || writingNotes || notesError !== undefined || hasSearchHits);
+  const hasNotesPanel = !isLive && (canWriteNotes || detail.notes !== null || writingNotes || notesError !== undefined || hasSearchHits || notesOnly);
   const measured = contentWidth > 0;
   const compactNotes = measured && contentWidth < minSplitWidth;
   // On narrow screens notes move into the tab bar instead of a side dock.
@@ -222,8 +227,10 @@ export function MeetingPane({
     detail,
     lineById,
     query,
+    terms,
     hits,
     hasSearchHits,
+    noteMatches,
     otherMatchCount,
     active,
     currentId,
@@ -247,6 +254,7 @@ export function MeetingPane({
         tab={tab}
         setTab={setTab}
         showNotesTab={showNotesTab}
+        noteMatches={noteMatches}
         canShowNotes={dockedNotes && !notesOpen}
         notesToggle={notesToggle}
         openNotes={() => setNotesLayout((layout) => ({ ...layout, open: true }))}
@@ -265,8 +273,8 @@ export function MeetingPane({
                   <Search size={15} aria-hidden="true" />
                   <span>
                     {found < 0
-                      ? <>“{query}” · {hits.length} {hits.length === 1 ? "match" : "matches"} in this meeting</>
-                      : <>“{query}” · match <b>{found + 1}</b> of {hits.length} in this meeting</>}
+                      ? <>“{query}” · {hits.length} {hits.length === 1 ? "match" : "matches"} in the transcript</>
+                      : <>“{query}” · match <b>{found + 1}</b> of {hits.length} in the transcript</>}
                   </span>
                   <span className="sp" />
                   <button type="button" className="btn" aria-label="Previous match" title="Previous match" onClick={() => step(-1)}>
@@ -298,7 +306,7 @@ export function MeetingPane({
                       key={row.id}
                       line={row}
                       speakers={speakers}
-                      query={query}
+                      terms={terms}
                       active={active === row.id}
                       found={found >= 0 && active === row.id}
                       heard={row.id !== currentId ? undefined : playhead?.playing ? "playing" : "paused"}

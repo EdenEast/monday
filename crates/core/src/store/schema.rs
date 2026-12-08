@@ -111,4 +111,31 @@ CREATE INDEX note_sources_by_segment ON note_sources (segment_id);
 -- The template the notes were written with (#13). NULL if not known.
 ALTER TABLE notes ADD COLUMN template TEXT;
 ",
+    r"
+-- Tags group meetings by project or client. A meeting has any number.
+-- Names compare without case, so 'Acme' and 'acme' are one tag.
+CREATE TABLE meeting_tags (
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    tag        TEXT NOT NULL COLLATE NOCASE CHECK (trim(tag) = tag AND tag <> ''),
+    PRIMARY KEY (meeting_id, tag)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX meeting_tags_by_tag ON meeting_tags (tag);
+
+-- Notes are searched like transcripts.
+CREATE VIRTUAL TABLE note_items_fts USING fts5(
+    text, content = 'note_items', content_rowid = 'id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER note_items_ai AFTER INSERT ON note_items BEGIN
+    INSERT INTO note_items_fts (rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER note_items_ad AFTER DELETE ON note_items BEGIN
+    INSERT INTO note_items_fts (note_items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER note_items_au AFTER UPDATE OF text ON note_items BEGIN
+    INSERT INTO note_items_fts (note_items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO note_items_fts (rowid, text) VALUES (new.id, new.text);
+END;
+INSERT INTO note_items_fts (note_items_fts) VALUES ('rebuild');
+",
 ];

@@ -78,7 +78,10 @@ monday-cli meetings                         # list meetings
 monday-cli show 3                           # print a transcript
 monday-cli export 3 [--text] [--out FILE]   # as Markdown or plain text, with speakers and times
 monday-cli finalise 3                       # process an interrupted or failed meeting
-monday-cli search budget                    # full-text search
+monday-cli search budget                    # titles, transcripts and notes
+monday-cli search '"next quarter" tag:acme speaker:ada from:2026-03'
+monday-cli tag 3 Acme                       # tag a meeting; untag 3 Acme removes it
+monday-cli tags                             # tags and how many meetings have each
 monday-cli devices                          # list audio devices
 monday-cli play clip.wav --device Steam     # play into a device, e.g. a silent loopback target
 ```

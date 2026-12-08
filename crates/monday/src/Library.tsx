@@ -1,20 +1,28 @@
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import { Listbox, ListboxGroup, ListboxGroupLabel, ListboxItem } from "@ui-sdk/react/listbox";
-import { ArrowDownRight, AudioLines, Download, Pause, Search, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import {
+  Menu, MenuCheckboxItem, MenuContent, MenuContextTrigger, MenuItem, MenuItemIndicator, MenuSeparator,
+} from "@ui-sdk/react/menu";
+import { ArrowDownRight, AudioLines, Check, Download, Hash, Pause, Search, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { useState, type RefObject } from "react";
+import { api } from "./api";
 import { libraryLabel, openBestMatch, searchLabel } from "./agent";
 import type { Hit, MeetingItem, Overview } from "./bindings";
 import { LiveTimer, SidebarDock } from "./Recording";
+import { hasTag, NewTagDialog } from "./Tags";
 import { dateGroup, durationLabel, listWhen, relativeDay, Snippet, stateLabel, type DateBucket } from "./text";
 
-/** A meeting in the list, with its matching lines in time order. */
-export type Result = { meeting: MeetingItem; hits: readonly Hit[] };
+/** A meeting in the list, with its matching lines in time order and snippets of its matching notes. */
+export type Result = { meeting: MeetingItem; hits: readonly Hit[]; notes: readonly string[] };
 
 type Props = {
   overview: Overview;
   query: string;
   setQuery: (query: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
+  /** The tag the list is kept to, or `null` for every meeting. */
+  tag: string | null;
+  setTag: (tag: string | null) => void;
   results: readonly Result[];
   /** The query `results` are for. It trails `query` while a search runs. */
   resultsFor: string;
@@ -35,7 +43,7 @@ const bucketOrder: readonly DateBucket[] = ["Today", "Yesterday", "Previous 7 da
 const searchKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
 
 export function Library({
-  overview, query, setQuery, searchRef, results, resultsFor,
+  overview, query, setQuery, searchRef, tag, setTag, results, resultsFor,
   open, openLive, openSettings,
   importFile, cancelImport, run, started, dockRedundant,
 }: Props) {
@@ -46,6 +54,10 @@ export function Library({
   /** The meeting selected in the list. */
   const chosen = isLive ? null : overview.shown;
   const trimmed = query.trim();
+  // The meeting whose menu is open, and the one being given a new tag.
+  const [menuFor, setMenuFor] = useState<number>();
+  const [naming, setNaming] = useState<number>();
+  const menuMeeting = overview.meetings.find(({ id }) => id === menuFor);
 
   // Group meetings by date bucket when not searching.
   const grouped = new Map<DateBucket, Result[]>();
@@ -90,12 +102,28 @@ export function Library({
       <div className="search-row">
         <InputGroup className="search">
           <Search size={15} aria-hidden="true" />
-          <Input ref={searchRef} aria-label={searchLabel} placeholder="Search meetings" value={query} onValueChange={setQuery} />
+          <Input ref={searchRef} aria-label={searchLabel} placeholder="Search meetings" value={query} onValueChange={setQuery}
+            title={'Words, "exact phrases", tag:name, speaker:name, from:2026-03 and to:2026-03-31'} />
           {query
             ? <InputClear aria-label="Clear search" className="clear"><X size={14} /></InputClear>
             : !overview.settings.mobile && <span className="kbd" aria-hidden="true">{searchKeys}</span>}
         </InputGroup>
       </div>
+
+      {overview.tags.length > 0 && (
+        <div className="tag-filter" role="group" aria-label="Show meetings tagged">
+          {overview.tags.map(({ name, count }) => {
+            const on = tag !== null && name.toLowerCase() === tag.toLowerCase();
+            return (
+              <button key={name} type="button" className="tag-chip" aria-pressed={on}
+                title={on ? "Show every meeting" : `Show meetings tagged ${name}`}
+                onClick={() => setTag(on ? null : name)}>
+                <Hash size={12} aria-hidden="true" /> {name} <span className="n">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="library-scroll">
         {live !== undefined && overview.recording && (
@@ -125,6 +153,9 @@ export function Library({
           </div>
         )}
 
+        <Menu
+          onPayloadChange={(payload) => setMenuFor(typeof payload === "number" ? payload : undefined)}
+          onAction={(value) => { if (value === "new-tag") setNaming(menuFor); }}>
         <Listbox className="meeting-list" aria-label={libraryLabel} data-results-for={resultsFor}
           value={chosen === null ? null : String(chosen)}
           onValueChange={(value) => { if (value) open(Number(value)); }} activation="manual">
@@ -142,10 +173,26 @@ export function Library({
                 ) : null;
               })}
         </Listbox>
+          <MenuContent className="menu">
+            {menuMeeting && overview.tags.map(({ name }) => (
+              <MenuCheckboxItem key={name} value={name} checked={hasTag(menuMeeting, name)}
+                onCheckedChange={(checked) =>
+                  run(checked ? api.tagMeeting(menuMeeting.id, name) : api.untagMeeting(menuMeeting.id, name))}>
+                <MenuItemIndicator className="menu-check"><Check size={14} aria-hidden="true" /></MenuItemIndicator>
+                {name}
+              </MenuCheckboxItem>
+            ))}
+            {overview.tags.length > 0 && <MenuSeparator />}
+            <MenuItem value="new-tag">New tag…</MenuItem>
+          </MenuContent>
+        </Menu>
+
+        <NewTagDialog meeting={overview.meetings.find(({ id }) => id === naming)} tags={overview.tags}
+          close={() => setNaming(undefined)} run={run} />
 
         {!list.length && (
           <p className="no-results">
-            {trimmed
+            {trimmed || tag !== null
               ? "No meetings match your search."
               : live !== undefined
                 ? "Your recording will appear here when it stops."
@@ -165,24 +212,32 @@ export function Library({
  * The listbox reports only a change of selection. Pressing the meeting already
  * chosen opens it too, so at phone width it comes back from the list.
  */
-function MeetingRow({ entry: { meeting, hits }, overview, searching, selected, open }: {
+function MeetingRow({ entry: { meeting, hits, notes }, overview, searching, selected, open }: {
   entry: Result; overview: Overview; searching: boolean; selected: boolean; open: (meeting: number) => void;
 }) {
   const state = stateLabel(meeting, overview.processing);
+  const matches = hits.length + notes.length;
+  const snippet = hits[0]?.snippet ?? notes[0];
   return (
     <ListboxItem value={String(meeting.id)} label={meeting.title} className="meeting"
       onClick={() => { if (selected) open(meeting.id); }}
       onKeyDown={({ key }) => { if (selected && (key === "Enter" || key === " ")) open(meeting.id); }}>
-      <div className="t"><span>{meeting.title}</span></div>
-      <div className="m">
-        {/* Without date headings a search result names its day. */}
-        <span>{searching ? relativeDay(meeting.startedAt) : listWhen(meeting.startedAt)}</span>
-        {searching && hits.length > 0
-          ? <><span>·</span><span>{hits.length} {hits.length === 1 ? "match" : "matches"}</span></>
-          : meeting.length !== null && <><span>·</span><span>{durationLabel(meeting.length)}</span></>}
-        {state && <><span>·</span><em data-state={meeting.state.kind}>{state}</em></>}
-      </div>
-      {hits[0] && <div className="snippet"><Snippet text={hits[0].snippet} /></div>}
+      {/* Right-click or a long press tags it. */}
+      <MenuContextTrigger payload={meeting.id} className="meeting-area">
+        <div className="t"><span>{meeting.title}</span></div>
+        <div className="m">
+          {/* Without date headings a search result names its day. */}
+          <span>{searching ? relativeDay(meeting.startedAt) : listWhen(meeting.startedAt)}</span>
+          {searching && matches > 0
+            ? <><span>·</span><span>{matches} {matches === 1 ? "match" : "matches"}</span></>
+            : meeting.length !== null && <><span>·</span><span>{durationLabel(meeting.length)}</span></>}
+          {state && <><span>·</span><em data-state={meeting.state.kind}>{state}</em></>}
+        </div>
+        {meeting.tags.length > 0 && (
+          <div className="row-tags">{meeting.tags.map((name) => <span key={name}>#{name}</span>)}</div>
+        )}
+        {snippet !== undefined && <div className="snippet"><Snippet text={snippet} /></div>}
+      </MenuContextTrigger>
     </ListboxItem>
   );
 }

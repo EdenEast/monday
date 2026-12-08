@@ -14,6 +14,7 @@
 //! - [`capture`], [`vad`], [`asr`], [`diarize`], [`dedupe`]: the stages.
 //! - [`audio`]: timeline gap fill, resampling, Opus and WAV files.
 //! - [`store`], [`data_dir`]: SQLite and the folder layout.
+//! - [`search`]: the words, phrases and filters a search asks for.
 //! - [`models`]: the model manifest and downloader.
 //! - [`meeting`]: the data model.
 //! - [`transcript`]: names, timestamps and pauses as people read them,
@@ -34,6 +35,7 @@ pub mod models;
 pub mod notes;
 mod onnx;
 pub mod pipeline;
+pub mod search;
 pub mod store;
 pub mod transcript;
 pub mod vad;

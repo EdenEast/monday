@@ -2,7 +2,7 @@ import { AudioLines, ChevronDown, Download, Mic, Settings as SettingsIcon, Volum
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
-import type { Detail, Hit, Models, Overview } from "./bindings";
+import type { Detail, Found, Hit, Models, Overview } from "./bindings";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
@@ -10,12 +10,19 @@ import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { percent, shortKeys } from "./text";
 
 const noHits: readonly Hit[] = [];
+const noNotes: readonly string[] = [];
+const nothingFound: Found = { terms: [], meetings: [] };
+
+/** A search's results, with the text and tag they are for. */
+type Search = { query: string; tag: string | null; found: Found };
 
 export function App() {
   const overview = useOverview();
   const [reading, setReading] = useState<ReadingPrefs>(loadReadingPrefs);
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState({ query: "", hits: noHits });
+  // The tag the list is kept to, like a folder.
+  const [tag, setTag] = useState<string | null>(null);
+  const [found, setFound] = useState<Search>({ query: "", tag: null, found: nothingFound });
   const [detail, setDetail] = useState<Detail>();
   const [active, setActive] = useState<number>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -107,15 +114,24 @@ export function App() {
 
   useEffect(() => {
     const wanted = query.trim();
-    if (!wanted) return setFound({ query: "", hits: noHits });
+    if (!wanted && tag === null) return setFound({ query: "", tag: null, found: nothingFound });
     let current = true;
-    run(api.search(wanted).then((hits) => { if (current) setFound({ query: wanted, hits }); }));
+    run(api.search(wanted, tag).then((result) => { if (current) setFound({ query: wanted, tag, found: result }); }));
     return () => { current = false; };
-  }, [query, revision, run]);
+  }, [query, tag, revision, run]);
 
-  const results = useMemo(() => find(overview, found.query, found.hits), [overview, found]);
-  const hits = results.find(({ meeting }) => meeting.id === shown)?.hits ?? noHits;
-  const otherMatchCount = results.filter(({ meeting, hits: mHits }) => meeting.id !== shown && mHits.length > 0).length;
+  // A tag that no meeting has any more stops keeping the list to it.
+  const tags = overview?.tags;
+  useEffect(() => {
+    if (tag !== null && tags && !tags.some(({ name }) => name.toLowerCase() === tag.toLowerCase())) setTag(null);
+  }, [tag, tags]);
+
+  const results = useMemo(() => find(overview, found), [overview, found]);
+  const shownResult = results.find(({ meeting }) => meeting.id === shown);
+  const hits = shownResult?.hits ?? noHits;
+  const noteMatches = shownResult?.notes.length ?? 0;
+  const otherMatchCount = results.filter(({ meeting, hits: mHits, notes }) =>
+    meeting.id !== shown && (mHits.length > 0 || notes.length > 0)).length;
 
   // A new search jumps to its first match in the meeting already open.
   // Opening another meeting sets its own line.
@@ -164,6 +180,8 @@ export function App() {
         query={query}
         setQuery={search}
         searchRef={searchRef}
+        tag={tag}
+        setTag={setTag}
         results={results}
         resultsFor={found.query}
         open={open}
@@ -202,7 +220,9 @@ export function App() {
             overview={overview}
             detail={detail}
             query={found.query}
+            terms={found.found.terms}
             hits={hits}
+            noteMatches={noteMatches}
             otherMatchCount={otherMatchCount}
             active={active}
             setActive={setActive}
@@ -331,18 +351,15 @@ function useOverview() {
   return overview;
 }
 
-/** Every meeting, or the ones that match, best first: titles, then transcripts. */
-function find(overview: Overview | undefined, query: string, hits: readonly Hit[]): Result[] {
+/** Every meeting, or the ones the search found, in the store's order: best first. */
+function find(overview: Overview | undefined, { query, tag, found }: Search): Result[] {
   const meetings = overview?.meetings ?? [];
-  if (!query) return meetings.map((meeting) => ({ meeting, hits: noHits }));
-  const ranked = new Map<number, Hit[]>();
-  for (const hit of hits) ranked.set(hit.meeting, [...(ranked.get(hit.meeting) ?? []), hit]);
-  const named = meetings.filter(({ title }) => title.toLowerCase().includes(query.toLowerCase()));
-  const said = [...ranked.keys()].flatMap((id) => meetings.filter((meeting) => meeting.id === id && !named.includes(meeting)));
-  return [...named, ...said].map((meeting) => ({
-    meeting,
-    hits: (ranked.get(meeting.id) ?? []).sort((a, b) => a.at - b.at),
-  }));
+  if (!query && tag === null) return meetings.map((meeting) => ({ meeting, hits: noHits, notes: noNotes }));
+  const byId = new Map(meetings.map((meeting) => [meeting.id, meeting]));
+  return found.meetings.flatMap(({ meeting, hits, notes }) => {
+    const item = byId.get(meeting);
+    return item ? [{ meeting: item, hits, notes }] : [];
+  });
 }
 
 function ModelBanner({ models, download }: { models: Models; download: () => void }) {

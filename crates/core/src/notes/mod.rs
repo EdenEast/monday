@@ -532,6 +532,7 @@ mod tests {
             state: MeetingState::Ready {
                 ended_at: UNIX_EPOCH,
             },
+            tags: Vec::new(),
         };
         let line = |id, at, voice, text: &str| Segment {
             id: SegmentId::new(id),

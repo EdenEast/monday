@@ -400,6 +400,7 @@ mod tests {
                     state: MeetingState::Ready {
                         ended_at: UNIX_EPOCH + secs(1_709_213_820 + 125),
                     },
+                    tags: Vec::new(),
                 },
                 segments: vec![
                     line(1, 3, Voice::Me, "Shall we start?"),

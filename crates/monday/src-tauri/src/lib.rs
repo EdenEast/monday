@@ -84,6 +84,8 @@ pub fn run() {
             commands::save_template,
             commands::delete_template,
             commands::rename_meeting,
+            commands::tag_meeting,
+            commands::untag_meeting,
             commands::rename_speaker,
             commands::merge_speakers,
             commands::move_segment,

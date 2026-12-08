@@ -1,4 +1,4 @@
-import type { LineVoice, MeetingItem, MeetingState, Processing, Speaker } from "./bindings";
+import type { LineVoice, MeetingItem, MeetingState, Processing, Speaker, Term } from "./bindings";
 
 /** `mm:ss`, or `h:mm:ss` past an hour. */
 export function clock(ms: number) {
@@ -135,11 +135,21 @@ export function shortKeys(keys: string) {
   return keys.replace(/\+/g, " ").replace(/Shift/g, "⇧");
 }
 
-/** Marks words that start with a word of `query`, as the search matches them. */
-export function Highlight({ text, query }: { text: string; query: string }) {
-  const words = query.match(/[\p{L}\p{N}']+/gu)?.filter((word) => /[\p{L}\p{N}]/u.test(word));
-  if (!words?.length) return text;
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])((?:${words.join("|")})[\\p{L}\\p{N}']*)`, "giu");
+const wordChar = String.raw`[\p{L}\p{N}]`;
+
+/**
+ * Marks the search's terms in `text` as the store matches them: a phrase's
+ * words in order, and the last word as a prefix if the term is one.
+ */
+export function Highlight({ text, terms }: { text: string; terms: readonly Term[] }) {
+  if (!terms.length) return text;
+  // Longer terms first, so a phrase wins over its first word.
+  const alternatives = [...terms]
+    .sort((a, b) => b.words.length - a.words.length)
+    .map(({ words, prefix }) =>
+      words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)).join(String.raw`[^\p{L}\p{N}]+`)
+      + (prefix ? `${wordChar}*` : `(?!${wordChar})`));
+  const pattern = new RegExp(`(?<!${wordChar})(${alternatives.join("|")})`, "giu");
   // The captured matches land at odd positions.
   return text.split(pattern).map((part, n) => (n % 2 ? <mark key={n}>{part}</mark> : part));
 }
