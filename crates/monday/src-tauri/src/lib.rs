@@ -1,6 +1,5 @@
-//! Monday, the app: a transcript-first Tauri window over the same engine,
-//! storage and settings as `monday-native`. The desktop and Android apps
-//! are this one crate (ARCHITECTURE D6).
+//! Monday, the app: a transcript-first Tauri window over monday-core.
+//! Desktop and Android share this crate (ARCHITECTURE D6).
 //!
 //! One process, as in ARCHITECTURE D3:
 //! - [`shell::Shell`] owns the engine and the UI state from [`state`].
@@ -165,7 +164,7 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
     #[cfg(desktop)]
     logging::set_app_handle(app.handle().clone());
     // Two engines on one folder would interrupt each other's recordings, so
-    // this takes the lock `monday-native` takes. A test folder has its own.
+    // each app instance takes the same lock. A test folder has its own.
     #[cfg(desktop)]
     {
         let lock = match &test_folder {

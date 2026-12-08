@@ -293,7 +293,7 @@ pub fn delete_own(data_dir: &DataDir, number: u64) -> Result<(), NotesError> {
 }
 
 /// Where a template's text is kept. The general one has the file that was
-/// the only prompt before templates, which `monday-native` and the CLI use.
+/// the only prompt before templates, which the CLI still uses.
 fn file(data_dir: &DataDir, id: TemplateId) -> PathBuf {
     match id {
         TemplateId::BuiltIn(BuiltIn::General) => data_dir.notes_prompt(),

@@ -1,7 +1,7 @@
 //! Single-instance guard: an exclusive lock on a per-user lock file.
 //!
 //! Two engines on one data folder would interrupt each other's recordings, so
-//! `monday-native` and this app take the same lock. The OS releases it when
+//! every app instance takes the same lock. The OS releases it when
 //! the process exits or crashes, so a stale file never blocks a later start.
 //! The locks of `std` work on every desktop platform, so this needs no
 //! platform code beyond picking the directory.

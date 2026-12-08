@@ -1,5 +1,5 @@
 //! The user's settings (ARCHITECTURE D17), kept in `settings.json` in the
-//! data folder. `monday-native` reads and writes the same file.
+//! data folder.
 //!
 //! A missing file means the defaults. A missing field keeps its default and
 //! an unknown one is ignored, so a file from an older or newer version still
@@ -141,7 +141,7 @@ pub struct Settings {
     pub hotkey: String,
     /// The global shortcut that pauses and resumes a recording.
     pub pause_hotkey: String,
-    /// Only `monday-native` uses it. Kept so a save here does not reset it.
+    /// Legacy theme preference, preserved when saving existing settings.
     pub theme: ThemeMode,
     /// Runs speech and diarization on the graphics card (#34). Off by
     /// default: on the CPUs measured so far it is barely faster.

@@ -1,8 +1,8 @@
 # Monday
 
-Monday's desktop app with a transcript-first layout. It is meant to replace the GPUI app, `monday-native`, and uses the same engine, meetings, models and settings.
+Monday's Tauri app for desktop and Android, with a transcript-first layout over `monday-core`. It uses the existing meetings, models and settings.
 
-**Run one at a time.** Both apps open the same meetings, so the second to start stops: this one with a message, `monday-native` with a line in its log.
+Only one copy can open a data folder at a time, so two engines cannot interrupt each other's recordings.
 
 ## Run on Windows
 
@@ -20,10 +20,10 @@ For development, with the page reloading as you edit:
 npm.cmd run tauri -- dev
 ```
 
-- On first run it downloads the models (about 1.1 GB) if `monday-native` has not already.
+- On first run it downloads the models (about 1.1 GB) if they are missing.
 - Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
 - **Settings → Recording** turns on a chime when a recording starts and stops, and the reminder to let people know you're recording. The chime plays before capture starts and after it stops, so the recording leaves it out.
-- `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it, as in `monday-native`. Change them in Settings.
+- `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it. Change them in Settings.
 - Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
 - Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one in a meeting's notes panel.
 - Press ▶ on a line to listen from there. The line being heard is highlighted and the transcript follows. That opens the player below, which pauses, seeks and sets the playback speed. The speed is remembered. ✕ closes the player.

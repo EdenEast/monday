@@ -2,6 +2,8 @@
 
 Status: v1 in progress. Decisions D1–D16 come from the first design session, and later ones follow them; notes marked **Built** record what implementation settled or changed. Items under **Open questions** are not settled.
 
+The GPUI app (`crates/native`, `monday-native`) has been removed. Tauri (`crates/monday`, D21) is the only app. GPUI implementation and validation notes below describe the retired app; they are retained as design history.
+
 ## Goal
 
 A privacy-first, open source meeting recorder and note taker. It runs fully on device.
@@ -19,8 +21,8 @@ It is an open source alternative to Granola.
                 ┌──────────────────────── desktop app (one process) ───────────────────────┐
                 │                                                                          │
                 │  tray icon ─┐                                                            │
-                │  hotkeys ───┼──► commands ──► monday-core Engine ──► events ──► GPUI window │
-                │  GPUI ──────┘                      │                              (opt.)  │
+                │  hotkeys ───┼──► commands ──► monday-core Engine ──► events ──► Tauri page  │
+                │  React ─────┘                      │                              (opt.)  │
                 └────────────────────────────────────┼─────────────────────────────────────┘
                                                      │
   mic ─────► capture ─► resample 16k ─► VAD/chunk ─► transcribe ─┐
@@ -57,9 +59,9 @@ It is an open source alternative to Granola.
 ### D3. Product shape: tray app with an optional window, one process
 
 - The app lives in the system tray by default.
-- The full GPUI window can be opened from the tray and closed again without stopping a recording.
+- The full Tauri page  can be opened from the tray and closed again without stopping a recording.
 - Global hotkeys control recording.
-- **One process.** The engine runs on its own threads. Tray, hotkeys and GPUI windows share the main event loop. This matches Meetily's shape and needs no IPC.
+- **One process.** The engine runs on its own threads. Tray, hotkeys and Tauri page s share the main event loop. This matches Meetily's shape and needs no IPC.
 - **Proven by spike S1** (Windows, automated checks plus a manual run). GPUI's Windows message loop also pumps the hidden windows that `tray-icon` and `global-hotkey` create.
 - Event flow: tray, hotkey and engine events all go into one `futures` unbounded channel. One GPUI foreground task awaits it and handles each event with `cx.update`. The engine thread sends with a plain non-blocking call, so it stays async-free (D12).
 - Rules for the desktop crate, learned in S1:
@@ -315,11 +317,11 @@ It is an open source alternative to Granola.
 - **Save…** suggests a file name such as `2026-11-22 1400 Standup.md`: the date first so a folder sorts by time, and the title with characters Windows refuses replaced by `-`. A `.txt` name saves plain text, and any other name saves Markdown.
 - **Export folder:** when one is chosen in settings, the shell saves each meeting as Markdown into it once it becomes `Ready`, and again once its notes are written, such as into an Obsidian vault. The same file is replaced if the meeting becomes `Ready` again (a retry), as long as its title has not changed. The write goes through a temporary file. A failure shows as a problem; the meeting itself is unaffected. Later renames are not exported again on their own; **Save…** writes a fresh copy.
 
-### D21. A Tauri desktop app, to replace the GPUI one
+### D21. Tauri is the desktop and Android app
 
-- `crates/monday` is a React page in a Tauri window, with a transcript-first layout. It is meant to replace `monday-native`, leaving the core, the CLI and this app. D6 still holds: each UI is a thin shell over the core.
-- **It has its own copy of the GPUI app's plain-Rust modules** (`state`, `library`, `settings`, `single_instance`) and of its shortcut and tray rules. Rejected: a crate shared by both apps, which would outlive its reason once `monday-native` is removed. Until then, a change to `settings.json` must suit both apps: each drops fields it does not know when it saves.
-- **One desktop app at a time.** Both use the default data folder and take the same lock file. Two engines on one folder are not safe: a start marks any `Recording` meeting `Interrupted`, and both would process the same `Processing` meeting. With `MONDAY_DATA_DIR`, the Tauri app locks that folder instead, so a test copy can run beside the user's app.
+- `crates/monday` is a React page in a Tauri window, with a transcript-first layout. It replaces the removed GPUI app, leaving the core, the CLI and this app. D6 still holds: each UI is a thin shell over the core.
+- **App-owned modules.** The app owns `state`, `library`, `settings` and `single_instance`, along with its shortcut and tray rules. These began as copies from the retired GPUI app. No shared desktop crate is needed.
+- **One app instance per data folder.** Two engines on one folder are not safe: a start marks any `Recording` meeting `Interrupted`, and both would process the same `Processing` meeting. Each instance takes the same lock file. With `MONDAY_DATA_DIR`, the app locks that folder instead, so a test copy can run beside the user's app.
 - **Outside the root workspace.** Building it needs Node and, on Linux, WebKitGTK. `cargo build --workspace` must need neither. It has its own `Cargo.lock`, started from the root one.
 - **State flow:** the bridge thread applies each engine event to `AppState`, and pushes a small `Overview` (meeting list, recording, processing, settings, problems) to the page. Transcripts are not pushed. The page reads the open meeting from the store when the `Overview`'s revision changes, which includes every live line, since a line is stored before its event. So live and past meetings take one path.
 - The engine and `AppState` have separate locks, and neither is taken while holding the other. `Engine::send` can wait for the engine, which can wait for the bridge thread to take an event, which needs the state. The bridge thread never waits for the main thread, so quitting can join it there.
@@ -329,14 +331,13 @@ It is an open source alternative to Granola.
 - **One player for the whole meeting.** Playing a line seeks to it and plays on. Both tracks are mixed, so both sides of a call are heard (`audio::mix`), and decoded half a second ahead of the device, so a long meeting is never in memory. The line that started last is the current one: there is always exactly one, also when people talk over each other. The player's place goes to the page in its own small event ten times a second, since an overview is too much for that. Opening another meeting stops it, because the controls belong to the meeting on screen.
 - **Speed keeps pitch.** `audio::stretch` is WSOLA in plain Rust, about a hundred lines. `playback_speed` in settings holds the speed, in percent, for every meeting. A stream has one speed, so a change starts another where the last one was. Rejected: the page's own `<audio>` element, which keeps pitch by itself but would need the two tracks mixed into a file, and cannot use the output chosen in settings.
 - `MONDAY_REPLAY_MIC` and `MONDAY_REPLAY_SYSTEM` replay WAV files through the whole app. `verify/verify.mjs` uses them to check the real app with real models and no audio device.
-- **Not carried over:** the dark theme, and showing, writing and setting up notes (D4). Their settings are kept in the file. Notes that the user turned on for `monday-native` to write on the device are written here too, and copies and exports include any notes a meeting has. Nothing here can send a transcript to Claude or Codex. Dates show in local time, not UTC. Built and checked on Windows only.
+- **Theme compatibility.** The legacy theme setting is preserved in existing files. The Tauri app has its own appearance settings. Meeting notes, providers and templates are available in Settings and the meeting notes panel. See the [app README](../crates/monday/README.md) for current features.
 
 ## Crate layout
 
 ```
 crates/
   core/      monday-core     Engine, pipeline, capture, inference, storage. No UI deps.
-  native/    monday-native   Binary. GPUI window, tray, global hotkeys. Depends on core.
   cli/       monday-cli      Dev tool: transcribe or diarize a WAV file, import a file, write notes, run the pipeline headless.
   monday/    monday          Tauri app for desktop (D21) and Android (D6). Its own workspace.
 ```
@@ -460,7 +461,7 @@ Interrupted ──finalise──► Processing
 
 Spikes first, because each one can invalidate a decision.
 
-1. **S1 — event loop.** GPUI window + `tray-icon` + `global-hotkey` in one Windows process. Proves D3. **Done: works, with caveats (see D3).**
+1. **S1 — event loop.** Tauri page  + `tray-icon` + `global-hotkey` in one Windows process. Proves D3. **Done: works, with caveats (see D3).**
 2. **S2 — capture.** `cpal` mic + loopback to two WAV files for 30 minutes. Check sync, drift and loopback quality. Proves D15. **Done: works, with caveats (see D15). Long drift run still pending.**
 3. **S3 — models.** `monday-cli` transcribes a WAV with `parakeet-rs`, and runs Sortformer on a recorded call. Measure speed on CPU (real-time factor) and diarization quality. Proves D8. **Done: works, with caveats (see D8). Real-call test still pending.**
 4. **Headless pipeline.** `monday-cli record`: two tracks → live segments → SQLite → diarize. Crash recovery (D14) included. **Done.**
@@ -486,7 +487,6 @@ Spikes first, because each one can invalidate a decision.
 ## Risks
 
 - **Speaker bleed.** Text dedupe (D16) may miss partial overlaps. Watch for it in S2/S3 recordings made on laptop speakers.
-- **GPUI churn.** No stable releases; pin a revision and upgrade deliberately.
 - **`ort` is a release candidate** (2.0.0-rc). Pin exact versions.
 - **Sortformer limits.** Up to 8 speakers; accuracy on real calls is unproven until S3.
 - **Long meetings on slow CPUs.** If transcription falls behind real time, live text lags. Queueing keeps it correct; S3 measures the margin.
@@ -503,7 +503,7 @@ Building needs the MSVC tools and CMake (for libopus). The first build downloads
 
 ## Deployment (Linux)
 
-Not packaged in v1. The binary links `libpipewire`, `libasound`, `libfontconfig`, `libfreetype` and `libssl` dynamically, and loads Wayland, xkbcommon and Vulkan with `dlopen`; the flake's shell puts those on `LD_LIBRARY_PATH`. A package must provide them and install a `.desktop` file named after the app id, `monday-native`.
+Not packaged in v1. The CLI needs PipeWire, ALSA and OpenSSL. The Tauri app also needs WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator. The flake supplies these libraries and puts runtime libraries on `LD_LIBRARY_PATH`. GPUI's font and Vulkan dependencies are no longer required.
 
 The prebuilt ONNX Runtime that `ort` downloads needs AVX2 on every platform. On an older CPU, inference crashes with an illegal instruction. A system ONNX Runtime can be linked instead (`ORT_LIB_PATH=<dir> ORT_PREFER_DYNAMIC_LINK=1`), but it must offer the API version `ort` asks for: 31 for `ort` 2.0.0-rc.15. Nixpkgs' 1.27 offers only 27, so it does not work.
 

@@ -33,9 +33,6 @@
           sdk = "${androidSdk.androidsdk}/libexec/android-sdk";
           # Loaded with dlopen at run time, so they must be on the library path.
           runtimeLibs = with pkgs; [
-            wayland
-            libxkbcommon
-            vulkan-loader
             # Tauri's tray icon.
             libayatana-appindicator
             # The Tauri CLI that npm installs links to liblzma.
@@ -57,9 +54,6 @@
               alsa-lib
               # ort's build script downloads ONNX Runtime over native TLS.
               openssl
-              # GPUI on Wayland.
-              fontconfig
-              freetype
               # Tauri's window, dialogs and tray.
               webkitgtk_4_1
               gtk3

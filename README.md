@@ -13,7 +13,6 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decision
 ```
 crates/
   core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
-  native/    monday-native   Tray app: tray icon, global hotkey, on-demand GPUI windows.
   cli/       monday-cli      Headless dev tool: record, import, transcribe, notes, models, meetings.
   monday/    monday          The Tauri desktop app. Not a workspace member; see its README.
 ```
@@ -28,7 +27,7 @@ You need:
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
 - CMake, to build libopus (the Opus encoder).
-- On Linux, the libraries in `flake.nix`: PipeWire, ALSA, OpenSSL, fontconfig, freetype, Wayland, xkbcommon and Vulkan, plus clang for PipeWire's bindings. Monday's Tauri app (`crates/monday`) also needs WebKitGTK 4.1, GTK 3 and libsoup 3, which are in the flake, and Node.js, which is not.
+- On Linux, the libraries in `flake.nix`: PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator, which are in the flake, and Node.js, which is not.
 
 On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`. With direnv, allow it once and it loads whenever you enter the folder:
 
@@ -40,7 +39,7 @@ direnv allow        # or: nix develop
 cargo build --workspace
 ```
 
-The first build fetches GPUI from Zed's git repository and a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes.
+This builds the core and CLI. To build the Tauri app, run `just build` or follow its [README](crates/monday/README.md). The first Rust build fetches a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes.
 
 ## Data folder
 
@@ -88,38 +87,21 @@ monday-cli play clip.wav --device Steam     # play into a device, e.g. a silent 
 
 `MONDAY_LOG=info` (or `debug`) prints what the engine is doing, including live latency.
 
-Desktop app. It starts in the tray with no window:
+### Desktop app
 
-```sh
-cargo run -p monday-native
-```
+Run `just run` from the repository root to build and start the Tauri app. See the [desktop app README](crates/monday/README.md) for prerequisites, development commands and features.
 
-- On first run it downloads the models (about 1.1 GB) and shows the progress in its window.
-- Press `Ctrl+Alt+R` to start or stop a recording. You can change this shortcut in Settings. The tray dot turns red while recording and amber while processing.
-- Press `Ctrl+Alt+P` to pause a recording for a private moment, and again to resume. Pause and Resume are also in the tray menu and the window. Nothing is recorded while paused, and the microphone is released. The tray icon shows two blue bars, and the transcript marks where the pause was.
-- The window shows the live transcript. Closing it does not stop a recording.
-- **Import file** in the window, or dropping a file onto the window, turns an audio file (WAV, MP3, M4A/AAC, FLAC, Ogg Vorbis or Opus) into a meeting. Every speaker comes from speaker separation; there is no "Me". The header shows the progress, and the same button cancels.
-- The sidebar lists past meetings and searches every transcript.
-- In a meeting, **Copy Markdown**, **Copy text** and **Save…** export the transcript with speaker names and times. A `.txt` file name saves plain text.
-- In a meeting you can rename it and its speakers, merge two speakers, move a line to another speaker (click the speaker's name), play any line with ▶, finalise an interrupted meeting, and delete a meeting with its audio.
-- Left-click the tray icon, or use its menu, to open the window.
-- Open Settings from the tray menu or the window to choose the microphone, the output, and the recording and pause shortcuts. You can also choose a folder, such as an Obsidian vault, where each meeting is saved as Markdown once it is ready. Changes apply straight away; a device change applies from the next recording.
-- Choose "Quit" from the tray menu to exit.
-- Only one copy runs at a time. A second copy exits straight away. On Linux it first asks the running copy to open its window.
-
-### The Tauri app
-
-[crates/monday](crates/monday/README.md) is a desktop app with a transcript-first window that uses the same meetings, notes and settings. Run one desktop app at a time because they share one lock.
+Closing the window hides it while recording continues. Click the tray icon to bring it back, or choose **Quit** from the tray menu to exit.
 
 ### Linux
 
 Linux support targets Wayland with PipeWire. X11 is not supported.
 
-- **Shortcuts.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday-native toggle`, such as `Ctrl+Alt+R`, and another that runs `monday-native pause`, such as `Ctrl+Alt+P`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
+- **Shortcuts.** On Wayland, configure a custom shortcut in your desktop environment that runs `monday toggle`, such as `Ctrl+Alt+R`, and another that runs `monday pause`, such as `Ctrl+Alt+P`. Monday must already be running. Use the full path to the binary if your desktop cannot find it; when testing a development build, run it with the project environment loaded.
 
-- **Validation.** On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including speaker separation. The desktop toggle started and stopped recording, and the tray icon was visible in Plasma. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
+- **Validation.** On wrath (AVX2, KDE Plasma Wayland), synthetic speech passed offline transcription, two-track replay, and live PipeWire capture through a virtual microphone and system loopback, including speaker separation. The retired GPUI app's desktop toggle started and stopped recording, and its tray icon was visible in Plasma. These desktop UI checks have not been repeated for Tauri on Linux. The user subsequently confirmed physical microphone speech works. niri/DankMaterialShell remain untested.
 
-- **Tray.** The tray icon is a StatusNotifierItem over D-Bus. KDE, COSMIC, waybar and DankMaterialShell show it; GNOME needs the AppIndicator extension. Without a tray, run `monday-native` again to open the window.
+- **Tray.** The Tauri tray uses libayatana-appindicator. Your desktop must provide a tray host; GNOME needs an AppIndicator extension. Launch `monday` again to open the running app's window.
 - **System audio.** Monday records what plays on the chosen output through PipeWire. Microphone selection excludes output loopback devices, including when an input and output share a name. Under plain ALSA it can record the mic only.
 
 ### Android
@@ -169,14 +151,7 @@ cargo test --release -p monday-core --test with_models -- --ignored --test-threa
 cargo test -p monday-core --test devices -- --ignored
 ```
 
-On Windows, `crates/native/verify.ps1` drives the built desktop app with synthetic input and checks its log:
-
-```powershell
-cargo build -p monday-native
-powershell -ExecutionPolicy Bypass -File crates\native\verify.ps1
-```
-
-It runs the app on a fresh data folder, with the models hard-linked from `-Models` (default: `%LOCALAPPDATA%\Monday\models`, which must be on the same drive as `%TEMP%`). It records a short meeting with the real models and briefly starts a first-run download. It presses real global hotkeys, so leave the machine alone while it runs (about a minute).
+The Tauri app has separate Rust, frontend and Windows UI checks. See [its check instructions](crates/monday/README.md#checks).
 
 ## Deployment
 
