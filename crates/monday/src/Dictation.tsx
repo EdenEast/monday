@@ -7,13 +7,13 @@ import { keyLabel } from "./text";
 type Run = (request: Promise<unknown>) => void;
 
 /**
- * The Dictation area: how to dictate, a box to practise in, and the recent
- * dictations, so one whose paste failed can still be copied.
+ * The Dictation area: a box to practise in, and the recent dictations so one
+ * whose paste failed can still be copied.
  */
 export function DictationArea({ overview, run, openSettings }: {
   overview: Overview;
   run: Run;
-  openSettings: (tab: "dictation" | "shortcuts") => void;
+  openSettings: (tab: "dictation") => void;
 }) {
   const { settings, dictations } = overview;
   const own = settings.ownShortcuts;
@@ -24,38 +24,14 @@ export function DictationArea({ overview, run, openSettings }: {
       <div className="dpane">
         <div className="dhead">
           <h2>Dictation</h2>
-          <span className="ondevice"><Lock size={13} aria-hidden="true" /> Speech becomes text on this device</span>
           <span className="sp" />
           <button type="button" className="btn" onClick={() => openSettings("dictation")}>
             <SettingsIcon size={15} aria-hidden="true" /> Dictation settings
           </button>
         </div>
-        <p className="dsub">
-          {own
-            ? <>Speak into any app. Hold the shortcut to talk and let go to paste. Or tap it to talk hands-free, and tap again to finish. <kbd>Esc</kbd> stops and pastes nothing.</>
-            : <>Speak into any app. Press your dictate key to start and press it again to paste. Press your cancel key to stop without pasting. ✕ on the overlay does the same.</>}
-        </p>
-
         {overview.recording !== null && (
           <p className="dwait" role="status">Dictation waits while a meeting records. Stop the recording to dictate.</p>
         )}
-
-        <div className="howto">
-          <Shortcut keys={own ? dictateKeys : null} command="dictate" title="Dictate"
-            text="Turns your speech into text where you are typing." />
-          <Shortcut keys={own ? keyLabel(settings.pasteLast.keys) : null} command="paste-last" title="Paste last"
-            text="Pastes your last dictation again, where you are typing now." />
-          {!own && (
-            <Shortcut keys={null} command="cancel" title="Cancel"
-              text="Stops and pastes nothing. Wayland keeps Esc from Monday, so give this its own key." />
-          )}
-        </div>
-        <p className="cap">
-          {own ? "" : "Bind these commands to keys in your desktop's keyboard settings. "}
-          <button type="button" className="link-btn" onClick={() => openSettings("shortcuts")}>
-            {own ? "Change keys in Settings → Shortcuts" : "See all commands"}
-          </button>
-        </p>
 
         <div className="try">
           <label htmlFor="dictation-try">Practise here</label>
@@ -87,17 +63,6 @@ export function DictationArea({ overview, run, openSettings }: {
         </p>
       </div>
     </main>
-  );
-}
-
-/** A card for one shortcut: its keys, or on Wayland the command to bind. */
-function Shortcut({ keys, command, title, text }: { keys: string | null; command: string; title: string; text: string }) {
-  return (
-    <div className="how">
-      <div className="k">{keys !== null ? <kbd>{keys}</kbd> : <code>monday {command}</code>}</div>
-      <strong>{title}</strong>
-      <small>{text}</small>
-    </div>
   );
 }
 
