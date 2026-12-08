@@ -10,15 +10,17 @@
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::chime::Chime;
 use crate::hotkeys::{Hotkeys, Shortcuts};
 use crate::library::Library;
 use crate::look::Look;
 use crate::settings::{self, NotesChoice, PerShortcut, Settings, SettingsChange, Shortcut};
-use crate::state::{AppState, ModelState, Playhead};
+use crate::state::{AppState, ModelState, Playhead, Start};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use monday_core::audio::mix::Mix;
 use monday_core::audio::playback;
@@ -61,6 +63,8 @@ pub struct Shell {
     settings_path: PathBuf,
     /// Audio comes from files, so no device may be used (see [`replay`]).
     replaying: bool,
+    /// Set once quitting starts, so no chime plays as the app closes.
+    quitting: AtomicBool,
 }
 
 struct Ui {
@@ -149,6 +153,7 @@ impl Shell {
             data_dir: data_dir.clone(),
             settings_path,
             replaying,
+            quitting: AtomicBool::new(false),
         };
         Ok(shell)
     }
@@ -164,10 +169,68 @@ impl Shell {
 
     /// Queues a command. Its outcome arrives as an engine event.
     pub fn send(&self, command: Command) {
-        // A meeting playing would be recorded as the computer's audio.
         if command == Command::StartRecording {
-            self.stop_playback();
+            self.start_recording();
+        } else {
+            self.send_now(command);
         }
+    }
+
+    /// Starts a recording, after the start chime if it is on (#18). The
+    /// chime ends before capture starts, so neither track records it.
+    fn start_recording(&self) {
+        let sound = !self.replaying;
+        let Some(start) = self.change(|state| state.begin_start(sound)) else {
+            return;
+        };
+        if start == Start::Now {
+            return self.start_capture();
+        }
+        let output = self.read(|state| state.settings.output.clone());
+        let app = self.app.clone();
+        let spawned = thread::Builder::new().name("chime".into()).spawn(move || {
+            if let Err(error) = Chime::Start.play(output.as_deref()) {
+                log::warn!("could not play the start chime: {error}");
+            }
+            app.state::<Self>().start_capture();
+        });
+        if let Err(error) = spawned {
+            log::warn!("could not play the start chime: {error}");
+            self.start_capture();
+        }
+    }
+
+    fn start_capture(&self) {
+        // A meeting playing would be recorded as the computer's audio.
+        self.stop_playback();
+        self.send_now(Command::StartRecording);
+    }
+
+    /// Plays a chime once capture has stopped. Not while quitting, or while
+    /// files replace the devices.
+    fn play_chime(&self, chime: Chime) {
+        // Not the engine's lock: the bridge thread, which calls this, must
+        // never wait for a sender.
+        if self.replaying || self.quitting.load(Ordering::SeqCst) {
+            return;
+        }
+        let output = self.read(|state| state.settings.output.clone());
+        let spawned = thread::Builder::new().name("chime".into()).spawn(move || {
+            if let Err(error) = chime.play(output.as_deref()) {
+                log::warn!("could not play the {chime:?} chime: {error}");
+            }
+        });
+        if let Err(error) = spawned {
+            log::warn!("could not play the {chime:?} chime: {error}");
+        }
+    }
+
+    /// Closes the consent reminder for the rest of this recording.
+    pub fn dismiss_reminder(&self) {
+        self.change(AppState::dismiss_reminder);
+    }
+
+    fn send_now(&self, command: Command) {
         if let Some(engine) = locked(&self.engine).as_ref()
             && engine.send(command).is_err()
         {
@@ -249,6 +312,9 @@ impl Shell {
         }
         if reaction.show_window {
             self.show_window();
+        }
+        if let Some(chime) = reaction.chime {
+            self.play_chime(chime);
         }
     }
 
@@ -539,6 +605,7 @@ impl Shell {
     /// Stops and joins the engine, on the main thread. A recording is
     /// stopped and its queued speech transcribed first. Idempotent.
     pub fn shutdown(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
         self.stop_playback();
         let Some(engine) = locked(&self.engine).take() else {
             return;

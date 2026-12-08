@@ -16,6 +16,27 @@
   background: var(--surface);
   border: 1px solid var(--line);
 }
+/* "Let people know you're recording" (#18). */
+.lp-card.consent {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 8px 12px 14px;
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.lp-card.consent > svg { margin-top: 2px; flex: none; }
+.lp-card.consent span { flex: 1; }
+.lp-card.consent small {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.lp-card.consent .icon-btn { width: 26px; height: 26px; margin-top: -3px; color: inherit; }
 .lp-state {
   display: flex;
   align-items: center;

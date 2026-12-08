@@ -14,6 +14,7 @@ export const api = {
 
   startRecording: () => invoke<void>("start_recording"),
   stopRecording: () => invoke<void>("stop_recording"),
+  dismissReminder: () => invoke<void>("dismiss_reminder"),
   pauseRecording: () => invoke<void>("pause_recording"),
   resumeRecording: () => invoke<void>("resume_recording"),
 

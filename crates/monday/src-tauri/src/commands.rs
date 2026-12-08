@@ -78,6 +78,12 @@ pub fn stop_recording(shell: State<'_, Shell>) {
     shell.send(Command::StopRecording);
 }
 
+/// Closes the "let people know" reminder for this recording (#18).
+#[tauri::command(async)]
+pub fn dismiss_reminder(shell: State<'_, Shell>) {
+    shell.dismiss_reminder();
+}
+
 #[tauri::command(async)]
 pub fn pause_recording(shell: State<'_, Shell>) {
     shell.send(Command::PauseRecording);

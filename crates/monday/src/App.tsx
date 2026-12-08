@@ -298,7 +298,7 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
           Start recording and the transcript appears here as people talk. Everything is transcribed on this device.
         </p>
         <div className="welcome-acts">
-          <button type="button" className="rec-btn" disabled={!ready} onClick={startRecording}>
+          <button type="button" className="rec-btn" disabled={!ready || overview.starting} onClick={startRecording}>
             <span className="r" aria-hidden="true" />
             Start recording
             {settings.ownShortcuts && settings.record.error === null && (

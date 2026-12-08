@@ -16,6 +16,8 @@
   }
   .live-split .transcript-pane { min-height: 40%; }
   .livepanel .lp-card { flex: 1 1 220px; }
+  /* A full row of its own, so it neither stretches beside the timer nor squeezes it. */
+  .livepanel .lp-card.consent { flex: 1 0 100%; }
   .dialog.settings {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);

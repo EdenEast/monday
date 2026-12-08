@@ -222,6 +222,28 @@ function RecordingPage({ settings, recording, change, run }: {
           </select>
         </div>
       )}
+
+      <div className="field">
+        <div>
+          <strong>Start and stop sounds</strong>
+          <small>A short chime before a recording starts and after it stops, so the recording leaves it out.</small>
+        </div>
+        <button type="button" className="toggle" role="switch"
+          aria-label="Start and stop sounds"
+          aria-checked={settings.chimes}
+          onClick={() => change({ kind: "chimes", on: !settings.chimes })} />
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Recording reminder</strong>
+          <small>When a recording starts, remind you to let people know.</small>
+        </div>
+        <button type="button" className="toggle" role="switch"
+          aria-label="Recording reminder"
+          aria-checked={settings.consentReminder}
+          onClick={() => change({ kind: "consentReminder", on: !settings.consentReminder })} />
+      </div>
     </>
   );
 }

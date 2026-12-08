@@ -1,4 +1,4 @@
-import { Check, Lock, Mic, Pause, Play, Volume2 } from "lucide-react";
+import { Check, Lock, Megaphone, Mic, Pause, Play, Volume2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Overview, Recording } from "./bindings";
@@ -84,7 +84,7 @@ export function SidebarDock({ overview, run, started, redundant }: {
 
   return (
     <div className="dock" role="group" aria-label="Recording controls" data-redundant={redundant || undefined}>
-      <button type="button" className="rec-btn" disabled={models.kind !== "ready"}
+      <button type="button" className="rec-btn" disabled={models.kind !== "ready" || overview.starting}
         onClick={() => { started(); run(api.startRecording()); }}>
         <span className="r" aria-hidden="true" />
         Start recording
@@ -113,6 +113,22 @@ function Source({ icon, name, device, paused }: { icon: ReactNode; name: string;
   );
 }
 
+/** "Let people know you're recording", until dismissed, while the setting is on (#18). */
+function ConsentReminder({ run }: { run: Run }) {
+  return (
+    <div className="lp-card consent" role="note">
+      <Megaphone size={16} aria-hidden="true" />
+      <span>
+        Let people know you’re recording
+        <small>In some places the law requires everyone’s permission.</small>
+      </span>
+      <button type="button" className="icon-btn" aria-label="Dismiss reminder" onClick={() => run(api.dismissReminder())}>
+        <X size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 /** Right-hand control panel shown while viewing the live or paused meeting. */
 export function LivePanel({ overview, recording, run, openNotesSettings }: {
   overview: Overview;
@@ -127,6 +143,7 @@ export function LivePanel({ overview, recording, run, openNotesSettings }: {
 
   return (
     <aside className="livepanel" aria-label="Recording controls">
+      {recording.remind && <ConsentReminder run={run} />}
       <div className="lp-card">
         <div className={paused ? "lp-state paused" : "lp-state"} aria-live="polite">
           {paused ? <Pause size={15} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}

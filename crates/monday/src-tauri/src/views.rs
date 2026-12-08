@@ -37,6 +37,9 @@ pub struct Overview {
     pub meetings: Vec<MeetingItem>,
     /// Every tag in use, sorted without case.
     pub tags: Vec<Tag>,
+    /// A recording is on its way: its chime is playing, or its devices are
+    /// opening.
+    pub starting: bool,
     pub recording: Option<Recording>,
     pub processing: Vec<Processing>,
     pub import: Option<Import>,
@@ -100,6 +103,8 @@ pub struct Recording {
     /// Time recorded when this was sent, pauses excluded.
     #[ts(type = "number")]
     pub recorded: u64,
+    /// Shows "Let people know you're recording" (#18).
+    pub remind: bool,
 }
 
 /// Where the player is in a meeting. While it plays, `playhead` events say
@@ -170,6 +175,10 @@ pub struct Settings {
     pub notes: NotesSettings,
     /// In percent.
     pub playback_speed: u16,
+    /// A sound when a recording starts and stops.
+    pub chimes: bool,
+    /// "Let people know you're recording" when a recording starts.
+    pub consent_reminder: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -419,6 +428,12 @@ pub enum SettingChange {
     PlaybackSpeed {
         percent: u16,
     },
+    Chimes {
+        on: bool,
+    },
+    ConsentReminder {
+        on: bool,
+    },
 }
 
 /// Keys held with a key press.
@@ -468,6 +483,8 @@ impl From<SettingChange> for SettingsChange {
                 Self::Hotkey(which, which.default_keys().to_owned())
             }
             SettingChange::PlaybackSpeed { percent } => Self::PlaybackSpeed(percent),
+            SettingChange::Chimes { on } => Self::Chimes(on),
+            SettingChange::ConsentReminder { on } => Self::ConsentReminder(on),
         }
     }
 }
@@ -522,10 +539,12 @@ impl Overview {
                     count: u32::try_from(*count).unwrap_or(u32::MAX),
                 })
                 .collect(),
+            starting: state.starting,
             recording: state.recording.as_ref().map(|live| Recording {
                 meeting: live.meeting.get(),
                 paused: live.is_paused(),
                 recorded: ms(live.recorded()),
+                remind: state.settings.consent_reminder && !live.reminder_dismissed,
             }),
             processing: state
                 .processing
@@ -645,6 +664,8 @@ impl Settings {
                     .collect(),
             },
             playback_speed: settings.playback_speed,
+            chimes: settings.chimes,
+            consent_reminder: settings.consent_reminder,
         }
     }
 }
@@ -963,7 +984,10 @@ mod tests {
 
         state.settings.ollama_url = Some("http://100.64.0.5:11434".to_owned());
         let remote = Overview::new(&state, 0, 0).settings.notes;
-        assert_eq!(remote.ollama_url.as_deref(), Some("http://100.64.0.5:11434"));
+        assert_eq!(
+            remote.ollama_url.as_deref(),
+            Some("http://100.64.0.5:11434")
+        );
         assert_eq!(remote.recipient.as_deref(), Some("another computer"));
     }
 }

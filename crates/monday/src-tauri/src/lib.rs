@@ -16,6 +16,7 @@
 //! On Android there is no tray, no global shortcut and no second instance.
 //! A foreground service ([`recorder`]) keeps a recording alive instead.
 
+mod chime;
 mod commands;
 mod hotkeys;
 mod library;
@@ -76,6 +77,7 @@ pub fn run() {
             commands::select,
             commands::start_recording,
             commands::stop_recording,
+            commands::dismiss_reminder,
             commands::pause_recording,
             commands::resume_recording,
             commands::process_meeting,

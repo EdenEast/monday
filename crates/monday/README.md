@@ -22,6 +22,7 @@ npm.cmd run tauri -- dev
 
 - On first run it downloads the models (about 1.1 GB) if `monday-native` has not already.
 - Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
+- **Settings → Recording** turns on a chime when a recording starts and stops, and the reminder to let people know you're recording. The chime plays before capture starts and after it stops, so the recording leaves it out.
 - `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it, as in `monday-native`. Change them in Settings.
 - Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
 - Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one in a meeting's notes panel.

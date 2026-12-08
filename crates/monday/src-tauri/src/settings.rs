@@ -120,10 +120,16 @@ pub enum SettingsChange {
     NotesTemplate(TemplateId),
     /// In percent.
     PlaybackSpeed(u16),
+    Chimes(bool),
+    ConsentReminder(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate preference"
+)]
 pub struct Settings {
     /// The microphone by name; `None` follows the system default.
     pub mic: Option<String>,
@@ -162,6 +168,11 @@ pub struct Settings {
     pub codex_model: Option<String>,
     /// How fast meetings play, in percent of how fast they were recorded.
     pub playback_speed: u16,
+    /// Plays a short sound when a recording starts and when it stops (#18).
+    pub chimes: bool,
+    /// Reminds the user to tell people they are being recorded, when a
+    /// recording starts (#18).
+    pub consent_reminder: bool,
 }
 
 impl Default for Settings {
@@ -182,6 +193,8 @@ impl Default for Settings {
             claude_model: None,
             codex_model: None,
             playback_speed: 100,
+            chimes: false,
+            consent_reminder: true,
         }
     }
 }
@@ -238,12 +251,14 @@ impl Settings {
     pub fn notes_setup(&self) -> NotesSetup {
         let provider = match self.notes {
             NotesChoice::Off => None,
-            NotesChoice::Ollama => self.ollama_url().zip(self.ollama_model.as_deref()).map(
-                |(url, model)| Provider::Ollama {
-                    url: url.to_owned(),
-                    model: model.to_owned(),
-                },
-            ),
+            NotesChoice::Ollama => {
+                self.ollama_url()
+                    .zip(self.ollama_model.as_deref())
+                    .map(|(url, model)| Provider::Ollama {
+                        url: url.to_owned(),
+                        model: model.to_owned(),
+                    })
+            }
             NotesChoice::Claude => Some(Provider::Claude {
                 model: self.claude_model.clone(),
             }),
@@ -410,6 +425,8 @@ mod tests {
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
             playback_speed: 150,
+            chimes: true,
+            consent_reminder: false,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -444,6 +461,9 @@ mod tests {
         assert_eq!(settings.theme, ThemeMode::Dark);
         assert_eq!(settings.compute(), Compute::Cpu);
         assert_eq!(settings.export_folder, None);
+        // A file from before sounds existed stays quiet but reminds.
+        assert!(!settings.chimes);
+        assert!(settings.consent_reminder);
         // A file from before notes existed writes none, and never on its own.
         assert_eq!(settings.notes_setup(), NotesSetup::default());
     }

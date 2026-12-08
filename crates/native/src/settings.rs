@@ -126,6 +126,10 @@ pub enum SettingsChange {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate preference"
+)]
 pub struct Settings {
     /// The microphone by name; `None` follows the system default.
     pub mic: Option<String>,
@@ -167,6 +171,12 @@ pub struct Settings {
     /// How fast meetings play, in percent. Only `monday` uses it. Kept so a
     /// save here does not reset it.
     pub playback_speed: u16,
+    /// The start and stop chimes (#18). Only `monday` uses it. Kept so a
+    /// save here does not reset it.
+    pub chimes: bool,
+    /// The consent reminder (#18). Only `monday` uses it. Kept so a save
+    /// here does not reset it.
+    pub consent_reminder: bool,
 }
 
 impl Default for Settings {
@@ -187,6 +197,8 @@ impl Default for Settings {
             claude_model: None,
             codex_model: None,
             playback_speed: 100,
+            chimes: false,
+            consent_reminder: true,
         }
     }
 }
@@ -378,6 +390,8 @@ mod tests {
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
             playback_speed: 150,
+            chimes: true,
+            consent_reminder: false,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));

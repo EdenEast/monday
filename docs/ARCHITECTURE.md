@@ -209,6 +209,13 @@ It is an open source alternative to Granola.
 - A recording starts only from a hotkey or a tray click. There is no meeting detection and no auto-record.
 - The tray icon changes while recording. An optional sound plays on start and stop.
 - A recording can be paused and resumed (D18).
+- **Built in the Tauri app (#18):** two settings, both under **Settings → Recording**.
+  - **Start and stop sounds**, off by default. A rising chime plays before a recording starts and a falling one after it stops, on the output chosen in settings. They are made in code (`chime.rs`), so there is no sound file.
+  - **The chimes are kept out of the recording by time.** Loopback records the output, and the mic hears the speakers (D15). So the start chime plays to its end, plus 0.4 s of silence for the device and the room, before `Command::StartRecording` is sent. The stop chime plays on `Event::RecordingStopped`, which the engine sends once capture has stopped. The silence is a margin, not a measurement: an output that lags more than that, such as some Bluetooth headsets, can still let the end of the start chime in.
+  - **One start at a time.** `AppState::starting` is set when a start is asked for, and cleared by `RecordingStarted` or an engine error. Until then another start does nothing and the Start buttons are disabled. Otherwise a second press in the time the engine takes to open the devices would play a chime into the recording. A start that is bound to fail, because the models are missing, plays no chime. Playback stops right before capture starts, so a meeting played during the chime is not recorded.
+  - No chime plays while files replace the devices, or as the app quits.
+  - Rejected: trimming the chime from the system track. The mic hears it too, and the start would need to know where the chime landed in each track. Playing it on a path loopback skips does not exist on every platform, and per-app capture (#17) is not built.
+  - **Recording reminder**, on by default. While a recording lasts, the live panel says "Let people know you're recording" until it is dismissed. The dismissal belongs to the recording in `AppState`, so the next recording shows it again. It is in the window only, so a recording started from the tray or a shortcut with the window hidden shows it once the window is opened.
 
 ### D14. Crash safety: audio and transcript survive
 
@@ -230,7 +237,7 @@ It is an open source alternative to Granola.
   - Rebuild the stream when the default device changes. cpal reports the old stream as invalid (twice per switch) and does not follow the new default. Debounce the event.
   - Resample. Devices vary (48 kHz stereo float here, 44.1 kHz mono on others).
   - System audio follows the Windows volume slider. **Built: no normalisation is needed.** At −27 dB the S3 pair still transcribes at 2.56% WER (2.28% at full level; 3.13% at −40 dB), and the 15-minute call diarizes at 5.48% DER (5.43%). Silero, Parakeet and Sortformer are all robust at these levels.
-  - Loopback records everything, including Monday's own start and stop sounds.
+  - Loopback records everything, including Monday's own start and stop sounds. The chimes play before capture starts and after it stops (D13).
   - Flush WAV/Opus headers early and every second, so a killed recorder keeps its audio.
 - Still open: drift over 30 minutes or more (short runs suggest under about 35 ppm), unplugging a device mid-recording, and the mic-vs-system offset when using speakers.
 - Fallback if needed later: the `wasapi` crate, which also allows per-process capture.
@@ -260,7 +267,7 @@ It is an open source alternative to Granola.
   - A device name matches exactly first, then as part of a name, so "Speakers" does not pick "Speakers (2)".
   - A shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, no shortcut acts. The defaults are Ctrl+Alt+R to record and Ctrl+Alt+P to pause; a settings file without the pause shortcut gets the default.
   - The notes provider and `auto_notes` reach the engine as `Command::UseNotes` and apply at once (D4). So does the default template. The prompts are separate files, because they run to many lines.
-  - Settings for retention (#23) and sounds (#18) are added with those features.
+  - The start and stop sounds and the recording reminder (#18) are on/off settings (D13). Settings for retention (#23) are added with that feature.
 
 ### D18. Pausing stops capture and the meeting clock (#15)
 

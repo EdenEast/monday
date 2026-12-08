@@ -126,7 +126,12 @@ meetings: Array<MeetingItem>,
 /**
  * Every tag in use, sorted without case.
  */
-tags: Array<Tag>, recording: Recording | null, processing: Array<Processing>, import: Import | null, models: Models, 
+tags: Array<Tag>, 
+/**
+ * A recording is on its way: its chime is playing, or its devices are
+ * opening.
+ */
+starting: boolean, recording: Recording | null, processing: Array<Processing>, import: Import | null, models: Models, 
 /**
  * Newest first.
  */
@@ -169,13 +174,17 @@ export type Recording = { meeting: number, paused: boolean,
 /**
  * Time recorded when this was sent, pauses excluded.
  */
-recorded: number, };
+recorded: number, 
+/**
+ * Shows "Let people know you're recording" (#18).
+ */
+remind: boolean, };
 
 /**
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -190,7 +199,15 @@ mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, notes: NotesSe
 /**
  * In percent.
  */
-playbackSpeed: number, };
+playbackSpeed: number, 
+/**
+ * A sound when a recording starts and stops.
+ */
+chimes: boolean, 
+/**
+ * "Let people know you're recording" when a recording starts.
+ */
+consentReminder: boolean, };
 
 export type ShortcutName = "record" | "pause";
 

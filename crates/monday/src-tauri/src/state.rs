@@ -10,6 +10,7 @@ use monday_core::models::Progress;
 use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
 
+use crate::chime::Chime;
 use crate::hotkeys::Shortcuts;
 use crate::library::Library;
 use crate::look::Look;
@@ -38,6 +39,8 @@ pub struct Live {
     paused_for: Duration,
     /// Where on the meeting clock it is paused; `None` while capturing.
     paused_at: Option<Duration>,
+    /// The user has seen the consent reminder and closed it (#18).
+    pub reminder_dismissed: bool,
 }
 
 impl Live {
@@ -47,6 +50,7 @@ impl Live {
             since: Instant::now(),
             paused_for: Duration::ZERO,
             paused_at: None,
+            reminder_dismissed: false,
         }
     }
 
@@ -111,9 +115,21 @@ impl Import {
     }
 }
 
+/// How a recording starts (#18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// Play the start chime to its end, then start capture.
+    AfterChime,
+    /// Start capture at once.
+    Now,
+}
+
 #[derive(Debug)]
 pub struct AppState {
     pub models: ModelState,
+    /// A start is on its way: the chime is playing, or the engine is
+    /// opening the devices. Ends when the recording starts or fails.
+    pub starting: bool,
     pub recording: Option<Live>,
     /// The last meeting recorded in this session, kept on screen while it
     /// processes.
@@ -151,6 +167,8 @@ pub struct Reaction {
     pub show_window: bool,
     /// Meetings changed in the store and were re-read.
     pub reload: bool,
+    /// A chime to play. Capture has already stopped (#18).
+    pub chime: Option<Chime>,
 }
 
 impl AppState {
@@ -166,6 +184,7 @@ impl AppState {
             } else {
                 ModelState::Missing { failed: None }
             },
+            starting: false,
             recording: None,
             last: None,
             processing: Vec::new(),
@@ -224,6 +243,10 @@ impl AppState {
     #[expect(clippy::too_many_lines, reason = "one match over every event")]
     pub fn apply(&mut self, event: &Event) -> Reaction {
         let mut reaction = Reaction::default();
+        // A start that failed comes back as an error.
+        if matches!(event, Event::RecordingStarted { .. } | Event::Error(_)) {
+            self.starting = false;
+        }
         match event {
             Event::RecordingStarted { meeting } => {
                 self.recording = Some(Live::new(*meeting));
@@ -261,6 +284,7 @@ impl AppState {
                 }
                 self.set_progress(*meeting, 0.0);
                 reaction.reload = true;
+                reaction.chime = self.settings.chimes.then_some(Chime::Stop);
             }
             Event::Processing { meeting, progress } => self.set_progress(*meeting, *progress),
             Event::MeetingReady { meeting } => {
@@ -397,6 +421,28 @@ impl AppState {
         }
     }
 
+    /// Claims the start of a recording. `None` while one is starting or
+    /// recording, so a second press does nothing: it would play a chime
+    /// into the recording, then fail. `sound` is false where no device may
+    /// play.
+    pub fn begin_start(&mut self, sound: bool) -> Option<Start> {
+        if self.starting || self.is_recording() {
+            log::info!("already recording or starting");
+            return None;
+        }
+        self.starting = true;
+        // A start that is bound to fail must not sound like one that worked.
+        let chime = sound && self.settings.chimes && self.models == ModelState::Ready;
+        Some(if chime { Start::AfterChime } else { Start::Now })
+    }
+
+    /// Closes the consent reminder for the rest of this recording.
+    pub fn dismiss_reminder(&mut self) {
+        if let Some(live) = &mut self.recording {
+            live.reminder_dismissed = true;
+        }
+    }
+
     /// What pauses the recording, or resumes a paused one. Without a
     /// recording there is nothing to pause.
     pub fn toggle_pause(&self) -> Option<Command> {
@@ -484,6 +530,8 @@ impl AppState {
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
             SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),
             SettingsChange::PlaybackSpeed(percent) => new.playback_speed = percent,
+            SettingsChange::Chimes(on) => new.chimes = on,
+            SettingsChange::ConsentReminder(on) => new.consent_reminder = on,
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -720,6 +768,54 @@ mod tests {
     }
 
     #[test]
+    fn a_second_start_does_nothing_until_the_first_has_started_or_failed() {
+        let (_dir, mut state) = state(true);
+        assert_eq!(state.begin_start(true), Some(Start::Now));
+        // The engine is still opening the devices: no second start.
+        assert_eq!(state.begin_start(true), None);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        assert_eq!(state.begin_start(true), None);
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        assert_eq!(state.begin_start(true), Some(Start::Now));
+        state.apply(&Event::Error(EngineError::Capture("no mic".into())));
+        assert_eq!(state.begin_start(true), Some(Start::Now));
+    }
+
+    #[test]
+    fn chimes_play_only_when_on_able_to_play_and_able_to_record() {
+        let (_dir, mut state) = state(true);
+        state.settings.chimes = true;
+        assert_eq!(state.begin_start(false), Some(Start::Now));
+        state.apply(&Event::Error(EngineError::Capture("no mic".into())));
+        assert_eq!(state.begin_start(true), Some(Start::AfterChime));
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        let stopped = state.apply(&Event::RecordingStopped { meeting: M1 });
+        assert_eq!(stopped.chime, Some(Chime::Stop));
+
+        // Without models the start fails, so it must not sound as if it worked.
+        let (_dir, mut missing) = super::tests::state(false);
+        missing.settings.chimes = true;
+        assert_eq!(missing.begin_start(true), Some(Start::Now));
+
+        let (_dir, mut quiet) = super::tests::state(true);
+        quiet.apply(&Event::RecordingStarted { meeting: M1 });
+        let stopped = quiet.apply(&Event::RecordingStopped { meeting: M1 });
+        assert_eq!(stopped.chime, None, "chimes are off by default");
+    }
+
+    #[test]
+    fn a_dismissed_reminder_stays_closed_for_that_recording_only() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        state.dismiss_reminder();
+        assert!(state.recording.as_ref().unwrap().reminder_dismissed);
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        // The next meeting may reuse the id; it is still a new recording.
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        assert!(!state.recording.as_ref().unwrap().reminder_dismissed);
+    }
+
+    #[test]
     fn a_settings_change_is_saved_and_the_engine_told_only_what_changed() {
         let (dir, mut state) = state(true);
         let path = crate::settings::path(dir.path());
@@ -896,8 +992,16 @@ mod tests {
     fn changing_the_ollama_address_updates_the_engine_and_saves() {
         let (dir, mut state) = state(true);
         let path = crate::settings::path(dir.path());
-        state.apply_settings(SettingsChange::Notes(crate::settings::NotesChoice::Ollama), None, &path);
-        state.apply_settings(SettingsChange::OllamaModel("qwen3.5:2b".into()), None, &path);
+        state.apply_settings(
+            SettingsChange::Notes(crate::settings::NotesChoice::Ollama),
+            None,
+            &path,
+        );
+        state.apply_settings(
+            SettingsChange::OllamaModel("qwen3.5:2b".into()),
+            None,
+            &path,
+        );
 
         let commands = state.apply_settings(
             SettingsChange::OllamaUrl("100.64.0.5:11434".into()),
