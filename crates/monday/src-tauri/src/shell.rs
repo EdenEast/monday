@@ -269,7 +269,7 @@ impl Shell {
     }
 
     /// As [`Shell::change`]; `f` also says whether stored meetings changed.
-    fn change_meetings<T>(&self, f: impl FnOnce(&mut AppState) -> (T, bool)) -> T {
+    pub fn change_meetings<T>(&self, f: impl FnOnce(&mut AppState) -> (T, bool)) -> T {
         let mut ui = locked(&self.ui);
         let (result, stored) = f(&mut ui.state);
         ui.revision += u32::from(stored);

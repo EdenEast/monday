@@ -288,6 +288,20 @@ export function MeetingPane({
                   </div>
                 )}
 
+                {!isLive && detail.staleLines > 0 && (
+                  <div className="findbar wordsbar" role="status">
+                    <span>
+                      Your words changed since this meeting was transcribed.{" "}
+                      <b>{detail.staleLines} {detail.staleLines === 1 ? "line" : "lines"}</b> would be written differently.
+                    </span>
+                    <span className="sp" />
+                    <button type="button" className="btn" onClick={() => openSettings("words")}>Edit words</button>
+                    <button type="button" className="btn primary" onClick={() => run(api.refixMeeting(meeting.id))}>
+                      Update transcript
+                    </button>
+                  </div>
+                )}
+
                 <div className="tx-scroll-fade">
                   <section ref={pane} className="transcript" aria-label="Transcript" tabIndex={0}
                     onWheel={() => { ownScroll.current = true; }}

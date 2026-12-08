@@ -11,6 +11,9 @@
 //! mostly text by the time it stops. Buffers wait in the capture queue
 //! (about 5 s) while a chunk is transcribed or the model loads, so no
 //! speech is lost meanwhile.
+//!
+//! The word list, fixes and snippets both, is applied once to the whole
+//! text, so a phrase split across two chunks still matches.
 
 use std::fmt;
 use std::io;
@@ -27,7 +30,9 @@ use crate::capture::{self, Buffer, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::engine::Event;
 use crate::meeting::Source;
 use crate::pipeline::{self, Models, SpeechPath};
+use crate::store::Store;
 use crate::vad::SpeechChunk;
+use crate::word_list::Use;
 
 /// How often the microphone's level is reported while listening.
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
@@ -46,7 +51,8 @@ pub enum DictationEvent {
     Level(f32),
     /// The microphone is closed and the last speech is being transcribed.
     Transcribing,
-    /// What was said. Empty if no speech was heard.
+    /// What was said, with the word list applied. Empty if no speech was
+    /// heard.
     Done { text: String },
     /// Stopped on request. Nothing was kept.
     Cancelled,
@@ -106,12 +112,14 @@ pub(crate) struct Dictation {
 impl Dictation {
     pub(crate) fn start(
         models: Arc<dyn Models>,
+        store: Store,
         keep: Option<Duration>,
         events: SyncSender<Event>,
     ) -> io::Result<Self> {
         let (requests, inbox) = mpsc::channel();
         let worker = Worker {
             models,
+            store,
             requests: inbox,
             events,
             keep,
@@ -149,6 +157,8 @@ enum End {
 
 struct Worker {
     models: Arc<dyn Models>,
+    /// Where the word list is read from.
+    store: Store,
     requests: Receiver<Request>,
     events: SyncSender<Event>,
     keep: Option<Duration>,
@@ -274,7 +284,15 @@ impl Worker {
             texts.len(),
             stopped.elapsed().as_secs_f64()
         );
-        Ok(texts.join(" "))
+        let text = texts.join(" ");
+        // A list that cannot be read must not lose what was said.
+        match self.store.word_list() {
+            Ok(list) => Ok(list.apply(&text, Use::Dictation)),
+            Err(error) => {
+                log::warn!("dictation: could not read the word list: {error}");
+                Ok(text)
+            }
+        }
     }
 
     /// Takes the requests that arrived while listening. True on `Stop`.

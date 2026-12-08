@@ -121,6 +121,11 @@ pub fn run() {
             commands::record_shortcut,
             commands::cancel_dictation,
             commands::clear_dictations,
+            commands::word_rules,
+            commands::save_word_rule,
+            commands::remove_word_rule,
+            commands::find_heard,
+            commands::refix_meeting,
             commands::overlay,
         ])
         .setup(move |app| {

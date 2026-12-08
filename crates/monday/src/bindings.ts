@@ -13,7 +13,12 @@ givenTitle: string | null, paused: number,
  * Where its audio ends on the meeting clock, or its last line while it
  * is being recorded.
  */
-end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, };
+end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, 
+/**
+ * Lines the word list would now write differently, because it changed
+ * since they were stored.
+ */
+staleLines: number, };
 
 export type Devices = { inputs: Array<string>, outputs: Array<string>, };
 
@@ -59,6 +64,36 @@ hits: Array<Hit>,
  * Snippets of matching notes, in their order.
  */
 notes: Array<string>, };
+
+/**
+ * A phrase in a line, with some words either side.
+ */
+export type HeardExample = { meeting: string, 
+/**
+ * Ends with "…" if the line goes on before it.
+ */
+before: string, heard: string, 
+/**
+ * Ends with "…" if the line goes on after it.
+ */
+after: string, };
+
+/**
+ * Where phrases appear in past meetings, as the model wrote them.
+ */
+export type HeardPreview = { 
+/**
+ * How many times they appear.
+ */
+matches: number, 
+/**
+ * In how many meetings.
+ */
+meetings: number, 
+/**
+ * A few of them, newest meeting first.
+ */
+examples: Array<HeardExample>, };
 
 /**
  * Keys held with a key press.
@@ -321,3 +356,22 @@ name: string, } | { "kind": "pause", at: number,
  * `null` while still paused, or if the app stopped during it.
  */
 length: number | null, };
+
+/**
+ * A fix corrects words in meetings and dictation. A snippet expands a
+ * phrase, in dictation only.
+ */
+export type WordKind = "fix" | "snippet";
+
+/**
+ * One rule of the word list.
+ */
+export type WordRule = { id: number, kind: WordKind, 
+/**
+ * The phrases it replaces, as the model writes them.
+ */
+heard: Array<string>, 
+/**
+ * What it writes instead.
+ */
+write: string, };

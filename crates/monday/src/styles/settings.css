@@ -291,3 +291,115 @@
   color: var(--ink-3);
 }
 .settings-group + .field { border-top: 0; }
+
+/* Words inside Settings: fixes, then snippets */
+.words-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 22px 0 8px;
+}
+.words-head > div { flex: 1; min-width: 0; }
+.words-head h4 { margin: 0; font-size: 14.5px; font-weight: 640; }
+.words-head small { display: block; font-size: 13px; color: var(--ink-3); margin-top: 2px; }
+.words-empty {
+  padding: 12px 14px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-card);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.words-table {
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+.words-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 8px 10px 8px 12px;
+  font-size: 13.5px;
+}
+.words-table > * + * { border-top: 1px solid var(--line); }
+.words-th { background: var(--bg); font-size: 12px; font-weight: 600; color: var(--ink-3); padding-block: 6px; }
+.words-row .heard { display: flex; flex-wrap: wrap; gap: 4px; }
+.words-row .arrow { color: var(--ink-3); padding-top: 1px; }
+.words-row .write { font-weight: 600; overflow-wrap: anywhere; padding-top: 1px; }
+.words-row .write.long { font-weight: 450; white-space: pre-line; }
+.btn.sm { height: 26px; padding: 0 9px; font-size: 12.5px; }
+.words-row .acts { display: flex; gap: 4px; }
+/* Red, without the weight of a filled danger button in every row. */
+.btn.remove { color: var(--rec-ink); border-color: color-mix(in srgb, var(--rec) 35%, var(--line-2)); }
+.btn.remove:hover:not(:disabled) { background: var(--rec-soft); border-color: color-mix(in srgb, var(--rec) 55%, var(--line-2)); }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 11px;
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.chip button { display: inline-grid; place-items: center; border: 0; background: none; padding: 0; color: var(--ink-3); }
+.chip button:hover { color: var(--ink); }
+
+.word-editor { display: grid; gap: 10px; padding: 12px; background: var(--bg); }
+.word-field { display: grid; gap: 3px; font-size: 13px; font-weight: 600; }
+.word-field small { font-weight: 400; color: var(--ink-3); font-size: 12px; }
+.word-field input, .word-field textarea {
+  width: 100%;
+  margin-top: 2px;
+  font-weight: 400;
+  font-size: 13.5px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-ctl);
+  padding: 6px 10px;
+}
+.word-field textarea { resize: vertical; line-height: 1.5; }
+.chipbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  min-height: 34px;
+  padding: 4px 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-ctl);
+  cursor: text;
+}
+.chipbox:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.word-field .chipbox input { flex: 1; min-width: 120px; width: auto; margin: 0; border: 0; padding: 2px 4px; background: none; outline: 0; }
+.word-warn { font-size: 12.5px; color: var(--warn); }
+.word-found {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.word-found strong { font-weight: 640; }
+.word-found ul { margin: 0; padding-left: 16px; display: grid; gap: 2px; color: var(--ink-2); }
+.word-found mark { background: var(--warn-soft); color: inherit; border-radius: 3px; padding: 0 2px; font-weight: 600; }
+.word-found .muted { color: var(--ink-3); }
+.word-found .check { display: flex; align-items: center; gap: 6px; font-weight: 500; color: var(--ink); }
+.word-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.word-actions .first { margin-right: auto; }
+
+@media (max-width: 640px) {
+  .words-th { display: none; }
+  .words-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .words-row .arrow { display: none; }
+  .words-row .write { grid-column: 1; }
+}

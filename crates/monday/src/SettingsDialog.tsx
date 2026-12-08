@@ -1,5 +1,5 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, Cloud, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, Cloud, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
@@ -8,9 +8,10 @@ import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } fro
 import { Confirm } from "./Confirm";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
 import { keyLabel } from "./text";
+import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "dictation" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "dictation" | "words" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
 
 type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
 /** Where the person is going when they leave the template editor. */
@@ -19,6 +20,7 @@ type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: Setti
 const navItems: readonly NavItem[] = [
   { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
   { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true },
+  { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" /> },
   { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
   { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" /> },
   { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" /> },
@@ -132,6 +134,9 @@ function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited
   }
   if (tab === "dictation") {
     return <DictationPage settings={settings} change={change} />;
+  }
+  if (tab === "words") {
+    return <WordsPage />;
   }
   if (tab === "notes") {
     return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} />;

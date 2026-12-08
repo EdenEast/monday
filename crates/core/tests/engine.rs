@@ -1726,6 +1726,41 @@ fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
 }
 
 #[test]
+fn a_dictation_uses_the_word_list_snippets_too() {
+    use monday_core::word_list::{NewRule, RuleKind};
+    let setup = setup();
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    let rule = |kind, heard: &str, write: &str| NewRule {
+        kind,
+        heard: vec![heard.into()],
+        write: write.into(),
+    };
+    let store = engine.store();
+    store
+        .add_word_rule(&rule(RuleKind::Fix, "two three", "2-3"))
+        .unwrap();
+    store
+        .add_word_rule(&rule(
+            RuleKind::Snippet,
+            "four",
+            "Thanks,
+Alex",
+        ))
+        .unwrap();
+
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events).last(),
+        Some(&DictationEvent::Done {
+            text: "one 2-3 Thanks,
+Alex"
+                .into()
+        })
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
 fn a_cancelled_dictation_keeps_nothing() {
     let setup = setup();
     wav(&setup.mic, 16_000, 1, &[(30.0, 0.3)]);

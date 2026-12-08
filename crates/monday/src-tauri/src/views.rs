@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod search;
+mod words;
 pub use search::Found;
+pub use words::{HeardPreview, WordKind, WordRule};
 
 /// Everything but transcripts, sent on every change.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -285,6 +287,9 @@ pub struct Detail {
     pub speakers: Vec<Speaker>,
     pub rows: Vec<TranscriptRow>,
     pub notes: Option<MeetingNotes>,
+    /// Lines the word list would now write differently, because it changed
+    /// since they were stored.
+    pub stale_lines: u32,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -754,6 +759,7 @@ impl Detail {
             end: recorded.max(last_line).unwrap_or(0),
             meeting,
             given_title: detail.meeting.title.clone(),
+            stale_lines: u32::try_from(detail.stale_lines).unwrap_or(u32::MAX),
             notes: detail.notes.as_ref().map(|notes| MeetingNotes {
                 author: notes.author.to_string(),
                 template: notes.template,

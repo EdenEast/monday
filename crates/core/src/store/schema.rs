@@ -138,4 +138,26 @@ CREATE TRIGGER note_items_au AFTER UPDATE OF text ON note_items BEGIN
 END;
 INSERT INTO note_items_fts (note_items_fts) VALUES ('rebuild');
 ",
+    r"
+-- The word list (#19, #61). A rule writes `replacement` wherever the model
+-- wrote one of its phrases. `key` is the phrase as the matcher compares it
+-- (`word_list::phrase_key`), so no two rules can claim the same words.
+CREATE TABLE word_rules (
+    id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('fix', 'snippet')),
+    replacement TEXT NOT NULL CHECK (replacement <> '')
+) STRICT;
+CREATE TABLE word_heard (
+    rule_id  INTEGER NOT NULL REFERENCES word_rules(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    phrase   TEXT NOT NULL,
+    key      TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (rule_id, position)
+) STRICT, WITHOUT ROWID;
+
+-- A segment's text is what the model wrote with the word list applied.
+-- `heard` keeps what the model wrote when the list changed it, so the list
+-- can be applied again after it changes. NULL: `text` is as heard.
+ALTER TABLE segments ADD COLUMN heard TEXT;
+",
 ];

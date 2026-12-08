@@ -18,6 +18,8 @@ pub struct Detail {
     pub tracks: Vec<Track>,
     pub pauses: Vec<Pause>,
     pub notes: Option<Notes>,
+    /// Lines the word list would now write differently.
+    pub stale_lines: usize,
 }
 
 impl Detail {
@@ -80,6 +82,7 @@ impl Library {
             tracks: self.store.tracks(id)?,
             pauses: self.store.pauses(id)?,
             notes: self.store.notes(id)?,
+            stale_lines: self.store.stale_lines(id)?,
             meeting,
         }))
     }

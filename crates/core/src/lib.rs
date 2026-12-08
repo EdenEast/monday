@@ -21,6 +21,7 @@
 //! - [`transcript`]: names, timestamps and pauses as people read them,
 //!   and export to Markdown or plain text.
 //! - [`notes`]: meeting notes written by a language model.
+//! - [`word_list`]: fixes for misheard words, and snippets for dictation.
 
 pub mod asr;
 pub mod audio;
@@ -41,6 +42,7 @@ pub mod search;
 pub mod store;
 pub mod transcript;
 pub mod vad;
+pub mod word_list;
 
 pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event, NotesSetup};
 pub use onnx::{Compute, GPU_SUPPORTED, gpu_ready};

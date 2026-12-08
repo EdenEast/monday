@@ -1,6 +1,11 @@
 //! The SQLite store (D11): meetings, tracks, segments, words, speakers,
-//! pauses, notes and tags, with FTS5 full-text search over segment and note
-//! text.
+//! pauses, notes, tags and the word list, with FTS5 full-text search over
+//! segment and note text.
+//!
+//! Every segment is stored with the word list applied to its text, so
+//! search, notes and exports see the fixed words. The words keep what the
+//! model wrote, and so does the segment's `heard` column when the list
+//! changed its text. [`Store::refix`] applies a changed list again.
 //!
 //! Each actor opens its own [`Store`] (one connection each) on the same file.
 //! The database runs in WAL mode, so readers never block the writer, and a
@@ -28,6 +33,7 @@ use crate::meeting::{
     SpeakerId, Track, Voice, Word,
 };
 use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, TemplateId};
+use crate::word_list::{self, NewRule, Rule, RuleId, RuleKind, Use, WordList};
 
 mod find;
 mod schema;
@@ -102,7 +108,7 @@ macro_rules! sql_id {
     )*};
 }
 
-sql_id!(MeetingId, SegmentId, SpeakerId, NoteId);
+sql_id!(MeetingId, SegmentId, SpeakerId, NoteId, RuleId);
 
 /// A system segment with its words, as diarization needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +163,27 @@ pub struct Processed {
     pub relabels: Vec<Relabel>,
     /// Mic segments that repeat remote speech (D16).
     pub duplicates: Vec<SegmentId>,
+}
+
+/// Where some phrases appear in stored lines, as the model wrote them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeardFound {
+    /// How many times they appear.
+    pub matches: usize,
+    /// In how many meetings.
+    pub meetings: usize,
+    /// The first lines, newest meeting first.
+    pub lines: Vec<HeardLine>,
+}
+
+/// A stored line where some phrases matched, as the model wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeardLine {
+    pub meeting: MeetingId,
+    pub segment: SegmentId,
+    pub heard: String,
+    /// Byte ranges of the matches in `heard`.
+    pub matches: Vec<std::ops::Range<usize>>,
 }
 
 /// What [`Store::recover`] found left over from a previous run.
@@ -282,9 +309,11 @@ impl Store {
             std::fs::create_dir_all(&folder)?;
             std::fs::rename(import.audio, &track.audio_path)?;
             insert_track(&tx, &self.data_dir, &track)?;
+            let list = word_list(&tx)?;
             for line in import.segments {
                 let NewSegment { span, text, words } = line;
-                insert_segment(&tx, meeting, Source::System, *span, text, None, words)?;
+                let heard = Heard { text, words };
+                insert_segment(&tx, &list, meeting, Source::System, *span, heard, None)?;
             }
             Ok(())
         })();
@@ -375,7 +404,8 @@ impl Store {
 
     // ---- transcript ------------------------------------------------------
 
-    /// Commits one transcribed segment and its words. Mic segments are "Me";
+    /// Commits one transcribed segment and its words, as the model wrote
+    /// them, with the word list applied to its text. Mic segments are "Me";
     /// system segments start without a speaker.
     pub fn insert_segment(
         &self,
@@ -386,13 +416,15 @@ impl Store {
         words: &[Word],
     ) -> Result<Segment> {
         let tx = self.conn.unchecked_transaction()?;
-        let id = insert_segment(&tx, meeting, source, span, text, None, words)?;
+        let list = word_list(&tx)?;
+        let heard = Heard { text, words };
+        let (id, text) = insert_segment(&tx, &list, meeting, source, span, heard, None)?;
         tx.commit()?;
         Ok(Segment {
             id,
             meeting,
             span,
-            text: text.to_owned(),
+            text,
             voice: match source {
                 Source::Mic => Voice::Me,
                 Source::System => Voice::Remote(None),
@@ -412,6 +444,7 @@ impl Store {
         ended_at: SystemTime,
     ) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
+        let fixes = word_list(&tx)?;
         tx.execute(
             "DELETE FROM speakers WHERE meeting_id = ?1",
             params![meeting],
@@ -455,9 +488,12 @@ impl Store {
                             return Err(StoreError::Invalid("a split piece has no words".into()));
                         };
                         let span = Span::between(first.span.start, last.span.end());
+                        // From the words as heard, so the list is applied
+                        // to each piece as to any new line.
                         let text = join_words(words);
+                        let heard = Heard { text: &text, words };
                         let speaker = speaker_id(*speaker)?;
-                        insert_segment(&tx, meeting, Source::System, span, &text, speaker, words)?;
+                        insert_segment(&tx, &fixes, meeting, Source::System, span, heard, speaker)?;
                     }
                 }
             }
@@ -637,6 +673,131 @@ impl Store {
             }
         }
         Ok(removed)
+    }
+
+    // ---- the word list (#19, #61) ----------------------------------------
+
+    /// Every rule, oldest first.
+    pub fn word_rules(&self) -> Result<Vec<Rule>> {
+        word_rules(&self.conn)
+    }
+
+    /// The rules, ready to apply.
+    pub fn word_list(&self) -> Result<WordList> {
+        word_list(&self.conn)
+    }
+
+    /// Adds a rule, tidied by [`NewRule::tidy`]. A phrase another rule
+    /// already has is refused.
+    pub fn add_word_rule(&self, rule: &NewRule) -> Result<RuleId> {
+        let rule = rule.tidy().map_err(StoreError::Invalid)?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO word_rules (kind, replacement) VALUES (?1, ?2)",
+            params![rule.kind.key(), rule.write],
+        )?;
+        let id = RuleId::new(id_from_rowid(tx.last_insert_rowid()));
+        insert_heard(&tx, id, &rule.heard)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Replaces a rule, as [`Store::add_word_rule`] would add it.
+    pub fn change_word_rule(&self, id: RuleId, rule: &NewRule) -> Result<()> {
+        let rule = rule.tidy().map_err(StoreError::Invalid)?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE word_rules SET kind = ?2, replacement = ?3 WHERE id = ?1",
+            params![id, rule.kind.key(), rule.write],
+        )?;
+        found(changed, "word rule")?;
+        tx.execute("DELETE FROM word_heard WHERE rule_id = ?1", params![id])?;
+        insert_heard(&tx, id, &rule.heard)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_word_rule(&self, id: RuleId) -> Result<()> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM word_rules WHERE id = ?1", params![id])?;
+        found(changed, "word rule")
+    }
+
+    /// Applies the current word list again to stored lines, of one meeting
+    /// or of all of them, after the list changed. Returns how many lines
+    /// changed. Their ids stay, so notes still point at them.
+    pub fn refix(&self, meeting: Option<MeetingId>) -> Result<usize> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let list = word_list(&tx)?;
+        let mut changed = 0;
+        {
+            let mut update =
+                tx.prepare("UPDATE segments SET text = ?2, heard = ?3 WHERE id = ?1")?;
+            for (id, text, heard) in stale_lines(&tx, &list, meeting)? {
+                let kept = (text != heard).then_some(heard);
+                update.execute(params![id, text, kept])?;
+                changed += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// How many of the meeting's lines the current word list would write
+    /// differently, because the list changed since they were stored.
+    pub fn stale_lines(&self, meeting: MeetingId) -> Result<usize> {
+        let list = word_list(&self.conn)?;
+        Ok(stale_lines(&self.conn, &list, Some(meeting))?.len())
+    }
+
+    /// Where any of `phrases` appears in what the model wrote, with the
+    /// first `limit` lines. For showing what a new rule would change.
+    pub fn find_heard(&self, phrases: &[String], limit: usize) -> Result<HeardFound> {
+        let rule = Rule {
+            id: RuleId::new(0),
+            kind: RuleKind::Fix,
+            heard: phrases.to_vec(),
+            write: String::new(),
+        };
+        let list = WordList::new(&[rule]);
+        let mut found = HeardFound::default();
+        if list.is_empty() {
+            return Ok(found);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT s.meeting_id, s.id, coalesce(s.heard, s.text)
+             FROM segments s JOIN meetings m ON m.id = s.meeting_id
+             ORDER BY m.started_at_ms DESC, m.id DESC, s.start_ms, s.id",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let mut last_meeting = None;
+        for row in rows {
+            let (meeting, segment, heard): (MeetingId, SegmentId, String) = row?;
+            let matches: Vec<_> = list
+                .find(&heard, Use::Meeting)
+                .into_iter()
+                .map(|found| found.range)
+                .collect();
+            if matches.is_empty() {
+                continue;
+            }
+            found.matches += matches.len();
+            // Rows come grouped by meeting.
+            if last_meeting != Some(meeting) {
+                last_meeting = Some(meeting);
+                found.meetings += 1;
+            }
+            if found.lines.len() < limit {
+                found.lines.push(HeardLine {
+                    meeting,
+                    segment,
+                    heard,
+                    matches,
+                });
+            }
+        }
+        Ok(found)
     }
 
     // ---- notes ----------------------------------------------------------
@@ -963,18 +1124,28 @@ fn insert_track(conn: &Connection, data_dir: &DataDir, track: &Track) -> Result<
     Ok(())
 }
 
+/// A line as the model wrote it.
+#[derive(Clone, Copy)]
+struct Heard<'a> {
+    text: &'a str,
+    words: &'a [Word],
+}
+
+/// Stores a line with `list` applied to its text. Returns its id and text.
 fn insert_segment(
     conn: &Connection,
+    list: &WordList,
     meeting: MeetingId,
     source: Source,
     span: Span,
-    text: &str,
+    heard: Heard<'_>,
     speaker: Option<SpeakerId>,
-    words: &[Word],
-) -> Result<SegmentId> {
+) -> Result<(SegmentId, String)> {
+    let Heard { text: heard, words } = heard;
+    let text = list.apply(heard, Use::Meeting);
     conn.execute(
-        "INSERT INTO segments (meeting_id, source, start_ms, end_ms, text, speaker_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO segments (meeting_id, source, start_ms, end_ms, text, speaker_id, heard)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             meeting,
             source.name(),
@@ -982,6 +1153,7 @@ fn insert_segment(
             duration_to_ms(span.end()),
             text,
             speaker,
+            (text != heard).then_some(heard),
         ],
     )?;
     let id = SegmentId::new(id_from_rowid(conn.last_insert_rowid()));
@@ -997,7 +1169,96 @@ fn insert_segment(
             word.text,
         ])?;
     }
-    Ok(id)
+    Ok((id, text))
+}
+
+fn word_rules(conn: &Connection) -> Result<Vec<Rule>> {
+    let mut stmt = conn.prepare("SELECT id, kind, replacement FROM word_rules ORDER BY id")?;
+    let rows = stmt.query_map([], |row| {
+        let kind: String = row.get(1)?;
+        Ok(Rule {
+            id: row.get(0)?,
+            kind: RuleKind::from_key(&kind).ok_or_else(|| {
+                rusqlite::Error::InvalidColumnType(
+                    1,
+                    format!("rule kind {kind}"),
+                    rusqlite::types::Type::Text,
+                )
+            })?,
+            heard: Vec::new(),
+            write: row.get(2)?,
+        })
+    })?;
+    let mut rules = collect(rows)?;
+    let mut heard =
+        conn.prepare("SELECT phrase FROM word_heard WHERE rule_id = ?1 ORDER BY position")?;
+    for rule in &mut rules {
+        rule.heard = collect(heard.query_map(params![rule.id], |row| row.get(0))?)?;
+    }
+    Ok(rules)
+}
+
+fn word_list(conn: &Connection) -> Result<WordList> {
+    Ok(WordList::new(&word_rules(conn)?))
+}
+
+/// Stores a rule's phrases, already tidied. A phrase another rule has is
+/// refused, naming that rule.
+fn insert_heard(conn: &Connection, rule: RuleId, phrases: &[String]) -> Result<()> {
+    for (position, phrase) in phrases.iter().enumerate() {
+        let Some(key) = word_list::phrase_key(phrase) else {
+            continue;
+        };
+        let taken: Option<String> = conn
+            .query_row(
+                "SELECT r.replacement FROM word_heard h JOIN word_rules r ON r.id = h.rule_id
+                 WHERE h.key = ?1 AND h.rule_id <> ?2",
+                params![key, rule],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(write) = taken {
+            let write = write.lines().next().unwrap_or_default();
+            return Err(StoreError::Invalid(format!(
+                "\u{201c}{phrase}\u{201d} is already used for \u{201c}{write}\u{201d}"
+            )));
+        }
+        conn.execute(
+            "INSERT INTO word_heard (rule_id, position, phrase, key) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                rule,
+                i64::try_from(position).unwrap_or(i64::MAX),
+                phrase,
+                key
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Lines that `list` would write differently from how they are stored, of
+/// one meeting or all: each id with its new text and what the model wrote.
+fn stale_lines(
+    conn: &Connection,
+    list: &WordList,
+    meeting: Option<MeetingId>,
+) -> Result<Vec<(SegmentId, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, text, coalesce(heard, text) FROM segments
+         WHERE ?1 IS NULL OR meeting_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![meeting], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?;
+    let mut stale = Vec::new();
+    for row in rows {
+        let (id, text, heard): (SegmentId, String, String) = row?;
+        let fixed = list.apply(&heard, Use::Meeting);
+        if fixed != text {
+            stale.push((id, fixed, heard));
+        }
+    }
+    Ok(stale)
 }
 
 fn meeting_exists(conn: &Connection, meeting: MeetingId) -> Result<bool> {

@@ -2,7 +2,10 @@
 // src-tauri/src/commands.rs; the data types are generated from views.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Detail, Devices, ExportFormat, Found, HeldKeys, NotesChoice, Overview, SettingChange, ShortcutName, TemplateText } from "./bindings";
+import type {
+  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, NotesChoice, Overview, SettingChange, ShortcutName,
+  TemplateText, WordKind, WordRule,
+} from "./bindings";
 
 export const api = {
   overview: () => invoke<Overview>("overview"),
@@ -50,6 +53,17 @@ export const api = {
   dismissProblems: () => invoke<void>("dismiss_problems"),
   /** Forgets the recent dictations. */
   clearDictations: () => invoke<void>("clear_dictations"),
+
+  wordRules: () => invoke<WordRule[]>("word_rules"),
+  /** `null` adds a rule. `fixPast` writes past meetings again with the whole list. */
+  saveWordRule: (rule: number | null, kind: WordKind, heard: string[], write: string, fixPast: boolean) =>
+    invoke<void>("save_word_rule", { rule, kind, heard, write, fixPast }),
+  /** Past meetings go back to what the model wrote. */
+  removeWordRule: (rule: number) => invoke<void>("remove_word_rule", { rule }),
+  /** Where the phrases appear in past meetings, as the model wrote them. */
+  findHeard: (heard: string[]) => invoke<HeardPreview>("find_heard", { heard }),
+  /** Writes a meeting's lines again with the current word list. */
+  refixMeeting: (meeting: number) => invoke<void>("refix_meeting", { meeting }),
 
   devices: () => invoke<Devices>("devices"),
   ollamaModels: () => invoke<string[]>("ollama_models"),

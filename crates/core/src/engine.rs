@@ -388,6 +388,7 @@ impl Engine {
     pub fn start(config: Config) -> Result<(Self, Receiver<Event>), StoreError> {
         let store = Store::open(&config.data_dir)?;
         let engine_store = Store::open(&config.data_dir)?;
+        let dictation_store = Store::open(&config.data_dir)?;
         let recovery = engine_store.recover()?;
         for meeting in &recovery.interrupted {
             log::warn!("meeting {meeting} was interrupted; it can be finalised");
@@ -404,7 +405,8 @@ impl Engine {
         let thread = thread::Builder::new()
             .name("monday-engine".into())
             .spawn(move || {
-                let mut engine = EngineThread::new(thread_config, engine_store, events);
+                let mut engine =
+                    EngineThread::new(thread_config, engine_store, dictation_store, events);
                 for meeting in recovery.unfinished {
                     engine.requeue(meeting);
                 }
@@ -543,7 +545,12 @@ enum NotesRequest {
 }
 
 impl EngineThread {
-    fn new(config: Config, store: Store, events: SyncSender<Event>) -> Self {
+    fn new(
+        config: Config,
+        store: Store,
+        dictation_store: Store,
+        events: SyncSender<Event>,
+    ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let (notes, notes_queue) = mpsc::channel();
         let notes_thread = {
@@ -566,6 +573,7 @@ impl EngineThread {
         };
         let dictation = Dictation::start(
             config.models.clone(),
+            dictation_store,
             config.keep_speech_model,
             events.clone(),
         )

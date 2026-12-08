@@ -15,14 +15,18 @@ use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
 use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
 use monday_core::search::Query;
 use monday_core::transcript::{Format, Loaded};
+use monday_core::word_list::{NewRule, RuleId};
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, Found, HeldKeys, OverlayView, Overview, Placeholder,
-    SettingChange, ShortcutName, TemplateText,
+    Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview,
+    Placeholder, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 };
+
+/// Lines shown as examples of what a new word rule would change.
+const HEARD_EXAMPLES: usize = 4;
 
 /// Lines and notes a search reads at most, each. The window groups them by
 /// meeting, so one long meeting must not crowd the others out.
@@ -397,6 +401,89 @@ pub fn record_shortcut(
     shell.change(|state| state.capturing_shortcut = None);
     shell.change_setting(SettingsChange::Hotkey(which.into(), keys));
     Ok(())
+}
+
+/// The word list, oldest rule first.
+#[tauri::command(async)]
+pub fn word_rules(shell: State<'_, Shell>) -> Answer<Vec<WordRule>> {
+    shell.read(|state| {
+        let rules = state.library.store().word_rules().map_err(text)?;
+        Ok(rules.iter().map(WordRule::from).collect())
+    })
+}
+
+/// Adds a rule, or changes `rule`. With `fix_past`, past meetings are
+/// written again with the whole list. Shown meetings are read again either
+/// way: their lines may now differ from what the list would write.
+#[tauri::command(async)]
+pub fn save_word_rule(
+    shell: State<'_, Shell>,
+    rule: Option<u64>,
+    kind: WordKind,
+    heard: Vec<String>,
+    write: String,
+    fix_past: bool,
+) -> Answer<()> {
+    let new = NewRule {
+        kind: kind.into(),
+        heard,
+        write,
+    };
+    shell.change_meetings(|state| {
+        let store = state.library.store();
+        let saved = match rule {
+            Some(id) => store.change_word_rule(RuleId::new(id), &new),
+            None => store.add_word_rule(&new).map(drop),
+        };
+        if let Err(error) = saved {
+            return (Err(text(error)), false);
+        }
+        let fixed = if fix_past {
+            store.refix(None).map(drop)
+        } else {
+            Ok(())
+        };
+        (fixed.map_err(text), true)
+    })
+}
+
+/// Removes a rule. Past meetings go back to what the model wrote there.
+#[tauri::command(async)]
+pub fn remove_word_rule(shell: State<'_, Shell>, rule: u64) -> Answer<()> {
+    shell.change_meetings(|state| {
+        let store = state.library.store();
+        let removed = store
+            .remove_word_rule(RuleId::new(rule))
+            .and_then(|()| store.refix(None));
+        match removed {
+            Ok(_) => (Ok(()), true),
+            Err(error) => (Err(text(error)), false),
+        }
+    })
+}
+
+/// Where phrases appear in past meetings, as the model wrote them.
+#[tauri::command(async)]
+pub fn find_heard(shell: State<'_, Shell>, heard: Vec<String>) -> Answer<HeardPreview> {
+    shell.read(|state| {
+        let found = state
+            .library
+            .store()
+            .find_heard(&heard, HEARD_EXAMPLES)
+            .map_err(text)?;
+        Ok(HeardPreview::new(&found, &state.library.meetings))
+    })
+}
+
+/// Writes a meeting's lines again with the current word list.
+#[tauri::command(async)]
+pub fn refix_meeting(shell: State<'_, Shell>, meeting: u64) -> Answer<()> {
+    shell.change_meetings(|state| {
+        match state.library.store().refix(Some(MeetingId::new(meeting))) {
+            Ok(changed) => (Ok(()), changed > 0),
+            Err(error) => (Err(text(error)), false),
+        }
+    })
 }
 
 /// Stops a dictation and pastes nothing: the overlay's ✕.

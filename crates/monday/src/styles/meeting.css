@@ -244,6 +244,8 @@
 .findbar b { color: var(--ink); }
 .findbar .sp { flex: 1; }
 .findbar .btn { height: 28px; padding: 0 8px; }
+.wordsbar { flex-wrap: wrap; background: var(--warn-soft); }
+.wordsbar .btn { padding: 0 10px; }
 
 .tx-scroll-fade {
   position: relative;
