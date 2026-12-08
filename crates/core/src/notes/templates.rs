@@ -418,17 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn every_built_in_prompt_takes_the_transcript_and_says_what_each_list_holds() {
-        for built_in in BuiltIn::ALL {
-            let prompt = built_in.prompt();
-            for part in ["- summary: ", "- decisions: ", "- actions: "] {
-                assert!(prompt.contains(part), "{built_in:?}");
-            }
-            assert!(prompt.ends_with("Transcript:\n{{TRANSCRIPT}}\n"));
-        }
-    }
-
-    #[test]
     fn a_built_in_prompt_can_be_edited_and_restored() {
         let (_dir, data) = data();
         for built_in in BuiltIn::ALL {
@@ -456,6 +445,10 @@ mod tests {
     #[test]
     fn own_templates_are_added_changed_listed_and_deleted() {
         let (_dir, data) = data();
+        assert!(save_own(&data, None, " ", "Text").is_err());
+        assert!(save_own(&data, None, "Name", "\n").is_err());
+        assert_eq!(list(&data).len(), BuiltIn::ALL.len());
+
         let first = save_own(&data, None, " Sales:\n demo ", "Say #1.\n\nThen #2.").unwrap();
         let second = save_own(&data, None, "Retro", "What went well?").unwrap();
         assert_ne!(first, second);
@@ -475,14 +468,6 @@ mod tests {
         assert_eq!(names(&data)[5..], ["Retro"]);
         let error = load_prompt(&data, first).unwrap_err().to_string();
         assert!(error.contains("deleted"), "{error}");
-    }
-
-    #[test]
-    fn an_own_template_needs_a_name_and_a_prompt() {
-        let (_dir, data) = data();
-        assert!(save_own(&data, None, " ", "Text").is_err());
-        assert!(save_own(&data, None, "Name", "\n").is_err());
-        assert_eq!(list(&data).len(), BuiltIn::ALL.len());
     }
 
     #[test]

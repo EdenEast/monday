@@ -591,6 +591,12 @@ mod tests {
         assert!(within_lookahead(decoded.samples.len(), 48_000 * 3));
         // The scan reports what was recorded; decoding loses the codec delay.
         assert_eq!(duration(&path).unwrap(), Duration::from_secs(3));
+
+        // A track that never got audio is still valid and empty.
+        let empty = dir.path().join("empty.opus");
+        let writer = OpusWriter::create(&empty, 2).unwrap();
+        std::mem::forget(writer);
+        assert!(read_all(&empty).unwrap().samples.is_empty());
     }
 
     #[test]
@@ -639,26 +645,22 @@ mod tests {
     }
 
     #[test]
-    fn an_early_range_matches_the_full_decode() {
+    fn a_range_seeks_and_matches_the_full_decode() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("t.opus");
-        let mut writer = OpusWriter::create(&path, 1).unwrap();
+        // An early (page-0) range decodes identically to the full decode.
+        let early = dir.path().join("early.opus");
+        let mut writer = OpusWriter::create(&early, 1).unwrap();
         writer.write(&tone(48_000 * 2, 1)).unwrap();
         writer.finish().unwrap();
-
         let range = read_range(
-            &path,
+            &early,
             Duration::from_millis(270),
             Duration::from_millis(1_200),
         )
         .unwrap();
-        let full = read_all(&path).unwrap();
+        let full = read_all(&early).unwrap();
         assert_eq!(range.samples, full.samples[270 * 48..1_200 * 48]);
-    }
 
-    #[test]
-    fn a_range_seeks_and_matches_the_full_decode() {
-        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.opus");
         let mut writer = OpusWriter::create(&path, 2).unwrap();
         // A rising ramp, so a misplaced range shows up as a different level.
@@ -721,14 +723,5 @@ mod tests {
         // A track can end before the other one does.
         assert!(rest(3_500).is_empty());
         assert!(rest(60_000).is_empty());
-    }
-
-    #[test]
-    fn a_track_that_never_got_audio_is_valid_and_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("t.opus");
-        let writer = OpusWriter::create(&path, 2).unwrap();
-        std::mem::forget(writer);
-        assert!(read_all(&path).unwrap().samples.is_empty());
     }
 }

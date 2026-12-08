@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn words_match_as_prefixes_and_quotes_as_phrases() {
+    fn words_phrases_and_fts_operators_parse_safely() {
         let query = Query::parse(r#"budg "next  quarter" q3"#);
         assert_eq!(
             query.terms,
@@ -248,10 +248,7 @@ mod tests {
             query.fts().as_deref(),
             Some(r#""budg"* "next quarter" "q3"*"#)
         );
-    }
 
-    #[test]
-    fn fts_operators_are_plain_text() {
         let query = Query::parse(r#"budget OR NEAR(q3) "say "hi"#);
         assert_eq!(
             query.fts().as_deref(),
@@ -262,11 +259,18 @@ mod tests {
     }
 
     #[test]
-    fn filters_come_out_of_the_text() {
+    fn filters_are_extracted_and_unreadable_ones_stay_text() {
         let query = Query::parse(r#"Tag:Acme budget speaker:"Ada Lovelace" tag:"big client""#);
         assert_eq!(query.terms, [word("budget")]);
         assert_eq!(query.tags, ["Acme", "big client"]);
         assert_eq!(query.speaker.as_deref(), Some("Ada Lovelace"));
+
+        let query = Query::parse("from:soon to:2026-02-30 tag:");
+        assert_eq!(query.from, None);
+        assert_eq!(query.until, None);
+        assert!(query.tags.is_empty());
+        let texts: Vec<_> = query.terms.iter().map(|t| t.words.join(" ")).collect();
+        assert_eq!(texts, ["from soon", "to 2026 02 30", "tag"]);
     }
 
     #[test]
@@ -284,26 +288,13 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_that_cannot_be_read_is_text() {
-        let query = Query::parse("from:soon to:2026-02-30 tag:");
-        assert_eq!(query.from, None);
-        assert_eq!(query.until, None);
-        assert!(query.tags.is_empty());
-        let texts: Vec<_> = query.terms.iter().map(|t| t.words.join(" ")).collect();
-        assert_eq!(texts, ["from soon", "to 2026 02 30", "tag"]);
-    }
-
-    #[test]
-    fn a_word_in_parts_is_a_phrase() {
+    fn titles_match_words_prefixes_and_compound_phrases() {
         let query = Query::parse("can't e-mail");
         assert_eq!(query.terms, [phrase(&["can", "t"]), phrase(&["e", "mail"])]);
         assert!(query.matches_title("Why we can't e-mail"));
         assert!(!query.matches_title("We can take e-mail"));
         assert!(Query::parse("roadmap").matches_title("Review 'roadmap'"));
-    }
 
-    #[test]
-    fn titles_match_whole_words_and_prefixes() {
         assert!(Query::parse("plan acme").matches_title("Acme: Q3 planning"));
         assert!(Query::parse("\"q3 planning\"").matches_title("Acme: Q3 planning"));
         assert!(!Query::parse("\"q3 plan\"").matches_title("Acme: Q3 planning"));

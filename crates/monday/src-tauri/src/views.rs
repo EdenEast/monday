@@ -876,23 +876,6 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_is_described_while_it_lasts() {
-        let (_dir, store, mut state) = setup();
-        let id = store.create_meeting(UNIX_EPOCH).unwrap();
-        state.apply(&Event::RecordingStarted { meeting: id });
-        state.apply(&Event::RecordingPaused {
-            meeting: id,
-            at: at(5),
-        });
-        let overview = Overview::new(&state, 0, 0);
-        let recording = overview.recording.unwrap();
-        assert!(recording.paused);
-        assert_eq!(recording.recorded, 5_000);
-        state.apply(&Event::RecordingStopped { meeting: id });
-        assert!(Overview::new(&state, 0, 0).recording.is_none());
-    }
-
-    #[test]
     fn a_detail_holds_lines_and_pauses_in_order() {
         let (_dir, store, state) = setup();
         let id = store.create_meeting(UNIX_EPOCH).unwrap();

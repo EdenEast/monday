@@ -168,23 +168,18 @@ mod tests {
     }
 
     #[test]
-    fn pausing_twice_keeps_the_first_pause_point() {
+    fn pausing_twice_and_resuming_while_running_are_noops() {
         let start = Instant::now();
         let clock = MeetingClock::new(start);
+        assert_eq!(clock.resume_point(), None);
+        assert_eq!(clock.resume(start + ms(100)), Duration::ZERO);
+        assert_eq!(clock.now_at(start + ms(300)), ms(300));
+
         clock.pause_at(start + ms(500));
         assert_eq!(clock.pause_at(start + ms(9_000)), ms(500));
         assert_eq!(
             clock.resume_point_at(start + ms(9_000)),
             Some((start + ms(8_500), ms(500)))
         );
-    }
-
-    #[test]
-    fn a_running_clock_has_nothing_to_resume() {
-        let start = Instant::now();
-        let clock = MeetingClock::new(start);
-        assert_eq!(clock.resume_point(), None);
-        assert_eq!(clock.resume(start + ms(100)), Duration::ZERO);
-        assert_eq!(clock.now_at(start + ms(300)), ms(300));
     }
 }

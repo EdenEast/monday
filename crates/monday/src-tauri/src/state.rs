@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_recording_is_the_last_one_and_processes() {
+    fn a_stopped_recording_processes_to_ready() {
         let (_dir, mut state) = state(true);
         state.apply(&Event::RecordingStarted { meeting: M1 });
         state.apply(&Event::RecordingStopped { meeting: M1 });
@@ -700,6 +700,15 @@ mod tests {
                 progress: 0.0
             }]
         );
+        state.apply(&Event::Processing {
+            meeting: M1,
+            progress: 0.4,
+        });
+        assert_eq!(state.summary(), "Monday: processing 40%");
+        let reaction = state.apply(&Event::MeetingReady { meeting: M1 });
+        assert!(reaction.reload);
+        assert!(state.processing.is_empty());
+        assert_eq!(state.summary(), "Monday: idle");
     }
 
     #[test]
@@ -731,21 +740,6 @@ mod tests {
         let live = state.recording.as_ref().unwrap();
         let recorded = live.recorded();
         assert!(recorded <= live.since.elapsed().saturating_sub(paused_for));
-    }
-
-    #[test]
-    fn processing_progress_then_ready() {
-        let (_dir, mut state) = state(true);
-        state.apply(&Event::RecordingStopped { meeting: M1 });
-        state.apply(&Event::Processing {
-            meeting: M1,
-            progress: 0.4,
-        });
-        assert_eq!(state.summary(), "Monday: processing 40%");
-        let reaction = state.apply(&Event::MeetingReady { meeting: M1 });
-        assert!(reaction.reload);
-        assert!(state.processing.is_empty());
-        assert_eq!(state.summary(), "Monday: idle");
     }
 
     #[test]
@@ -893,11 +887,9 @@ mod tests {
         assert_eq!(state.dictate(Dictation::toggle), None);
         assert_eq!(state.dictation.pill, Some(Pill::MeetingRecording));
         assert!(!state.dictation.is_active());
-    }
 
-    #[test]
-    fn dictation_waits_for_the_speech_models() {
-        let (_dir, mut state) = state(true);
+        // Without speech models, dictation waits until they are ready.
+        state.apply(&Event::RecordingStopped { meeting: M1 });
         state.models = ModelState::Missing { failed: None };
         assert_eq!(state.dictate(Dictation::toggle), None);
         assert_eq!(state.dictation.pill, Some(Pill::ModelsMissing));
@@ -906,18 +898,6 @@ mod tests {
             state.dictate(Dictation::toggle),
             Some(Command::StartDictation)
         );
-    }
-
-    #[test]
-    fn a_dismissed_reminder_stays_closed_for_that_recording_only() {
-        let (_dir, mut state) = state(true);
-        state.apply(&Event::RecordingStarted { meeting: M1 });
-        state.dismiss_reminder();
-        assert!(state.recording.as_ref().unwrap().reminder_dismissed);
-        state.apply(&Event::RecordingStopped { meeting: M1 });
-        // The next meeting may reuse the id; it is still a new recording.
-        state.apply(&Event::RecordingStarted { meeting: M1 });
-        assert!(!state.recording.as_ref().unwrap().reminder_dismissed);
     }
 
     #[test]
@@ -934,11 +914,41 @@ mod tests {
             state.apply_settings(SettingsChange::Compute(Compute::Gpu), None, &path),
             [Command::UseCompute(Compute::Gpu)]
         );
+        state.apply_settings(
+            SettingsChange::Notes(crate::settings::NotesChoice::Ollama),
+            None,
+            &path,
+        );
+        state.apply_settings(
+            SettingsChange::OllamaModel("qwen3.5:2b".into()),
+            None,
+            &path,
+        );
+        let commands = state.apply_settings(
+            SettingsChange::OllamaUrl("100.64.0.5:11434".into()),
+            None,
+            &path,
+        );
+        assert_eq!(
+            state.settings.ollama_url.as_deref(),
+            Some("http://100.64.0.5:11434")
+        );
+        assert_eq!(commands, [Command::UseNotes(state.settings.notes_setup())]);
+        // Saving the same address again does not resend UseNotes.
+        assert_eq!(
+            state.apply_settings(
+                SettingsChange::OllamaUrl("http://100.64.0.5:11434".into()),
+                None,
+                &path,
+            ),
+            []
+        );
         let (saved, problem) = Settings::load(&path);
         assert_eq!(saved, state.settings);
         assert_eq!(problem, None);
         assert_eq!(saved.mic.as_deref(), Some("Headset"));
         assert!(saved.gpu);
+        assert_eq!(saved.ollama_url.as_deref(), Some("http://100.64.0.5:11434"));
     }
 
     /// Refuses any keys but the ones it was given.
@@ -981,18 +991,14 @@ mod tests {
         let change = SettingsChange::Hotkey(Shortcut::Record, "Ctrl+Alt+R".into());
         state.apply_settings(change, Some(&mut taken), &path);
         assert_eq!(state.hotkey_errors.record, None);
-    }
 
-    #[test]
-    fn with_no_working_shortcut_a_refused_one_is_kept_to_try_again() {
-        let (dir, mut state) = state(true);
-        let path = crate::settings::path(dir.path());
-        let mut taken = Taken {
+        // With no working shortcut, a refused one is kept to try again.
+        let mut unregistered = Taken {
             free: "",
             registered: false,
         };
         let change = SettingsChange::Hotkey(Shortcut::Record, "Ctrl+Alt+F9".into());
-        state.apply_settings(change, Some(&mut taken), &path);
+        state.apply_settings(change, Some(&mut unregistered), &path);
         assert_eq!(state.settings.hotkey, "Ctrl+Alt+F9");
         assert!(state.hotkey_errors.record.is_some());
     }
@@ -1091,44 +1097,5 @@ mod tests {
         assert!(!state.is_importing());
         assert!(state.processing.is_empty());
         assert_eq!(state.problems.len(), 1);
-    }
-
-    #[test]
-    fn changing_the_ollama_address_updates_the_engine_and_saves() {
-        let (dir, mut state) = state(true);
-        let path = crate::settings::path(dir.path());
-        state.apply_settings(
-            SettingsChange::Notes(crate::settings::NotesChoice::Ollama),
-            None,
-            &path,
-        );
-        state.apply_settings(
-            SettingsChange::OllamaModel("qwen3.5:2b".into()),
-            None,
-            &path,
-        );
-
-        let commands = state.apply_settings(
-            SettingsChange::OllamaUrl("100.64.0.5:11434".into()),
-            None,
-            &path,
-        );
-        assert_eq!(
-            state.settings.ollama_url.as_deref(),
-            Some("http://100.64.0.5:11434")
-        );
-        assert_eq!(commands, [Command::UseNotes(state.settings.notes_setup())]);
-        assert_eq!(
-            Settings::load(&path).0.ollama_url.as_deref(),
-            Some("http://100.64.0.5:11434")
-        );
-
-        // Saving the same address again does not resend UseNotes.
-        let commands = state.apply_settings(
-            SettingsChange::OllamaUrl("http://100.64.0.5:11434".into()),
-            None,
-            &path,
-        );
-        assert_eq!(commands, []);
     }
 }

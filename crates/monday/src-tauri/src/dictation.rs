@@ -448,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_talks_hands_free_until_the_next_press() {
+    fn a_tap_or_toggle_talks_hands_free_until_stopped() {
         let mut d = Dictation::default();
         let now = Instant::now();
         d.press(now);
@@ -471,25 +471,22 @@ mod tests {
         ));
         assert_eq!(d.release(later(5_000)), None);
         assert_eq!(d.press(later(9_000)), Some(Command::StopDictation));
-    }
 
-    #[test]
-    fn toggling_starts_and_finishes() {
-        let mut d = Dictation::default();
-        assert_eq!(d.toggle(), Some(Command::StartDictation));
+        let mut t = Dictation::default();
+        assert_eq!(t.toggle(), Some(Command::StartDictation));
         assert!(matches!(
-            d.pill,
+            t.pill,
             Some(Pill::Listening {
                 hands_free: true,
                 ..
             })
         ));
-        assert_eq!(d.toggle(), Some(Command::StopDictation));
-        assert_eq!(d.toggle(), None);
+        assert_eq!(t.toggle(), Some(Command::StopDictation));
+        assert_eq!(t.toggle(), None);
     }
 
     #[test]
-    fn a_cancel_drops_text_that_arrives_after_it() {
+    fn a_cancel_drops_late_text_and_leaves_the_next_dictation_alone() {
         let mut d = Dictation::default();
         d.press(Instant::now());
         assert_eq!(d.cancel(), Some(Command::CancelDictation));
@@ -509,29 +506,26 @@ mod tests {
         assert_eq!(d.pill, Some(Pill::Cancelled));
         assert!(d.recent.is_empty());
         assert_eq!(d.toggle(), Some(Command::StartDictation));
-    }
 
-    #[test]
-    fn the_end_of_a_cancelled_dictation_leaves_the_next_one_alone() {
-        let mut d = Dictation::default();
-        d.toggle();
-        d.cancel();
-        // The engine's end of the first dictation.
-        d.apply(&DictationEvent::Cancelled);
-        assert_eq!(d.toggle(), Some(Command::StartDictation));
-        d.apply(&DictationEvent::Listening { loading: false });
-        // Ends with no dictation waiting change nothing.
+        // Cancelling and restarting lets the next dictation run until cancelled.
+        let mut next = Dictation::default();
+        next.toggle();
+        next.cancel();
+        next.apply(&DictationEvent::Cancelled);
+        assert_eq!(next.toggle(), Some(Command::StartDictation));
+        next.apply(&DictationEvent::Listening { loading: false });
+        assert!(next.can_cancel());
+        next.apply(&DictationEvent::Cancelled);
+        assert_eq!(next.phase, Phase::Idle);
+        assert_eq!(next.pill, Some(Pill::Cancelled));
+
+        // Stray end events while idle change nothing.
         let mut idle = Dictation::default();
         idle.apply(&DictationEvent::Cancelled);
         idle.apply(&DictationEvent::Failed(DictationError::NoMic(
             "gone".into(),
         )));
         assert_eq!(idle.pill, None);
-        // The second one runs on, and a recording starting ends it.
-        assert!(d.can_cancel());
-        d.apply(&DictationEvent::Cancelled);
-        assert_eq!(d.phase, Phase::Idle);
-        assert_eq!(d.pill, Some(Pill::Cancelled));
     }
 
     #[test]

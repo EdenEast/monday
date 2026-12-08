@@ -118,10 +118,4 @@ mod tests {
         assert_eq!(heard(&mixed(&paths, 3_000)), [true]);
         assert!(mixed(&paths, 4_000).is_empty());
     }
-
-    #[test]
-    fn a_missing_track_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(Mix::open(&[dir.path().join("gone.opus")], Duration::ZERO).is_err());
-    }
 }

@@ -47,38 +47,31 @@ fn speaker(n: u32) -> Option<NonZeroU32> {
 }
 
 #[test]
-fn a_segment_inside_one_turn_keeps_its_text_and_gets_that_speaker() {
-    let segments = [segment(
-        1,
-        vec![word("Hi", 1.0, 1.3), word("all.", 1.3, 1.6)],
-    )];
-    let relabels = attach(&segments, &[turn(5, 0.5, 2.0)]);
-    assert_eq!(
-        relabels,
-        [Relabel::Whole {
-            segment: SegmentId::new(1),
-            speaker: speaker(1)
-        }]
-    );
-}
-
-#[test]
-fn speakers_are_numbered_by_first_appearance() {
+fn segments_inside_turns_keep_their_text_and_number_speakers_by_first_appearance() {
     let segments = [
-        segment(1, vec![word("First.", 0.0, 0.5)]),
+        segment(1, vec![word("Hi", 0.0, 0.2), word("all.", 0.2, 0.5)]),
         segment(2, vec![word("Second.", 1.0, 1.5)]),
         segment(3, vec![word("Again.", 2.0, 2.5)]),
     ];
     // The diarizer calls the first voice 3 and the second 1.
     let turns = [turn(3, 0.0, 0.6), turn(1, 0.9, 1.6), turn(3, 1.9, 2.6)];
-    let speakers: Vec<_> = attach(&segments, &turns)
-        .into_iter()
-        .map(|r| match r {
-            Relabel::Whole { speaker, .. } => speaker,
-            Relabel::Split { .. } => panic!("no split expected"),
-        })
-        .collect();
-    assert_eq!(speakers, [speaker(1), speaker(2), speaker(1)]);
+    assert_eq!(
+        attach(&segments, &turns),
+        [
+            Relabel::Whole {
+                segment: SegmentId::new(1),
+                speaker: speaker(1),
+            },
+            Relabel::Whole {
+                segment: SegmentId::new(2),
+                speaker: speaker(2),
+            },
+            Relabel::Whole {
+                segment: SegmentId::new(3),
+                speaker: speaker(1),
+            },
+        ]
+    );
 }
 
 #[test]

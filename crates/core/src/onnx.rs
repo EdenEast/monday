@@ -141,16 +141,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_model_that_fails_on_the_gpu_loads_on_the_cpu() {
+    fn gpu_failure_falls_back_to_cpu_and_cpu_is_tried_once() {
         let loaded = load("a model", Compute::Gpu, |compute| match compute {
             Compute::Gpu => Err("out of video memory".into()),
             Compute::Cpu => Ok(compute),
         });
         assert_eq!(loaded.unwrap(), Compute::Cpu);
-    }
 
-    #[test]
-    fn the_cpu_is_tried_once_and_its_error_kept() {
         let mut tries = Vec::new();
         let tries_cell = std::cell::RefCell::new(&mut tries);
         let loaded: Result<(), _> = load("a model", Compute::Cpu, |compute| {

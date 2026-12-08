@@ -219,6 +219,9 @@ mod tests {
         assert_eq!(out.len(), 16_000);
         let level = rms(&out[1_000..15_000]);
         assert!((level - 0.5 / 2f32.sqrt()).abs() < 0.01, "rms {level}");
+
+        let same = tone(16_000, 0.1, 300.0);
+        assert_eq!(run(&mut Resampler::new(16_000, 16_000), &same, 33), same);
     }
 
     #[test]
@@ -260,12 +263,6 @@ mod tests {
             let pieces = run(&mut Resampler::new(48_000, 16_000), &input, piece);
             assert_eq!(pieces, whole, "piece size {piece}");
         }
-    }
-
-    #[test]
-    fn equal_rates_pass_through() {
-        let input = tone(16_000, 0.1, 300.0);
-        assert_eq!(run(&mut Resampler::new(16_000, 16_000), &input, 33), input);
     }
 
     #[test]

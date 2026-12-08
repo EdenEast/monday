@@ -127,14 +127,27 @@ mod tests {
     const BUFFER: u64 = 480;
 
     #[test]
-    fn first_buffer_is_placed_at_its_timestamp() {
+    fn gaps_at_start_middle_and_end_are_padded_with_silence() {
         let mut timeline = Timeline::new(RATE);
         assert_eq!(timeline.place(ms(250), BUFFER, ms(260)), 12_000);
         assert_eq!(timeline.position(), ms(260));
+
+        let mut timeline = Timeline::new(RATE);
+        timeline.place(ms(0), BUFFER, ms(0));
+        // Nothing for 3 s (nothing played), then sound again.
+        let silence = timeline.place(ms(3_010), BUFFER, ms(3_000));
+        assert_eq!(silence, 3_000 * 48);
+        assert_eq!(timeline.position(), ms(3_020));
+
+        let mut timeline = Timeline::new(RATE);
+        timeline.place(ms(0), BUFFER, ms(0));
+        assert_eq!(timeline.finish(ms(1_000)), (1_000 - 10) * 48);
+        // Already past the end: nothing to add.
+        assert_eq!(timeline.finish(ms(500)), 0);
     }
 
     #[test]
-    fn contiguous_buffers_trust_the_sample_count_despite_jitter() {
+    fn continuous_buffers_ignore_jitter_and_drift() {
         let mut timeline = Timeline::new(RATE);
         timeline.place(ms(0), BUFFER, ms(0));
         // Timestamps wobble by up to a millisecond either way.
@@ -144,23 +157,10 @@ mod tests {
             assert_eq!(timeline.place(at, BUFFER, at), 0);
         }
         assert_eq!(timeline.written(), 6 * BUFFER);
-    }
 
-    #[test]
-    fn a_gap_is_filled_up_to_the_next_buffer() {
-        let mut timeline = Timeline::new(RATE);
-        timeline.place(ms(0), BUFFER, ms(0));
-        // Nothing for 3 s (nothing played), then sound again.
-        let silence = timeline.place(ms(3_010), BUFFER, ms(3_000));
-        assert_eq!(silence, 3_000 * 48);
-        assert_eq!(timeline.position(), ms(3_020));
-    }
-
-    #[test]
-    fn drift_never_inserts_silence_mid_stream() {
-        let mut timeline = Timeline::new(RATE);
         // A device running 1% slow: each 10 ms buffer is stamped 10.1 ms
         // after the last, so the sample count falls behind the clock.
+        let mut timeline = Timeline::new(RATE);
         let mut total_silence = 0;
         for i in 0..1_000u64 {
             let at = Duration::from_micros(i * 10_100);
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn the_timer_fills_an_idle_stream_without_waiting_for_a_buffer() {
+    fn the_timer_fills_idle_streams_and_places_subsequent_buffers() {
         let mut timeline = Timeline::new(RATE);
         timeline.place(ms(0), BUFFER, ms(5));
         // Not idle yet.
@@ -182,36 +182,21 @@ mod tests {
         // A stream that never sent anything is filled too.
         let mut silent = Timeline::new(RATE);
         assert_eq!(silent.tick(ms(500)), 450 * 48);
-    }
 
-    #[test]
-    fn a_new_sound_after_timer_fill_lands_at_its_timestamp() {
-        let mut timeline = Timeline::new(RATE);
-        timeline.tick(ms(2_000));
         // Loopback stamps the buffer when it reaches the speaker, about
         // 20 ms after the callback.
+        let mut timeline = Timeline::new(RATE);
+        timeline.tick(ms(2_000));
         let silence = timeline.place(ms(2_020), BUFFER, ms(2_000));
         assert_eq!(silence, 70 * 48);
         assert_eq!(timeline.position(), ms(2_030));
-    }
 
-    #[test]
-    fn a_late_tail_is_kept_not_dropped() {
+        // A held-back tail from 10 ms, sent seconds later, is kept not dropped.
         let mut timeline = Timeline::new(RATE);
         timeline.place(ms(0), BUFFER, ms(0));
         timeline.tick(ms(3_000));
         let before = timeline.written();
-        // The held-back tail from 10 ms, sent seconds later.
         assert_eq!(timeline.place(ms(10), BUFFER, ms(3_005)), 0);
         assert_eq!(timeline.written(), before + BUFFER);
-    }
-
-    #[test]
-    fn finish_pads_to_the_meeting_end() {
-        let mut timeline = Timeline::new(RATE);
-        timeline.place(ms(0), BUFFER, ms(0));
-        assert_eq!(timeline.finish(ms(1_000)), (1_000 - 10) * 48);
-        // Already past the end: nothing to add.
-        assert_eq!(timeline.finish(ms(500)), 0);
     }
 }

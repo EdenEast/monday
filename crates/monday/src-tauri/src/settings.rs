@@ -485,13 +485,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_file_gives_the_defaults() {
+    fn missing_and_damaged_files_give_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        let (settings, problem) = Settings::load(&path(dir.path()));
+        let file = path(dir.path());
+        let (settings, problem) = Settings::load(&file);
         assert_eq!(settings, Settings::default());
         assert_eq!(problem, None);
-        assert_eq!(settings.hotkey, "Ctrl+Alt+R");
-        assert_eq!(settings.theme, ThemeMode::Dark);
+
+        fs::write(&file, "{ not json").unwrap();
+        let (settings, problem) = Settings::load(&file);
+        assert_eq!(settings, Settings::default());
+        assert!(problem.unwrap().contains("damaged"));
     }
 
     #[test]
@@ -570,12 +574,8 @@ mod tests {
         assert!(settings.paste_space && !settings.paste_enter);
         assert!(settings.dictation_overlay);
         assert_eq!(settings.keep_speech_model(), None);
-    }
 
-    #[test]
-    fn notes_set_up_in_the_other_app_are_honoured() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = path(dir.path());
+        // Notes configured by another app build are honoured with default template.
         let json = r#"{ "notes": "ollama", "auto_notes": true, "ollama_model": "qwen3.5:2b" }"#;
         fs::write(&file, json).unwrap();
         let setup = Settings::load(&file).0.notes_setup();
@@ -594,16 +594,6 @@ mod tests {
         assert_eq!(settings.notes_setup().template, TemplateId::default());
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file).0, settings);
-    }
-
-    #[test]
-    fn a_damaged_file_gives_defaults_and_a_problem() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = path(dir.path());
-        fs::write(&file, "{ not json").unwrap();
-        let (settings, problem) = Settings::load(&file);
-        assert_eq!(settings, Settings::default());
-        assert!(problem.unwrap().contains("damaged"));
     }
 
     #[test]
@@ -636,10 +626,7 @@ mod tests {
         );
         assert_eq!(shortcut(ctrl_alt, "space").unwrap(), "Ctrl+Alt+Space");
         assert!(parse_hotkey(&shortcut(everything, "f9").unwrap()).is_ok());
-    }
 
-    #[test]
-    fn shortcuts_need_a_modifier_and_a_real_key() {
         let shift = Held {
             shift: true,
             ..Held::default()

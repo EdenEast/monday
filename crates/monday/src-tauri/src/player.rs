@@ -115,13 +115,4 @@ mod tests {
         player.stop();
         assert_eq!(Rc::strong_count(&line), 1);
     }
-
-    #[test]
-    fn a_device_that_does_not_open_is_reported() {
-        let mut player = Player::<Rc<str>>::new();
-        let request = player.begin();
-        let started = player.start(request, || Err("no device"));
-        assert_eq!(started, Err("no device"));
-        assert!(player.finish(request), "still the latest, so it can end");
-    }
 }

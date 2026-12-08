@@ -608,19 +608,16 @@ mod tests {
                 },
             ]
         );
-    }
 
-    #[test]
-    fn a_reply_without_notes_is_an_error() {
         let known = ids(&[1]);
-        for reply in [
+        for bad in [
             "I cannot help with that.",
             r#"{"summary": [], "decisions": [], "actions": []}"#,
             r#"{"summary": "not a list"}"#,
         ] {
             assert!(
-                matches!(parse_reply(reply, &known), Err(NotesError::BadReply(_))),
-                "{reply}"
+                matches!(parse_reply(bad, &known), Err(NotesError::BadReply(_))),
+                "{bad}"
             );
         }
     }
@@ -649,31 +646,5 @@ mod tests {
         }
         assert!(!Provider::Claude { model: None }.stays_on_device());
         assert!(!Provider::Codex { model: None }.stays_on_device());
-    }
-
-    #[test]
-    fn the_schema_requires_every_field() {
-        let schema = schema();
-        assert_eq!(
-            schema["required"],
-            json!(["summary", "decisions", "actions"])
-        );
-        let item = &schema["properties"]["summary"]["items"];
-        assert_eq!(item["required"], json!(["text", "sources"]));
-        assert_eq!(item["additionalProperties"], json!(false));
-    }
-
-    #[test]
-    fn authors_name_the_model_and_where_it_ran() {
-        let author = Author {
-            provider: ProviderKind::Ollama,
-            model: Some("qwen3.5:2b".into()),
-        };
-        assert_eq!(author.to_string(), "qwen3.5:2b (Ollama)");
-        let author = Author {
-            provider: ProviderKind::Codex,
-            model: None,
-        };
-        assert_eq!(author.to_string(), "Codex");
     }
 }

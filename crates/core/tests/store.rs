@@ -38,8 +38,8 @@ fn open() -> (tempfile::TempDir, DataDir, Store) {
 }
 
 #[test]
-fn meeting_lifecycle_round_trips() {
-    let (_dir, _data, store) = open();
+fn meeting_lifecycle_reopen_and_newest_first_listing() {
+    let (_dir, data, store) = open();
     let id = store.create_meeting(at(1_000)).unwrap();
     let meeting = store.meeting(id).unwrap().unwrap();
     assert_eq!(meeting.state, MeetingState::Recording);
@@ -58,25 +58,17 @@ fn meeting_lifecycle_round_trips() {
         store.meeting(id).unwrap().unwrap().title.as_deref(),
         Some("Standup")
     );
-}
 
-#[test]
-fn reopening_keeps_data_and_does_not_rerun_migrations() {
-    let (_dir, data, store) = open();
-    let id = store.create_meeting(at(5)).unwrap();
+    // Reopening keeps data and does not rerun migrations.
     drop(store);
     let store = Store::open(&data).unwrap();
     assert_eq!(store.meetings().unwrap().len(), 1);
     assert!(store.meeting(id).unwrap().is_some());
-}
 
-#[test]
-fn meetings_are_listed_newest_first() {
-    let (_dir, _data, store) = open();
-    let old = store.create_meeting(at(100)).unwrap();
-    let new = store.create_meeting(at(200)).unwrap();
+    // Meetings are listed newest first.
+    let newer = store.create_meeting(at(2_000)).unwrap();
     let ids: Vec<_> = store.meetings().unwrap().iter().map(|m| m.id).collect();
-    assert_eq!(ids, [new, old]);
+    assert_eq!(ids, [newer, id]);
 }
 
 #[test]

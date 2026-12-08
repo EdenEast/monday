@@ -124,8 +124,8 @@ mod tests {
             (" world", 0.48, 0.8),
             (".", 0.8, 0.88),
         ];
-        let words = words(tokens, Duration::from_secs(10));
-        let shown: Vec<_> = words
+        let parsed = words(tokens, Duration::from_secs(10));
+        let shown: Vec<_> = parsed
             .iter()
             .map(|w| {
                 (
@@ -139,15 +139,12 @@ mod tests {
             shown,
             [("Hello,", 10_000, 10_400), ("world.", 10_480, 10_880)]
         );
-    }
 
-    #[test]
-    fn leading_punctuation_and_blank_tokens() {
-        let words = words(
+        let leading = words(
             [("", 0.0, 0.1), ("¿", 0.1, 0.2), ("Qué", 0.2, 0.5)],
             Duration::ZERO,
         );
-        let texts: Vec<_> = words.iter().map(|w| w.text.as_str()).collect();
+        let texts: Vec<_> = leading.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(texts, ["¿", "Qué"]);
     }
 }

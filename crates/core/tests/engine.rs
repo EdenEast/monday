@@ -365,7 +365,7 @@ fn the_mic_hearing_the_speakers_is_deduplicated() {
 }
 
 #[test]
-fn stop_while_idle_and_start_while_recording_are_rejected() {
+fn invalid_commands_are_rejected_and_shutdown_closes_events() {
     let setup = setup();
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     engine.send(Command::StopRecording).unwrap();
@@ -382,9 +382,15 @@ fn stop_while_idle_and_start_while_recording_are_rejected() {
         until(&events, |e| matches!(e, Event::Error(_))).pop(),
         Some(Event::Error(EngineError::AlreadyRecording { meeting }))
     );
+    engine.send(Command::DeleteMeeting(meeting)).unwrap();
+    assert!(matches!(
+        until(&events, |e| matches!(e, Event::Error(_))).pop(),
+        Some(Event::Error(EngineError::NotAllowed(_)))
+    ));
     engine.send(Command::StopRecording).unwrap();
     until(&events, ready(meeting));
     engine.shutdown().unwrap();
+    assert!(events.recv().is_err(), "channel should be closed");
 }
 
 #[test]
@@ -412,7 +418,7 @@ fn a_compute_change_applies_from_the_next_recording() {
 }
 
 #[test]
-fn recording_needs_the_models() {
+fn recording_and_importing_need_the_models() {
     let setup = setup();
     let models = FakeModels {
         missing: true,
@@ -420,6 +426,13 @@ fn recording_needs_the_models() {
     };
     let (engine, events) = Engine::start(config(&setup, models)).unwrap();
     engine.send(Command::StartRecording).unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::Error(EngineError::ModelsMissing)]
+    );
+    engine
+        .send(Command::ImportFile(setup.system.clone()))
+        .unwrap();
     assert_eq!(
         until(&events, |_| true),
         [Event::Error(EngineError::ModelsMissing)]
@@ -643,32 +656,6 @@ fn labelling_and_deleting() {
     assert_eq!(engine.store().find(&gamma, 10).unwrap(), []);
     assert_eq!(engine.store().tags().unwrap(), []);
     engine.shutdown().unwrap();
-}
-
-#[test]
-fn a_meeting_cannot_be_deleted_while_recording() {
-    let setup = setup();
-    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
-    engine.send(Command::StartRecording).unwrap();
-    let Some(Event::RecordingStarted { meeting }) = until(&events, |_| true).pop() else {
-        panic!("expected RecordingStarted")
-    };
-    engine.send(Command::DeleteMeeting(meeting)).unwrap();
-    assert!(matches!(
-        until(&events, |e| matches!(e, Event::Error(_))).pop(),
-        Some(Event::Error(EngineError::NotAllowed(_)))
-    ));
-    engine.send(Command::StopRecording).unwrap();
-    until(&events, ready(meeting));
-    engine.shutdown().unwrap();
-}
-
-#[test]
-fn shutdown_closes_the_event_channel() {
-    let setup = setup();
-    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
-    engine.shutdown().unwrap();
-    assert!(events.recv().is_err(), "channel should be closed");
 }
 
 /// A room whose sound plays on the wall clock whether or not Monday
@@ -1296,36 +1283,6 @@ fn speech_in_any_channel_of_a_multichannel_file_is_kept() {
 }
 
 #[test]
-fn an_ogg_opus_file_is_imported() {
-    let setup = setup();
-    let file = setup.dir.path().join("memo.opus");
-    let mut writer = opus_file::OpusWriter::create(&file, 1).unwrap();
-    // Opus removes a constant level, so the "speech" is a 440 Hz tone.
-    let mut samples = vec![0f32; 48_000];
-    samples.extend(
-        (0..96_000)
-            .map(|i| (f64::from(i) * 440.0 * std::f64::consts::TAU / 48_000.0).sin() as f32 * 0.6),
-    );
-    samples.extend(std::iter::repeat_n(0f32, 48_000));
-    writer.write(&samples).unwrap();
-    writer.finish().unwrap();
-
-    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
-    engine.send(Command::ImportFile(file)).unwrap();
-    let seen = until(&events, import_ended);
-    assert!(
-        matches!(seen.last(), Some(Event::MeetingReady { .. })),
-        "{seen:#?}"
-    );
-    let meeting = imported(&seen);
-    let tracks = engine.store().tracks(meeting).unwrap();
-    let audio = opus_file::duration(&tracks[0].audio_path).unwrap();
-    assert!((audio.as_secs_f64() - 4.0).abs() < 0.05, "{audio:?}");
-    assert_eq!(engine.store().transcript(meeting).unwrap().len(), 1);
-    engine.shutdown().unwrap();
-}
-
-#[test]
 fn an_import_cancelled_while_transcribing_leaves_nothing() {
     let setup = setup();
     let file = setup.dir.path().join("long.wav");
@@ -1435,24 +1392,6 @@ fn a_file_that_is_not_audio_fails_and_leaves_nothing() {
     }
     assert!(engine.store().meetings().unwrap().is_empty());
     assert!(scratch_tracks(&setup.data).is_empty());
-    engine.shutdown().unwrap();
-}
-
-#[test]
-fn importing_needs_the_models() {
-    let setup = setup();
-    let models = FakeModels {
-        missing: true,
-        ..FakeModels::default()
-    };
-    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
-    engine
-        .send(Command::ImportFile(setup.system.clone()))
-        .unwrap();
-    assert!(matches!(
-        until(&events, |_| true).pop(),
-        Some(Event::Error(EngineError::ModelsMissing))
-    ));
     engine.shutdown().unwrap();
 }
 

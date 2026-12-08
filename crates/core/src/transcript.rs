@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_has_a_heading_speakers_times_and_pauses() {
+    fn markdown_and_text_render_heading_speakers_times_and_pauses() {
         let fixture = Fixture::new(Some("Q1 #planning"));
         assert_eq!(
             fixture.transcript().render(Format::Markdown),
@@ -520,13 +520,10 @@ mod tests {
              \n\
              **[1:10] Remote:** Agreed.\n"
         );
-    }
 
-    #[test]
-    fn text_is_the_same_without_markup() {
-        let fixture = Fixture::new(None);
+        let untitled = Fixture::new(None);
         assert_eq!(
-            fixture.transcript().render(Format::Text),
+            untitled.transcript().render(Format::Text),
             "Meeting 1\n\
              2024-02-29 13:37 UTC · 2:05 · Me, Ada\n\
              \n\
@@ -538,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn file_names_sort_by_date_and_are_safe() {
+    fn file_names_sort_by_date_are_safe_and_match_extensions() {
         let fixture = Fixture::new(Some("a/b: c?. "));
         assert_eq!(
             fixture.transcript().file_name(Format::Markdown),
@@ -549,6 +546,9 @@ mod tests {
             untitled.transcript().file_name(Format::Text),
             "2024-02-29 1337 Meeting 1.txt"
         );
+        assert_eq!(Format::for_path(Path::new("a.TXT")), Format::Text);
+        assert_eq!(Format::for_path(Path::new("a.md")), Format::Markdown);
+        assert_eq!(Format::for_path(Path::new("a")), Format::Markdown);
     }
 
     #[test]
@@ -575,12 +575,5 @@ mod tests {
             1,
             "no temporary left"
         );
-    }
-
-    #[test]
-    fn the_format_follows_the_extension() {
-        assert_eq!(Format::for_path(Path::new("a.TXT")), Format::Text);
-        assert_eq!(Format::for_path(Path::new("a.md")), Format::Markdown);
-        assert_eq!(Format::for_path(Path::new("a")), Format::Markdown);
     }
 }
