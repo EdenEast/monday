@@ -26,7 +26,7 @@ You need:
 
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
-- CMake, to build libopus (the Opus encoder).
+- CMake, to build libopus (the Opus encoder) and, for dictation cleanup, llama.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
 - On Linux, the libraries in `flake.nix`: PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator, which are in the flake, and Node.js, which is not.
 
 On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`. With direnv, allow it once and it loads whenever you enter the folder:
@@ -66,6 +66,13 @@ Other speech models download the same way, and `--speech` picks one for any comm
 cargo run --release -p monday-cli -- models status
 cargo run --release -p monday-cli -- models download parakeet-v2
 cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
+```
+
+S1-mini, the dictation cleanup model, is 0.5 GB more. Try it from the command line with the `cleanup` feature:
+
+```sh
+cargo run --release -p monday-cli -- models download s1-mini
+cargo run --release -p monday-cli --features cleanup -- cleanup "um so I need milk eggs and uh bread"
 ```
 
 Record from the default mic and speakers. Live lines print as they are transcribed; press Enter to stop, and the labelled transcript follows:

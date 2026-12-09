@@ -23,7 +23,8 @@ use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
-use monday_core::models::{self, Progress, SpeechModel};
+use monday_core::cleanup::Style;
+use monday_core::models::{self, Pack, Progress, SpeechModel};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::search::Query;
@@ -53,11 +54,12 @@ Commands:
   transcribe WAV [--diarize]
                           Transcribe a WAV file offline; --diarize also labels
                           remote speakers
-  models status           Show each speech model and the shared model files
+  models status           Show each model and the shared model files
   models download [MODEL] Download what MODEL (or --speech, or the default)
                           still needs: about 1.1 GB the first time, 0.7 GB
-                          for each speech model after
-  models delete MODEL     Delete a speech model's files
+                          for each speech model after. MODEL s1-mini is the
+                          dictation cleanup model (0.5 GB)
+  models delete MODEL     Delete a speech model's files, or s1-mini
   meetings                List meetings
   tags                    List tags and how many meetings have each
   tag ID TAG              Tag a meeting, such as with a project or client
@@ -80,6 +82,13 @@ Commands:
                           speaker:NAME (me is the microphone), from:DATE
                           and to:DATE (2026, 2026-03 or 2026-03-15). Quote
                           a value with spaces: speaker:\"Ada Lovelace\"
+  cleanup TEXT [--styling S] [--structure S] [--context C]
+                          Tidy dictated TEXT with S1-mini, as dictation
+                          cleanup does. Styling: casual, semi-casual,
+                          semi-formal (default) or formal. Structure: prose
+                          or lists (default). Context: general (default) or
+                          email. Needs `models download s1-mini` and a build
+                          with --features cleanup
   devices                 List audio devices
   play FILE [--device NAME]
                           Play a WAV or Opus file, for example into a
@@ -123,6 +132,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let style = match cleanup_style(&mut args) {
+        Ok(style) => style,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         ["record", rest @ ..] => record(&data_dir, speech, compute, rest),
@@ -135,21 +151,16 @@ fn main() -> ExitCode {
             models_status(&data_dir);
             Ok(())
         }
-        ["models", "download"] => models_download(&data_dir, speech),
+        ["models", "download"] => models_download(&data_dir, speech.into()),
         ["models", "download", model] => model
             .parse()
             .map_err(Into::into)
             .and_then(|m| models_download(&data_dir, m)),
-        ["models", "delete", model] => {
-            model
-                .parse()
-                .map_err(Into::into)
-                .and_then(|m: SpeechModel| {
-                    m.delete(&data_dir.models())?;
-                    println!("Deleted {m}");
-                    Ok(())
-                })
-        }
+        ["models", "delete", model] => model.parse().map_err(Into::into).and_then(|m: Pack| {
+            m.delete(&data_dir.models())?;
+            println!("Deleted {m}");
+            Ok(())
+        }),
         ["meetings"] => meetings(&data_dir),
         ["tags"] => tags(&data_dir),
         ["tag", id, tag @ ..] if !tag.is_empty() => {
@@ -166,6 +177,7 @@ fn main() -> ExitCode {
             parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
         }
         ["search", query @ ..] => search(&data_dir, &query.join(" ")),
+        ["cleanup", text @ ..] if !text.is_empty() => cleanup(&data_dir, &text.join(" "), style),
         ["devices"] => devices(),
         ["play", file] => play(Path::new(file), None),
         ["play", file, "--device", device] => play(Path::new(file), Some(device)),
@@ -270,7 +282,7 @@ fn record(data_dir: &DataDir, speech: SpeechModel, compute: Compute, args: &[&st
         Capture::Replay(replay) => config.with_capture(replay),
     };
     let (engine, events) = Engine::start(config)?;
-    let missing = engine.missing_models(speech);
+    let missing = engine.missing_models(speech.into());
     if !missing.is_empty() {
         return Err(format!(
             "{} model file(s) missing; run `monday-cli models download` first",
@@ -347,7 +359,7 @@ fn record(data_dir: &DataDir, speech: SpeechModel, compute: Compute, args: &[&st
 /// Imports a file through the engine, as the desktop does (#16).
 fn import(data_dir: &DataDir, speech: SpeechModel, compute: Compute, file: &Path) -> Result {
     let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
-    if !engine.missing_models(speech).is_empty() {
+    if !engine.missing_models(speech.into()).is_empty() {
         return Err("models missing; run `monday-cli models download` first".into());
     }
     engine.send(Command::ImportFile(file.to_owned()))?;
@@ -474,7 +486,7 @@ fn transcribe(
     let models = LocalModels {
         dir: data_dir.models(),
     };
-    if !models.missing(speech).is_empty() {
+    if !models.missing(speech.into()).is_empty() {
         return Err("models missing; run `monday-cli models download` first".into());
     }
     let audio = Wav::read(path)?.mono(vad::RATE);
@@ -584,13 +596,22 @@ fn models_status(data_dir: &DataDir) {
             file.credit
         );
     }
+    let cleanup = models::CLEANUP;
+    println!("Dictation cleanup:");
+    println!(
+        "  {:9} {:15} {:>4} MB  ({})",
+        state(cleanup.is_installed(&dir)),
+        Pack::CLEANUP_ID,
+        cleanup.size / 1_000_000,
+        cleanup.credit
+    );
 }
 
-fn models_download(data_dir: &DataDir, speech: SpeechModel) -> Result {
+fn models_download(data_dir: &DataDir, pack: Pack) -> Result {
     let dir = data_dir.models();
-    let missing = models::missing(&dir, speech);
+    let missing = models::missing(&dir, pack);
     if missing.is_empty() {
-        println!("{speech} is installed in {}", dir.display());
+        println!("{pack} is installed in {}", dir.display());
         return Ok(());
     }
     let mut last = Instant::now();
@@ -604,7 +625,7 @@ fn models_download(data_dir: &DataDir, speech: SpeechModel) -> Result {
             if last.elapsed() >= Duration::from_millis(500) || p.done == p.total {
                 last = Instant::now();
                 eprint!(
-                    "\rDownloading {speech}: {:.0} / {:.0} MB ({:.0}%)",
+                    "\rDownloading {pack}: {:.0} / {:.0} MB ({:.0}%)",
                     mb(p.done),
                     mb(p.total),
                     p.fraction() * 100.0
@@ -614,7 +635,7 @@ fn models_download(data_dir: &DataDir, speech: SpeechModel) -> Result {
         },
     )?;
     eprintln!();
-    println!("{speech} is installed and verified in {}", dir.display());
+    println!("{pack} is installed and verified in {}", dir.display());
     Ok(())
 }
 
@@ -833,5 +854,38 @@ fn devices() -> Result {
     for device in devices.outputs {
         println!("output (loopback): {device}");
     }
+    Ok(())
+}
+
+/// The style the cleanup flags pick, from the default.
+fn cleanup_style(args: &mut Vec<String>) -> std::result::Result<Style, String> {
+    let mut style = Style::default();
+    if let Some(value) = take_value(args, "--styling") {
+        style.styling = value.parse()?;
+    }
+    if let Some(value) = take_value(args, "--structure") {
+        style.structure = value.parse()?;
+    }
+    if let Some(value) = take_value(args, "--context") {
+        style.context = value.parse()?;
+    }
+    Ok(style)
+}
+
+/// Loads S1-mini, then cleans `text` and says how long each step took.
+fn cleanup(data_dir: &DataDir, text: &str, style: Style) -> Result {
+    let models = LocalModels {
+        dir: data_dir.models(),
+    };
+    if !models.missing(Pack::Cleanup).is_empty() {
+        return Err("S1-mini is missing; run `monday-cli models download s1-mini` first".into());
+    }
+    let started = Instant::now();
+    let mut cleaner = models.cleaner()?;
+    eprintln!("loaded in {:.2?}", started.elapsed());
+    let started = Instant::now();
+    let tidied = cleaner.clean(text, style)?;
+    eprintln!("cleaned in {:.2?}", started.elapsed());
+    println!("{tidied}");
     Ok(())
 }

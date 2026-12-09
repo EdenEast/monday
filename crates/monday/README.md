@@ -11,7 +11,7 @@ You need Node.js 22.12+ (or 20.19+), WebView2 (part of Windows 11), and what the
 ```powershell
 npm.cmd ci
 npm.cmd run tauri -- build --no-bundle -- --locked
-.\src-tauri\target\release\monday.exe
+..\..\target\release\monday.exe
 ```
 
 For development, with the page reloading as you edit:
@@ -32,7 +32,8 @@ npm.cmd run tauri -- dev
 - Tag a meeting with a project or client under its title, or right-click it in the list (long-press on a phone). Tags appear under the search field; pick one to show only its meetings, as with a folder. It combines with a search.
 - `monday.exe toggle` and `monday.exe pause` do the same to the running app.
 - **Dictate into any app** with `Ctrl+Alt+D`. Hold it while you talk and let go to paste the text where you are typing. A short tap starts hands-free; tap again to finish. Escape cancels. A small overlay shows when it is listening and transcribing.
-- **Settings → Dictation** picks the paste keys, a trailing space, pressing Enter, the overlay and where it sits, and how long the speech model stays loaded. `monday.exe dictate` and `monday.exe cancel` start, finish and cancel from a script.
+- **Settings → Dictation** picks the paste keys, a trailing space, pressing Enter, the overlay and where it sits, and how long the speech model stays loaded. Its Cleanup section turns on S1-mini by Superwhisper (0.5 GB), which tidies each dictation on this device: no filler words, fixed punctuation, and lists when you list things. `monday.exe dictate` and `monday.exe cancel` start, finish and cancel from a script.
+- **Settings → Models** downloads, switches and deletes every model in one place: the speech models and S1-mini.
 - **Settings → Words** fixes names and jargon the model gets wrong, such as "cube ernetes" for Kubernetes, in meetings and dictation. Snippets, below them, turn a phrase such as "insert my address" into longer text when you dictate. A meeting transcribed before a word was added offers **Update transcript**.
 - The **Dictation** tab at the top lists your last 10 dictations, in memory only, with Copy. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
 - Windows does not let Monday paste into an app run as administrator. The text then stays on the clipboard, and the overlay says so.
@@ -45,7 +46,7 @@ Set `MONDAY_DATA_DIR` to use another folder. It can run beside your own app. To 
 $env:MONDAY_DATA_DIR = "$env:TEMP\monday-try"
 $env:MONDAY_REPLAY_MIC = "mic.wav"
 $env:MONDAY_REPLAY_SYSTEM = "system.wav"
-.\src-tauri\target\release\monday.exe
+..\..\target\release\monday.exe
 ```
 
 While files are replayed, no device is listed, opened or played to.

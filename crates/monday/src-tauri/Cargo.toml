@@ -28,9 +28,11 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 ts-rs = "=12.0.1"
 
-# One app per process is Android's rule already.
+# One app per process is Android's rule already. Dictation, and so its
+# cleanup with llama.cpp, is desktop only.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+monday-core = { path = "../../core", features = ["cleanup"] }
 
 # Pasting dictation: the clipboard, the paste keys, and the overlay
 # shown without taking focus.

@@ -68,6 +68,8 @@ pub enum Pill {
         loading: bool,
     },
     Transcribing,
+    /// S1-mini is tidying the text.
+    Cleaning,
     Pasted {
         words: u32,
     },
@@ -104,6 +106,7 @@ impl Pill {
             self,
             Self::Listening { .. }
                 | Self::Transcribing
+                | Self::Cleaning
                 | Self::Pasted { .. }
                 | Self::Copied
                 | Self::Cancelled
@@ -113,7 +116,7 @@ impl Pill {
     /// How long it stays. `None` stays until the dictation moves on.
     pub fn lasts(self) -> Option<Duration> {
         match self {
-            Self::Listening { .. } | Self::Transcribing => None,
+            Self::Listening { .. } | Self::Transcribing | Self::Cleaning => None,
             Self::Cancelled => Some(CANCELLED_FOR),
             Self::Blocked | Self::NoPasteTool | Self::NotPasted | Self::KeysHeld => {
                 Some(NOT_PASTED_FOR)
@@ -293,6 +296,11 @@ impl Dictation {
                 if matches!(self.phase, Phase::Listening { .. }) {
                     self.phase = Phase::Transcribing;
                     self.show(Some(Pill::Transcribing));
+                }
+            }
+            DictationEvent::Cleaning => {
+                if self.phase == Phase::Transcribing {
+                    self.show(Some(Pill::Cleaning));
                 }
             }
             DictationEvent::Level(_) => {}

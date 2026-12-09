@@ -25,7 +25,8 @@ use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
-use monday_core::models::{self, ModelFile, SpeechModel};
+use monday_core::cleanup::{Cleaner, Style, Styling};
+use monday_core::models::{ModelFile, Pack, SpeechModel};
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
 use monday_core::search::Query;
@@ -144,15 +145,37 @@ struct FakeModels {
     transcribe_delay: Duration,
     /// How long each diarized block takes.
     diarize_delay: Duration,
+    /// The cleanup model is not downloaded.
+    cleanup_missing: bool,
+    /// Cleanup fails, though its model loads.
+    cleanup_fails: bool,
+    /// The style and text of each cleanup, in order.
+    cleanups: Arc<Mutex<Vec<(Style, String)>>>,
+}
+
+/// Cleans up by ending the text with a full stop.
+struct FakeCleaner {
+    fails: bool,
+    seen: Arc<Mutex<Vec<(Style, String)>>>,
+}
+
+impl Cleaner for FakeCleaner {
+    fn clean(&mut self, text: &str, style: Style) -> Result<String, BoxError> {
+        self.seen.lock().unwrap().push((style, text.to_owned()));
+        if self.fails {
+            return Err("cleanup exploded".into());
+        }
+        Ok(format!("{text}."))
+    }
 }
 
 impl Models for FakeModels {
-    fn missing(&self, speech: SpeechModel) -> Vec<ModelFile> {
-        if self.missing {
-            models::required(speech)
-        } else {
-            vec![]
-        }
+    fn missing(&self, pack: Pack) -> Vec<ModelFile> {
+        let missing = match pack {
+            Pack::Speech(_) => self.missing,
+            Pack::Cleanup => self.missing || self.cleanup_missing,
+        };
+        if missing { pack.files() } else { vec![] }
     }
 
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError> {
@@ -179,6 +202,13 @@ impl Models for FakeModels {
             samples: 0,
             failures: self.diarizer_failures.clone(),
             delay: self.diarize_delay,
+        }))
+    }
+
+    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+        Ok(Box::new(FakeCleaner {
+            fails: self.cleanup_fails,
+            seen: self.cleanups.clone(),
         }))
     }
 }
@@ -456,11 +486,11 @@ fn downloading_an_installed_model_reports_it_ready() {
     let setup = setup();
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     engine
-        .send(Command::DownloadModels(SpeechModel::Orukeet))
+        .send(Command::DownloadModels(SpeechModel::Orukeet.into()))
         .unwrap();
     assert_eq!(
         until(&events, |_| true),
-        [Event::ModelsReady(SpeechModel::Orukeet)]
+        [Event::ModelsReady(SpeechModel::Orukeet.into())]
     );
     engine.shutdown().unwrap();
 }
@@ -478,7 +508,7 @@ fn deleting_a_speech_model_removes_its_files_but_not_the_one_in_use() {
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
 
     engine
-        .send(Command::DeleteSpeechModel(SpeechModel::ParakeetUltra))
+        .send(Command::DeleteModels(SpeechModel::ParakeetUltra.into()))
         .unwrap();
     let refused = until(&events, |_| true);
     assert!(
@@ -488,11 +518,11 @@ fn deleting_a_speech_model_removes_its_files_but_not_the_one_in_use() {
     assert!(ultra.exists());
 
     engine
-        .send(Command::DeleteSpeechModel(SpeechModel::ParakeetV3))
+        .send(Command::DeleteModels(SpeechModel::ParakeetV3.into()))
         .unwrap();
     assert_eq!(
         until(&events, |_| true),
-        [Event::SpeechModelDeleted(SpeechModel::ParakeetV3)]
+        [Event::ModelsDeleted(SpeechModel::ParakeetV3.into())]
     );
     assert!(!v3.exists());
     engine.shutdown().unwrap();
@@ -1837,6 +1867,94 @@ Alex",
 Alex"
                 .into()
         })
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn cleanup_tidies_a_dictation_in_the_chosen_style() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let cleanups = models.cleanups.clone();
+    let style = Style {
+        styling: Styling::Casual,
+        ..Style::default()
+    };
+    let config = config(&setup, models).with_cleanup(Some(style));
+    let (engine, events) = Engine::start(config).unwrap();
+
+    engine.send(Command::StartDictation).unwrap();
+    let seen = dictation(&events);
+    assert_eq!(
+        seen[seen.len() - 2..],
+        [
+            DictationEvent::Cleaning,
+            DictationEvent::Done {
+                text: format!("{}.", SOFT_WORDS.join(" "))
+            },
+        ]
+    );
+    assert_eq!(
+        *cleanups.lock().unwrap(),
+        [(style, SOFT_WORDS.join(" "))]
+    );
+
+    // Turned off, the next dictation is pasted as heard.
+    engine.send(Command::UseCleanup(None)).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events).last(),
+        Some(&DictationEvent::Done {
+            text: SOFT_WORDS.join(" ")
+        })
+    );
+    engine.shutdown().unwrap();
+    assert_eq!(cleanups.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_dictation_is_kept_as_heard_when_cleanup_fails_or_is_not_downloaded() {
+    let setup = setup();
+    for models in [
+        FakeModels {
+            cleanup_fails: true,
+            ..FakeModels::default()
+        },
+        FakeModels {
+            cleanup_missing: true,
+            ..FakeModels::default()
+        },
+    ] {
+        let config = config(&setup, models).with_cleanup(Some(Style::default()));
+        let (engine, events) = Engine::start(config).unwrap();
+        engine.send(Command::StartDictation).unwrap();
+        assert_eq!(
+            dictation(&events).last(),
+            Some(&DictationEvent::Done {
+                text: SOFT_WORDS.join(" ")
+            })
+        );
+        engine.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn the_cleanup_model_is_not_deleted_while_cleanup_is_on() {
+    let setup = setup();
+    let config = config(&setup, FakeModels::default()).with_cleanup(Some(Style::default()));
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::DeleteModels(Pack::Cleanup)).unwrap();
+    let refused = until(&events, |_| true);
+    assert!(
+        matches!(&refused[..], [Event::Error(EngineError::NotAllowed(_))]),
+        "{refused:?}"
+    );
+
+    engine.send(Command::UseCleanup(None)).unwrap();
+    engine.send(Command::DeleteModels(Pack::Cleanup)).unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::ModelsDeleted(Pack::Cleanup)]
     );
     engine.shutdown().unwrap();
 }

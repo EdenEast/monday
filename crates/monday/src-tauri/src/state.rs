@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use monday_core::capture::Notice;
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::MeetingId;
-use monday_core::models::{Progress, SpeechModel};
+use monday_core::models::{Pack, Progress};
 use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
 
@@ -21,17 +21,17 @@ use crate::settings::{PerShortcut, Settings, SettingsChange, Shortcut};
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
 
-/// The speech models, as far as the UI knows.
+/// The models, as far as the UI knows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModelState {
-    /// The speech models Monday can run: their files, and the ones every
-    /// speech model shares, are installed.
-    pub installed: Vec<SpeechModel>,
+    /// The packs whose files are all installed. A speech model's pack
+    /// includes the files every speech model shares.
+    pub installed: Vec<Pack>,
     /// The download running. One runs at a time.
-    pub download: Option<(SpeechModel, Progress)>,
-    /// The last download that failed, and why, until that model downloads
+    pub download: Option<(Pack, Progress)>,
+    /// The last download that failed, and why, until that pack downloads
     /// again.
-    pub failed: Option<(SpeechModel, String)>,
+    pub failed: Option<(Pack, String)>,
 }
 
 /// The recording in progress.
@@ -181,7 +181,7 @@ pub struct Reaction {
 
 impl AppState {
     pub fn new(
-        installed: Vec<SpeechModel>,
+        installed: Vec<Pack>,
         library: Library,
         settings: Settings,
         templates: Vec<Template>,
@@ -365,26 +365,26 @@ impl AppState {
                     self.notes_failure = Some((*meeting, error.clone()));
                 }
             }
-            Event::ModelDownload { speech, progress } => {
-                self.models.download = Some((*speech, *progress));
+            Event::ModelDownload { pack, progress } => {
+                self.models.download = Some((*pack, *progress));
                 if self
                     .models
                     .failed
                     .as_ref()
-                    .is_some_and(|(m, _)| m == speech)
+                    .is_some_and(|(m, _)| m == pack)
                 {
                     self.models.failed = None;
                 }
             }
-            Event::ModelsReady(speech) => {
+            Event::ModelsReady(pack) => {
                 self.models.download = None;
                 self.models.failed = None;
-                if !self.models.installed.contains(speech) {
-                    self.models.installed.push(*speech);
+                if !self.models.installed.contains(pack) {
+                    self.models.installed.push(*pack);
                 }
             }
             Event::DownloadCancelled(_) => self.models.download = None,
-            Event::SpeechModelDeleted(speech) => self.models.installed.retain(|m| m != speech),
+            Event::ModelsDeleted(pack) => self.models.installed.retain(|m| m != pack),
             Event::Dictation(event) => {
                 reaction.paste = self.dictation.apply(event);
                 // The microphone has closed. A recording starting cancels
@@ -396,15 +396,15 @@ impl AppState {
                 let quiet = self.starting || self.is_recording();
                 reaction.chime = (closed && self.settings.chimes && !quiet).then_some(Chime::Stop);
             }
-            Event::Error(EngineError::Download { speech, why }) => {
+            Event::Error(EngineError::Download { pack, why }) => {
                 self.models.download = None;
-                self.models.failed = Some((*speech, why.clone()));
+                self.models.failed = Some((*pack, why.clone()));
                 reaction.show_window = true;
             }
             Event::Error(error) => {
                 // The files went missing since Monday started.
                 if *error == EngineError::ModelsMissing {
-                    let speech = self.settings.speech_model();
+                    let speech = Pack::Speech(self.settings.speech_model());
                     self.models.installed.retain(|m| *m != speech);
                 }
                 self.problem(error.to_string());
@@ -464,7 +464,7 @@ impl AppState {
     pub fn models_ready(&self) -> bool {
         self.models
             .installed
-            .contains(&self.settings.speech_model())
+            .contains(&Pack::Speech(self.settings.speech_model()))
     }
 
     /// Claims the start of a recording. `None` while one is starting or
@@ -612,6 +612,8 @@ impl AppState {
             SettingsChange::OverlayAt(at) => new.overlay_at = at,
             SettingsChange::UnloadSpeechModel(minutes) => new.unload_speech_model = minutes,
             SettingsChange::SpeechModel(speech) => speech.id().clone_into(&mut new.speech_model),
+            SettingsChange::Cleanup(on) => new.cleanup = on,
+            SettingsChange::CleanupStyle(style) => new.cleanup_style = style,
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -632,6 +634,10 @@ impl AppState {
         if new.speech_model() != old.speech_model() {
             log::info!("speech model: {}", new.speech_model());
             commands.push(Command::UseSpeechModel(new.speech_model()));
+        }
+        if new.cleanup() != old.cleanup() {
+            log::info!("dictation cleanup: {:?}", new.cleanup());
+            commands.push(Command::UseCleanup(new.cleanup()));
         }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));
@@ -680,9 +686,9 @@ impl AppState {
         if !self.writing_notes.is_empty() {
             return "Monday: writing notes".into();
         }
-        if let Some((speech, progress)) = &self.models.download {
+        if let Some((pack, progress)) = &self.models.download {
             format!(
-                "Monday: downloading {speech} {:.0}%",
+                "Monday: downloading {pack} {:.0}%",
                 progress.fraction() * 100.0
             )
         } else if !self.models_ready() {
@@ -705,6 +711,8 @@ mod tests {
     use std::time::Duration;
 
     use monday_core::meeting::Source;
+    use monday_core::cleanup::Style;
+    use monday_core::models::SpeechModel;
 
     use super::*;
     use crate::dictation::Pill;
@@ -715,7 +723,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&monday_core::data_dir::DataDir::new(dir.path())).unwrap();
         let installed = if models_ready {
-            vec![SpeechModel::default()]
+            vec![SpeechModel::default().into()]
         } else {
             vec![]
         };
@@ -803,10 +811,10 @@ mod tests {
     #[test]
     fn model_download_progress_and_failure() {
         let (_dir, mut state) = state(false);
-        let ultra = SpeechModel::ParakeetUltra;
+        let ultra = SpeechModel::ParakeetUltra.into();
         assert_eq!(state.summary(), "Monday: models needed");
         state.apply(&Event::ModelDownload {
-            speech: ultra,
+            pack: ultra,
             progress: Progress {
                 done: 25,
                 total: 100,
@@ -815,7 +823,7 @@ mod tests {
         assert_eq!(state.summary(), "Monday: downloading Parakeet Ultra 25%");
         assert_eq!(state.look(), Look::Busy);
         let reaction = state.apply(&Event::Error(EngineError::Download {
-            speech: ultra,
+            pack: ultra,
             why: "offline".into(),
         }));
         assert!(reaction.show_window);
@@ -835,17 +843,17 @@ mod tests {
         assert_eq!(commands, [Command::UseSpeechModel(v2)]);
         assert!(!state.models_ready(), "v2 is not downloaded");
 
-        state.apply(&Event::ModelsReady(v2));
+        state.apply(&Event::ModelsReady(v2.into()));
         assert!(state.models_ready());
-        state.apply(&Event::SpeechModelDeleted(SpeechModel::ParakeetUltra));
-        assert_eq!(state.models.installed, [v2]);
+        state.apply(&Event::ModelsDeleted(SpeechModel::ParakeetUltra.into()));
+        assert_eq!(state.models.installed, [v2.into()]);
 
         // A cancelled download is no longer running, and nothing failed.
         state.apply(&Event::ModelDownload {
-            speech: SpeechModel::Orukeet,
+            pack: Pack::Cleanup,
             progress: Progress { done: 1, total: 2 },
         });
-        state.apply(&Event::DownloadCancelled(SpeechModel::Orukeet));
+        state.apply(&Event::DownloadCancelled(Pack::Cleanup));
         assert_eq!(state.models.download, None);
         assert_eq!(state.models.failed, None);
     }
@@ -961,7 +969,7 @@ mod tests {
         state.models.installed.clear();
         assert_eq!(state.dictate(Dictation::toggle), None);
         assert_eq!(state.dictation.pill, Some(Pill::ModelsMissing));
-        state.apply(&Event::ModelsReady(SpeechModel::default()));
+        state.apply(&Event::ModelsReady(SpeechModel::default().into()));
         assert_eq!(
             state.dictate(Dictation::toggle),
             Some(Command::StartDictation)
@@ -1017,6 +1025,28 @@ mod tests {
         assert_eq!(saved.mic.as_deref(), Some("Headset"));
         assert!(saved.gpu);
         assert_eq!(saved.ollama_url.as_deref(), Some("http://100.64.0.5:11434"));
+    }
+
+    #[test]
+    fn cleanup_is_sent_only_while_on() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        let mut change = |change| state.apply_settings(change, None, &path);
+        let email = Style {
+            context: monday_core::cleanup::Context::Email,
+            ..Style::default()
+        };
+        // Off, a new style changes nothing the engine uses.
+        assert_eq!(change(SettingsChange::CleanupStyle(email)), []);
+        assert_eq!(
+            change(SettingsChange::Cleanup(true)),
+            [Command::UseCleanup(Some(email))]
+        );
+        assert_eq!(
+            change(SettingsChange::CleanupStyle(Style::default())),
+            [Command::UseCleanup(Some(Style::default()))]
+        );
+        assert_eq!(change(SettingsChange::Cleanup(false)), [Command::UseCleanup(None)]);
     }
 
     /// Refuses any keys but the ones it was given.

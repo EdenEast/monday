@@ -1,0 +1,5 @@
+[env]
+# llama.cpp (dictation cleanup) builds through CMake, and ggml wraps its
+# compiler in ccache or sccache when it finds one. On Windows that breaks
+# its debug files (PDBs), so leave caching to cargo.
+GGML_CCACHE = "OFF"

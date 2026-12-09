@@ -1,7 +1,9 @@
 //! Model files (D9): a manifest compiled into the app, and a downloader.
 //!
 //! The speech model is a choice ([`SpeechModel`]); diarization and voice
-//! detection ([`SHARED`]) are the same whichever speech model runs.
+//! detection ([`SHARED`]) are the same whichever speech model runs. The
+//! dictation cleanup model ([`CLEANUP`]) is optional. A [`Pack`] is what
+//! downloads and deletes as one.
 //!
 //! Every file is pinned by URL, size and SHA-256. Downloading is the only
 //! network call Monday makes, and it sends no user data.
@@ -202,15 +204,6 @@ impl SpeechModel {
     pub fn size(self) -> u64 {
         self.files().iter().map(|file| file.size).sum()
     }
-
-    /// Removes the model's folder, with any part-downloaded files. Removing
-    /// a model that is not there succeeds.
-    pub fn delete(self, models: &Path) -> io::Result<()> {
-        match fs::remove_dir_all(self.dir(models)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        }
-    }
 }
 
 impl fmt::Display for SpeechModel {
@@ -273,9 +266,94 @@ pub const VAD: ModelFile = ModelFile {
 /// Files every speech model needs alongside its own.
 pub const SHARED: [ModelFile; 2] = [DIARIZER, VAD];
 
-/// Every file Monday needs to run `speech`.
-pub fn required(speech: SpeechModel) -> Vec<ModelFile> {
-    SHARED.into_iter().chain(speech.files()).collect()
+/// Dictation cleanup: S1-mini, `Q4_K_M`. Its licence asks that it is always
+/// called "S1-mini" by "Superwhisper", with that capitalisation.
+pub const CLEANUP: ModelFile = ModelFile {
+    path: "cleanup/s1-mini-q4_k_m.gguf",
+    size: 484_219_808,
+    sha256: "3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634",
+    url: "https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/34add00a48a2e5d24e5a4ee5405a99620a3a240c/s1-mini-q4_k_m.gguf",
+    credit: "S1-mini by Superwhisper, from Qwen3-0.6B by Alibaba Cloud (Apache-2.0)",
+};
+
+/// What downloads, and deletes, as one: a speech model with the files it
+/// needs, or the cleanup model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pack {
+    Speech(SpeechModel),
+    Cleanup,
+}
+
+impl Pack {
+    /// The cleanup model's [`id`](Self::id).
+    pub const CLEANUP_ID: &str = "s1-mini";
+
+    /// The name on the command line: a speech model's id, or `s1-mini`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Speech(speech) => speech.id(),
+            Self::Cleanup => Self::CLEANUP_ID,
+        }
+    }
+
+    /// Every file it needs. A speech model needs [`SHARED`] too.
+    pub fn files(self) -> Vec<ModelFile> {
+        match self {
+            Self::Speech(speech) => SHARED.into_iter().chain(speech.files()).collect(),
+            Self::Cleanup => vec![CLEANUP],
+        }
+    }
+
+    /// Removes its own files, with any part-downloaded ones, but not the
+    /// [`SHARED`] files other speech models need. Removing one that is not
+    /// there succeeds.
+    pub fn delete(self, models: &Path) -> io::Result<()> {
+        let removed = match self {
+            Self::Speech(speech) => fs::remove_dir_all(speech.dir(models)),
+            Self::Cleanup => fs::remove_file(CLEANUP.local_path(models))
+                .or_else(not_found_is_fine)
+                .and_then(|()| fs::remove_file(CLEANUP.part_path(models))),
+        };
+        removed.or_else(not_found_is_fine)
+    }
+}
+
+fn not_found_is_fine(error: io::Error) -> io::Result<()> {
+    if error.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+impl From<SpeechModel> for Pack {
+    fn from(speech: SpeechModel) -> Self {
+        Self::Speech(speech)
+    }
+}
+
+impl FromStr for Pack {
+    type Err = String;
+
+    /// Parses an [`id`](Self::id).
+    fn from_str(id: &str) -> Result<Self, String> {
+        if id == Self::CLEANUP_ID {
+            return Ok(Self::Cleanup);
+        }
+        id.parse()
+            .map(Self::Speech)
+            .map_err(|error| format!("{error}, or {}", Self::CLEANUP_ID))
+    }
+}
+
+impl fmt::Display for Pack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Speech(speech) => speech.fmt(f),
+            Self::Cleanup => f.write_str("S1-mini"),
+        }
+    }
 }
 
 impl ModelFile {
@@ -294,10 +372,10 @@ impl ModelFile {
     }
 }
 
-/// The files `speech` needs that are not installed yet. Monday can run it
+/// The files `pack` needs that are not installed yet. Monday can run it
 /// once none are missing.
-pub fn missing(models: &Path, speech: SpeechModel) -> Vec<ModelFile> {
-    required(speech)
+pub fn missing(models: &Path, pack: Pack) -> Vec<ModelFile> {
+    pack.files()
         .into_iter()
         .filter(|file| !file.is_installed(models))
         .collect()

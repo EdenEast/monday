@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
-use monday_core::models::{self, DownloadError, ModelFile, Progress, SpeechModel};
+use monday_core::models::{self, DownloadError, ModelFile, Pack, Progress, SpeechModel};
 use sha2::{Digest, Sha256};
 
 /// How the server answers one request.
@@ -189,14 +189,16 @@ fn a_complete_part_is_verified_without_downloading() {
 
 #[test]
 fn the_manifest_pins_every_file() {
-    for speech in SpeechModel::ALL {
-        for file in models::required(speech) {
+    let packs = SpeechModel::ALL.map(Pack::from);
+    for pack in packs.into_iter().chain([Pack::Cleanup]) {
+        for file in pack.files() {
             assert_eq!(file.sha256.len(), 64, "{}", file.path);
             assert!(file.url.starts_with("https://"), "{}", file.path);
             assert!(file.url.contains("/resolve/") || file.url.contains("/v6.2.3/"));
         }
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(models::missing(dir.path(), speech).len(), 5, "{speech}");
+        let expected = if pack == Pack::Cleanup { 1 } else { 5 };
+        assert_eq!(models::missing(dir.path(), pack).len(), expected, "{pack}");
     }
 }
 
@@ -254,13 +256,25 @@ fn ultra_moves_out_of_the_old_asr_folder_without_downloading_again() {
 }
 
 #[test]
-fn deleting_a_speech_model_removes_its_folder_and_tolerates_absence() {
+fn deleting_a_pack_removes_its_own_files_and_tolerates_absence() {
     let dir = tempfile::tempdir().unwrap();
+    let models = dir.path();
     let speech = SpeechModel::ParakeetV2;
     let [encoder, ..] = speech.files();
-    std::fs::create_dir_all(speech.dir(dir.path())).unwrap();
-    std::fs::write(encoder.local_path(dir.path()), "x").unwrap();
-    speech.delete(dir.path()).unwrap();
-    assert!(!speech.dir(dir.path()).exists());
-    speech.delete(dir.path()).unwrap();
+    let cleanup = models::CLEANUP.local_path(models);
+    let shared = models::VAD.local_path(models);
+    for file in [&encoder.local_path(models), &cleanup, &shared] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    }
+    std::fs::write(cleanup.with_extension("gguf.part"), "x").unwrap();
+
+    for pack in [Pack::Speech(speech), Pack::Cleanup] {
+        pack.delete(models).unwrap();
+        pack.delete(models).unwrap();
+    }
+    assert!(!speech.dir(models).exists());
+    assert_eq!(std::fs::read_dir(cleanup.parent().unwrap()).unwrap().count(), 0);
+    // Other speech models still need it.
+    assert!(shared.exists());
 }

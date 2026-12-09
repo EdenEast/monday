@@ -372,7 +372,7 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
   const { models, settings } = overview;
   const { ready } = models;
   const inUse = speechModel(models);
-  const downloading = models.download?.speech === models.inUse ? models.download : null;
+  const downloading = models.download?.pack === models.inUse ? models.download : null;
   return (
     <>
       <button type="button" className="icon-btn welcome-settings" aria-label="Settings" title="Settings" onClick={openSettings}>
@@ -470,7 +470,7 @@ function ModelBanner({ models, download }: { models: Models; download: (speech: 
   if (models.ready) return null;
   const inUse = speechModel(models);
   const { download: running, failed } = models;
-  if (running?.speech === models.inUse) {
+  if (running?.pack === models.inUse) {
     return (
       <div className="banner">
         <span>
@@ -486,7 +486,7 @@ function ModelBanner({ models, download }: { models: Models; download: (speech: 
   return (
     <div className="banner">
       <span>
-        {failed?.speech === models.inUse
+        {failed?.pack === models.inUse
           ? `The ${inUse.name} download failed: ${failed.error}`
           : running
             ? `Monday needs ${inUse.name} to transcribe. Another model is downloading first.`

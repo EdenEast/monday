@@ -22,7 +22,7 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use crate::shell::Shell;
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview,
-    Placeholder, SettingChange, ShortcutName, SpeechModel, TemplateText, WordKind, WordRule,
+    Placeholder, SettingChange, ShortcutName, Pack, TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.
@@ -235,10 +235,10 @@ pub fn delete_meeting(shell: State<'_, Shell>, meeting: u64) {
     shell.send(Command::DeleteMeeting(MeetingId::new(meeting)));
 }
 
-/// Downloads what this speech model still needs.
+/// Downloads what this pack still needs.
 #[tauri::command(async)]
-pub fn download_models(shell: State<'_, Shell>, speech: SpeechModel) {
-    shell.send(Command::DownloadModels(speech.into()));
+pub fn download_models(shell: State<'_, Shell>, pack: Pack) {
+    shell.send(Command::DownloadModels(pack.into()));
 }
 
 #[tauri::command(async)]
@@ -248,8 +248,8 @@ pub fn cancel_model_download(shell: State<'_, Shell>) {
 
 /// The window asks the user first.
 #[tauri::command(async)]
-pub fn delete_speech_model(shell: State<'_, Shell>, speech: SpeechModel) {
-    shell.send(Command::DeleteSpeechModel(speech.into()));
+pub fn delete_models(shell: State<'_, Shell>, pack: Pack) {
+    shell.send(Command::DeleteModels(pack.into()));
 }
 
 /// Asks for an audio file and imports it.

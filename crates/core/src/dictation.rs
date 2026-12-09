@@ -12,8 +12,13 @@
 //! (about 5 s) while a chunk is transcribed or the model loads, so no
 //! speech is lost meanwhile.
 //!
-//! The word list, fixes and snippets both, is applied once to the whole
-//! text, so a phrase split across two chunks still matches.
+//! When cleanup is on, a local language model then tidies the whole text
+//! (see [`crate::cleanup`]). Its model loads with the speech model and
+//! unloads with it. If cleanup fails, the text is pasted as it was heard.
+//!
+//! The word list, fixes and snippets both, is applied last, to the whole
+//! text: a phrase split across two chunks still matches, and the model
+//! never rewrites a snippet.
 
 use std::fmt;
 use std::io;
@@ -27,6 +32,7 @@ use crate::Compute;
 use crate::asr::Transcriber;
 use crate::audio::resample::Resampler;
 use crate::capture::{self, Buffer, Capture, CaptureSource, Feed, Notice, Sinks};
+use crate::cleanup::{Cleaner, Style};
 use crate::engine::Event;
 use crate::meeting::Source;
 use crate::models::SpeechModel;
@@ -52,6 +58,8 @@ pub enum DictationEvent {
     Level(f32),
     /// The microphone is closed and the last speech is being transcribed.
     Transcribing,
+    /// The text is being tidied by the cleanup model.
+    Cleaning,
     /// What was said, with the word list applied. Empty if no speech was
     /// heard.
     Done { text: String },
@@ -94,6 +102,8 @@ pub(crate) enum Request {
         capture: Arc<dyn CaptureSource>,
         speech: SpeechModel,
         compute: Compute,
+        /// Tidies the text in this style; `None` leaves it as heard.
+        cleanup: Option<Style>,
     },
     /// Closes the microphone and reports what was said.
     Stop,
@@ -101,8 +111,10 @@ pub(crate) enum Request {
     Cancel,
     /// Unloads the model after this long unused; `None` keeps it loaded.
     Keep(Option<Duration>),
-    /// Unloads the model now, to free its memory for a recording.
+    /// Unloads the models now, to free their memory for a recording.
     Unload,
+    /// Unloads the cleanup model, which is no longer used.
+    UnloadCleaner,
 }
 
 /// The dictation thread. Dropping it ends the thread without waiting.
@@ -126,6 +138,7 @@ impl Dictation {
             events,
             keep,
             model: None,
+            cleaner: None,
         };
         let thread = thread::Builder::new()
             .name("dictation".into())
@@ -166,18 +179,21 @@ struct Worker {
     keep: Option<Duration>,
     /// The loaded model, which one it is and where it runs.
     model: Option<(SpeechModel, Compute, Box<dyn Transcriber>)>,
+    /// The loaded cleanup model.
+    cleaner: Option<Box<dyn Cleaner>>,
 }
 
 impl Worker {
     fn run(mut self) {
         loop {
-            let idle = self.keep.filter(|_| self.model.is_some());
+            let loaded = self.model.is_some() || self.cleaner.is_some();
+            let idle = self.keep.filter(|_| loaded);
             let request = match idle {
                 Some(keep) => match self.requests.recv_timeout(keep) {
                     Ok(request) => request,
                     Err(RecvTimeoutError::Timeout) => {
-                        log::info!("dictation unused for {keep:?}: unloading the speech model");
-                        self.model = None;
+                        log::info!("dictation unused for {keep:?}: unloading its models");
+                        self.unload();
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -192,8 +208,9 @@ impl Worker {
                     capture,
                     speech,
                     compute,
+                    cleanup,
                 } => {
-                    let event = match self.dictate(capture.as_ref(), speech, compute) {
+                    let event = match self.dictate(capture.as_ref(), speech, compute, cleanup) {
                         Ok(text) => DictationEvent::Done { text },
                         Err(End::Cancelled) => DictationEvent::Cancelled,
                         Err(End::Failed(error)) => DictationEvent::Failed(error),
@@ -204,9 +221,15 @@ impl Worker {
                 // Nothing is listening.
                 Request::Stop | Request::Cancel => {}
                 Request::Keep(keep) => self.keep = keep,
-                Request::Unload => self.model = None,
+                Request::Unload => self.unload(),
+                Request::UnloadCleaner => self.cleaner = None,
             }
         }
+    }
+
+    fn unload(&mut self) {
+        self.model = None;
+        self.cleaner = None;
     }
 
     fn emit(&self, event: DictationEvent) {
@@ -220,6 +243,7 @@ impl Worker {
         source: &dyn CaptureSource,
         speech_model: SpeechModel,
         compute: Compute,
+        cleanup: Option<Style>,
     ) -> Result<String, End> {
         if self
             .model
@@ -248,6 +272,13 @@ impl Worker {
                 started.elapsed().as_secs_f64()
             );
             self.model = Some((speech_model, compute, model));
+        }
+        if cleanup.is_none() {
+            self.cleaner = None;
+        } else if self.cleaner.is_none() {
+            self.load_cleaner();
+        }
+        if loading {
             self.emit(DictationEvent::Listening { loading: false });
         }
 
@@ -295,13 +326,58 @@ impl Worker {
             texts.len(),
             stopped.elapsed().as_secs_f64()
         );
-        let text = texts.join(" ");
+        let text = self.clean(texts.join(" "), cleanup);
+        // A cancel that came during cleanup still wins.
+        self.poll()?;
         // A list that cannot be read must not lose what was said.
         match self.store.word_list() {
             Ok(list) => Ok(list.apply(&text, Use::Dictation)),
             Err(error) => {
                 log::warn!("dictation: could not read the word list: {error}");
                 Ok(text)
+            }
+        }
+    }
+
+    /// Loads the cleanup model. If it cannot load, dictation goes on without
+    /// it, and the next dictation tries again.
+    fn load_cleaner(&mut self) {
+        let started = Instant::now();
+        match self.models.cleaner() {
+            Ok(cleaner) => {
+                log::info!(
+                    "dictation: cleanup model loaded in {:.1} s",
+                    started.elapsed().as_secs_f64()
+                );
+                self.cleaner = Some(cleaner);
+            }
+            Err(error) => log::warn!("dictation: no cleanup, the model did not load: {error}"),
+        }
+    }
+
+    /// `text` tidied in `style`. Text that cannot be tidied is kept as it
+    /// was heard, so cleanup never loses a dictation. Empty if it was only
+    /// filler, such as "um".
+    fn clean(&mut self, text: String, style: Option<Style>) -> String {
+        let (Some(style), Some(cleaner)) = (style, &mut self.cleaner) else {
+            return text;
+        };
+        if text.is_empty() {
+            return text;
+        }
+        let _ = self.events.send(Event::Dictation(DictationEvent::Cleaning));
+        let started = Instant::now();
+        match cleaner.clean(&text, style) {
+            Ok(tidied) => {
+                log::info!(
+                    "dictation: cleaned up in {:.2} s",
+                    started.elapsed().as_secs_f64()
+                );
+                tidied
+            }
+            Err(error) => {
+                log::warn!("dictation: cleanup failed, keeping the text as heard: {error}");
+                text
             }
         }
     }
@@ -313,8 +389,9 @@ impl Worker {
                 Ok(Request::Stop) => return Ok(true),
                 Ok(Request::Cancel) => return Err(End::Cancelled),
                 Ok(Request::Keep(keep)) => self.keep = keep,
-                // One dictation at a time; a recording cancels first.
-                Ok(Request::Start { .. } | Request::Unload) => {}
+                // One dictation at a time; a recording cancels first. A
+                // cleaner turned off mid-dictation goes on the next one.
+                Ok(Request::Start { .. } | Request::Unload | Request::UnloadCleaner) => {}
                 Err(TryRecvError::Empty) => return Ok(false),
                 Err(TryRecvError::Disconnected) => return Err(End::Quit),
             }

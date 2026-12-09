@@ -14,6 +14,9 @@ use std::time::Duration;
 
 use global_hotkey::hotkey::HotKey;
 use monday_core::capture::cpal::CpalSource;
+use monday_core::cleanup::Style;
+#[cfg(test)]
+use monday_core::cleanup::Styling;
 use monday_core::models::SpeechModel;
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, TemplateId};
 use monday_core::{Compute, NotesSetup};
@@ -178,6 +181,8 @@ pub enum SettingsChange {
     /// Minutes; `None` keeps the model loaded.
     UnloadSpeechModel(Option<u16>),
     SpeechModel(SpeechModel),
+    Cleanup(bool),
+    CleanupStyle(Style),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +254,22 @@ pub struct Settings {
     /// The speech-to-text model, by id. Text, so a model this version does
     /// not know is kept.
     pub speech_model: String,
+    /// Tidies dictations with S1-mini, once it is downloaded.
+    pub cleanup: bool,
+    /// How S1-mini tidies them. A style a later version wrote, which this
+    /// one does not know, is the default.
+    #[serde(deserialize_with = "or_default")]
+    pub cleanup_style: Style,
+}
+
+/// `T`, or its default if the value is not one this version knows.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(value).unwrap_or_default())
 }
 
 impl Default for Settings {
@@ -280,6 +301,8 @@ impl Default for Settings {
             overlay_at: OverlayAt::default(),
             unload_speech_model: None,
             speech_model: SpeechModel::default().id().to_owned(),
+            cleanup: false,
+            cleanup_style: Style::default(),
         }
     }
 }
@@ -316,6 +339,11 @@ impl Settings {
     /// default.
     pub fn speech_model(&self) -> SpeechModel {
         self.speech_model.parse().unwrap_or_default()
+    }
+
+    /// The style dictations are tidied in; `None` while cleanup is off.
+    pub fn cleanup(&self) -> Option<Style> {
+        self.cleanup.then_some(self.cleanup_style)
     }
 
     /// How long dictation keeps its speech model unused; `None` keeps it.
@@ -512,7 +540,11 @@ mod tests {
 
     #[test]
     fn an_unknown_speech_model_runs_the_default_but_is_kept() {
-        let settings: Settings = serde_json::from_str(r#"{"speech_model": "whisper-9"}"#).unwrap();
+        let settings: Settings = serde_json::from_str(
+            r#"{"speech_model": "whisper-9", "cleanup_style": {"styling": "pirate"}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.cleanup_style, Style::default());
         assert_eq!(settings.speech_model(), SpeechModel::ParakeetUltra);
         assert_eq!(settings.speech_model, "whisper-9");
         let chosen: Settings = serde_json::from_str(r#"{"speech_model": "parakeet-v2"}"#).unwrap();
@@ -550,6 +582,11 @@ mod tests {
             overlay_at: OverlayAt::Top,
             unload_speech_model: Some(5),
             speech_model: "orukeet".to_owned(),
+            cleanup: true,
+            cleanup_style: Style {
+                styling: Styling::Casual,
+                ..Style::default()
+            },
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));

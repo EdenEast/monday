@@ -18,7 +18,7 @@ import { launch, powershell, sleep, until } from "./app.mjs";
 
 const { values: options } = parseArgs({ options: {
   models: { type: "string" },
-  exe: { type: "string", default: path.join(import.meta.dirname, "../src-tauri/target/debug/monday.exe") },
+  exe: { type: "string", default: path.join(import.meta.dirname, "../../../target/debug/monday.exe") },
   out: { type: "string", default: path.join(os.tmpdir(), "monday-verify") },
 } });
 if (!options.models || !fs.existsSync(path.join(options.models, "asr/encoder-model.int8.onnx"))) {

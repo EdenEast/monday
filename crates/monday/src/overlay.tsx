@@ -5,7 +5,7 @@ import "@fontsource-variable/inter";
 import "./styles/overlay.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { AudioLines, Check, Clipboard, Ear, Hourglass, MicOff, TriangleExclamationPoint, X } from "lucide-react";
+import { AudioLines, Check, Clipboard, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
 import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { OverlayView, Pill } from "./bindings";
@@ -70,6 +70,8 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
     }
     case "transcribing":
       return <Shell icon={<><AudioLines size={16} aria-hidden="true" /><span className="busy" /></>} label="Transcribing…" end={stop} />;
+    case "cleaning":
+      return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>} label="Tidying up…" end={stop} />;
     case "pasted":
       return <Shell tone="ok" icon={<Check size={17} aria-hidden="true" />}
         label={`Paste sent · ${pill.words} ${pill.words === 1 ? "word" : "words"}`} />;

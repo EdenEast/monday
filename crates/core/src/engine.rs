@@ -23,9 +23,10 @@
 //!   the user turned that on and the provider keeps the transcript on the
 //!   device (D4);
 //! - the dictation thread turns speech into text for other apps (see
-//!   [`crate::dictation`]). It keeps its own speech model loaded between
-//!   dictations. Dictation waits while a meeting records: starting a
-//!   recording cancels any dictation and unloads that model.
+//!   [`crate::dictation`]). It keeps its own speech model, and the cleanup
+//!   model when cleanup is on, loaded between dictations. Dictation waits
+//!   while a meeting records: starting a recording cancels any dictation
+//!   and unloads those models.
 //!
 //! On start, meetings left `Recording` by a crash become `Interrupted`
 //! (D14) and can be finalised with [`Command::ProcessMeeting`]. Meetings
@@ -51,7 +52,8 @@ use crate::import;
 use crate::meeting::{
     MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, SpeakerId, Track,
 };
-use crate::models::{self, ModelFile, Progress, SpeechModel};
+use crate::cleanup::Style;
+use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
 use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
 use crate::store::{self, Store, StoreError};
@@ -79,6 +81,9 @@ pub struct Config {
     /// How long dictation keeps its speech model loaded when unused;
     /// `None`, the default, keeps it loaded.
     pub keep_speech_model: Option<Duration>,
+    /// Tidies dictations in this style once the cleanup model is
+    /// downloaded. `None`, the default, pastes them as heard.
+    pub cleanup: Option<Style>,
 }
 
 /// Who writes meeting notes, and whether they are written without asking.
@@ -106,6 +111,7 @@ impl Config {
             compute: Compute::Cpu,
             notes: NotesSetup::default(),
             keep_speech_model: None,
+            cleanup: None,
         }
     }
 
@@ -140,6 +146,12 @@ impl Config {
     }
 
     #[must_use]
+    pub fn with_cleanup(mut self, cleanup: Option<Style>) -> Self {
+        self.cleanup = cleanup;
+        self
+    }
+
+    #[must_use]
     pub fn with_models(mut self, models: impl Models + 'static) -> Self {
         self.models = Arc::new(models);
         self
@@ -160,18 +172,19 @@ pub enum Command {
     ResumeRecording,
     /// Finalises an `Interrupted` meeting or retries a `Failed` one.
     ProcessMeeting(MeetingId),
-    /// Downloads the files this speech model, and the models every speech
-    /// model shares, still need (D9). One download runs at a time.
-    DownloadModels(SpeechModel),
+    /// Downloads the files this pack still needs (D9). A speech model's
+    /// pack includes the models every speech model shares. One download
+    /// runs at a time.
+    DownloadModels(Pack),
     /// Stops the running download. Its finished files are kept, and a
     /// part-downloaded file resumes next time.
     CancelDownload,
     /// Transcribes with this model from the next recording, import or
     /// dictation on. A recording in progress keeps its model.
     UseSpeechModel(SpeechModel),
-    /// Deletes a speech model's files. Not the one in use, nor one
-    /// downloading.
-    DeleteSpeechModel(SpeechModel),
+    /// Deletes a pack's own files. Not the speech model in use, nor the
+    /// cleanup model while cleanup is on, nor one downloading.
+    DeleteModels(Pack),
     RenameMeeting {
         meeting: MeetingId,
         title: Option<String>,
@@ -240,6 +253,10 @@ pub enum Command {
     /// Unloads dictation's speech model after this long unused; `None`
     /// keeps it loaded.
     KeepSpeechModel(Option<Duration>),
+    /// Tidies dictations in this style from the next one on; `None` pastes
+    /// them as heard. Without the cleanup model, dictations are pasted as
+    /// heard either way.
+    UseCleanup(Option<Style>),
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -321,14 +338,14 @@ pub enum Event {
     },
     /// A download's progress, in bytes.
     ModelDownload {
-        speech: SpeechModel,
+        pack: Pack,
         progress: Progress,
     },
-    /// Every file this speech model needs is installed.
-    ModelsReady(SpeechModel),
+    /// Every file this pack needs is installed.
+    ModelsReady(Pack),
     /// The download stopped on request.
-    DownloadCancelled(SpeechModel),
-    SpeechModelDeleted(SpeechModel),
+    DownloadCancelled(Pack),
+    ModelsDeleted(Pack),
     /// A dictation's progress and its text.
     Dictation(DictationEvent),
     /// Something failed. The engine keeps running.
@@ -357,7 +374,7 @@ pub enum EngineError {
     Transcription(String),
     Store(String),
     Download {
-        speech: SpeechModel,
+        pack: Pack,
         why: String,
     },
 }
@@ -375,7 +392,7 @@ impl fmt::Display for EngineError {
             Self::Audio(why) => write!(f, "audio problem: {why}"),
             Self::Transcription(why) => write!(f, "transcription problem: {why}"),
             Self::Store(why) => write!(f, "could not save: {why}"),
-            Self::Download { speech, why } => write!(f, "downloading {speech} failed: {why}"),
+            Self::Download { pack, why } => write!(f, "downloading {pack} failed: {why}"),
         }
     }
 }
@@ -466,10 +483,10 @@ impl Engine {
         &self.config.data_dir
     }
 
-    /// Files `speech` still needs. Recording needs none missing for the
-    /// model in use.
-    pub fn missing_models(&self, speech: SpeechModel) -> Vec<ModelFile> {
-        self.config.models.missing(speech)
+    /// Files `pack` still needs. Recording needs none missing for the
+    /// speech model in use.
+    pub fn missing_models(&self, pack: Pack) -> Vec<ModelFile> {
+        self.config.models.missing(pack)
     }
 
     /// Stops the engine and waits for its threads.
@@ -566,7 +583,7 @@ struct EngineThread {
 
 /// The model download running, or just finished.
 struct Download {
-    speech: SpeechModel,
+    pack: Pack,
     cancel: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
@@ -640,7 +657,7 @@ impl EngineThread {
 
     /// Files the speech model in use still needs.
     fn missing_models(&self) -> Vec<ModelFile> {
-        self.config.models.missing(self.config.speech)
+        self.config.models.missing(Pack::Speech(self.config.speech))
     }
 
     fn emit(&self, event: Event) {
@@ -704,7 +721,7 @@ impl EngineThread {
             Command::PauseRecording => self.pause(),
             Command::ResumeRecording => self.resume(),
             Command::ProcessMeeting(meeting) => self.process(meeting),
-            Command::DownloadModels(speech) => self.download_models(speech),
+            Command::DownloadModels(pack) => self.download_models(pack),
             Command::CancelDownload => {
                 if let Some(download) = self.download.as_ref().filter(|d| d.is_running()) {
                     download.cancel.store(true, Ordering::Relaxed);
@@ -717,7 +734,7 @@ impl EngineThread {
                 self.dictate(dictation::Request::Unload);
                 Ok(())
             }
-            Command::DeleteSpeechModel(speech) => self.delete_speech_model(speech),
+            Command::DeleteModels(pack) => self.delete_models(pack),
             Command::RenameMeeting { meeting, title } => {
                 self.store.rename_meeting(meeting, title.as_deref())?;
                 self.emit(Event::MeetingChanged { meeting });
@@ -794,6 +811,10 @@ impl EngineThread {
                 self.dictate(dictation::Request::Keep(keep));
                 Ok(())
             }
+            Command::UseCleanup(cleanup) => {
+                self.use_cleanup(cleanup);
+                Ok(())
+            }
         }
     }
 
@@ -811,8 +832,20 @@ impl EngineThread {
                 capture: self.config.capture.clone(),
                 speech: self.config.speech,
                 compute: self.config.compute,
+                cleanup: self
+                    .config
+                    .cleanup
+                    .filter(|_| self.config.models.missing(Pack::Cleanup).is_empty()),
             }),
         }
+    }
+
+    fn use_cleanup(&mut self, cleanup: Option<Style>) {
+        if cleanup.is_none() {
+            // Frees its memory, and its file for deleting.
+            self.dictate(dictation::Request::UnloadCleaner);
+        }
+        self.config.cleanup = cleanup;
     }
 
     fn dictate(&self, request: dictation::Request) {
@@ -1189,23 +1222,23 @@ impl EngineThread {
         Ok(())
     }
 
-    fn download_models(&mut self, speech: SpeechModel) -> Result<(), EngineError> {
+    fn download_models(&mut self, pack: Pack) -> Result<(), EngineError> {
         if let Some(running) = self.download.as_ref().filter(|d| d.is_running()) {
-            return if running.speech == speech {
+            return if running.pack == pack {
                 Ok(())
             } else {
                 Err(EngineError::NotAllowed(format!(
                     "{} is downloading; wait for it or cancel it first",
-                    running.speech
+                    running.pack
                 )))
             };
         }
         if let Some(done) = self.download.take() {
             let _ = done.thread.join();
         }
-        let missing = self.config.models.missing(speech);
+        let missing = self.config.models.missing(pack);
         if missing.is_empty() {
-            self.emit(Event::ModelsReady(speech));
+            self.emit(Event::ModelsReady(pack));
             return Ok(());
         }
         let dir = self.config.data_dir.models();
@@ -1217,48 +1250,50 @@ impl EngineThread {
                 let due = last.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY);
                 if due || progress.done == progress.total {
                     last = Some(Instant::now());
-                    let _ = events.send(Event::ModelDownload { speech, progress });
+                    let _ = events.send(Event::ModelDownload { pack, progress });
                 }
             });
             let _ = events.send(match result {
-                Ok(()) => Event::ModelsReady(speech),
-                Err(models::DownloadError::Cancelled) => Event::DownloadCancelled(speech),
+                Ok(()) => Event::ModelsReady(pack),
+                Err(models::DownloadError::Cancelled) => Event::DownloadCancelled(pack),
                 Err(error) => Event::Error(EngineError::Download {
-                    speech,
+                    pack,
                     why: error.to_string(),
                 }),
             });
         })?;
         self.download = Some(Download {
-            speech,
+            pack,
             cancel,
             thread,
         });
         Ok(())
     }
 
-    fn delete_speech_model(&self, speech: SpeechModel) -> Result<(), EngineError> {
-        if speech == self.config.speech {
-            return Err(EngineError::NotAllowed(format!(
-                "{speech} is in use; pick another model before deleting it"
-            )));
+    fn delete_models(&self, pack: Pack) -> Result<(), EngineError> {
+        let in_use = match pack {
+            Pack::Speech(speech) => speech == self.config.speech,
+            Pack::Cleanup => self.config.cleanup.is_some(),
+        };
+        if in_use {
+            return Err(EngineError::NotAllowed(match pack {
+                Pack::Speech(_) => format!("{pack} is in use; pick another model before deleting it"),
+                Pack::Cleanup => format!("{pack} is in use; turn cleanup off before deleting it"),
+            }));
         }
         if self
             .download
             .as_ref()
-            .is_some_and(|d| d.speech == speech && d.is_running())
+            .is_some_and(|d| d.pack == pack && d.is_running())
         {
             return Err(EngineError::NotAllowed(format!(
-                "{speech} is downloading; cancel it before deleting it"
+                "{pack} is downloading; cancel it before deleting it"
             )));
         }
-        speech
-            .delete(&self.config.data_dir.models())
-            .map_err(|error| {
-                EngineError::NotAllowed(format!("could not delete {speech}: {error}"))
-            })?;
-        log::info!("deleted the {speech} speech model");
-        self.emit(Event::SpeechModelDeleted(speech));
+        pack.delete(&self.config.data_dir.models())
+            .map_err(|error| EngineError::NotAllowed(format!("could not delete {pack}: {error}")))?;
+        log::info!("deleted {pack}");
+        self.emit(Event::ModelsDeleted(pack));
         Ok(())
     }
 }

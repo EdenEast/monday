@@ -35,7 +35,7 @@ use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::dictation::DictationEvent;
 use monday_core::meeting::{MeetingId, MeetingState};
-use monday_core::models::{self, SpeechModel};
+use monday_core::models::{self, Pack, SpeechModel};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
@@ -128,7 +128,8 @@ impl Shell {
             .with_compute(settings.compute())
             .with_notes(settings.notes_setup())
             .with_keep_speech_model(settings.keep_speech_model())
-            .with_speech(settings.speech_model());
+            .with_speech(settings.speech_model())
+            .with_cleanup(settings.cleanup());
         let config = match replay {
             Some(files) => {
                 log::info!("replaying files instead of recording: {files:?}");
@@ -139,8 +140,10 @@ impl Shell {
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
         let installed = SpeechModel::ALL
+            .map(Pack::from)
             .into_iter()
-            .filter(|speech| engine.missing_models(*speech).is_empty())
+            .chain([Pack::Cleanup])
+            .filter(|pack| engine.missing_models(*pack).is_empty())
             .collect();
         let mut state = AppState::new(installed, library, settings, templates);
         if let Some(problem) = settings_problem {
@@ -189,7 +192,7 @@ impl Shell {
             self.read(|state| (!state.models_ready()).then(|| state.settings.speech_model()));
         if let Some(speech) = missing {
             log::info!("{speech} missing: downloading");
-            self.send(Command::DownloadModels(speech));
+            self.send(Command::DownloadModels(speech.into()));
         }
     }
 

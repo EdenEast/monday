@@ -22,10 +22,12 @@
 //!   and export to Markdown or plain text.
 //! - [`notes`]: meeting notes written by a language model.
 //! - [`word_list`]: fixes for misheard words, and snippets for dictation.
+//! - [`cleanup`]: dictation tidied by a local language model.
 
 pub mod asr;
 pub mod audio;
 pub mod capture;
+pub mod cleanup;
 pub mod clock;
 pub mod data_dir;
 pub mod dedupe;

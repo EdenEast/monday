@@ -104,7 +104,7 @@ pub fn run() {
             commands::delete_meeting,
             commands::download_models,
             commands::cancel_model_download,
-            commands::delete_speech_model,
+            commands::delete_models,
             commands::choose_import,
             commands::cancel_import,
             commands::render,

@@ -46,16 +46,17 @@ use crate::dedupe;
 use crate::diarize::{self, Diarizer, Sortformer};
 use crate::engine::{EngineError, Event};
 use crate::meeting::{MeetingId, MeetingState, Source, Span};
-use crate::models::{self, ModelFile, SpeechModel};
+use crate::cleanup::Cleaner;
+use crate::models::{self, ModelFile, Pack, SpeechModel};
 use crate::store::{NewSegment, Processed, Store};
 use crate::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
 /// Builds the models the pipeline runs. [`LocalModels`] is the real one;
 /// tests substitute fakes.
 pub trait Models: Send + Sync {
-    /// Files that still need downloading to run `speech`. Recording needs
-    /// none missing.
-    fn missing(&self, speech: SpeechModel) -> Vec<ModelFile>;
+    /// Files that still need downloading to run `pack`. Recording needs
+    /// none of the speech model's missing.
+    fn missing(&self, pack: Pack) -> Vec<ModelFile>;
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError>;
     /// Speech-to-text with `speech`, run on `compute`.
     fn transcriber(
@@ -65,6 +66,8 @@ pub trait Models: Send + Sync {
     ) -> Result<Box<dyn Transcriber>, BoxError>;
     /// Diarization, run on `compute`.
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError>;
+    /// The dictation cleanup model.
+    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError>;
 }
 
 /// The downloaded models in a models folder.
@@ -74,8 +77,8 @@ pub struct LocalModels {
 }
 
 impl Models for LocalModels {
-    fn missing(&self, speech: SpeechModel) -> Vec<ModelFile> {
-        models::missing(&self.dir, speech)
+    fn missing(&self, pack: Pack) -> Vec<ModelFile> {
+        models::missing(&self.dir, pack)
     }
 
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError> {
@@ -97,6 +100,17 @@ impl Models for LocalModels {
 
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
         Ok(Box::new(Sortformer::load(&self.dir, compute)?))
+    }
+
+    #[cfg(feature = "cleanup")]
+    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+        let path = models::CLEANUP.local_path(&self.dir);
+        Ok(Box::new(crate::cleanup::llama::Llama::load(&path)?))
+    }
+
+    #[cfg(not(feature = "cleanup"))]
+    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+        Err("this build of Monday cannot clean up dictations".into())
     }
 }
 

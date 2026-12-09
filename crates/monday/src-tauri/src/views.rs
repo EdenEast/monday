@@ -13,6 +13,7 @@ use crate::state::AppState;
 use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
+use monday_core::cleanup;
 use monday_core::models;
 use monday_core::notes::{self, TemplateId};
 use monday_core::transcript::{self, Row};
@@ -141,8 +142,8 @@ pub struct Import {
     pub status: String,
 }
 
-/// The speech models: which runs, which are on this device, and the
-/// download running.
+/// The models: which speech model runs, which models are on this device,
+/// and the download running.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
@@ -153,6 +154,8 @@ pub struct Models {
     pub ready: bool,
     /// Every model Monday offers, in order.
     pub speech: Vec<SpeechModelInfo>,
+    /// The dictation cleanup model.
+    pub cleanup: CleanupModelInfo,
     pub download: Option<ModelDownload>,
     pub failed: Option<ModelFailure>,
 }
@@ -191,6 +194,58 @@ impl From<SpeechModel> for models::SpeechModel {
     }
 }
 
+/// What downloads as one: a speech model with the files every speech model
+/// shares, or the cleanup model. Mirrors `monday_core::models::Pack` by its
+/// id, so the window sees one string: a speech model's id, or "s1-mini".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum Pack {
+    Speech(SpeechModel),
+    Cleanup(CleanupModel),
+}
+
+/// The cleanup model's id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum CleanupModel {
+    S1Mini,
+}
+
+impl From<models::Pack> for Pack {
+    fn from(pack: models::Pack) -> Self {
+        match pack {
+            models::Pack::Speech(speech) => Self::Speech(speech.into()),
+            models::Pack::Cleanup => Self::Cleanup(CleanupModel::S1Mini),
+        }
+    }
+}
+
+impl From<Pack> for models::Pack {
+    fn from(pack: Pack) -> Self {
+        match pack {
+            Pack::Speech(speech) => Self::Speech(speech.into()),
+            Pack::Cleanup(CleanupModel::S1Mini) => Self::Cleanup,
+        }
+    }
+}
+
+/// The dictation cleanup model. Its licence asks that it is always named
+/// "S1-mini" by "Superwhisper".
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct CleanupModelInfo {
+    pub id: Pack,
+    pub name: String,
+    pub credit: String,
+    /// Bytes on disk.
+    #[ts(type = "number")]
+    pub size: u64,
+    pub installed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
@@ -211,7 +266,7 @@ pub struct SpeechModelInfo {
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct ModelDownload {
-    pub speech: SpeechModel,
+    pub pack: Pack,
     #[ts(type = "number")]
     pub done: u64,
     #[ts(type = "number")]
@@ -221,7 +276,7 @@ pub struct ModelDownload {
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct ModelFailure {
-    pub speech: SpeechModel,
+    pub pack: Pack,
     pub error: String,
 }
 
@@ -261,6 +316,10 @@ pub struct Settings {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate preference"
+)]
 pub struct DictationSettings {
     pub paste_with: PasteWith,
     pub paste_space: bool,
@@ -269,6 +328,42 @@ pub struct DictationSettings {
     pub overlay_at: OverlayAt,
     /// Minutes; `null` keeps the speech model loaded.
     pub unload_speech_model: Option<u16>,
+    /// Tidies dictations with S1-mini, once it is downloaded.
+    pub cleanup: bool,
+    pub cleanup_style: CleanupStyle,
+}
+
+/// How S1-mini tidies a dictation. Mirrors `monday_core::cleanup::Style`,
+/// whose values serialize the same.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct CleanupStyle {
+    #[ts(type = r#""casual" | "semi-casual" | "semi-formal" | "formal""#)]
+    pub styling: cleanup::Styling,
+    #[ts(type = r#""prose" | "lists""#)]
+    pub structure: cleanup::Structure,
+    #[ts(type = r#""general" | "email""#)]
+    pub context: cleanup::Context,
+}
+
+impl From<cleanup::Style> for CleanupStyle {
+    fn from(style: cleanup::Style) -> Self {
+        Self {
+            styling: style.styling,
+            structure: style.structure,
+            context: style.context,
+        }
+    }
+}
+
+impl From<CleanupStyle> for cleanup::Style {
+    fn from(style: CleanupStyle) -> Self {
+        Self {
+            styling: style.styling,
+            structure: style.structure,
+            context: style.context,
+        }
+    }
 }
 
 /// What the dictation overlay shows.
@@ -559,6 +654,12 @@ pub enum SettingChange {
     SpeechModel {
         speech: SpeechModel,
     },
+    Cleanup {
+        on: bool,
+    },
+    CleanupStyle {
+        style: CleanupStyle,
+    },
 }
 
 /// Keys held with a key press.
@@ -619,6 +720,8 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::OverlayAt { at } => Self::OverlayAt(at),
             SettingChange::UnloadSpeechModel { minutes } => Self::UnloadSpeechModel(minutes),
             SettingChange::SpeechModel { speech } => Self::SpeechModel(speech.into()),
+            SettingChange::Cleanup { on } => Self::Cleanup(on),
+            SettingChange::CleanupStyle { style } => Self::CleanupStyle(style.into()),
         }
     }
 }
@@ -703,14 +806,21 @@ impl Overview {
                         about: speech.about().to_owned(),
                         credit: speech.files()[0].credit.to_owned(),
                         size: speech.size(),
-                        installed: state.models.installed.contains(&speech),
+                        installed: state.models.installed.contains(&speech.into()),
                     })
                     .collect(),
+                cleanup: CleanupModelInfo {
+                    id: models::Pack::Cleanup.into(),
+                    name: models::Pack::Cleanup.to_string(),
+                    credit: models::CLEANUP.credit.to_owned(),
+                    size: models::CLEANUP.size,
+                    installed: state.models.installed.contains(&models::Pack::Cleanup),
+                },
                 download: state
                     .models
                     .download
-                    .map(|(speech, progress)| ModelDownload {
-                        speech: speech.into(),
+                    .map(|(pack, progress)| ModelDownload {
+                        pack: pack.into(),
                         done: progress.done,
                         total: progress.total,
                     }),
@@ -718,8 +828,8 @@ impl Overview {
                     .models
                     .failed
                     .as_ref()
-                    .map(|(speech, error)| ModelFailure {
-                        speech: (*speech).into(),
+                    .map(|(pack, error)| ModelFailure {
+                        pack: (*pack).into(),
                         error: error.clone(),
                     }),
             },
@@ -813,6 +923,8 @@ impl Settings {
                 overlay: settings.dictation_overlay,
                 overlay_at: settings.overlay_at,
                 unload_speech_model: settings.unload_speech_model,
+                cleanup: settings.cleanup,
+                cleanup_style: settings.cleanup_style.into(),
             },
             notes: NotesSettings {
                 choice: settings.notes,
@@ -948,6 +1060,21 @@ mod tests {
             );
             assert_eq!(models::SpeechModel::from(mirror), speech);
         }
+        // The TypeScript unions list every value the core has.
+        let decl = CleanupStyle::decl(&ts_rs::Config::default());
+        let values = cleanup::Styling::ALL.iter().map(|v| v.value());
+        let values = values.chain(cleanup::Structure::ALL.iter().map(|v| v.value()));
+        for value in values.chain(cleanup::Context::ALL.iter().map(|v| v.value())) {
+            assert!(decl.contains(&format!("\"{value}\"")), "{value} in {decl}");
+        }
+        let packs = models::SpeechModel::ALL.map(models::Pack::from);
+        for pack in packs.into_iter().chain([models::Pack::Cleanup]) {
+            let mirror = Pack::from(pack);
+            let json = serde_json::to_string(&mirror).unwrap();
+            assert_eq!(json, format!("\"{}\"", pack.id()));
+            assert_eq!(serde_json::from_str::<Pack>(&json).unwrap(), mirror);
+            assert_eq!(models::Pack::from(mirror), pack);
+        }
     }
 
     fn setup() -> (tempfile::TempDir, Store, AppState) {
@@ -955,7 +1082,7 @@ mod tests {
         let data = DataDir::new(dir.path());
         let store = Store::open(&data).unwrap();
         let library = Library::open(&data).unwrap();
-        let installed = vec![models::SpeechModel::default()];
+        let installed = vec![models::SpeechModel::default().into()];
         let state = AppState::new(
             installed,
             library,

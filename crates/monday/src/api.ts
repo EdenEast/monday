@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, NotesChoice, Overview, SettingChange, ShortcutName,
-  SpeechModel, TemplateText, WordKind, WordRule,
+  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, NotesChoice, Overview, Pack, SettingChange, ShortcutName,
+  TemplateText, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -47,11 +47,11 @@ export const api = {
   /** Leaves the meeting being listened to. */
   stopPlayback: () => invoke<void>("stop_playback"),
 
-  /** Downloads what this speech model still needs. One download runs at a time. */
-  downloadModels: (speech: SpeechModel) => invoke<void>("download_models", { speech }),
+  /** Downloads what this speech model, or the cleanup model, still needs. One download runs at a time. */
+  downloadModels: (pack: Pack) => invoke<void>("download_models", { pack }),
   cancelModelDownload: () => invoke<void>("cancel_model_download"),
-  /** Not the model in use; ask the user first. */
-  deleteSpeechModel: (speech: SpeechModel) => invoke<void>("delete_speech_model", { speech }),
+  /** Not the speech model in use, nor the cleanup model while cleanup is on; ask the user first. */
+  deleteModels: (pack: Pack) => invoke<void>("delete_models", { pack }),
   chooseImport: () => invoke<void>("choose_import"),
   cancelImport: () => invoke<void>("cancel_import"),
   dismissProblems: () => invoke<void>("dismiss_problems"),

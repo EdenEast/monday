@@ -14,7 +14,7 @@ build:
 # Build Monday and run it on your meetings
 [working-directory: 'crates/monday']
 run: build
-    ./src-tauri/target/release/monday
+    ../../target/release/monday
 
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"

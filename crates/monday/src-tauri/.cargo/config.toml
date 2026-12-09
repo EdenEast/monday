@@ -1,0 +1,8 @@
+[build]
+# Build into the repository's `target` folder, beside the CLI, rather than
+# `src-tauri/target`. llama.cpp (dictation cleanup) builds with MSBuild on
+# Windows, whose files nest about 190 characters under the checkout; the
+# shorter folder keeps them under Windows' 260-character path limit for a
+# checkout path of up to about 95 characters. The app stays its own
+# workspace, with its own Cargo.lock.
+target-dir = "../../../target"

@@ -10,5 +10,9 @@ publish.workspace = true
 monday-core.workspace = true
 log = "=0.4.35"
 
+[features]
+# `monday-cli cleanup` with llama.cpp, which compiles from C++ source.
+cleanup = ["monday-core/cleanup"]
+
 [lints]
 workspace = true

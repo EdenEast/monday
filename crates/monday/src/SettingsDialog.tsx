@@ -1,8 +1,8 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, BookA, Cloud, Download, FileText, HardDrive, Keyboard, Languages, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, Boxes, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting, SpeechModelInfo } from "./bindings";
+import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting, Pack } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
@@ -11,7 +11,7 @@ import { keyLabel, megabytes, percent } from "./text";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "speech" | "dictation" | "words" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "models" | "dictation" | "words" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
 
 type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
 /** Where the person is going when they leave the template editor. */
@@ -19,7 +19,7 @@ type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: Setti
 
 const navItems: readonly NavItem[] = [
   { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
-  { id: "speech", label: "Speech model", icon: <Languages size={16} aria-hidden="true" /> },
+  { id: "models", label: "Models", icon: <Boxes size={16} aria-hidden="true" /> },
   { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true },
   { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" /> },
   { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
@@ -101,6 +101,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, 
                 run={run}
                 edit={edit}
                 edited={edited}
+                openTab={(to) => requestLeave({ kind: "tab", tab: to })}
               />
             )
           )}
@@ -118,7 +119,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, 
   );
 }
 
-function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited }: {
+function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited, openTab }: {
   tab: SettingsTab;
   overview: Overview;
   reading: ReadingPrefs;
@@ -126,6 +127,7 @@ function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited
   run: Run;
   edit: (template: EditedTemplate) => void;
   edited: EditedTemplate | undefined;
+  openTab: (tab: SettingsTab) => void;
 }) {
   const { settings, recording } = overview;
   const change = (c: SettingChange) => run(api.changeSetting(c));
@@ -133,11 +135,11 @@ function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited
   if (tab === "recording") {
     return <RecordingPage settings={settings} recording={recording !== null} change={change} run={run} />;
   }
-  if (tab === "speech") {
-    return <SpeechModelPage models={overview.models} change={change} run={run} />;
+  if (tab === "models") {
+    return <ModelsPage settings={settings} models={overview.models} change={change} run={run} />;
   }
   if (tab === "dictation") {
-    return <DictationPage settings={settings} change={change} />;
+    return <DictationPage settings={settings} models={overview.models} change={change} openModels={() => openTab("models")} />;
   }
   if (tab === "words") {
     return <WordsPage />;
@@ -262,68 +264,98 @@ function RecordingPage({ settings, recording, change, run }: {
   );
 }
 
-function SpeechModelPage({ models, change, run }: {
+/** A model the person can download or delete. Both speech and cleanup models fit this shape. */
+type ModelFile = { id: Pack; name: string; size: number; installed: boolean; credit: string };
+
+function ModelsPage({ settings, models, change, run }: {
+  settings: Overview["settings"];
   models: Overview["models"];
   change: (change: SettingChange) => void;
   run: Run;
 }) {
-  const [deleting, setDeleting] = useState<SpeechModelInfo>();
+  const [deleting, setDeleting] = useState<ModelFile>();
+  const cleanup = models.cleanup;
+  const cleaning = settings.dictation.cleanup && cleanup.installed;
   return (
     <>
       <div className="dbody-head">
         <div>
-          <h3>Speech model</h3>
-          <div className="sub">
-            Monday turns speech into text on this device. If a model mishears someone's accent or language, try another one.
-          </div>
+          <h3>Models</h3>
+          <div className="sub">Monday runs these models on this device. Download the ones you need here.</div>
         </div>
       </div>
 
+      <div className="settings-group">Speech</div>
       <div className="choices">
-        {models.speech.map((model) => (
-          <SpeechModelRow key={model.id} model={model} models={models}
-            use={() => change({ kind: "speechModel", speech: model.id })}
-            download={() => run(api.downloadModels(model.id))}
-            cancel={() => run(api.cancelModelDownload())}
-            remove={() => setDeleting(model)} />
-        ))}
+        {models.speech.map((model) => {
+          const inUse = model.id === models.inUse;
+          return (
+            <ModelRow key={model.id} model={model} on={inUse} tag={model.languages} about={model.about}
+              models={models} run={run}>
+              {inUse ? (
+                <span className="model-using">In use</span>
+              ) : (
+                <>
+                  <button type="button" className="btn primary"
+                    onClick={() => change({ kind: "speechModel", speech: model.id })}>Use this model</button>
+                  <button type="button" className="btn ghost" onClick={() => setDeleting(model)}>Delete</button>
+                </>
+              )}
+            </ModelRow>
+          );
+        })}
       </div>
-
       <p className="models-note">
+        If a model mishears someone's accent or language, try another one.
         Speaker detection and voice detection stay the same whichever model you pick.
         A new model applies from the next recording, import or dictation.
       </p>
 
+      {!settings.mobile && (
+        <>
+          <div className="settings-group">Dictation cleanup</div>
+          <div className="choices">
+            <ModelRow model={cleanup} on={cleaning} about="A small model by Superwhisper, made to tidy dictation."
+              models={models} run={run}>
+              <button type="button" className="btn ghost" disabled={cleaning} onClick={() => setDeleting(cleanup)}
+                title={cleaning ? "Turn cleanup off in Dictation first" : undefined}>Delete</button>
+            </ModelRow>
+          </div>
+          <p className="models-note">Turn cleanup on and pick its style in Dictation.</p>
+        </>
+      )}
+
       <Confirm open={deleting !== undefined} setOpen={(isOpen) => { if (!isOpen) setDeleting(undefined); }}
         title={`Delete ${deleting?.name ?? "this model"}?`} action="Delete model"
-        confirm={() => { if (deleting) run(api.deleteSpeechModel(deleting.id)); }}>
+        confirm={() => { if (deleting) run(api.deleteModels(deleting.id)); }}>
         This frees {megabytes(deleting?.size ?? 0)} MB. You can download it again later.
       </Confirm>
     </>
   );
 }
 
-function SpeechModelRow({ model, models, use, download, cancel, remove }: {
-  model: SpeechModelInfo;
+/** One model: its download progress, or `children` once it is on this device. */
+function ModelRow({ model, on, tag, about, models, run, children }: {
+  model: ModelFile;
+  on: boolean;
+  tag?: string;
+  about: string;
   models: Overview["models"];
-  use: () => void;
-  download: () => void;
-  cancel: () => void;
-  remove: () => void;
+  run: Run;
+  children: ReactNode;
 }) {
-  const inUse = model.id === models.inUse;
   const running = models.download;
-  const mine = running?.speech === model.id ? running : null;
-  const failed = models.failed?.speech === model.id ? models.failed.error : null;
+  const mine = running?.pack === model.id ? running : null;
+  const failed = models.failed?.pack === model.id ? models.failed.error : null;
   return (
-    <div className={inUse ? "choice model on" : "choice model"}>
+    <div className={on ? "choice model on" : "choice model"}>
       <div className="model-main">
         <div className="model-title">
           <strong>{model.name}</strong>
           {model.installed && <span className="badge">On this device</span>}
-          <span className="badge lang">{model.languages}</span>
+          {tag !== undefined && <span className="badge lang">{tag}</span>}
         </div>
-        <small>{model.about}</small>
+        <small>{about}</small>
         <small className="model-credit">{model.credit}</small>
         {failed !== null && <p className="setting-problem">The download failed: {failed}</p>}
       </div>
@@ -334,17 +366,13 @@ function SpeechModelRow({ model, models, use, download, cancel, remove }: {
             <span className="model-progress">
               {megabytes(mine.done)} of {megabytes(mine.total)} MB · {percent(mine.done / Math.max(1, mine.total))}
             </span>
-            <button type="button" className="btn ghost" onClick={cancel}>Cancel</button>
+            <button type="button" className="btn ghost" onClick={() => run(api.cancelModelDownload())}>Cancel</button>
           </>
-        ) : inUse && model.installed ? (
-          <span className="model-using">In use</span>
         ) : model.installed ? (
-          <>
-            <button type="button" className="btn primary" onClick={use}>Use this model</button>
-            <button type="button" className="btn ghost" onClick={remove}>Delete</button>
-          </>
+          children
         ) : (
-          <button type="button" className="btn" disabled={running !== null} onClick={download}
+          <button type="button" className="btn" disabled={running !== null}
+            onClick={() => run(api.downloadModels(model.id))}
             title={running !== null ? "Another model is downloading" : undefined}>
             <Download size={14} aria-hidden="true" /> Download · {megabytes(model.size)} MB
           </button>
@@ -368,9 +396,11 @@ const unloadChoices: readonly { minutes: number | null; label: string }[] = [
   { minutes: 30, label: "Unload after 30 minutes" },
 ];
 
-function DictationPage({ settings, change }: {
+function DictationPage({ settings, models, change, openModels }: {
   settings: Overview["settings"];
+  models: Overview["models"];
   change: (change: SettingChange) => void;
+  openModels: () => void;
 }) {
   const { dictation, dictate } = settings;
   const copyOnly = dictation.pasteWith === "copyOnly";
@@ -460,11 +490,13 @@ function DictationPage({ settings, change }: {
         </div>
       </div>
 
+      <CleanupSection dictation={dictation} model={models.cleanup} change={change} openModels={openModels} />
+
       <div className="settings-group">Memory</div>
       <div className="field">
         <div>
           <strong>Keep the speech model loaded</strong>
-          <small>It takes about 1.5 s to load. Unloading it frees memory.</small>
+          <small>It takes about 1.5 s to load. Unloading it frees memory, and unloads the cleanup model too.</small>
         </div>
         <select aria-label="Keep the speech model loaded" value={unload ?? ""}
           onChange={({ currentTarget }) => change({
@@ -476,6 +508,91 @@ function DictationPage({ settings, change }: {
           ))}
         </select>
       </div>
+    </>
+  );
+}
+
+const stylingChoices: readonly { value: CleanupStyle["styling"]; label: string }[] = [
+  { value: "casual", label: "Casual" },
+  { value: "semi-casual", label: "Semi-casual" },
+  { value: "semi-formal", label: "Semi-formal" },
+  { value: "formal", label: "Formal" },
+];
+
+/** The cleanup model menu's last option, which opens the Models tab instead of choosing a model. */
+const manageModels = "manage";
+
+/** Tidying dictations with S1-mini: the switch, the model and the style. Downloads live in Models. */
+function CleanupSection({ dictation, model, change, openModels }: {
+  dictation: Overview["settings"]["dictation"];
+  model: Overview["models"]["cleanup"];
+  change: (change: SettingChange) => void;
+  openModels: () => void;
+}) {
+  const on = dictation.cleanup && model.installed;
+  const style = dictation.cleanupStyle;
+  const restyle = (patch: Partial<CleanupStyle>) => change({ kind: "cleanupStyle", style: { ...style, ...patch } });
+
+  return (
+    <>
+      <div className="settings-group">Cleanup</div>
+      <div className="field">
+        <div>
+          <strong>Clean up dictations</strong>
+          <small>
+            {model.installed
+              ? <>Removes filler words like “um”, fixes punctuation and can make lists. It runs on this device with {model.name} and adds about half a second.</>
+              : <>Download {model.name} in Models to turn this on.</>}
+          </small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Clean up dictations"
+          aria-checked={on} disabled={!model.installed}
+          onClick={() => change({ kind: "cleanup", on: !dictation.cleanup })} />
+      </div>
+      <div className="field">
+        <div>
+          <strong>Model</strong>
+          <small>Cleanup models on this device. Download or delete them in Models.</small>
+        </div>
+        {/* S1-mini is the only cleanup model, so there is no choice to save yet; the last option opens Models. */}
+        <select aria-label="Cleanup model" value={model.installed ? model.id : ""}
+          onChange={({ currentTarget }) => { if (currentTarget.value === manageModels) openModels(); }}>
+          {model.installed
+            ? <option value={model.id}>{model.name}</option>
+            : <option value="" disabled>None downloaded</option>}
+          <option value={manageModels}>{model.installed ? "Manage models…" : "Download a model…"}</option>
+        </select>
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Style</strong>
+          <small>Casual keeps your phrasing in lowercase. Formal writes out “I am” and “cannot”.</small>
+        </div>
+        <select aria-label="Cleanup style" value={style.styling}
+          onChange={({ currentTarget }) => restyle({ styling: currentTarget.value as CleanupStyle["styling"] })}>
+          {stylingChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <div>
+          <strong>Make lists</strong>
+          <small>Three or more items you list become bullet points.</small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Make lists"
+          aria-checked={style.structure === "lists"}
+          onClick={() => restyle({ structure: style.structure === "lists" ? "prose" : "lists" })} />
+      </div>
+      <div className="field">
+        <div>
+          <strong>Write as an email</strong>
+          <small>Puts a greeting and a sign-off on lines of their own.</small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Write as an email"
+          aria-checked={style.context === "email"}
+          onClick={() => restyle({ context: style.context === "email" ? "general" : "email" })} />
+      </div>
+
     </>
   );
 }

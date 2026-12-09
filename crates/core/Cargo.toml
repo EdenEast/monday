@@ -24,6 +24,12 @@ sha2 = "=0.10.9"
 # no Opus decoder, so Ogg Opus goes through `audio::opus_file` (libopus).
 symphonia = { version = "=0.6.1", default-features = false, features = ["adpcm", "aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 ureq = "=3.5.2"
+# Dictation cleanup with a local language model, through llama.cpp. Opt in
+# with the `cleanup` feature; it compiles llama.cpp from C++ source with CMake.
+llama-cpp-2 = { version = "=0.1.161", optional = true }
+
+[features]
+cleanup = ["dep:llama-cpp-2"]
 
 # DirectML runs the models on any graphics card (#34). The prebuilt ONNX
 # Runtime already contains it; this exposes `ort`'s DirectML provider, which
