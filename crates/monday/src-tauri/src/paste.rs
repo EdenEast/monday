@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use crate::dictation::Pasted;
-use crate::settings::PasteWith;
+use crate::settings::{self, PasteApp, PasteWith};
 
 /// How long the app gets to read the clipboard before the old text returns.
 /// Apps read it when they handle the keys, which can take a moment.
@@ -33,6 +33,8 @@ const SETTLE: Duration = Duration::from_millis(250);
 pub struct Paste {
     pub text: String,
     pub with: PasteWith,
+    /// Per-application paste-key overrides (#83).
+    pub overrides: Vec<PasteApp>,
     /// Adds a space after the text.
     pub space: bool,
     /// Presses Enter after pasting.
@@ -45,23 +47,77 @@ pub fn paste(paste: &Paste) -> Pasted {
     if paste.space {
         text.push(' ');
     }
-    platform::paste(&text, paste.with, paste.enter)
+    platform::paste(&text, paste.with, &paste.overrides, paste.enter)
+}
+
+/// Resolves the effective paste mode for the currently focused application.
+#[cfg_attr(
+    not(any(windows, target_os = "linux")),
+    expect(dead_code, reason = "desktop only")
+)]
+fn resolve_with(default: PasteWith, overrides: &[PasteApp]) -> PasteWith {
+    if overrides.is_empty() {
+        return default;
+    }
+    let target = focused_app();
+    let resolved = settings::paste_with_for_app(overrides, target.as_deref(), default);
+    if resolved != default
+        && let Some(target) = target.as_deref()
+    {
+        log::info!("dictation paste override for {target}: {resolved:?}");
+    }
+    resolved
+}
+
+/// Identifies the application that currently has focus, if the desktop
+/// exposes it (executable name on Windows, `app_id` / `WM_CLASS` on Linux).
+pub fn focused_app() -> Option<String> {
+    platform::focused_app()
+}
+
+/// Lists applications with open windows, to suggest in settings. Empty where
+/// the desktop does not expose open windows.
+pub fn open_apps() -> Vec<String> {
+    platform::open_apps()
+}
+
+/// Sorts application names without case and removes duplicates and Monday
+/// itself.
+#[cfg_attr(
+    not(any(windows, target_os = "linux", test)),
+    expect(dead_code, reason = "desktop only")
+)]
+fn dedup_sorted(apps: Vec<String>) -> Vec<String> {
+    let mut cleaned: Vec<String> = apps
+        .into_iter()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| {
+            let key = crate::settings::normalize_app(name);
+            !key.is_empty() && key != "monday"
+        })
+        .collect();
+    cleaned.sort_by_key(|name| name.to_ascii_lowercase());
+    cleaned.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    cleaned
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "Windows' keyboard and process APIs")]
 mod platform {
-    use std::ffi::c_void;
+    use std::ffi::{OsString, c_void};
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::Path;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use arboard::{Clipboard, SetExtWindows};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HANDLE, HWND, LPARAM};
     use windows_sys::Win32::Security::{
         GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
@@ -69,10 +125,11 @@ mod platform {
         VK_RETURN, VK_RWIN, VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
+        EnumChildWindows, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
+        IsWindowVisible,
     };
 
-    use super::{PasteWith, Pasted, SETTLE};
+    use super::{PasteApp, PasteWith, Pasted, SETTLE, dedup_sorted, resolve_with};
 
     const VK_V: VIRTUAL_KEY = 0x56;
     /// Keys that change what the paste keys mean while held.
@@ -89,7 +146,7 @@ mod platform {
         Unknown,
     }
 
-    pub fn paste(text: &str, with: PasteWith, enter: bool) -> Pasted {
+    pub fn paste(text: &str, with: PasteWith, overrides: &[PasteApp], enter: bool) -> Pasted {
         let mut clipboard = match Clipboard::new() {
             Ok(clipboard) => clipboard,
             Err(error) => {
@@ -105,6 +162,18 @@ mod platform {
                     false
                 }
             };
+        if with == PasteWith::CopyOnly && overrides.is_empty() {
+            return if copy(&mut clipboard) {
+                Pasted::Copied
+            } else {
+                Pasted::NoClipboard
+            };
+        }
+        // Wait for modifiers to come up before inspecting the foreground
+        // window and pasting, so switching apps during the wait resolves
+        // against the app that will actually receive the keys.
+        let keys_up = wait_for_keys_up();
+        let with = resolve_with(with, overrides);
         let keys: &[VIRTUAL_KEY] = match with {
             PasteWith::CopyOnly => {
                 return if copy(&mut clipboard) {
@@ -120,7 +189,7 @@ mod platform {
         // Before the clipboard changes, so it holds the dictation for as
         // short a time as it can. Keys still held would turn the paste into
         // another shortcut, so then the text is only copied.
-        let refused = if !wait_for_keys_up() {
+        let refused = if !keys_up {
             log::warn!("keys still held: the dictation stays copied");
             Some(Pasted::KeysHeld)
         } else if blocked() {
@@ -267,16 +336,115 @@ mod platform {
             (read != 0).then_some(elevation.TokenIsElevated != 0)
         }
     }
+
+    pub fn focused_app() -> Option<String> {
+        let window = unsafe { GetForegroundWindow() };
+        if window.is_null() {
+            return None;
+        }
+        window_app_name(window)
+    }
+
+    pub fn open_apps() -> Vec<String> {
+        let mut state = (std::process::id(), Vec::<String>::new());
+        unsafe {
+            EnumWindows(Some(collect_window), (&raw mut state) as LPARAM);
+        }
+        dedup_sorted(state.1)
+    }
+
+    /// Executable name of the app owning `window`, unwrapping UWP windows
+    /// hosted inside `ApplicationFrameHost.exe`.
+    fn window_app_name(window: HWND) -> Option<String> {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(window, &raw mut pid) };
+        if pid == 0 {
+            return None;
+        }
+        let name = process_exe_name(pid)?;
+        if name.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+            let mut state = (pid, 0u32);
+            unsafe {
+                EnumChildWindows(window, Some(find_child_pid), (&raw mut state) as LPARAM);
+            }
+            if state.1 != 0
+                && let Some(child) = process_exe_name(state.1)
+            {
+                return Some(child);
+            }
+        }
+        Some(name)
+    }
+
+    fn process_exe_name(pid: u32) -> Option<String> {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut buf = [0u16; 1024];
+            let mut len = u32::try_from(buf.len()).unwrap_or(0);
+            let ok = QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &raw mut len);
+            CloseHandle(process);
+            if ok == 0 || len == 0 {
+                return None;
+            }
+            let path = OsString::from_wide(&buf[..len as usize]);
+            Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        }
+    }
+
+    unsafe extern "system" fn find_child_pid(child: HWND, lparam: LPARAM) -> BOOL {
+        let state = unsafe { &mut *(lparam as *mut (u32, u32)) };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(child, &raw mut pid) };
+        if pid != 0 && pid != state.0 {
+            state.1 = pid;
+            return 0;
+        }
+        1
+    }
+
+    unsafe extern "system" fn collect_window(window: HWND, lparam: LPARAM) -> BOOL {
+        if unsafe { IsWindowVisible(window) } == 0 {
+            return 1;
+        }
+        let state = unsafe { &mut *(lparam as *mut (u32, Vec<String>)) };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(window, &raw mut pid) };
+        if pid != 0
+            && pid != state.0
+            && let Some(name) = window_app_name(window)
+        {
+            state.1.push(name);
+        }
+        1
+    }
 }
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use std::io::{self, Write};
+    use std::env;
+    use std::io::{self, Read, Write};
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use super::{PasteWith, Pasted, SETTLE};
+    use super::linux_parse;
+    use super::{PasteApp, PasteWith, Pasted, SETTLE, dedup_sorted, resolve_with};
+
+    /// How long to wait for a compositor or X11 query before falling back to
+    /// the global paste mode.
+    const DETECT_TIMEOUT: Duration = Duration::from_millis(500);
+    // Nix builds retain the helper's store path instead of relying on the
+    // environment inherited from a desktop launcher or an older dev shell.
+    const KDOTOOL: &str = match option_env!("MONDAY_KDOTOOL") {
+        Some(path) => path,
+        None => "kdotool",
+    };
 
     /// Why a tool did not press the keys.
     enum Failure {
@@ -284,7 +452,8 @@ mod platform {
         Refused,
     }
 
-    pub fn paste(text: &str, with: PasteWith, enter: bool) -> Pasted {
+    pub fn paste(text: &str, with: PasteWith, overrides: &[PasteApp], enter: bool) -> Pasted {
+        let with = resolve_with(with, overrides);
         let old = (with != PasteWith::CopyOnly).then(read_clipboard).flatten();
         if let Err(error) = copy(Some(text)) {
             log::error!("could not copy the dictation with wl-copy: {error}");
@@ -402,14 +571,370 @@ mod platform {
             }
         }
     }
+
+    fn run_output(tool: &str, args: &[&str]) -> Option<String> {
+        let mut child = Command::new(tool)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut stdout = child.stdout.take()?;
+        let (tx, rx) = mpsc::channel();
+        let reader = thread::Builder::new()
+            .name("detect-app".into())
+            .spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stdout.read_to_end(&mut buf);
+                let _ = tx.send(buf);
+            })
+            .ok()?;
+        let deadline = Instant::now() + DETECT_TIMEOUT;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let buf = rx
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .ok()?;
+                    let _ = reader.join();
+                    return status
+                        .success()
+                        .then(|| String::from_utf8(buf).ok())
+                        .flatten();
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        log::warn!("{tool} timed out while detecting the destination app");
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return None;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// Identifies the focused app through the running compositor or X11 tool.
+    /// Compositors that hide window focus (such as stock GNOME Wayland) return
+    /// `None`, falling back to the global paste mode.
+    pub fn focused_app() -> Option<String> {
+        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            return run_output("hyprctl", &["activewindow", "-j"])
+                .as_deref()
+                .and_then(linux_parse::hyprland_window);
+        }
+        if env::var_os("SWAYSOCK").is_some() {
+            return run_output("swaymsg", &["-t", "get_tree"])
+                .as_deref()
+                .and_then(linux_parse::sway_focused);
+        }
+        if env::var_os("NIRI_SOCKET").is_some() {
+            return run_output("niri", &["msg", "-j", "focused-window"])
+                .as_deref()
+                .and_then(linux_parse::niri_window);
+        }
+        if env::var_os("WAYLAND_DISPLAY").is_some() {
+            return run_output(KDOTOOL, &["getactivewindow", "getwindowclassname"])
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
+        if env::var_os("DISPLAY").is_some() {
+            return run_output("xdotool", &["getactivewindow", "getwindowclassname"])
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
+        None
+    }
+
+    pub fn open_apps() -> Vec<String> {
+        let apps = if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            run_output("hyprctl", &["clients", "-j"])
+                .as_deref()
+                .map(linux_parse::hyprland_clients)
+                .unwrap_or_default()
+        } else if env::var_os("SWAYSOCK").is_some() {
+            run_output("swaymsg", &["-t", "get_tree"])
+                .as_deref()
+                .map(linux_parse::sway_apps)
+                .unwrap_or_default()
+        } else if env::var_os("NIRI_SOCKET").is_some() {
+            run_output("niri", &["msg", "-j", "windows"])
+                .as_deref()
+                .map(linux_parse::niri_windows)
+                .unwrap_or_default()
+        } else if env::var_os("WAYLAND_DISPLAY").is_some() {
+            // Without %@, kdotool reads only the first window in the stack.
+            run_output(
+                KDOTOOL,
+                &["search", "--class", ".", "getwindowclassname", "%@"],
+            )
+            .map(|out| out.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+        } else if env::var_os("DISPLAY").is_some() {
+            run_output(
+                "xdotool",
+                &[
+                    "search",
+                    "--onlyvisible",
+                    "--class",
+                    ".",
+                    "getwindowclassname",
+                    "%@",
+                ],
+            )
+            .map(|out| out.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        dedup_sorted(apps)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{DETECT_TIMEOUT, run_output};
+        use std::time::{Duration, Instant};
+
+        #[test]
+        #[ignore = "requires a desktop session and MONDAY_TEST_OPEN_APP naming an open application"]
+        fn open_app_discovery_reports_a_known_window() {
+            let expected = std::env::var("MONDAY_TEST_OPEN_APP")
+                .expect("set MONDAY_TEST_OPEN_APP to an application with an open window");
+            let apps = super::open_apps();
+            assert!(
+                apps.contains(&expected),
+                "expected {expected:?}, found {apps:?}"
+            );
+        }
+
+        #[test]
+        fn detection_requires_successful_utf8_output() {
+            assert_eq!(
+                run_output(
+                    "sh",
+                    &[
+                        "-c",
+                        "printf '%s' \"$1\"",
+                        "detect-test",
+                        "org.example.Terminal"
+                    ]
+                ),
+                Some("org.example.Terminal".into())
+            );
+            assert_eq!(run_output("sh", &["-c", "printf wrong-app; exit 1"]), None);
+            assert_eq!(run_output("sh", &["-c", "printf '\\377'"]), None);
+            assert_eq!(run_output("/monday-test-missing-tool", &[]), None);
+        }
+
+        #[test]
+        fn unresponsive_detection_returns_without_waiting_for_the_tool() {
+            let start = Instant::now();
+            assert_eq!(run_output("sh", &["-c", "exec sleep 10"]), None);
+            assert!(start.elapsed() >= DETECT_TIMEOUT);
+            assert!(start.elapsed() < Duration::from_secs(3));
+        }
+    }
+}
+
+/// Parses JSON responses from Wayland compositor CLIs.
+#[cfg(any(target_os = "linux", test))]
+mod linux_parse {
+    use serde_json::Value;
+
+    fn non_empty(value: Option<&Value>) -> Option<String> {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    }
+
+    pub fn hyprland_window(json: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(json).ok()?;
+        non_empty(value.get("class")).or_else(|| non_empty(value.get("initialClass")))
+    }
+
+    pub fn hyprland_clients(json: &str) -> Vec<String> {
+        let Ok(Value::Array(clients)) = serde_json::from_str(json) else {
+            return Vec::new();
+        };
+        clients
+            .iter()
+            .filter_map(|client| {
+                non_empty(client.get("class")).or_else(|| non_empty(client.get("initialClass")))
+            })
+            .collect()
+    }
+
+    fn sway_node_app(node: &Value) -> Option<String> {
+        non_empty(node.get("app_id"))
+            .or_else(|| non_empty(node.get("window_properties").and_then(|p| p.get("class"))))
+    }
+
+    fn sway_find_focused(node: &Value) -> Option<String> {
+        if node.get("focused").and_then(Value::as_bool) == Some(true)
+            && let Some(app) = sway_node_app(node)
+        {
+            return Some(app);
+        }
+        for key in ["nodes", "floating_nodes"] {
+            if let Some(children) = node.get(key).and_then(Value::as_array) {
+                for child in children {
+                    if let Some(app) = sway_find_focused(child) {
+                        return Some(app);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn sway_collect_apps(node: &Value, out: &mut Vec<String>) {
+        if let Some(app) = sway_node_app(node) {
+            out.push(app);
+        }
+        for key in ["nodes", "floating_nodes"] {
+            if let Some(children) = node.get(key).and_then(Value::as_array) {
+                for child in children {
+                    sway_collect_apps(child, out);
+                }
+            }
+        }
+    }
+
+    pub fn sway_focused(json: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(json).ok()?;
+        sway_find_focused(&value)
+    }
+
+    pub fn sway_apps(json: &str) -> Vec<String> {
+        let Ok(value) = serde_json::from_str::<Value>(json) else {
+            return Vec::new();
+        };
+        let mut apps = Vec::new();
+        sway_collect_apps(&value, &mut apps);
+        apps
+    }
+
+    pub fn niri_window(json: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(json).ok()?;
+        non_empty(value.get("app_id"))
+    }
+
+    pub fn niri_windows(json: &str) -> Vec<String> {
+        let Ok(Value::Array(windows)) = serde_json::from_str(json) else {
+            return Vec::new();
+        };
+        windows
+            .iter()
+            .filter_map(|window| non_empty(window.get("app_id")))
+            .collect()
+    }
 }
 
 /// Dictation is desktop only for now.
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
-    use super::{PasteWith, Pasted};
+    use super::{PasteApp, PasteWith, Pasted};
 
-    pub fn paste(_: &str, _: PasteWith, _: bool) -> Pasted {
+    pub fn paste(_: &str, _: PasteWith, _: &[PasteApp], _: bool) -> Pasted {
         Pasted::NoTool
+    }
+
+    pub fn focused_app() -> Option<String> {
+        None
+    }
+
+    pub fn open_apps() -> Vec<String> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dedup_sorted, linux_parse};
+
+    #[test]
+    fn dedup_sorted_cleans_and_drops_monday() {
+        assert_eq!(
+            dedup_sorted(vec![
+                "wezterm-gui.exe".into(),
+                "Monday.exe".into(),
+                "Code.exe".into(),
+                "code.exe".into(),
+                "  ".into(),
+                "Alacritty".into(),
+            ]),
+            vec!["Alacritty", "Code.exe", "wezterm-gui.exe"]
+        );
+    }
+
+    #[test]
+    fn hyprland_json_parses_focused_and_open_apps() {
+        assert_eq!(
+            linux_parse::hyprland_window(r#"{"class":"Alacritty","initialClass":"Alacritty"}"#),
+            Some("Alacritty".into())
+        );
+        assert_eq!(
+            linux_parse::hyprland_window(r#"{"class":"","initialClass":"org.wezfurlong.wezterm"}"#),
+            Some("org.wezfurlong.wezterm".into())
+        );
+        assert_eq!(linux_parse::hyprland_window("{}"), None);
+        assert_eq!(
+            linux_parse::hyprland_clients(
+                r#"[{"class":"kitty"},{"class":"","initialClass":"firefox"}]"#
+            ),
+            vec!["kitty", "firefox"]
+        );
+    }
+
+    #[test]
+    fn sway_tree_parses_wayland_and_xwayland_apps() {
+        let tree = r#"{
+            "nodes": [
+                {
+                    "focused": false,
+                    "app_id": "firefox",
+                    "nodes": []
+                },
+                {
+                    "focused": false,
+                    "nodes": [
+                        {
+                            "focused": true,
+                            "app_id": null,
+                            "window_properties": { "class": "Alacritty" }
+                        }
+                    ]
+                }
+            ],
+            "floating_nodes": [
+                { "focused": false, "app_id": "foot" }
+            ]
+        }"#;
+        assert_eq!(linux_parse::sway_focused(tree), Some("Alacritty".into()));
+        assert_eq!(
+            dedup_sorted(linux_parse::sway_apps(tree)),
+            vec!["Alacritty", "firefox", "foot"]
+        );
+    }
+
+    #[test]
+    fn niri_json_parses_focused_and_open_apps() {
+        assert_eq!(
+            linux_parse::niri_window(r#"{"id":4,"app_id":"com.mitchellh.ghostty"}"#),
+            Some("com.mitchellh.ghostty".into())
+        );
+        assert_eq!(linux_parse::niri_window("null"), None);
+        assert_eq!(
+            linux_parse::niri_windows(r#"[{"app_id":"kitty"},{"app_id":null},{"app_id":"code"}]"#),
+            vec!["kitty", "code"]
+        );
     }
 }

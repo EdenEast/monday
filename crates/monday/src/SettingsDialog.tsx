@@ -1,8 +1,9 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, BookA, Boxes, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
+import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
+import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
@@ -403,7 +404,7 @@ function DictationPage({ settings, models, change, openModels }: {
   openModels: () => void;
 }) {
   const { dictation, dictate } = settings;
-  const copyOnly = dictation.pasteWith === "copyOnly";
+  const copyOnly = dictation.pasteWith === "copyOnly" && dictation.pasteApps.every((entry) => entry.with === "copyOnly");
   const unload = unloadChoices.some((choice) => choice.minutes === dictation.unloadSpeechModel)
     ? dictation.unloadSpeechModel
     : null;
@@ -439,6 +440,8 @@ function DictationPage({ settings, models, change, openModels }: {
           {pasteChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
+      <PasteAppsSection pasteWith={dictation.pasteWith} pasteApps={dictation.pasteApps}
+        change={change} />
       <div className="field">
         <div>
           <strong>Add a space</strong>
@@ -515,6 +518,105 @@ function DictationPage({ settings, models, change, openModels }: {
         </select>
       </div>
     </>
+  );
+}
+
+/** Per-application paste-key overrides, with open-window suggestions. */
+function PasteAppsSection({ pasteWith, pasteApps, change }: {
+  pasteWith: PasteWith;
+  pasteApps: PasteApp[];
+  change: (change: SettingChange) => void;
+}) {
+  const [app, setApp] = useState("");
+  const [withKey, setWithKey] = useState<PasteWith>(pasteWith === "ctrlV" ? "ctrlShiftV" : "ctrlV");
+  const [openApps, setOpenApps] = useState<string[]>([]);
+  const [loadingApps, setLoadingApps] = useState(true);
+  const [appsFailed, setAppsFailed] = useState(false);
+
+  const refreshOpenApps = () => {
+    setLoadingApps(true);
+    void api.openApps().then((apps) => {
+      setOpenApps(apps);
+      setAppsFailed(false);
+    }, () => {
+      setOpenApps([]);
+      setAppsFailed(true);
+    }).finally(() => setLoadingApps(false));
+  };
+  useEffect(refreshOpenApps, []);
+
+  const appKey = (name: string) => name.trim().toLowerCase().replace(/\.(exe|desktop)$/, "");
+  const configured = new Set(pasteApps.map((entry) => appKey(entry.app)));
+  const suggestions = openApps.filter((name) => !configured.has(appKey(name)));
+
+  return (
+    <div className="field paste-apps-field">
+      <div>
+        <strong>Paste key per app</strong>
+        <small>
+          Use a different paste key for specific apps, such as Ctrl+Shift+V for a terminal.
+          Choose an open app or type its name. Applies to dictation and Paste last.
+        </small>
+      </div>
+      <div className="paste-apps">
+        {pasteApps.length > 0 && (
+          <ul className="paste-app-list" aria-label="Per-app paste overrides">
+            {pasteApps.map((entry) => (
+              <li key={entry.app}>
+                <span className="paste-app-name">{entry.app}</span>
+                <select aria-label={`Paste key for ${entry.app}`} value={entry.with}
+                  onChange={({ currentTarget }) => change({
+                    kind: "setPasteApp",
+                    app: entry.app,
+                    with: currentTarget.value as PasteWith,
+                  })}>
+                  {pasteChoices.map((choice) => (
+                    <option key={choice.value} value={choice.value}>{choice.label}</option>
+                  ))}
+                </select>
+                <button type="button" className="btn sm remove" aria-label={`Remove ${entry.app}`}
+                  onClick={() => change({ kind: "removePasteApp", app: entry.app })}>
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form className="paste-app-add" onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = app.trim();
+          if (!trimmed) return;
+          change({ kind: "setPasteApp", app: trimmed, with: withKey });
+          setApp("");
+        }}>
+          <Combobox items={suggestions} value={app || null} query={app} allowCustomValue
+            onQueryChange={setApp} onValueChange={(value) => setApp(value ?? "")}
+            onOpenChange={(open) => { if (open) refreshOpenApps(); }}>
+            <div className="paste-app-input">
+              <ComboboxInput aria-label="Application name" placeholder="Choose or type an application" />
+              <ComboboxTrigger aria-label="Show open applications">
+                <ChevronDown size={14} aria-hidden="true" />
+              </ComboboxTrigger>
+            </div>
+            <ComboboxContent className="paste-app-options">
+              <ComboboxList aria-label="Open applications" />
+              <ComboboxEmpty className="paste-app-empty">
+                {loadingApps ? "Finding open applications…"
+                  : appsFailed ? "Could not list open apps. You can still type an application name."
+                  : "No matching open apps. You can still type an application name."}
+              </ComboboxEmpty>
+            </ComboboxContent>
+          </Combobox>
+          <select aria-label="Paste key for new application" value={withKey}
+            onChange={({ currentTarget }) => setWithKey(currentTarget.value as PasteWith)}>
+            {pasteChoices.map((choice) => (
+              <option key={choice.value} value={choice.value}>{choice.label}</option>
+            ))}
+          </select>
+          <button type="submit" className="btn" disabled={app.trim() === ""}>Add</button>
+        </form>
+      </div>
+    </div>
   );
 }
 

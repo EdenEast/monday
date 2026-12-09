@@ -46,6 +46,8 @@
               pkg-config
               # libopus is built from source by the opus crate.
               cmake
+              # KDE app detection for per-application dictation paste keys.
+              kdotool
             ];
 
             buildInputs = with pkgs; [
@@ -66,6 +68,9 @@
             nativeBuildInputs = [ pkgs.rustPlatform.bindgenHook ];
 
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+            # Keep KDE detection available when the binary is launched
+            # outside this shell, including from the desktop menu.
+            MONDAY_KDOTOOL = "${pkgs.kdotool}/bin/kdotool";
 
             # GTK's file picker aborts when it cannot find its settings schema.
             shellHook = ''
@@ -94,6 +99,7 @@
             # `inputsFrom` passes packages on, not variables: the Tauri CLI
             # still needs liblzma.
             LD_LIBRARY_PATH = default.LD_LIBRARY_PATH;
+            MONDAY_KDOTOOL = default.MONDAY_KDOTOOL;
 
             shellHook = default.shellHook;
           };

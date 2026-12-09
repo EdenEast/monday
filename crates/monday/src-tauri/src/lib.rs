@@ -124,6 +124,7 @@ pub fn run() {
             commands::configure_shortcuts,
             commands::cancel_dictation,
             commands::clear_dictations,
+            commands::open_apps,
             commands::word_rules,
             commands::save_word_rule,
             commands::remove_word_rule,

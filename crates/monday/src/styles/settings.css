@@ -291,6 +291,78 @@
   color: var(--ink-3);
 }
 .settings-group + .field { border-top: 0; }
+.field.paste-apps-field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.paste-apps { display: grid; gap: 8px; }
+.paste-app-input { position: relative; min-width: 0; }
+.dialog .paste-app-input input[role="combobox"] { width: 100%; padding-right: 32px; }
+.paste-app-input button {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  width: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--ink-3);
+}
+.paste-app-options {
+  z-index: 30;
+  width: var(--anchor-width);
+  max-width: var(--available-width);
+  max-height: min(240px, var(--available-height));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-ctl);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
+}
+.paste-app-options [role="option"], .paste-app-empty { padding: 6px 8px; overflow-wrap: anywhere; }
+.paste-app-options [role="option"] { border-radius: 4px; cursor: pointer; }
+.paste-app-options [role="option"]:hover,
+.paste-app-options [role="option"][data-highlighted] { background: var(--sunken); }
+.paste-app-empty { color: var(--ink-3); }
+.paste-app-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+.paste-app-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  font-size: 13.5px;
+}
+.paste-app-list li + li { border-top: 1px solid var(--line); }
+.paste-app-list select { height: 30px; min-width: 150px; }
+.paste-app-name { font-weight: 540; color: var(--ink); overflow-wrap: anywhere; }
+.paste-app-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+.paste-app-add input { height: 34px; min-width: 0; font-size: 13.5px; }
+.paste-app-add select { height: 34px; min-width: 150px; }
+@media (max-width: 640px) {
+  .paste-app-list li,
+  .paste-app-add { grid-template-columns: minmax(0, 1fr) auto; }
+  .paste-app-name,
+  .paste-app-input { grid-column: 1 / -1; }
+}
 
 /* Words inside Settings: fixes, then snippets */
 .words-head {

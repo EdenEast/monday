@@ -472,6 +472,7 @@ impl Shell {
         let request = Paste {
             text,
             with: PasteWith::CopyOnly,
+            overrides: Vec::new(),
             space: false,
             enter: false,
         };
@@ -557,6 +558,7 @@ impl Shell {
         let request = self.read(|state| Paste {
             text,
             with: state.settings.paste_with,
+            overrides: state.settings.paste_apps.clone(),
             space: state.settings.paste_space,
             enter: state.settings.paste_enter,
         });

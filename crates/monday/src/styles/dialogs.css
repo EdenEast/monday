@@ -75,4 +75,13 @@
   border-radius: var(--r-ctl);
   padding: 6px 10px;
 }
+/* Native GTK select padding clips the text in our compact controls. */
+.dialog select {
+  appearance: none;
+  padding: 0 30px 0 10px;
+  line-height: 1.4;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
 

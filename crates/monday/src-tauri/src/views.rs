@@ -9,7 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::dictation::{Dictated, Pill};
 use crate::hotkeys::ShortcutsMode;
 use crate::library;
-use crate::settings::{self, NotesChoice, OverlayAt, PasteWith, SettingsChange, Shortcut};
+use crate::settings::{
+    self, NotesChoice, OverlayAt, PasteApp, PasteWith, SettingsChange, Shortcut,
+};
 use crate::state::AppState;
 use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
@@ -329,6 +331,7 @@ pub struct Settings {
 )]
 pub struct DictationSettings {
     pub paste_with: PasteWith,
+    pub paste_apps: Vec<PasteApp>,
     pub paste_space: bool,
     pub paste_enter: bool,
     pub overlay: bool,
@@ -646,6 +649,13 @@ pub enum SettingChange {
     PasteWith {
         with: PasteWith,
     },
+    SetPasteApp {
+        app: String,
+        with: PasteWith,
+    },
+    RemovePasteApp {
+        app: String,
+    },
     PasteSpace {
         on: bool,
     },
@@ -724,6 +734,8 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::Chimes { on } => Self::Chimes(on),
             SettingChange::ConsentReminder { on } => Self::ConsentReminder(on),
             SettingChange::PasteWith { with } => Self::PasteWith(with),
+            SettingChange::SetPasteApp { app, with } => Self::SetPasteApp { app, with },
+            SettingChange::RemovePasteApp { app } => Self::RemovePasteApp { app },
             SettingChange::PasteSpace { on } => Self::PasteSpace(on),
             SettingChange::PasteEnter { on } => Self::PasteEnter(on),
             SettingChange::DictationOverlay { on } => Self::DictationOverlay(on),
@@ -942,6 +954,7 @@ impl Settings {
             cancel,
             dictation: DictationSettings {
                 paste_with: settings.paste_with,
+                paste_apps: settings.paste_apps.clone(),
                 paste_space: settings.paste_space,
                 paste_enter: settings.paste_enter,
                 overlay: settings.dictation_overlay,

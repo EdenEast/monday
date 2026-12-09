@@ -145,6 +145,18 @@ pub enum PasteWith {
     CopyOnly,
 }
 
+/// A paste-key override for one application (#83).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct PasteApp {
+    /// Executable name on Windows (such as `WindowsTerminal.exe`), or
+    /// Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
+    /// `org.wezfurlong.wezterm`).
+    pub app: String,
+    pub with: PasteWith,
+}
+
 /// Where the dictation overlay shows on the screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +186,13 @@ pub enum SettingsChange {
     Chimes(bool),
     ConsentReminder(bool),
     PasteWith(PasteWith),
+    SetPasteApp {
+        app: String,
+        with: PasteWith,
+    },
+    RemovePasteApp {
+        app: String,
+    },
     PasteSpace(bool),
     PasteEnter(bool),
     DictationOverlay(bool),
@@ -240,6 +259,8 @@ pub struct Settings {
     pub consent_reminder: bool,
     /// How dictated text is pasted.
     pub paste_with: PasteWith,
+    /// Per-application paste-key overrides (#83).
+    pub paste_apps: Vec<PasteApp>,
     /// Adds a space after dictated text.
     pub paste_space: bool,
     /// Presses Enter after pasting dictated text.
@@ -295,6 +316,7 @@ impl Default for Settings {
             chimes: false,
             consent_reminder: true,
             paste_with: PasteWith::default(),
+            paste_apps: Vec::new(),
             paste_space: true,
             paste_enter: false,
             dictation_overlay: true,
@@ -346,6 +368,34 @@ impl Settings {
     /// The style dictations are tidied in; `None` while cleanup is off.
     pub fn cleanup(&self) -> Option<Style> {
         self.cleanup.then_some(self.cleanup_style)
+    }
+
+    /// Adds or updates a per-app paste override. Blank names are ignored.
+    pub fn set_paste_app(&mut self, app: &str, with: PasteWith) {
+        let trimmed = app.trim();
+        let key = normalize_app(trimmed);
+        if key.is_empty() {
+            return;
+        }
+        if let Some(existing) = self
+            .paste_apps
+            .iter_mut()
+            .find(|entry| normalize_app(&entry.app) == key)
+        {
+            existing.with = with;
+        } else {
+            self.paste_apps.push(PasteApp {
+                app: trimmed.to_owned(),
+                with,
+            });
+        }
+    }
+
+    /// Removes the per-app paste override for `app`, if any.
+    pub fn remove_paste_app(&mut self, app: &str) {
+        let key = normalize_app(app);
+        self.paste_apps
+            .retain(|entry| normalize_app(&entry.app) != key);
     }
 
     /// How long dictation keeps its speech model unused; `None` keeps it.
@@ -439,6 +489,50 @@ impl Settings {
         fs::write(&temporary, json)?;
         fs::rename(&temporary, path)
     }
+}
+
+/// Canonical key for comparing application names across case and common
+/// platform suffixes (`.exe` on Windows, `.desktop` on Linux).
+pub fn normalize_app(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    lower
+        .strip_suffix(".exe")
+        .or_else(|| lower.strip_suffix(".desktop"))
+        .unwrap_or(&lower)
+        .to_owned()
+}
+
+/// Resolves the paste key for `app` against per-app `overrides`, falling back
+/// to `default` if `app` is unknown or no override matches.
+///
+/// Matches case-insensitively and ignores `.exe` / `.desktop` suffixes. If no
+/// exact match exists and `app` is a reverse-DNS Wayland `app_id` (such as
+/// `org.wezfurlong.wezterm`), an override without dots matches its last
+/// segment (`wezterm`).
+pub fn paste_with_for_app(
+    overrides: &[PasteApp],
+    app: Option<&str>,
+    default: PasteWith,
+) -> PasteWith {
+    let Some(detected) = app.map(normalize_app).filter(|name| !name.is_empty()) else {
+        return default;
+    };
+    if let Some(entry) = overrides
+        .iter()
+        .find(|entry| normalize_app(&entry.app) == detected)
+    {
+        return entry.with;
+    }
+    if let Some((_, tail)) = detected.rsplit_once('.')
+        && !tail.is_empty()
+        && let Some(entry) = overrides.iter().find(|entry| {
+            let key = normalize_app(&entry.app);
+            !key.contains('.') && key == tail
+        })
+    {
+        return entry.with;
+    }
+    default
 }
 
 /// The default Ollama address for a platform: localhost on desktop, none on
@@ -578,6 +672,16 @@ mod tests {
             chimes: true,
             consent_reminder: false,
             paste_with: PasteWith::CtrlShiftV,
+            paste_apps: vec![
+                PasteApp {
+                    app: "WindowsTerminal.exe".to_owned(),
+                    with: PasteWith::CtrlShiftV,
+                },
+                PasteApp {
+                    app: "Code.exe".to_owned(),
+                    with: PasteWith::CtrlV,
+                },
+            ],
             paste_space: false,
             paste_enter: true,
             dictation_overlay: false,
@@ -632,6 +736,7 @@ mod tests {
         // the overlay and unloads the speech model after 30 minutes idle.
         assert_eq!(settings.hotkey(Shortcut::Dictate), DEFAULT_DICTATE_HOTKEY);
         assert_eq!(settings.paste_with, PasteWith::CtrlV);
+        assert!(settings.paste_apps.is_empty());
         assert!(settings.paste_space && !settings.paste_enter);
         assert!(settings.dictation_overlay);
         assert_eq!(settings.keep_speech_model(), Some(Duration::from_mins(30)));
@@ -748,6 +853,127 @@ mod tests {
                 url: "http://100.64.0.5:11434".to_owned(),
                 model: "qwen3.5:2b".to_owned(),
             })
+        );
+    }
+
+    #[test]
+    fn exact_paste_override_wins_over_a_short_name_in_either_order() {
+        let mut settings = Settings::default();
+        settings.set_paste_app("wezterm", PasteWith::CtrlShiftV);
+        settings.set_paste_app("org.wezfurlong.wezterm", PasteWith::CopyOnly);
+        for _ in 0..2 {
+            assert_eq!(
+                paste_with_for_app(
+                    &settings.paste_apps,
+                    Some("ORG.WEZFURLONG.WEZTERM.desktop"),
+                    PasteWith::CtrlV
+                ),
+                PasteWith::CopyOnly
+            );
+            assert_eq!(
+                paste_with_for_app(
+                    &settings.paste_apps,
+                    Some("com.other.wezterm"),
+                    PasteWith::CtrlV
+                ),
+                PasteWith::CtrlShiftV
+            );
+            // Partial names and missing destinations use the global choice.
+            for app in [Some("wezterm-helper"), Some(""), None] {
+                assert_eq!(
+                    paste_with_for_app(&settings.paste_apps, app, PasteWith::ShiftInsert),
+                    PasteWith::ShiftInsert
+                );
+            }
+            settings.paste_apps.reverse();
+        }
+        settings.remove_paste_app("wezterm");
+        // A fully qualified override must not match another app with
+        // the same tail.
+        assert_eq!(
+            paste_with_for_app(
+                &settings.paste_apps,
+                Some("com.other.wezterm"),
+                PasteWith::CtrlV
+            ),
+            PasteWith::CtrlV
+        );
+    }
+
+    #[test]
+    fn per_app_paste_overrides_match_and_update() {
+        let mut settings = Settings::default();
+        settings.set_paste_app("  ", PasteWith::CtrlShiftV);
+        settings.set_paste_app(".exe", PasteWith::CtrlShiftV);
+        assert!(settings.paste_apps.is_empty());
+
+        settings.set_paste_app(" WindowsTerminal.exe ", PasteWith::CtrlShiftV);
+        settings.set_paste_app("wezterm", PasteWith::ShiftInsert);
+        settings.set_paste_app("org.gnome.Terminal", PasteWith::CopyOnly);
+        assert_eq!(settings.paste_apps.len(), 3);
+        assert_eq!(settings.paste_apps[0].app, "WindowsTerminal.exe");
+
+        // Exact match, case-insensitive, ignoring .exe.
+        assert_eq!(
+            paste_with_for_app(
+                &settings.paste_apps,
+                Some("windowsterminal"),
+                PasteWith::CtrlV
+            ),
+            PasteWith::CtrlShiftV
+        );
+        assert_eq!(
+            paste_with_for_app(
+                &settings.paste_apps,
+                Some("WindowsTerminal.EXE"),
+                PasteWith::CtrlV
+            ),
+            PasteWith::CtrlShiftV
+        );
+        // Reverse-DNS Wayland app_id matches tail when no exact match exists.
+        assert_eq!(
+            paste_with_for_app(
+                &settings.paste_apps,
+                Some("org.wezfurlong.wezterm"),
+                PasteWith::CtrlV
+            ),
+            PasteWith::ShiftInsert
+        );
+        // Exact reverse-DNS match works (and ignores .desktop suffix).
+        assert_eq!(
+            paste_with_for_app(
+                &settings.paste_apps,
+                Some("org.gnome.Terminal.desktop"),
+                PasteWith::CtrlV
+            ),
+            PasteWith::CopyOnly
+        );
+        // Unmatched or unknown app falls back to the global setting.
+        assert_eq!(
+            paste_with_for_app(&settings.paste_apps, Some("notepad.exe"), PasteWith::CtrlV),
+            PasteWith::CtrlV
+        );
+        assert_eq!(
+            paste_with_for_app(&settings.paste_apps, None, PasteWith::CtrlV),
+            PasteWith::CtrlV
+        );
+
+        // Updating an existing app (even with different casing / suffix) replaces in place.
+        settings.set_paste_app("windowsterminal", PasteWith::CopyOnly);
+        assert_eq!(settings.paste_apps.len(), 3);
+        assert_eq!(settings.paste_apps[0].app, "WindowsTerminal.exe");
+        assert_eq!(settings.paste_apps[0].with, PasteWith::CopyOnly);
+
+        // Removing matches normalized name.
+        settings.remove_paste_app("windowsterminal");
+        assert_eq!(settings.paste_apps.len(), 2);
+        assert_eq!(
+            paste_with_for_app(
+                &settings.paste_apps,
+                Some("WindowsTerminal.exe"),
+                PasteWith::CtrlV
+            ),
+            PasteWith::CtrlV
         );
     }
 }

@@ -517,6 +517,13 @@ pub fn clear_dictations(shell: State<'_, Shell>) {
     shell.clear_dictations();
 }
 
+/// Lists applications with open windows, to suggest for per-app paste
+/// overrides.
+#[tauri::command(async)]
+pub fn open_apps() -> Vec<String> {
+    crate::paste::open_apps()
+}
+
 /// What the dictation overlay shows now. Later changes come as `pill`
 /// events.
 #[tauri::command(async)]

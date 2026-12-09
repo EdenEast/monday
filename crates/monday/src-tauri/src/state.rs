@@ -638,6 +638,8 @@ impl AppState {
             SettingsChange::Chimes(on) => new.chimes = on,
             SettingsChange::ConsentReminder(on) => new.consent_reminder = on,
             SettingsChange::PasteWith(with) => new.paste_with = with,
+            SettingsChange::SetPasteApp { app, with } => new.set_paste_app(&app, with),
+            SettingsChange::RemovePasteApp { app } => new.remove_paste_app(&app),
             SettingsChange::PasteSpace(on) => new.paste_space = on,
             SettingsChange::PasteEnter(on) => new.paste_enter = on,
             SettingsChange::DictationOverlay(on) => new.dictation_overlay = on,
@@ -1057,6 +1059,68 @@ mod tests {
         assert_eq!(saved.mic.as_deref(), Some("Headset"));
         assert!(saved.gpu);
         assert_eq!(saved.ollama_url.as_deref(), Some("http://100.64.0.5:11434"));
+    }
+
+    #[test]
+    fn paste_app_changes_are_saved_and_visible_in_settings() {
+        use crate::settings::{PasteApp, PasteWith, paste_with_for_app};
+        use crate::views::SettingChange;
+
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        for (app, with) in [
+            (" Code.exe ", PasteWith::CtrlShiftV),
+            ("code", PasteWith::CopyOnly),
+        ] {
+            state.apply_settings(
+                SettingChange::SetPasteApp {
+                    app: app.into(),
+                    with,
+                }
+                .into(),
+                None,
+                &path,
+            );
+            let (saved, problem) = Settings::load(&path);
+            assert_eq!(problem, None);
+            assert_eq!(
+                saved.paste_apps,
+                vec![PasteApp {
+                    app: "Code.exe".into(),
+                    with
+                }]
+            );
+            assert_eq!(
+                crate::views::Overview::new(&state, 0, 0)
+                    .settings
+                    .dictation
+                    .paste_apps,
+                saved.paste_apps
+            );
+            assert_eq!(
+                paste_with_for_app(&saved.paste_apps, Some("Code.EXE"), PasteWith::CtrlV),
+                with
+            );
+        }
+        state.apply_settings(
+            SettingChange::RemovePasteApp { app: "CODE".into() }.into(),
+            None,
+            &path,
+        );
+        let (saved, problem) = Settings::load(&path);
+        assert_eq!(problem, None);
+        assert!(saved.paste_apps.is_empty());
+        assert!(
+            crate::views::Overview::new(&state, 0, 0)
+                .settings
+                .dictation
+                .paste_apps
+                .is_empty()
+        );
+        assert_eq!(
+            paste_with_for_app(&saved.paste_apps, Some("Code.exe"), PasteWith::CtrlV),
+            PasteWith::CtrlV
+        );
     }
 
     #[test]

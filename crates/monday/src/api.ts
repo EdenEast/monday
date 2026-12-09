@@ -57,6 +57,8 @@ export const api = {
   dismissProblems: () => invoke<void>("dismiss_problems"),
   /** Forgets the recent dictations. */
   clearDictations: () => invoke<void>("clear_dictations"),
+  /** Applications with open windows, to suggest for per-app paste overrides. */
+  openApps: () => invoke<string[]>("open_apps"),
 
   wordRules: () => invoke<WordRule[]>("word_rules"),
   /** `null` adds a rule. `fixPast` writes past meetings again with the whole list. */

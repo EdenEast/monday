@@ -142,6 +142,7 @@ pub enum Pasted {
     /// tell.
     Sent,
     Copied,
+    /// Windows refused to send keys to an elevated app.
     #[cfg_attr(
         not(any(windows, test)),
         expect(dead_code, reason = "only Windows checks elevated apps")

@@ -59,7 +59,7 @@ pasted: Pasted | null, };
 /**
  * How dictated text is pasted, and what shows meanwhile.
  */
-export type DictationSettings = { pasteWith: PasteWith, pasteSpace: boolean, pasteEnter: boolean, overlay: boolean, overlayAt: OverlayAt, 
+export type DictationSettings = { pasteWith: PasteWith, pasteApps: Array<PasteApp>, pasteSpace: boolean, pasteEnter: boolean, overlay: boolean, overlayAt: OverlayAt, 
 /**
  * Minutes; `null` keeps the speech model loaded.
  */
@@ -284,6 +284,17 @@ dictations: Array<Dictated>, };
 export type Pack = SpeechModel | CleanupModel;
 
 /**
+ * A paste-key override for one application (#83).
+ */
+export type PasteApp = { 
+/**
+ * Executable name on Windows (such as `WindowsTerminal.exe`), or
+ * Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
+ * `org.wezfurlong.wezterm`).
+ */
+app: string, with: PasteWith, };
+
+/**
  * The keys that paste dictated text.
  */
 export type PasteWith = "ctrlV" | "ctrlShiftV" | "shiftInsert" | "copyOnly";
@@ -337,7 +348,7 @@ remind: boolean, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
