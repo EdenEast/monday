@@ -2,14 +2,14 @@ import { AudioLines, ChevronDown, Download, Mic, Settings as SettingsIcon, Volum
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
-import type { Detail, Found, Hit, Models, Overview } from "./bindings";
+import type { Detail, Found, Hit, Models, Overview, SpeechModel } from "./bindings";
 import { DictationArea } from "./Dictation";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
 import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
-import { percent, shortKeys } from "./text";
+import { megabytes, percent, shortKeys } from "./text";
 
 const noHits: readonly Hit[] = [];
 const noNotes: readonly string[] = [];
@@ -219,7 +219,7 @@ export function App() {
           <button type="button" className="btn" onClick={() => setMessage(undefined)}>Dismiss</button>
         </div>
       )}
-      <ModelBanner models={overview.models} download={() => run(api.downloadModels())} />
+      <ModelBanner models={overview.models} download={(speech) => run(api.downloadModels(speech))} />
     </div>
   );
 
@@ -370,7 +370,9 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
   openDictation: (() => void) | undefined;
 }) {
   const { models, settings } = overview;
-  const ready = models.kind === "ready";
+  const { ready } = models;
+  const inUse = speechModel(models);
+  const downloading = models.download?.speech === models.inUse ? models.download : null;
   return (
     <>
       <button type="button" className="icon-btn welcome-settings" aria-label="Settings" title="Settings" onClick={openSettings}>
@@ -413,11 +415,11 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
           )}
           <span className="check borderless">
             <span className={ready ? "check-dot" : "check-dot warn"} aria-hidden="true" />
-            {models.kind === "ready"
-              ? "Speech models ready"
-              : models.kind === "downloading"
-                ? `Downloading models (${percent(models.done / Math.max(1, models.total))})`
-                : "Speech models needed"}
+            {ready
+              ? `${inUse.name} ready`
+              : downloading
+                ? `Downloading ${inUse.name} (${percent(downloading.done / Math.max(1, downloading.total))})`
+                : "Speech model needed"}
           </span>
           {openDictation && (
             <button type="button" className="check" onClick={openDictation}>
@@ -456,18 +458,27 @@ function find(overview: Overview | undefined, { query, tag, found }: Search): Re
   });
 }
 
-function ModelBanner({ models, download }: { models: Models; download: () => void }) {
-  if (models.kind === "ready") return null;
-  if (models.kind === "downloading") {
-    const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
+/** The speech model in use. */
+function speechModel(models: Models) {
+  const found = models.speech.find((model) => model.id === models.inUse);
+  if (!found) throw new Error(`unknown speech model ${models.inUse}`);
+  return found;
+}
+
+/** Shown while the speech model in use cannot run yet. */
+function ModelBanner({ models, download }: { models: Models; download: (speech: SpeechModel) => void }) {
+  if (models.ready) return null;
+  const inUse = speechModel(models);
+  const { download: running, failed } = models;
+  if (running?.speech === models.inUse) {
     return (
       <div className="banner">
         <span>
-          Downloading the speech models: {megabytes(models.done)} of {megabytes(models.total)} MB.
+          Downloading {inUse.name}: {megabytes(running.done)} of {megabytes(running.total)} MB.
           <small> This happens once. Transcription runs on this device.</small>
         </span>
-        <progress value={models.done} max={models.total} aria-label="Model download">
-          {percent(models.done / Math.max(1, models.total))}
+        <progress value={running.done} max={running.total} aria-label="Model download">
+          {percent(running.done / Math.max(1, running.total))}
         </progress>
       </div>
     );
@@ -475,11 +486,15 @@ function ModelBanner({ models, download }: { models: Models; download: () => voi
   return (
     <div className="banner">
       <span>
-        {models.failed !== null
-          ? `The model download failed: ${models.failed}`
-          : "Monday needs about 1.1 GB of models to transcribe on this device."}
+        {failed?.speech === models.inUse
+          ? `The ${inUse.name} download failed: ${failed.error}`
+          : running
+            ? `Monday needs ${inUse.name} to transcribe. Another model is downloading first.`
+            : `Monday needs ${inUse.name} to transcribe on this device.`}
       </span>
-      <button type="button" className="btn" onClick={download}>Download models</button>
+      <button type="button" className="btn" disabled={running !== null} onClick={() => download(models.inUse)}>
+        Download {inUse.name}
+      </button>
     </div>
   );
 }

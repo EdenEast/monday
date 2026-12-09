@@ -46,18 +46,23 @@ use crate::dedupe;
 use crate::diarize::{self, Diarizer, Sortformer};
 use crate::engine::{EngineError, Event};
 use crate::meeting::{MeetingId, MeetingState, Source, Span};
-use crate::models::{self, ModelFile};
+use crate::models::{self, ModelFile, SpeechModel};
 use crate::store::{NewSegment, Processed, Store};
 use crate::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
 /// Builds the models the pipeline runs. [`LocalModels`] is the real one;
 /// tests substitute fakes.
 pub trait Models: Send + Sync {
-    /// Files that still need downloading. Recording needs none missing.
-    fn missing(&self) -> Vec<ModelFile>;
+    /// Files that still need downloading to run `speech`. Recording needs
+    /// none missing.
+    fn missing(&self, speech: SpeechModel) -> Vec<ModelFile>;
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError>;
-    /// Speech-to-text, run on `compute`.
-    fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError>;
+    /// Speech-to-text with `speech`, run on `compute`.
+    fn transcriber(
+        &self,
+        speech: SpeechModel,
+        compute: Compute,
+    ) -> Result<Box<dyn Transcriber>, BoxError>;
     /// Diarization, run on `compute`.
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError>;
 }
@@ -69,8 +74,8 @@ pub struct LocalModels {
 }
 
 impl Models for LocalModels {
-    fn missing(&self) -> Vec<ModelFile> {
-        models::missing(&self.dir)
+    fn missing(&self, speech: SpeechModel) -> Vec<ModelFile> {
+        models::missing(&self.dir, speech)
     }
 
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError> {
@@ -82,8 +87,12 @@ impl Models for LocalModels {
         )))
     }
 
-    fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError> {
-        Ok(Box::new(Parakeet::load(&self.dir, compute)?))
+    fn transcriber(
+        &self,
+        speech: SpeechModel,
+        compute: Compute,
+    ) -> Result<Box<dyn Transcriber>, BoxError> {
+        Ok(Box::new(Parakeet::load(&self.dir, speech, compute)?))
     }
 
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
@@ -339,17 +348,17 @@ pub(crate) fn to_track_format(
 }
 
 /// The transcriber thread: one model for both tracks, chunks in order.
-/// Each segment is committed as soon as it is produced (D14).
+/// Each segment is committed as soon as it is produced (D14). `load` builds
+/// the model here, so its load time does not hold up the recording start.
 pub fn transcribe(
     store: &Store,
     meeting: MeetingId,
-    models: &dyn Models,
-    compute: Compute,
+    load: impl FnOnce() -> Result<Box<dyn Transcriber>, BoxError>,
     chunks: &Receiver<SpeechChunk>,
     events: &SyncSender<Event>,
     clock: &MeetingClock,
 ) {
-    let mut transcriber = match models.transcriber(compute) {
+    let mut transcriber = match load() {
         Ok(transcriber) => transcriber,
         Err(error) => {
             report(events, EngineError::Transcription(error.to_string()));

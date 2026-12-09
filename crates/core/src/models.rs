@@ -1,5 +1,8 @@
 //! Model files (D9): a manifest compiled into the app, and a downloader.
 //!
+//! The speech model is a choice ([`SpeechModel`]); diarization and voice
+//! detection ([`SHARED`]) are the same whichever speech model runs.
+//!
 //! Every file is pinned by URL, size and SHA-256. Downloading is the only
 //! network call Monday makes, and it sends no user data.
 //!
@@ -12,8 +15,10 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// One model file to download.
@@ -29,46 +34,223 @@ pub struct ModelFile {
     pub credit: &'static str,
 }
 
-/// A file of the Ultra int8 export, pinned to one commit.
-macro_rules! ultra_url {
-    ($file:literal) => {
-        concat!(
-            "https://huggingface.co/Masterx/parakeet-tdt-0.6b-ultra-onnx/resolve/",
-            "99b09f030a5a6efeaa13cf2cf54592100ce2c3f1/",
-            $file
-        )
+/// The three files of a Parakeet TDT int8 export, as `parakeet-rs` loads
+/// them from one folder. `$base` is the export's URL at a pinned commit.
+macro_rules! tdt_files {
+    (
+        folder: $folder:literal,
+        base: $base:literal,
+        credit: $credit:expr,
+        encoder: ($encoder_size:literal, $encoder_sha:literal),
+        decoder: ($decoder_size:literal, $decoder_sha:literal),
+        vocab: ($vocab_size:literal, $vocab_sha:literal) $(,)?
+    ) => {
+        [
+            ModelFile {
+                path: concat!($folder, "/encoder-model.int8.onnx"),
+                size: $encoder_size,
+                sha256: $encoder_sha,
+                url: concat!($base, "encoder-model.int8.onnx"),
+                credit: $credit,
+            },
+            ModelFile {
+                path: concat!($folder, "/decoder_joint-model.int8.onnx"),
+                size: $decoder_size,
+                sha256: $decoder_sha,
+                url: concat!($base, "decoder_joint-model.int8.onnx"),
+                credit: $credit,
+            },
+            ModelFile {
+                path: concat!($folder, "/vocab.txt"),
+                size: $vocab_size,
+                sha256: $vocab_sha,
+                url: concat!($base, "vocab.txt"),
+                credit: $credit,
+            },
+        ]
     };
 }
-const ULTRA_CREDIT: &str =
-    "Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream (CC-BY-4.0)";
 
-/// Speech-to-text: Parakeet TDT 0.6B v3, Ultra fine-tune, int8 (D8).
+/// Parakeet TDT 0.6B v3, Ultra fine-tune, int8 (D8).
 ///
 /// This int8 export is a third-party upload. The hash pins its content, not
 /// its provenance; we plan to quantise and host our own copy before release.
-pub const ASR: [ModelFile; 3] = [
-    ModelFile {
-        path: "asr/encoder-model.int8.onnx",
-        size: 652_183_214,
-        sha256: "46e78f85f1ae43b43bd359889c966da5c7ca401df60a42eeffc2e7699b357ba6",
-        url: ultra_url!("encoder-model.int8.onnx"),
-        credit: ULTRA_CREDIT,
-    },
-    ModelFile {
-        path: "asr/decoder_joint-model.int8.onnx",
-        size: 18_202_004,
-        sha256: "2276a335d4c8dc48686e931475a634595954956427d485830e1214c0d1a18d07",
-        url: ultra_url!("decoder_joint-model.int8.onnx"),
-        credit: ULTRA_CREDIT,
-    },
-    ModelFile {
-        path: "asr/vocab.txt",
-        size: 93_939,
-        sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-        url: ultra_url!("vocab.txt"),
-        credit: ULTRA_CREDIT,
-    },
-];
+const ULTRA: [ModelFile; 3] = tdt_files! {
+    folder: "speech/parakeet-ultra",
+    base: "https://huggingface.co/Masterx/parakeet-tdt-0.6b-ultra-onnx/resolve/99b09f030a5a6efeaa13cf2cf54592100ce2c3f1/",
+    credit: "Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream (CC-BY-4.0)",
+    encoder: (652_183_214, "46e78f85f1ae43b43bd359889c966da5c7ca401df60a42eeffc2e7699b357ba6"),
+    decoder: (18_202_004, "2276a335d4c8dc48686e931475a634595954956427d485830e1214c0d1a18d07"),
+    vocab: (93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+};
+
+/// NVIDIA's Parakeet TDT 0.6B v3, int8, exported by Ivan Stupakov.
+const V3: [ModelFile; 3] = tdt_files! {
+    folder: "speech/parakeet-v3",
+    base: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/",
+    credit: "Parakeet TDT 0.6B v3 by NVIDIA, ONNX export by Ivan Stupakov (CC-BY-4.0)",
+    encoder: (652_183_999, "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09"),
+    decoder: (18_202_004, "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70"),
+    vocab: (93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+};
+
+/// NVIDIA's English-only Parakeet TDT 0.6B v2, int8, exported by Ivan Stupakov.
+const V2: [ModelFile; 3] = tdt_files! {
+    folder: "speech/parakeet-v2",
+    base: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85/",
+    credit: "Parakeet TDT 0.6B v2 by NVIDIA, ONNX export by Ivan Stupakov (CC-BY-4.0)",
+    encoder: (652_184_014, "3e0581fda6ab843888b51e56d7ee78b6d5bc3237ec113af1f732d1d5286aa155"),
+    decoder: (8_998_286, "a449f49acd68979d418651dd2dcb737cc0f1bf0225e009e29ee326354edbf7d3"),
+    vocab: (9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
+};
+
+/// Orukeet v0.1.0, a community fine-tune of Parakeet v3, int8, with its
+/// decoder and joiner combined into one graph.
+const ORUKEET: [ModelFile; 3] = tdt_files! {
+    folder: "speech/orukeet",
+    base: "https://huggingface.co/oruk/orukeet/resolve/eac739d754bb171287930e6e63386f5b88f8179e/onnx/combined-v0.1.0-int8/",
+    credit: "Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-SA-4.0)",
+    encoder: (653_182_378, "7b55f2a504a20a8e462899f5befd45f4a1784948d76ed0127902d9cf39405487"),
+    decoder: (18_202_844, "95d3b1f53f9aadc5ef58e63664a3681a2184ee228b5010e1ef975a1c4ea8318a"),
+    vocab: (93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+};
+
+/// A speech-to-text model Monday can download and run. Each is a Parakeet
+/// TDT 0.6B export that `parakeet-rs` loads the same way, so trying another
+/// one is a download, not new code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpeechModel {
+    #[default]
+    ParakeetUltra,
+    ParakeetV3,
+    ParakeetV2,
+    Orukeet,
+}
+
+impl SpeechModel {
+    /// Every model, in the order the app lists them.
+    pub const ALL: [Self; 4] = [
+        Self::ParakeetUltra,
+        Self::ParakeetV3,
+        Self::ParakeetV2,
+        Self::Orukeet,
+    ];
+
+    /// The name in settings files and on the command line.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ParakeetUltra => "parakeet-ultra",
+            Self::ParakeetV3 => "parakeet-v3",
+            Self::ParakeetV2 => "parakeet-v2",
+            Self::Orukeet => "orukeet",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ParakeetUltra => "Parakeet Ultra",
+            Self::ParakeetV3 => "Parakeet TDT v3",
+            Self::ParakeetV2 => "Parakeet TDT v2",
+            Self::Orukeet => "Orukeet",
+        }
+    }
+
+    pub fn languages(self) -> &'static str {
+        match self {
+            Self::ParakeetV2 => "English",
+            Self::ParakeetUltra | Self::ParakeetV3 | Self::Orukeet => "25 European languages",
+        }
+    }
+
+    /// One or two sentences on when to pick it.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::ParakeetUltra => {
+                "Moondream's fine-tune of Parakeet v3. Fast and accurate for clear speech. Monday's default."
+            }
+            Self::ParakeetV3 => {
+                "NVIDIA's original multilingual Parakeet. Worth trying if Ultra mishears someone."
+            }
+            Self::ParakeetV2 => "English only. Some find it steadier than v3 on English speech.",
+            Self::Orukeet => {
+                "A community fine-tune of Parakeet v3, trained on different data. Same speed."
+            }
+        }
+    }
+
+    pub fn files(self) -> [ModelFile; 3] {
+        match self {
+            Self::ParakeetUltra => ULTRA,
+            Self::ParakeetV3 => V3,
+            Self::ParakeetV2 => V2,
+            Self::Orukeet => ORUKEET,
+        }
+    }
+
+    /// The folder `parakeet-rs` loads the model from.
+    pub fn dir(self, models: &Path) -> PathBuf {
+        let [encoder, ..] = self.files();
+        let folder = encoder
+            .path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder);
+        models.join(folder)
+    }
+
+    /// Bytes on disk once downloaded.
+    pub fn size(self) -> u64 {
+        self.files().iter().map(|file| file.size).sum()
+    }
+
+    /// Removes the model's folder, with any part-downloaded files. Removing
+    /// a model that is not there succeeds.
+    pub fn delete(self, models: &Path) -> io::Result<()> {
+        match fs::remove_dir_all(self.dir(models)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+}
+
+impl fmt::Display for SpeechModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for SpeechModel {
+    type Err = String;
+
+    /// Parses an [`id`](Self::id).
+    fn from_str(id: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|model| model.id() == id)
+            .ok_or_else(|| {
+                let ids: Vec<&str> = Self::ALL.iter().map(|model| model.id()).collect();
+                format!("unknown speech model {id:?}; try one of {}", ids.join(", "))
+            })
+    }
+}
+
+/// Moves Ultra out of `asr`, where Monday kept its only speech model before
+/// there was a choice, into `speech/parakeet-ultra` beside the others. A
+/// rename, so nothing downloads again. Does nothing once moved, or on a new
+/// install. Call it before checking which models are installed.
+pub fn move_old_folders(models: &Path) -> io::Result<()> {
+    let old = models.join("asr");
+    let new = SpeechModel::ParakeetUltra.dir(models);
+    if !old.is_dir() || new.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = new.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(&old, &new)?;
+    log::info!("moved {} to {}", old.display(), new.display());
+    Ok(())
+}
 
 /// Diarization: Streaming Sortformer v3 (Nemotron-3 Diarization).
 pub const DIARIZER: ModelFile = ModelFile {
@@ -88,12 +270,12 @@ pub const VAD: ModelFile = ModelFile {
     credit: "Silero VAD by Silero Team (MIT)",
 };
 
-/// Every file the app needs.
-pub const MANIFEST: [ModelFile; 5] = [ASR[0], ASR[1], ASR[2], DIARIZER, VAD];
+/// Files every speech model needs alongside its own.
+pub const SHARED: [ModelFile; 2] = [DIARIZER, VAD];
 
-/// The ASR model folder, as `parakeet-rs` loads it.
-pub fn asr_dir(models: &Path) -> PathBuf {
-    models.join("asr")
+/// Every file Monday needs to run `speech`.
+pub fn required(speech: SpeechModel) -> Vec<ModelFile> {
+    SHARED.into_iter().chain(speech.files()).collect()
 }
 
 impl ModelFile {
@@ -112,9 +294,10 @@ impl ModelFile {
     }
 }
 
-/// The manifest files that are not installed yet.
-pub fn missing(models: &Path) -> Vec<ModelFile> {
-    MANIFEST
+/// The files `speech` needs that are not installed yet. Monday can run it
+/// once none are missing.
+pub fn missing(models: &Path, speech: SpeechModel) -> Vec<ModelFile> {
+    required(speech)
         .into_iter()
         .filter(|file| !file.is_installed(models))
         .collect()

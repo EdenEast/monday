@@ -18,7 +18,7 @@ crates/
 ```
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
-- Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux. Speech models run on ONNX Runtime through `parakeet-rs`: Silero VAD, Parakeet TDT 0.6B v3 (Ultra, int8), and Sortformer for diarization.
+- Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux. Speech models run on ONNX Runtime through `parakeet-rs`: Silero VAD, a Parakeet TDT 0.6B int8 speech model (Ultra by default; v3, v2 and Orukeet are a download away), and Sortformer for diarization.
 
 ## Build
 
@@ -46,7 +46,7 @@ This builds the core and CLI. To build the Tauri app, run `just build` or follow
 Everything lives in one per-user folder: `%LOCALAPPDATA%\Monday` on Windows, and `~/.local/share/Monday` (the XDG data folder) on Linux.
 
 - `monday.db`: meetings, transcripts and speakers (SQLite).
-- `models/`: the downloaded models, about 1.1 GB.
+- `models/`: the downloaded models, about 1.1 GB, plus about 0.7 GB for each extra speech model.
 - `audio/<meeting>/mic.opus` and `system.opus`: the recorded tracks.
 - `logs/monday.log`: rotating log files written by the Tauri app, including panics and startup errors.
 
@@ -58,6 +58,14 @@ Download the models once (about 1.1 GB, checked against pinned SHA-256 hashes; a
 
 ```sh
 cargo run --release -p monday-cli -- models download
+```
+
+Other speech models download the same way, and `--speech` picks one for any command:
+
+```sh
+cargo run --release -p monday-cli -- models status
+cargo run --release -p monday-cli -- models download parakeet-v2
+cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
 ```
 
 Record from the default mic and speakers. Live lines print as they are transcribed; press Enter to stop, and the labelled transcript follows:
@@ -164,5 +172,7 @@ MIT. See [LICENSE](LICENSE).
 The models are downloaded separately and keep their own licences:
 
 - Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream: CC-BY-4.0.
+- Parakeet TDT 0.6B v3 and v2 by NVIDIA, ONNX exports by Ivan Stupakov: CC-BY-4.0.
+- Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA: CC-BY-SA-4.0.
 - Streaming Sortformer v3 by NVIDIA: OpenMDW-1.1.
 - Silero VAD: MIT.

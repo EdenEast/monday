@@ -1,17 +1,17 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, BookA, Cloud, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, Cloud, Download, FileText, HardDrive, Keyboard, Languages, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting } from "./bindings";
+import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting, SpeechModelInfo } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
-import { keyLabel } from "./text";
+import { keyLabel, megabytes, percent } from "./text";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "dictation" | "words" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "speech" | "dictation" | "words" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
 
 type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
 /** Where the person is going when they leave the template editor. */
@@ -19,6 +19,7 @@ type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: Setti
 
 const navItems: readonly NavItem[] = [
   { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
+  { id: "speech", label: "Speech model", icon: <Languages size={16} aria-hidden="true" /> },
   { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true },
   { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" /> },
   { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
@@ -131,6 +132,9 @@ function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited
 
   if (tab === "recording") {
     return <RecordingPage settings={settings} recording={recording !== null} change={change} run={run} />;
+  }
+  if (tab === "speech") {
+    return <SpeechModelPage models={overview.models} change={change} run={run} />;
   }
   if (tab === "dictation") {
     return <DictationPage settings={settings} change={change} />;
@@ -255,6 +259,98 @@ function RecordingPage({ settings, recording, change, run }: {
           onClick={() => change({ kind: "consentReminder", on: !settings.consentReminder })} />
       </div>
     </>
+  );
+}
+
+function SpeechModelPage({ models, change, run }: {
+  models: Overview["models"];
+  change: (change: SettingChange) => void;
+  run: Run;
+}) {
+  const [deleting, setDeleting] = useState<SpeechModelInfo>();
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Speech model</h3>
+          <div className="sub">
+            Monday turns speech into text on this device. If a model mishears someone's accent or language, try another one.
+          </div>
+        </div>
+      </div>
+
+      <div className="choices">
+        {models.speech.map((model) => (
+          <SpeechModelRow key={model.id} model={model} models={models}
+            use={() => change({ kind: "speechModel", speech: model.id })}
+            download={() => run(api.downloadModels(model.id))}
+            cancel={() => run(api.cancelModelDownload())}
+            remove={() => setDeleting(model)} />
+        ))}
+      </div>
+
+      <p className="models-note">
+        Speaker detection and voice detection stay the same whichever model you pick.
+        A new model applies from the next recording, import or dictation.
+      </p>
+
+      <Confirm open={deleting !== undefined} setOpen={(isOpen) => { if (!isOpen) setDeleting(undefined); }}
+        title={`Delete ${deleting?.name ?? "this model"}?`} action="Delete model"
+        confirm={() => { if (deleting) run(api.deleteSpeechModel(deleting.id)); }}>
+        This frees {megabytes(deleting?.size ?? 0)} MB. You can download it again later.
+      </Confirm>
+    </>
+  );
+}
+
+function SpeechModelRow({ model, models, use, download, cancel, remove }: {
+  model: SpeechModelInfo;
+  models: Overview["models"];
+  use: () => void;
+  download: () => void;
+  cancel: () => void;
+  remove: () => void;
+}) {
+  const inUse = model.id === models.inUse;
+  const running = models.download;
+  const mine = running?.speech === model.id ? running : null;
+  const failed = models.failed?.speech === model.id ? models.failed.error : null;
+  return (
+    <div className={inUse ? "choice model on" : "choice model"}>
+      <div className="model-main">
+        <div className="model-title">
+          <strong>{model.name}</strong>
+          {model.installed && <span className="badge">On this device</span>}
+          <span className="badge lang">{model.languages}</span>
+        </div>
+        <small>{model.about}</small>
+        <small className="model-credit">{model.credit}</small>
+        {failed !== null && <p className="setting-problem">The download failed: {failed}</p>}
+      </div>
+      <div className="model-acts">
+        {mine ? (
+          <>
+            <progress value={mine.done} max={mine.total} aria-label={`Downloading ${model.name}`} />
+            <span className="model-progress">
+              {megabytes(mine.done)} of {megabytes(mine.total)} MB · {percent(mine.done / Math.max(1, mine.total))}
+            </span>
+            <button type="button" className="btn ghost" onClick={cancel}>Cancel</button>
+          </>
+        ) : inUse && model.installed ? (
+          <span className="model-using">In use</span>
+        ) : model.installed ? (
+          <>
+            <button type="button" className="btn primary" onClick={use}>Use this model</button>
+            <button type="button" className="btn ghost" onClick={remove}>Delete</button>
+          </>
+        ) : (
+          <button type="button" className="btn" disabled={running !== null} onClick={download}
+            title={running !== null ? "Another model is downloading" : undefined}>
+            <Download size={14} aria-hidden="true" /> Download · {megabytes(model.size)} MB
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

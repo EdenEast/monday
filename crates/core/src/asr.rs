@@ -1,5 +1,5 @@
-//! Speech-to-text (D5, D8): Parakeet TDT 0.6B v3, Ultra fine-tune, int8,
-//! through `parakeet-rs`.
+//! Speech-to-text (D5, D8): a Parakeet TDT 0.6B int8 export, the one the
+//! user picked ([`SpeechModel`]), through `parakeet-rs`.
 //!
 //! One transcriber thread with one model serves both tracks (spike S3), so
 //! the model is loaded once per recording. Chunks are always short (see
@@ -12,7 +12,7 @@ use parakeet_rs::{ParakeetTDT, TimestampMode, Transcriber as _};
 
 use crate::BoxError;
 use crate::meeting::{Span, Word};
-use crate::models;
+use crate::models::SpeechModel;
 use crate::onnx::{self, Compute};
 use crate::vad::{self, SpeechChunk};
 
@@ -34,15 +34,19 @@ pub struct Parakeet {
 }
 
 impl Parakeet {
-    /// Loads the model from the models folder, on the GPU if asked and
+    /// Loads `speech` from the models folder, on the GPU if asked and
     /// able, else on the CPU. Takes about 1.5 s.
-    pub fn load(models_dir: &Path, compute: Compute) -> Result<Self, BoxError> {
+    pub fn load(
+        models_dir: &Path,
+        speech: SpeechModel,
+        compute: Compute,
+    ) -> Result<Self, BoxError> {
         let threads = onnx::model_threads();
         let model = onnx::load("the speech model", compute, |compute| {
             // The decoder runs once per token on tiny tensors. On a GPU
             // each run would pay for a round trip, so it stays on the CPU.
             ParakeetTDT::from_pretrained_with_joint_config(
-                models::asr_dir(models_dir),
+                speech.dir(models_dir),
                 Some(onnx::config(threads, compute)?),
                 Some(onnx::config(threads, Compute::Cpu)?),
             )

@@ -23,7 +23,7 @@ use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
-use monday_core::models::{self, Progress};
+use monday_core::models::{self, Progress, SpeechModel};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::search::Query;
@@ -33,7 +33,10 @@ use monday_core::vad;
 use monday_core::{Command, Config, Engine, Event};
 
 const USAGE: &str = "\
-Usage: monday-cli [--data-dir DIR] [--gpu] <command>
+Usage: monday-cli [--data-dir DIR] [--gpu] [--speech MODEL] <command>
+
+--speech picks the speech model: parakeet-ultra (the default), parakeet-v3,
+parakeet-v2 or orukeet.
 
 Commands:
   record [options]        Record the default mic and system audio, print live
@@ -50,8 +53,11 @@ Commands:
   transcribe WAV [--diarize]
                           Transcribe a WAV file offline; --diarize also labels
                           remote speakers
-  models status           Show which model files are installed
-  models download         Download missing model files (about 1.1 GB)
+  models status           Show each speech model and the shared model files
+  models download [MODEL] Download what MODEL (or --speech, or the default)
+                          still needs: about 1.1 GB the first time, 0.7 GB
+                          for each speech model after
+  models delete MODEL     Delete a speech model's files
   meetings                List meetings
   tags                    List tags and how many meetings have each
   tag ID TAG              Tag a meeting, such as with a project or client
@@ -98,6 +104,9 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let data_dir = DataDir::new(root);
+    if let Err(error) = models::move_old_folders(&data_dir.models()) {
+        eprintln!("warning: could not move old model folders: {error}");
+    }
     let compute = if take_flag(&mut args, "--gpu") {
         if let Err(problem) = monday_core::gpu_ready() {
             eprintln!("warning: --gpu: {problem}; using the CPU");
@@ -106,17 +115,41 @@ fn main() -> ExitCode {
     } else {
         Compute::Cpu
     };
+    let speech = match take_value(&mut args, "--speech").map(|id| id.parse()) {
+        None => SpeechModel::default(),
+        Some(Ok(speech)) => speech,
+        Some(Err(error)) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
-        ["record", rest @ ..] => record(&data_dir, compute, rest),
-        ["import", file] => import(&data_dir, compute, Path::new(file)),
-        ["transcribe", wav] => transcribe(&data_dir, compute, Path::new(wav), false),
-        ["transcribe", wav, "--diarize"] => transcribe(&data_dir, compute, Path::new(wav), true),
+        ["record", rest @ ..] => record(&data_dir, speech, compute, rest),
+        ["import", file] => import(&data_dir, speech, compute, Path::new(file)),
+        ["transcribe", wav] => transcribe(&data_dir, speech, compute, Path::new(wav), false),
+        ["transcribe", wav, "--diarize"] => {
+            transcribe(&data_dir, speech, compute, Path::new(wav), true)
+        }
         ["models", "status"] => {
             models_status(&data_dir);
             Ok(())
         }
-        ["models", "download"] => models_download(&data_dir),
+        ["models", "download"] => models_download(&data_dir, speech),
+        ["models", "download", model] => model
+            .parse()
+            .map_err(Into::into)
+            .and_then(|m| models_download(&data_dir, m)),
+        ["models", "delete", model] => {
+            model
+                .parse()
+                .map_err(Into::into)
+                .and_then(|m: SpeechModel| {
+                    m.delete(&data_dir.models())?;
+                    println!("Deleted {m}");
+                    Ok(())
+                })
+        }
         ["meetings"] => meetings(&data_dir),
         ["tags"] => tags(&data_dir),
         ["tag", id, tag @ ..] if !tag.is_empty() => {
@@ -130,7 +163,7 @@ fn main() -> ExitCode {
             parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
         }
         ["finalise" | "finalize", id] => {
-            parse_id(id).and_then(|id| finalise(&data_dir, compute, id))
+            parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
         }
         ["search", query @ ..] => search(&data_dir, &query.join(" ")),
         ["devices"] => devices(),
@@ -163,9 +196,11 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
     .is_some()
 }
 
-/// The engine's settings, with the models on `compute`.
-fn engine_config(data_dir: &DataDir, compute: Compute) -> Config {
-    Config::new(data_dir.clone()).with_compute(compute)
+/// The engine's settings, with `speech` on `compute`.
+fn engine_config(data_dir: &DataDir, speech: SpeechModel, compute: Compute) -> Config {
+    Config::new(data_dir.clone())
+        .with_speech(speech)
+        .with_compute(compute)
 }
 
 /// Removes `--name VALUE` from `args` and returns the value.
@@ -226,16 +261,16 @@ fn parse_record(args: &[&str]) -> Result<RecordOptions> {
     Ok(options)
 }
 
-fn record(data_dir: &DataDir, compute: Compute, args: &[&str]) -> Result {
+fn record(data_dir: &DataDir, speech: SpeechModel, compute: Compute, args: &[&str]) -> Result {
     let options = parse_record(args)?;
     let fast = matches!(&options.capture, Capture::Replay(r) if r.pace == Pace::Fast);
-    let config = engine_config(data_dir, compute);
+    let config = engine_config(data_dir, speech, compute);
     let config = match options.capture {
         Capture::Devices(devices) => config.with_capture(devices),
         Capture::Replay(replay) => config.with_capture(replay),
     };
     let (engine, events) = Engine::start(config)?;
-    let missing = engine.missing_models();
+    let missing = engine.missing_models(speech);
     if !missing.is_empty() {
         return Err(format!(
             "{} model file(s) missing; run `monday-cli models download` first",
@@ -310,9 +345,9 @@ fn record(data_dir: &DataDir, compute: Compute, args: &[&str]) -> Result {
 }
 
 /// Imports a file through the engine, as the desktop does (#16).
-fn import(data_dir: &DataDir, compute: Compute, file: &Path) -> Result {
-    let (engine, events) = Engine::start(engine_config(data_dir, compute))?;
-    if !engine.missing_models().is_empty() {
+fn import(data_dir: &DataDir, speech: SpeechModel, compute: Compute, file: &Path) -> Result {
+    let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
+    if !engine.missing_models(speech).is_empty() {
         return Err("models missing; run `monday-cli models download` first".into());
     }
     engine.send(Command::ImportFile(file.to_owned()))?;
@@ -429,18 +464,25 @@ fn state_name(state: &MeetingState) -> String {
 }
 
 /// Offline transcription of a WAV file, without the engine or the store.
-fn transcribe(data_dir: &DataDir, compute: Compute, path: &Path, diarize: bool) -> Result {
+fn transcribe(
+    data_dir: &DataDir,
+    speech: SpeechModel,
+    compute: Compute,
+    path: &Path,
+    diarize: bool,
+) -> Result {
     let models = LocalModels {
         dir: data_dir.models(),
     };
-    if !models.missing().is_empty() {
+    if !models.missing(speech).is_empty() {
         return Err("models missing; run `monday-cli models download` first".into());
     }
     let audio = Wav::read(path)?.mono(vad::RATE);
     let mut chunker = models.vad(monday_core::meeting::Source::System)?;
     let mut chunks = chunker.feed(&audio)?;
     chunks.extend(chunker.flush()?);
-    let mut transcriber = Parakeet::load(&models.dir, compute)?;
+    let mut transcriber = Parakeet::load(&models.dir, speech, compute)?;
+    eprintln!("Speech model: {speech}");
     let started = Instant::now();
     let mut segments = Vec::new();
     for (n, chunk) in chunks.iter().enumerate() {
@@ -518,25 +560,37 @@ fn speaker_label(speaker: Option<std::num::NonZeroU32>) -> String {
 
 fn models_status(data_dir: &DataDir) {
     let dir = data_dir.models();
+    let state = |installed: bool| if installed { "installed" } else { "missing" };
     println!("Models folder: {}", dir.display());
-    for file in models::MANIFEST {
-        let state = if file.is_installed(&dir) {
-            "installed"
-        } else {
-            "missing"
-        };
+    println!("Speech models:");
+    for speech in SpeechModel::ALL {
+        let installed = speech.files().iter().all(|f| f.is_installed(&dir));
         println!(
-            "  {state:9} {:>11} bytes  {}  ({})",
-            file.size, file.path, file.credit
+            "  {:9} {:15} {:>4} MB  {:21}  ({})",
+            state(installed),
+            speech.id(),
+            speech.size() / 1_000_000,
+            speech.languages(),
+            speech.files()[0].credit
+        );
+    }
+    println!("Shared by every speech model:");
+    for file in models::SHARED {
+        println!(
+            "  {:9} {:>11} bytes  {}  ({})",
+            state(file.is_installed(&dir)),
+            file.size,
+            file.path,
+            file.credit
         );
     }
 }
 
-fn models_download(data_dir: &DataDir) -> Result {
+fn models_download(data_dir: &DataDir, speech: SpeechModel) -> Result {
     let dir = data_dir.models();
-    let missing = models::missing(&dir);
+    let missing = models::missing(&dir, speech);
     if missing.is_empty() {
-        println!("All models are installed in {}", dir.display());
+        println!("{speech} is installed in {}", dir.display());
         return Ok(());
     }
     let mut last = Instant::now();
@@ -550,7 +604,7 @@ fn models_download(data_dir: &DataDir) -> Result {
             if last.elapsed() >= Duration::from_millis(500) || p.done == p.total {
                 last = Instant::now();
                 eprint!(
-                    "\rDownloading: {:.0} / {:.0} MB ({:.0}%)",
+                    "\rDownloading {speech}: {:.0} / {:.0} MB ({:.0}%)",
                     mb(p.done),
                     mb(p.total),
                     p.fraction() * 100.0
@@ -560,7 +614,7 @@ fn models_download(data_dir: &DataDir) -> Result {
         },
     )?;
     eprintln!();
-    println!("All models are installed and verified in {}", dir.display());
+    println!("{speech} is installed and verified in {}", dir.display());
     Ok(())
 }
 
@@ -689,8 +743,13 @@ fn write_notes(data_dir: &DataDir, meeting: MeetingId, provider: &str, args: &[&
     Ok(())
 }
 
-fn finalise(data_dir: &DataDir, compute: Compute, meeting: MeetingId) -> Result {
-    let (engine, events) = Engine::start(engine_config(data_dir, compute))?;
+fn finalise(
+    data_dir: &DataDir,
+    speech: SpeechModel,
+    compute: Compute,
+    meeting: MeetingId,
+) -> Result {
+    let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
     engine.send(Command::ProcessMeeting(meeting))?;
     wait_ready(&events, meeting)?;
     print_meeting(engine.store(), meeting)?;

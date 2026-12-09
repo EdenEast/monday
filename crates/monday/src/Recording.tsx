@@ -101,13 +101,13 @@ export function SidebarDock({ overview, run, started, redundant }: {
 
   const hintText = processing[0]
     ? `Processing · ${percent(processing[0].progress)}`
-    : models.kind !== "ready"
-      ? "Waiting for speech models"
+    : !models.ready
+      ? "Waiting for the speech model"
       : null;
 
   return (
     <div className="dock" role="group" aria-label="Recording controls" data-redundant={redundant || undefined}>
-      <button type="button" className="rec-btn" disabled={models.kind !== "ready" || overview.starting}
+      <button type="button" className="rec-btn" disabled={!models.ready || overview.starting}
         onClick={() => { started(); run(api.startRecording()); }}>
         <span className="r" aria-hidden="true" />
         Start recording

@@ -274,7 +274,7 @@ fn transcribe_file(
     progress: &mut dyn FnMut(f32),
 ) -> Result<Track, ProcessError> {
     let mut speech = SpeechPath::new(config.models.vad(Source::System)?);
-    let mut transcriber = config.models.transcriber(config.compute)?;
+    let mut transcriber = config.models.transcriber(config.speech, config.compute)?;
     let mut segments = Vec::new();
     let mut transcribe = |chunks: Vec<_>| -> Result<(), BoxError> {
         for chunk in chunks {

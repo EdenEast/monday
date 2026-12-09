@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, NotesChoice, Overview, SettingChange, ShortcutName,
-  TemplateText, WordKind, WordRule,
+  SpeechModel, TemplateText, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -47,7 +47,11 @@ export const api = {
   /** Leaves the meeting being listened to. */
   stopPlayback: () => invoke<void>("stop_playback"),
 
-  downloadModels: () => invoke<void>("download_models"),
+  /** Downloads what this speech model still needs. One download runs at a time. */
+  downloadModels: (speech: SpeechModel) => invoke<void>("download_models", { speech }),
+  cancelModelDownload: () => invoke<void>("cancel_model_download"),
+  /** Not the model in use; ask the user first. */
+  deleteSpeechModel: (speech: SpeechModel) => invoke<void>("delete_speech_model", { speech }),
   chooseImport: () => invoke<void>("choose_import"),
   cancelImport: () => invoke<void>("cancel_import"),
   dismissProblems: () => invoke<void>("dismiss_problems"),

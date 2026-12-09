@@ -29,6 +29,7 @@ use crate::audio::resample::Resampler;
 use crate::capture::{self, Buffer, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::engine::Event;
 use crate::meeting::Source;
+use crate::models::SpeechModel;
 use crate::pipeline::{self, Models, SpeechPath};
 use crate::store::Store;
 use crate::vad::SpeechChunk;
@@ -91,6 +92,7 @@ pub(crate) enum Request {
     /// Opens the microphone and listens until `Stop` or `Cancel`.
     Start {
         capture: Arc<dyn CaptureSource>,
+        speech: SpeechModel,
         compute: Compute,
     },
     /// Closes the microphone and reports what was said.
@@ -162,8 +164,8 @@ struct Worker {
     requests: Receiver<Request>,
     events: SyncSender<Event>,
     keep: Option<Duration>,
-    /// The loaded model, and where it runs.
-    model: Option<(Compute, Box<dyn Transcriber>)>,
+    /// The loaded model, which one it is and where it runs.
+    model: Option<(SpeechModel, Compute, Box<dyn Transcriber>)>,
 }
 
 impl Worker {
@@ -186,8 +188,12 @@ impl Worker {
                 },
             };
             match request {
-                Request::Start { capture, compute } => {
-                    let event = match self.dictate(capture.as_ref(), compute) {
+                Request::Start {
+                    capture,
+                    speech,
+                    compute,
+                } => {
+                    let event = match self.dictate(capture.as_ref(), speech, compute) {
                         Ok(text) => DictationEvent::Done { text },
                         Err(End::Cancelled) => DictationEvent::Cancelled,
                         Err(End::Failed(error)) => DictationEvent::Failed(error),
@@ -209,11 +215,16 @@ impl Worker {
     }
 
     /// One dictation, from opening the microphone to its text.
-    fn dictate(&mut self, source: &dyn CaptureSource, compute: Compute) -> Result<String, End> {
+    fn dictate(
+        &mut self,
+        source: &dyn CaptureSource,
+        speech_model: SpeechModel,
+        compute: Compute,
+    ) -> Result<String, End> {
         if self
             .model
             .as_ref()
-            .is_some_and(|(loaded, _)| *loaded != compute)
+            .is_some_and(|(model, runs_on, _)| (*model, *runs_on) != (speech_model, compute))
         {
             self.model = None;
         }
@@ -230,13 +241,13 @@ impl Worker {
             let started = Instant::now();
             let model = self
                 .models
-                .transcriber(compute)
+                .transcriber(speech_model, compute)
                 .map_err(|e| End::Failed(DictationError::Transcription(e.to_string())))?;
             log::info!(
                 "dictation: speech model loaded in {:.1} s",
                 started.elapsed().as_secs_f64()
             );
-            self.model = Some((compute, model));
+            self.model = Some((speech_model, compute, model));
             self.emit(DictationEvent::Listening { loading: false });
         }
 
@@ -320,7 +331,7 @@ impl Worker {
         let mut stopped = false;
         for chunk in chunks {
             stopped |= self.poll()?;
-            let Some((_, model)) = &mut self.model else {
+            let Some((_, _, model)) = &mut self.model else {
                 return Err(End::Failed(DictationError::Transcription(
                     "the speech model is not loaded".into(),
                 )));

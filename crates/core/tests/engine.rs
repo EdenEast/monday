@@ -25,7 +25,7 @@ use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
-use monday_core::models::ModelFile;
+use monday_core::models::{self, ModelFile, SpeechModel};
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
 use monday_core::search::Query;
@@ -136,6 +136,8 @@ struct FakeModels {
     diarizer_failures: Arc<AtomicUsize>,
     /// Where each transcriber was built, in order.
     transcribers: Arc<Mutex<Vec<Compute>>>,
+    /// Which speech model each transcriber was, in order.
+    speech_models: Arc<Mutex<Vec<SpeechModel>>>,
     /// Where each diarizer was built, in order.
     diarizers: Arc<Mutex<Vec<Compute>>>,
     /// How long each chunk takes to transcribe, to keep an import running.
@@ -145,9 +147,9 @@ struct FakeModels {
 }
 
 impl Models for FakeModels {
-    fn missing(&self) -> Vec<ModelFile> {
+    fn missing(&self, speech: SpeechModel) -> Vec<ModelFile> {
         if self.missing {
-            monday_core::models::MANIFEST.to_vec()
+            models::required(speech)
         } else {
             vec![]
         }
@@ -161,8 +163,13 @@ impl Models for FakeModels {
         )))
     }
 
-    fn transcriber(&self, compute: Compute) -> Result<Box<dyn Transcriber>, BoxError> {
+    fn transcriber(
+        &self,
+        speech: SpeechModel,
+        compute: Compute,
+    ) -> Result<Box<dyn Transcriber>, BoxError> {
         self.transcribers.lock().unwrap().push(compute);
+        self.speech_models.lock().unwrap().push(speech);
         Ok(Box::new(SlowTranscriber(self.transcribe_delay)))
     }
 
@@ -415,6 +422,80 @@ fn a_compute_change_applies_from_the_next_recording() {
     engine.shutdown().unwrap();
     assert_eq!(*transcribers.lock().unwrap(), [Compute::Cpu, Compute::Gpu]);
     assert_eq!(*diarizers.lock().unwrap(), [Compute::Cpu, Compute::Gpu]);
+}
+
+#[test]
+fn a_speech_model_change_applies_from_the_next_recording() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let speech_models = models.speech_models.clone();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+
+    // Switched mid-recording: this meeting keeps the model it started with.
+    engine.send(Command::StartRecording).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    engine
+        .send(Command::UseSpeechModel(SpeechModel::ParakeetV2))
+        .unwrap();
+    engine.send(Command::StopRecording).unwrap();
+    until(&events, ready(meeting));
+
+    record(&engine, &events);
+    engine.shutdown().unwrap();
+    assert_eq!(
+        *speech_models.lock().unwrap(),
+        [SpeechModel::ParakeetUltra, SpeechModel::ParakeetV2]
+    );
+}
+
+#[test]
+fn downloading_an_installed_model_reports_it_ready() {
+    let setup = setup();
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    engine
+        .send(Command::DownloadModels(SpeechModel::Orukeet))
+        .unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::ModelsReady(SpeechModel::Orukeet)]
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn deleting_a_speech_model_removes_its_files_but_not_the_one_in_use() {
+    let setup = setup();
+    let models_dir = setup.data.models();
+    let v3 = SpeechModel::ParakeetV3.dir(&models_dir);
+    let ultra = SpeechModel::ParakeetUltra.dir(&models_dir);
+    for dir in [&v3, &ultra] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("vocab.txt"), "a").unwrap();
+    }
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+
+    engine
+        .send(Command::DeleteSpeechModel(SpeechModel::ParakeetUltra))
+        .unwrap();
+    let refused = until(&events, |_| true);
+    assert!(
+        matches!(&refused[..], [Event::Error(EngineError::NotAllowed(_))]),
+        "{refused:?}"
+    );
+    assert!(ultra.exists());
+
+    engine
+        .send(Command::DeleteSpeechModel(SpeechModel::ParakeetV3))
+        .unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::SpeechModelDeleted(SpeechModel::ParakeetV3)]
+    );
+    assert!(!v3.exists());
+    engine.shutdown().unwrap();
 }
 
 #[test]

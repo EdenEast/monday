@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use global_hotkey::hotkey::HotKey;
 use monday_core::capture::cpal::CpalSource;
+use monday_core::models::SpeechModel;
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, TemplateId};
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
@@ -176,6 +177,7 @@ pub enum SettingsChange {
     OverlayAt(OverlayAt),
     /// Minutes; `None` keeps the model loaded.
     UnloadSpeechModel(Option<u16>),
+    SpeechModel(SpeechModel),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +246,9 @@ pub struct Settings {
     /// Unloads dictation's speech model after this many minutes unused;
     /// `None` keeps it loaded.
     pub unload_speech_model: Option<u16>,
+    /// The speech-to-text model, by id. Text, so a model this version does
+    /// not know is kept.
+    pub speech_model: String,
 }
 
 impl Default for Settings {
@@ -274,6 +279,7 @@ impl Default for Settings {
             dictation_overlay: true,
             overlay_at: OverlayAt::default(),
             unload_speech_model: None,
+            speech_model: SpeechModel::default().id().to_owned(),
         }
     }
 }
@@ -304,6 +310,12 @@ impl Settings {
             Shortcut::Dictate => &mut self.dictate_hotkey,
             Shortcut::PasteLast => &mut self.paste_last_hotkey,
         }
+    }
+
+    /// The speech model to run. One this version does not know is the
+    /// default.
+    pub fn speech_model(&self) -> SpeechModel {
+        self.speech_model.parse().unwrap_or_default()
     }
 
     /// How long dictation keeps its speech model unused; `None` keeps it.
@@ -499,6 +511,15 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_speech_model_runs_the_default_but_is_kept() {
+        let settings: Settings = serde_json::from_str(r#"{"speech_model": "whisper-9"}"#).unwrap();
+        assert_eq!(settings.speech_model(), SpeechModel::ParakeetUltra);
+        assert_eq!(settings.speech_model, "whisper-9");
+        let chosen: Settings = serde_json::from_str(r#"{"speech_model": "parakeet-v2"}"#).unwrap();
+        assert_eq!(chosen.speech_model(), SpeechModel::ParakeetV2);
+    }
+
+    #[test]
     fn settings_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(&dir.path().join("new folder"));
@@ -528,6 +549,7 @@ mod tests {
             dictation_overlay: false,
             overlay_at: OverlayAt::Top,
             unload_speech_model: Some(5),
+            speech_model: "orukeet".to_owned(),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));

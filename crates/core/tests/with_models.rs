@@ -10,8 +10,9 @@
 //!
 //! Add `MONDAY_TEST_GPU=1` to run speech and diarization on the GPU.
 //!
-//! `MONDAY_TEST_MODELS` holds the files of `models::MANIFEST` (for example
-//! after `monday-cli models download`). `MONDAY_TEST_PAIR` is spike S3's
+//! `MONDAY_TEST_MODELS` holds the files of `models::required` for Parakeet
+//! Ultra, the default speech model (for example after `monday-cli models
+//! download`). `MONDAY_TEST_PAIR` is spike S3's
 //! synthetic call: `mic.wav` ("Me"), `system.wav` (three remote speakers)
 //! and `turns.csv` (who spoke when; speaker 0 is "Me"). The diarization
 //! tests also need `MONDAY_TEST_CALLS`, the folder holding S3's
@@ -33,7 +34,7 @@ use monday_core::asr::{Parakeet, Transcriber};
 use monday_core::audio::wav::Wav;
 use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{Source, Span};
-use monday_core::models;
+use monday_core::models::{self, SpeechModel};
 use monday_core::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
 fn env_dir(name: &str) -> PathBuf {
@@ -193,7 +194,7 @@ fn chunks_at_gain(file: &str, source: Source, gain: f32) -> Vec<SpeechChunk> {
 #[test]
 #[ignore = "needs models and test audio"]
 fn parakeet_transcribes_both_tracks_accurately_with_word_times() {
-    let mut model = Parakeet::load(&models_dir(), compute()).unwrap();
+    let mut model = Parakeet::load(&models_dir(), SpeechModel::default(), compute()).unwrap();
     for (file, source, remote) in [
         ("mic.wav", Source::Mic, false),
         ("system.wav", Source::System, true),
@@ -439,7 +440,7 @@ fn sortformer_streams_an_hour_long_call() {
 #[test]
 #[ignore = "needs models and test audio"]
 fn quiet_system_audio_needs_no_normalisation() {
-    let mut model = Parakeet::load(&models_dir(), compute()).unwrap();
+    let mut model = Parakeet::load(&models_dir(), SpeechModel::default(), compute()).unwrap();
     let reference: Vec<String> = truth()
         .into_iter()
         .filter(|t| t.speaker > 0)

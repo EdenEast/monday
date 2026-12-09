@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use monday_core::capture::Notice;
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::MeetingId;
-use monday_core::models::Progress;
+use monday_core::models::{Progress, SpeechModel};
 use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
 
@@ -21,15 +21,17 @@ use crate::settings::{PerShortcut, Settings, SettingsChange, Shortcut};
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
 
-/// The models, as far as the UI knows.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ModelState {
-    Ready,
-    /// Some files are missing; `failed` holds the last download error.
-    Missing {
-        failed: Option<String>,
-    },
-    Downloading(Progress),
+/// The speech models, as far as the UI knows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelState {
+    /// The speech models Monday can run: their files, and the ones every
+    /// speech model shares, are installed.
+    pub installed: Vec<SpeechModel>,
+    /// The download running. One runs at a time.
+    pub download: Option<(SpeechModel, Progress)>,
+    /// The last download that failed, and why, until that model downloads
+    /// again.
+    pub failed: Option<(SpeechModel, String)>,
 }
 
 /// The recording in progress.
@@ -179,16 +181,15 @@ pub struct Reaction {
 
 impl AppState {
     pub fn new(
-        models_ready: bool,
+        installed: Vec<SpeechModel>,
         library: Library,
         settings: Settings,
         templates: Vec<Template>,
     ) -> Self {
         Self {
-            models: if models_ready {
-                ModelState::Ready
-            } else {
-                ModelState::Missing { failed: None }
+            models: ModelState {
+                installed,
+                ..ModelState::default()
             },
             starting: false,
             recording: None,
@@ -364,8 +365,26 @@ impl AppState {
                     self.notes_failure = Some((*meeting, error.clone()));
                 }
             }
-            Event::ModelDownload(progress) => self.models = ModelState::Downloading(*progress),
-            Event::ModelsReady => self.models = ModelState::Ready,
+            Event::ModelDownload { speech, progress } => {
+                self.models.download = Some((*speech, *progress));
+                if self
+                    .models
+                    .failed
+                    .as_ref()
+                    .is_some_and(|(m, _)| m == speech)
+                {
+                    self.models.failed = None;
+                }
+            }
+            Event::ModelsReady(speech) => {
+                self.models.download = None;
+                self.models.failed = None;
+                if !self.models.installed.contains(speech) {
+                    self.models.installed.push(*speech);
+                }
+            }
+            Event::DownloadCancelled(_) => self.models.download = None,
+            Event::SpeechModelDeleted(speech) => self.models.installed.retain(|m| m != speech),
             Event::Dictation(event) => {
                 reaction.paste = self.dictation.apply(event);
                 // The microphone has closed. A recording starting cancels
@@ -377,15 +396,16 @@ impl AppState {
                 let quiet = self.starting || self.is_recording();
                 reaction.chime = (closed && self.settings.chimes && !quiet).then_some(Chime::Stop);
             }
-            Event::Error(EngineError::Download(error)) => {
-                self.models = ModelState::Missing {
-                    failed: Some(error.clone()),
-                };
+            Event::Error(EngineError::Download { speech, why }) => {
+                self.models.download = None;
+                self.models.failed = Some((*speech, why.clone()));
                 reaction.show_window = true;
             }
             Event::Error(error) => {
-                if *error == EngineError::ModelsMissing && self.models == ModelState::Ready {
-                    self.models = ModelState::Missing { failed: None };
+                // The files went missing since Monday started.
+                if *error == EngineError::ModelsMissing {
+                    let speech = self.settings.speech_model();
+                    self.models.installed.retain(|m| *m != speech);
                 }
                 self.problem(error.to_string());
                 reaction.show_window = true;
@@ -439,6 +459,14 @@ impl AppState {
         }
     }
 
+    /// The speech model in use can run: it and the shared models are
+    /// installed.
+    pub fn models_ready(&self) -> bool {
+        self.models
+            .installed
+            .contains(&self.settings.speech_model())
+    }
+
     /// Claims the start of a recording. `None` while one is starting or
     /// recording, so a second press does nothing: it would play a chime
     /// into the recording, then fail. `sound` is false where no device may
@@ -450,7 +478,7 @@ impl AppState {
         }
         self.starting = true;
         // A start that is bound to fail must not sound like one that worked.
-        let chime = sound && self.settings.chimes && self.models == ModelState::Ready;
+        let chime = sound && self.settings.chimes && self.models_ready();
         Some(if chime { Start::AfterChime } else { Start::Now })
     }
 
@@ -474,7 +502,7 @@ impl AppState {
             None
         } else if self.starting || self.is_recording() {
             Some(DictationError::MeetingRecording)
-        } else if self.models != ModelState::Ready {
+        } else if !self.models_ready() {
             Some(DictationError::ModelsMissing)
         } else {
             None
@@ -583,6 +611,7 @@ impl AppState {
             SettingsChange::DictationOverlay(on) => new.dictation_overlay = on,
             SettingsChange::OverlayAt(at) => new.overlay_at = at,
             SettingsChange::UnloadSpeechModel(minutes) => new.unload_speech_model = minutes,
+            SettingsChange::SpeechModel(speech) => speech.id().clone_into(&mut new.speech_model),
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -599,6 +628,10 @@ impl AppState {
         }
         if new.unload_speech_model != old.unload_speech_model {
             commands.push(Command::KeepSpeechModel(new.keep_speech_model()));
+        }
+        if new.speech_model() != old.speech_model() {
+            log::info!("speech model: {}", new.speech_model());
+            commands.push(Command::UseSpeechModel(new.speech_model()));
         }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));
@@ -617,7 +650,7 @@ impl AppState {
         } else if !self.processing.is_empty()
             || !self.writing_notes.is_empty()
             || self.is_importing()
-            || matches!(self.models, ModelState::Downloading(_))
+            || self.models.download.is_some()
         {
             Look::Busy
         } else {
@@ -647,16 +680,17 @@ impl AppState {
         if !self.writing_notes.is_empty() {
             return "Monday: writing notes".into();
         }
-        match &self.models {
-            ModelState::Downloading(progress) => {
-                format!(
-                    "Monday: downloading models {:.0}%",
-                    progress.fraction() * 100.0
-                )
-            }
-            ModelState::Missing { .. } => "Monday: models needed".into(),
-            ModelState::Ready if !self.problems.is_empty() => "Monday: idle (see problems)".into(),
-            ModelState::Ready => "Monday: idle".into(),
+        if let Some((speech, progress)) = &self.models.download {
+            format!(
+                "Monday: downloading {speech} {:.0}%",
+                progress.fraction() * 100.0
+            )
+        } else if !self.models_ready() {
+            "Monday: models needed".into()
+        } else if !self.problems.is_empty() {
+            "Monday: idle (see problems)".into()
+        } else {
+            "Monday: idle".into()
         }
     }
 }
@@ -680,9 +714,14 @@ mod tests {
     fn state(models_ready: bool) -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&monday_core::data_dir::DataDir::new(dir.path())).unwrap();
+        let installed = if models_ready {
+            vec![SpeechModel::default()]
+        } else {
+            vec![]
+        };
         (
             dir,
-            AppState::new(models_ready, library, Settings::default(), Vec::new()),
+            AppState::new(installed, library, Settings::default(), Vec::new()),
         )
     }
 
@@ -764,22 +803,51 @@ mod tests {
     #[test]
     fn model_download_progress_and_failure() {
         let (_dir, mut state) = state(false);
+        let ultra = SpeechModel::ParakeetUltra;
         assert_eq!(state.summary(), "Monday: models needed");
-        state.apply(&Event::ModelDownload(Progress {
-            done: 25,
-            total: 100,
+        state.apply(&Event::ModelDownload {
+            speech: ultra,
+            progress: Progress {
+                done: 25,
+                total: 100,
+            },
+        });
+        assert_eq!(state.summary(), "Monday: downloading Parakeet Ultra 25%");
+        assert_eq!(state.look(), Look::Busy);
+        let reaction = state.apply(&Event::Error(EngineError::Download {
+            speech: ultra,
+            why: "offline".into(),
         }));
-        assert_eq!(state.summary(), "Monday: downloading models 25%");
-        let reaction = state.apply(&Event::Error(EngineError::Download("offline".into())));
         assert!(reaction.show_window);
-        assert_eq!(
-            state.models,
-            ModelState::Missing {
-                failed: Some("offline".into())
-            }
-        );
-        state.apply(&Event::ModelsReady);
-        assert_eq!(state.models, ModelState::Ready);
+        assert_eq!(state.models.download, None);
+        assert_eq!(state.models.failed, Some((ultra, "offline".into())));
+        state.apply(&Event::ModelsReady(ultra));
+        assert!(state.models_ready());
+        assert_eq!(state.models.failed, None);
+    }
+
+    #[test]
+    fn readiness_follows_the_speech_model_in_use() {
+        let (dir, mut state) = state(true);
+        let v2 = SpeechModel::ParakeetV2;
+        let path = dir.path().join("settings.json");
+        let commands = state.apply_settings(SettingsChange::SpeechModel(v2), None, &path);
+        assert_eq!(commands, [Command::UseSpeechModel(v2)]);
+        assert!(!state.models_ready(), "v2 is not downloaded");
+
+        state.apply(&Event::ModelsReady(v2));
+        assert!(state.models_ready());
+        state.apply(&Event::SpeechModelDeleted(SpeechModel::ParakeetUltra));
+        assert_eq!(state.models.installed, [v2]);
+
+        // A cancelled download is no longer running, and nothing failed.
+        state.apply(&Event::ModelDownload {
+            speech: SpeechModel::Orukeet,
+            progress: Progress { done: 1, total: 2 },
+        });
+        state.apply(&Event::DownloadCancelled(SpeechModel::Orukeet));
+        assert_eq!(state.models.download, None);
+        assert_eq!(state.models.failed, None);
     }
 
     #[test]
@@ -890,10 +958,10 @@ mod tests {
 
         // Without speech models, dictation waits until they are ready.
         state.apply(&Event::RecordingStopped { meeting: M1 });
-        state.models = ModelState::Missing { failed: None };
+        state.models.installed.clear();
         assert_eq!(state.dictate(Dictation::toggle), None);
         assert_eq!(state.dictation.pill, Some(Pill::ModelsMissing));
-        state.models = ModelState::Ready;
+        state.apply(&Event::ModelsReady(SpeechModel::default()));
         assert_eq!(
             state.dictate(Dictation::toggle),
             Some(Command::StartDictation)

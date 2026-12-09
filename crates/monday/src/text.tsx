@@ -76,6 +76,11 @@ export function percent(fraction: number) {
   return `${Math.round(fraction * 100)}%`;
 }
 
+/** Bytes as whole megabytes. */
+export function megabytes(bytes: number) {
+  return Math.round(bytes / 1_000_000);
+}
+
 /** The name a voice is shown under. The microphone's "Me" reads as "You". */
 export function displayName(name: string) {
   return name === "Me" ? "You" : name;

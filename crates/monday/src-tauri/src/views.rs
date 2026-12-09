@@ -9,10 +9,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::dictation::{Dictated, Pill};
 use crate::library;
 use crate::settings::{self, NotesChoice, OverlayAt, PasteWith, SettingsChange, Shortcut};
-use crate::state::{AppState, ModelState};
+use crate::state::AppState;
 use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
 use monday_core::meeting::{self, Voice};
+use monday_core::models;
 use monday_core::notes::{self, TemplateId};
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
@@ -140,21 +141,88 @@ pub struct Import {
     pub status: String,
 }
 
+/// The speech models: which runs, which are on this device, and the
+/// download running.
 #[derive(Debug, Clone, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
-pub enum Models {
-    Ready,
-    Missing {
-        failed: Option<String>,
-    },
-    /// In bytes.
-    Downloading {
-        #[ts(type = "number")]
-        done: u64,
-        #[ts(type = "number")]
-        total: u64,
-    },
+pub struct Models {
+    /// The model in use, whether or not it is installed.
+    pub in_use: SpeechModel,
+    /// The model in use, and the models every one shares, are installed.
+    pub ready: bool,
+    /// Every model Monday offers, in order.
+    pub speech: Vec<SpeechModelInfo>,
+    pub download: Option<ModelDownload>,
+    pub failed: Option<ModelFailure>,
+}
+
+/// A speech model's id. Mirrors `monday_core::models::SpeechModel`, which
+/// has no TypeScript type of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum SpeechModel {
+    ParakeetUltra,
+    ParakeetV3,
+    ParakeetV2,
+    Orukeet,
+}
+
+impl From<models::SpeechModel> for SpeechModel {
+    fn from(speech: models::SpeechModel) -> Self {
+        match speech {
+            models::SpeechModel::ParakeetUltra => Self::ParakeetUltra,
+            models::SpeechModel::ParakeetV3 => Self::ParakeetV3,
+            models::SpeechModel::ParakeetV2 => Self::ParakeetV2,
+            models::SpeechModel::Orukeet => Self::Orukeet,
+        }
+    }
+}
+
+impl From<SpeechModel> for models::SpeechModel {
+    fn from(speech: SpeechModel) -> Self {
+        match speech {
+            SpeechModel::ParakeetUltra => Self::ParakeetUltra,
+            SpeechModel::ParakeetV3 => Self::ParakeetV3,
+            SpeechModel::ParakeetV2 => Self::ParakeetV2,
+            SpeechModel::Orukeet => Self::Orukeet,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct SpeechModelInfo {
+    pub id: SpeechModel,
+    pub name: String,
+    pub languages: String,
+    pub about: String,
+    /// Licence and credit; CC-BY needs attribution.
+    pub credit: String,
+    /// Bytes on disk.
+    #[ts(type = "number")]
+    pub size: u64,
+    pub installed: bool,
+}
+
+/// In bytes.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct ModelDownload {
+    pub speech: SpeechModel,
+    #[ts(type = "number")]
+    pub done: u64,
+    #[ts(type = "number")]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct ModelFailure {
+    pub speech: SpeechModel,
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -488,6 +556,9 @@ pub enum SettingChange {
     UnloadSpeechModel {
         minutes: Option<u16>,
     },
+    SpeechModel {
+        speech: SpeechModel,
+    },
 }
 
 /// Keys held with a key press.
@@ -547,6 +618,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::DictationOverlay { on } => Self::DictationOverlay(on),
             SettingChange::OverlayAt { at } => Self::OverlayAt(at),
             SettingChange::UnloadSpeechModel { minutes } => Self::UnloadSpeechModel(minutes),
+            SettingChange::SpeechModel { speech } => Self::SpeechModel(speech.into()),
         }
     }
 }
@@ -619,15 +691,37 @@ impl Overview {
             import: state.import.as_ref().map(|import| Import {
                 status: import.status(&state.processing),
             }),
-            models: match &state.models {
-                ModelState::Ready => Models::Ready,
-                ModelState::Missing { failed } => Models::Missing {
-                    failed: failed.clone(),
-                },
-                ModelState::Downloading(progress) => Models::Downloading {
-                    done: progress.done,
-                    total: progress.total,
-                },
+            models: Models {
+                in_use: state.settings.speech_model().into(),
+                ready: state.models_ready(),
+                speech: models::SpeechModel::ALL
+                    .into_iter()
+                    .map(|speech| SpeechModelInfo {
+                        id: speech.into(),
+                        name: speech.name().to_owned(),
+                        languages: speech.languages().to_owned(),
+                        about: speech.about().to_owned(),
+                        credit: speech.files()[0].credit.to_owned(),
+                        size: speech.size(),
+                        installed: state.models.installed.contains(&speech),
+                    })
+                    .collect(),
+                download: state
+                    .models
+                    .download
+                    .map(|(speech, progress)| ModelDownload {
+                        speech: speech.into(),
+                        done: progress.done,
+                        total: progress.total,
+                    }),
+                failed: state
+                    .models
+                    .failed
+                    .as_ref()
+                    .map(|(speech, error)| ModelFailure {
+                        speech: (*speech).into(),
+                        error: error.clone(),
+                    }),
             },
             writing_notes: state.writing_notes.iter().map(|id| id.get()).collect(),
             notes_failure: state
@@ -844,12 +938,30 @@ mod tests {
         Duration::from_secs(seconds)
     }
 
+    #[test]
+    fn speech_model_ids_match_the_core() {
+        for speech in models::SpeechModel::ALL {
+            let mirror = SpeechModel::from(speech);
+            assert_eq!(
+                serde_json::to_string(&mirror).unwrap(),
+                serde_json::to_string(&speech).unwrap()
+            );
+            assert_eq!(models::SpeechModel::from(mirror), speech);
+        }
+    }
+
     fn setup() -> (tempfile::TempDir, Store, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let store = Store::open(&data).unwrap();
         let library = Library::open(&data).unwrap();
-        let state = AppState::new(true, library, settings::Settings::default(), Vec::new());
+        let installed = vec![models::SpeechModel::default()];
+        let state = AppState::new(
+            installed,
+            library,
+            settings::Settings::default(),
+            Vec::new(),
+        );
         (dir, store, state)
     }
 

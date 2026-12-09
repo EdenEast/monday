@@ -27,7 +27,7 @@ use crate::paste::{self, Paste};
 use crate::settings::{
     self, NotesChoice, OverlayAt, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
 };
-use crate::state::{AppState, ModelState, Playhead, Start};
+use crate::state::{AppState, Playhead, Start};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use monday_core::audio::mix::Mix;
 use monday_core::audio::playback;
@@ -35,6 +35,7 @@ use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::dictation::DictationEvent;
 use monday_core::meeting::{MeetingId, MeetingState};
+use monday_core::models::{self, SpeechModel};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
@@ -110,6 +111,9 @@ impl Shell {
     /// Must run on the main thread, which owns the tray and the shortcuts.
     pub fn start(app: &AppHandle, data_dir: &DataDir) -> Result<Self, Box<dyn Error>> {
         log::info!("data folder: {}", data_dir.root().display());
+        if let Err(error) = models::move_old_folders(&data_dir.models()) {
+            log::warn!("could not move old model folders: {error}");
+        }
         let settings_path = settings::path(data_dir.root());
         let (mut settings, settings_problem) = Settings::load(&settings_path);
         let templates = templates::list(data_dir);
@@ -123,7 +127,8 @@ impl Shell {
         let config = Config::new(data_dir.clone())
             .with_compute(settings.compute())
             .with_notes(settings.notes_setup())
-            .with_keep_speech_model(settings.keep_speech_model());
+            .with_keep_speech_model(settings.keep_speech_model())
+            .with_speech(settings.speech_model());
         let config = match replay {
             Some(files) => {
                 log::info!("replaying files instead of recording: {files:?}");
@@ -133,8 +138,11 @@ impl Shell {
         };
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
-        let models_ready = engine.missing_models().is_empty();
-        let mut state = AppState::new(models_ready, library, settings, templates);
+        let installed = SpeechModel::ALL
+            .into_iter()
+            .filter(|speech| engine.missing_models(*speech).is_empty())
+            .collect();
+        let mut state = AppState::new(installed, library, settings, templates);
         if let Some(problem) = settings_problem {
             state.problem(problem);
         }
@@ -174,12 +182,14 @@ impl Shell {
         Ok(shell)
     }
 
-    /// First run: without models, start the download (D9). The window is
-    /// open and shows its progress.
+    /// First run: without the speech model in use, start its download
+    /// (D9). The window is open and shows its progress.
     pub fn first_run(&self) {
-        if self.read(|state| state.models != ModelState::Ready) {
-            log::info!("models missing: downloading");
-            self.send(Command::DownloadModels);
+        let missing =
+            self.read(|state| (!state.models_ready()).then(|| state.settings.speech_model()));
+        if let Some(speech) = missing {
+            log::info!("{speech} missing: downloading");
+            self.send(Command::DownloadModels(speech));
         }
     }
 

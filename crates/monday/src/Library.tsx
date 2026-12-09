@@ -87,7 +87,7 @@ export function Library({
             <X size={15} aria-hidden="true" /> Cancel
           </button>
         ) : !overview.settings.mobile && (
-          <button type="button" className="btn ghost import-btn" disabled={overview.models.kind !== "ready"}
+          <button type="button" className="btn ghost import-btn" disabled={!overview.models.ready}
             onClick={importFile} title="Import an audio file">
             <Download size={15} aria-hidden="true" /> Import
           </button>

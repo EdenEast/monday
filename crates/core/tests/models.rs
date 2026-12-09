@@ -1,11 +1,13 @@
 //! Model download against a local HTTP server: resume, checksum, retry.
+//! And the speech model catalogue: folders, ids and deletion.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
-use monday_core::models::{self, DownloadError, ModelFile, Progress};
+use monday_core::models::{self, DownloadError, ModelFile, Progress, SpeechModel};
 use sha2::{Digest, Sha256};
 
 /// How the server answers one request.
@@ -187,11 +189,78 @@ fn a_complete_part_is_verified_without_downloading() {
 
 #[test]
 fn the_manifest_pins_every_file() {
-    for file in models::MANIFEST {
-        assert_eq!(file.sha256.len(), 64, "{}", file.path);
-        assert!(file.url.starts_with("https://"), "{}", file.path);
-        assert!(file.url.contains("/resolve/") || file.url.contains("/v6.2.3/"));
+    for speech in SpeechModel::ALL {
+        for file in models::required(speech) {
+            assert_eq!(file.sha256.len(), 64, "{}", file.path);
+            assert!(file.url.starts_with("https://"), "{}", file.path);
+            assert!(file.url.contains("/resolve/") || file.url.contains("/v6.2.3/"));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(models::missing(dir.path(), speech).len(), 5, "{speech}");
     }
+}
+
+#[test]
+fn each_speech_model_has_its_own_folder() {
+    let models = Path::new("models");
+    let mut dirs: Vec<_> = SpeechModel::ALL.iter().map(|m| m.dir(models)).collect();
+    dirs.sort();
+    dirs.dedup();
+    assert_eq!(dirs.len(), SpeechModel::ALL.len());
+    for speech in SpeechModel::ALL {
+        for file in speech.files() {
+            assert!(file.local_path(models).starts_with(speech.dir(models)));
+        }
+    }
+}
+
+#[test]
+fn speech_model_ids_match_settings_and_the_command_line() {
+    for speech in SpeechModel::ALL {
+        let json = serde_json::to_string(&speech).unwrap();
+        assert_eq!(json, format!("\"{}\"", speech.id()));
+        assert_eq!(speech.id().parse::<SpeechModel>(), Ok(speech));
+    }
+    assert!("whisper".parse::<SpeechModel>().is_err());
+}
+
+#[test]
+fn ultra_moves_out_of_the_old_asr_folder_without_downloading_again() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(models::missing(dir.path()).len(), models::MANIFEST.len());
+    let models = dir.path();
+    let ultra = SpeechModel::ParakeetUltra;
+    let old = models.join("asr");
+    std::fs::create_dir_all(&old).unwrap();
+    for file in ultra.files() {
+        let name = file.path.rsplit_once('/').unwrap().1;
+        std::fs::write(old.join(name), name).unwrap();
+    }
+
+    models::move_old_folders(models).unwrap();
+
+    assert!(!old.exists());
+    for file in ultra.files() {
+        let name = file.path.rsplit_once('/').unwrap().1;
+        assert_eq!(
+            std::fs::read_to_string(file.local_path(models)).unwrap(),
+            name
+        );
+    }
+    // Again, and on a fresh install: nothing to do.
+    models::move_old_folders(models).unwrap();
+    let fresh = tempfile::tempdir().unwrap();
+    models::move_old_folders(fresh.path()).unwrap();
+    assert!(!fresh.path().join("speech").exists());
+}
+
+#[test]
+fn deleting_a_speech_model_removes_its_folder_and_tolerates_absence() {
+    let dir = tempfile::tempdir().unwrap();
+    let speech = SpeechModel::ParakeetV2;
+    let [encoder, ..] = speech.files();
+    std::fs::create_dir_all(speech.dir(dir.path())).unwrap();
+    std::fs::write(encoder.local_path(dir.path()), "x").unwrap();
+    speech.delete(dir.path()).unwrap();
+    assert!(!speech.dir(dir.path()).exists());
+    speech.delete(dir.path()).unwrap();
 }

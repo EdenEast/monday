@@ -103,6 +103,8 @@ pub fn run() {
             commands::move_segment,
             commands::delete_meeting,
             commands::download_models,
+            commands::cancel_model_download,
+            commands::delete_speech_model,
             commands::choose_import,
             commands::cancel_import,
             commands::render,

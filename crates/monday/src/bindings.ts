@@ -132,7 +132,30 @@ template: string | null, edited: boolean, sections: Array<NotesSection>, };
 
 export type MeetingState = { "kind": "recording" } | { "kind": "interrupted" } | { "kind": "processing" } | { "kind": "ready" } | { "kind": "failed", error: string, };
 
-export type Models = { "kind": "ready" } | { "kind": "missing", failed: string | null, } | { "kind": "downloading", done: number, total: number, };
+/**
+ * In bytes.
+ */
+export type ModelDownload = { speech: SpeechModel, done: number, total: number, };
+
+export type ModelFailure = { speech: SpeechModel, error: string, };
+
+/**
+ * The speech models: which runs, which are on this device, and the
+ * download running.
+ */
+export type Models = { 
+/**
+ * The model in use, whether or not it is installed.
+ */
+inUse: SpeechModel, 
+/**
+ * The model in use, and the models every one shares, are installed.
+ */
+ready: boolean, 
+/**
+ * Every model Monday offers, in order.
+ */
+speech: Array<SpeechModelInfo>, download: ModelDownload | null, failed: ModelFailure | null, };
 
 export type NoteItem = { text: string, sources: number[], };
 
@@ -274,7 +297,7 @@ remind: boolean, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -319,6 +342,22 @@ export type Speaker = { id: number, name: string,
  * The name the user gave, if any. `name` falls back to "Speaker N".
  */
 givenName: string | null, };
+
+/**
+ * A speech model's id. Mirrors `monday_core::models::SpeechModel`, which
+ * has no TypeScript type of its own.
+ */
+export type SpeechModel = "parakeet-ultra" | "parakeet-v3" | "parakeet-v2" | "orukeet";
+
+export type SpeechModelInfo = { id: SpeechModel, name: string, languages: string, about: string, 
+/**
+ * Licence and credit; CC-BY needs attribution.
+ */
+credit: string, 
+/**
+ * Bytes on disk.
+ */
+size: number, installed: boolean, };
 
 export type Tag = { name: string, 
 /**
