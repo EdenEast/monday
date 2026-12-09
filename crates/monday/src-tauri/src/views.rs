@@ -12,8 +12,8 @@ use crate::settings::{self, NotesChoice, OverlayAt, PasteWith, SettingsChange, S
 use crate::state::AppState;
 use monday_core::audio::opus_file;
 use monday_core::capture::cpal;
-use monday_core::meeting::{self, Voice};
 use monday_core::cleanup;
+use monday_core::meeting::{self, Voice};
 use monday_core::models;
 use monday_core::notes::{self, TemplateId};
 use monday_core::transcript::{self, Row};
@@ -816,14 +816,11 @@ impl Overview {
                     size: models::CLEANUP.size,
                     installed: state.models.installed.contains(&models::Pack::Cleanup),
                 },
-                download: state
-                    .models
-                    .download
-                    .map(|(pack, progress)| ModelDownload {
-                        pack: pack.into(),
-                        done: progress.done,
-                        total: progress.total,
-                    }),
+                download: state.models.download.map(|(pack, progress)| ModelDownload {
+                    pack: pack.into(),
+                    done: progress.done,
+                    total: progress.total,
+                }),
                 failed: state
                     .models
                     .failed

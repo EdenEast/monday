@@ -21,8 +21,8 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview,
-    Placeholder, SettingChange, ShortcutName, Pack, TemplateText, WordKind, WordRule,
+    Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview, Pack,
+    Placeholder, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.

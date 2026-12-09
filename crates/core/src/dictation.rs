@@ -389,9 +389,11 @@ impl Worker {
                 Ok(Request::Stop) => return Ok(true),
                 Ok(Request::Cancel) => return Err(End::Cancelled),
                 Ok(Request::Keep(keep)) => self.keep = keep,
-                // One dictation at a time; a recording cancels first. A
-                // cleaner turned off mid-dictation goes on the next one.
-                Ok(Request::Start { .. } | Request::Unload | Request::UnloadCleaner) => {}
+                // Cleanup turned off mid-dictation: this one is pasted as
+                // heard, and the model's file is free to delete.
+                Ok(Request::UnloadCleaner) => self.cleaner = None,
+                // One dictation at a time; a recording cancels first.
+                Ok(Request::Start { .. } | Request::Unload) => {}
                 Err(TryRecvError::Empty) => return Ok(false),
                 Err(TryRecvError::Disconnected) => return Err(End::Quit),
             }

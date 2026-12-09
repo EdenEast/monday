@@ -21,11 +21,11 @@ use monday_core::asr::{Transcriber, Transcript};
 use monday_core::audio::opus_file;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
+use monday_core::cleanup::{Cleaner, Style, Styling};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
-use monday_core::cleanup::{Cleaner, Style, Styling};
 use monday_core::models::{ModelFile, Pack, SpeechModel};
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
@@ -1894,10 +1894,7 @@ fn cleanup_tidies_a_dictation_in_the_chosen_style() {
             },
         ]
     );
-    assert_eq!(
-        *cleanups.lock().unwrap(),
-        [(style, SOFT_WORDS.join(" "))]
-    );
+    assert_eq!(*cleanups.lock().unwrap(), [(style, SOFT_WORDS.join(" "))]);
 
     // Turned off, the next dictation is pasted as heard.
     engine.send(Command::UseCleanup(None)).unwrap();
@@ -1936,6 +1933,38 @@ fn a_dictation_is_kept_as_heard_when_cleanup_fails_or_is_not_downloaded() {
         );
         engine.shutdown().unwrap();
     }
+}
+
+#[test]
+fn cleanup_runs_before_the_word_list_so_snippets_are_never_rewritten() {
+    use monday_core::word_list::{NewRule, RuleKind};
+    let setup = setup();
+    let models = FakeModels::default();
+    let cleanups = models.cleanups.clone();
+    let config = config(&setup, models).with_cleanup(Some(Style::default()));
+    let (engine, events) = Engine::start(config).unwrap();
+    engine
+        .store()
+        .add_word_rule(&NewRule {
+            kind: RuleKind::Snippet,
+            heard: vec!["four".into()],
+            write: "Thanks,\nAlex".into(),
+        })
+        .unwrap();
+
+    engine.send(Command::StartDictation).unwrap();
+    assert_eq!(
+        dictation(&events).last(),
+        Some(&DictationEvent::Done {
+            text: "one two three Thanks,\nAlex.".into()
+        })
+    );
+    // The model saw the words as heard, not the snippet.
+    assert_eq!(
+        *cleanups.lock().unwrap(),
+        [(Style::default(), SOFT_WORDS.join(" "))]
+    );
+    engine.shutdown().unwrap();
 }
 
 #[test]

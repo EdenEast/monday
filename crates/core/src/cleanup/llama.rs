@@ -83,9 +83,11 @@ impl Llama {
         let mut sampler = LlamaSampler::greedy();
         let mut reply = Vec::new();
         let mut pos = prompt_len;
+        let mut finished = false;
         while pos < prompt_len + max_reply {
             let token = sampler.sample(&context, batch.n_tokens() - 1);
             if vocab.is_eog(token) {
+                finished = true;
                 break;
             }
             reply.extend(vocab.token_to_piece(token, false, None));
@@ -94,9 +96,16 @@ impl Llama {
             context.decode(&mut batch).map_err(fail)?;
             pos += 1;
         }
+        // A reply cut off at the limit is partial or looping; the caller
+        // keeps the dictation as heard instead.
+        if !finished {
+            return Err(CleanupError("the reply did not finish".into()));
+        }
         let reply = String::from_utf8_lossy(&reply);
         // Thinking models may still think; keep only the answer.
-        let answer = reply.rsplit_once("</think>").map_or(&*reply, |(_, after)| after);
+        let answer = reply
+            .rsplit_once("</think>")
+            .map_or(&*reply, |(_, after)| after);
         Ok(answer.trim().to_owned())
     }
 

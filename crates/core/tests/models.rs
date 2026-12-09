@@ -274,7 +274,12 @@ fn deleting_a_pack_removes_its_own_files_and_tolerates_absence() {
         pack.delete(models).unwrap();
     }
     assert!(!speech.dir(models).exists());
-    assert_eq!(std::fs::read_dir(cleanup.parent().unwrap()).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(cleanup.parent().unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
     // Other speech models still need it.
     assert!(shared.exists());
 }

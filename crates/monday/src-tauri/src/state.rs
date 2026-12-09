@@ -367,12 +367,7 @@ impl AppState {
             }
             Event::ModelDownload { pack, progress } => {
                 self.models.download = Some((*pack, *progress));
-                if self
-                    .models
-                    .failed
-                    .as_ref()
-                    .is_some_and(|(m, _)| m == pack)
-                {
+                if self.models.failed.as_ref().is_some_and(|(m, _)| m == pack) {
                     self.models.failed = None;
                 }
             }
@@ -710,8 +705,8 @@ pub fn clock(seconds: u64) -> String {
 mod tests {
     use std::time::Duration;
 
-    use monday_core::meeting::Source;
     use monday_core::cleanup::Style;
+    use monday_core::meeting::Source;
     use monday_core::models::SpeechModel;
 
     use super::*;
@@ -1046,7 +1041,10 @@ mod tests {
             change(SettingsChange::CleanupStyle(Style::default())),
             [Command::UseCleanup(Some(Style::default()))]
         );
-        assert_eq!(change(SettingsChange::Cleanup(false)), [Command::UseCleanup(None)]);
+        assert_eq!(
+            change(SettingsChange::Cleanup(false)),
+            [Command::UseCleanup(None)]
+        );
     }
 
     /// Refuses any keys but the ones it was given.

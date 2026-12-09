@@ -45,6 +45,7 @@ use crate::Compute;
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
+use crate::cleanup::Style;
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
 use crate::dictation::{self, Dictation, DictationError, DictationEvent};
@@ -52,7 +53,6 @@ use crate::import;
 use crate::meeting::{
     MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, SpeakerId, Track,
 };
-use crate::cleanup::Style;
 use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
 use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
@@ -1277,7 +1277,9 @@ impl EngineThread {
         };
         if in_use {
             return Err(EngineError::NotAllowed(match pack {
-                Pack::Speech(_) => format!("{pack} is in use; pick another model before deleting it"),
+                Pack::Speech(_) => {
+                    format!("{pack} is in use; pick another model before deleting it")
+                }
                 Pack::Cleanup => format!("{pack} is in use; turn cleanup off before deleting it"),
             }));
         }
@@ -1291,7 +1293,9 @@ impl EngineThread {
             )));
         }
         pack.delete(&self.config.data_dir.models())
-            .map_err(|error| EngineError::NotAllowed(format!("could not delete {pack}: {error}")))?;
+            .map_err(|error| {
+                EngineError::NotAllowed(format!("could not delete {pack}: {error}"))
+            })?;
         log::info!("deleted {pack}");
         self.emit(Event::ModelsDeleted(pack));
         Ok(())

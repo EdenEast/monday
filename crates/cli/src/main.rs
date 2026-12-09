@@ -18,12 +18,12 @@ use monday_core::audio::wav::Wav;
 use monday_core::audio::{opus_file, playback};
 use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
+use monday_core::cleanup::Style;
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
-use monday_core::cleanup::Style;
 use monday_core::models::{self, Pack, Progress, SpeechModel};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
