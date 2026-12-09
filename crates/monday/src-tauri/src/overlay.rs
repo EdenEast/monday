@@ -7,8 +7,18 @@
 //! the first time it is shown so startup does not pay for a second `WebView`
 //! process when dictation is unused (#78). The shell tells it what to show
 //! with `pill` events, and how loud the microphone is with `level` events.
-//! Tauri's `show` would make it the active window on Windows, so there it is
-//! shown without that.
+//!
+//! Platform focus handling:
+//! - Windows: shown with `SWP_NOACTIVATE` so it never becomes the active window.
+//! - Linux (Wayland): initialized as a `wlr-layer-shell` overlay surface via
+//!   `gtk-layer-shell` (`Layer::Overlay`, `KeyboardMode::None`, anchored top or
+//!   bottom) before the GTK window is realized. Regular Wayland `xdg_toplevel`
+//!   windows ignore `accept_focus(false)` on `KWin` and steal focus on show.
+//!   Compositors without `wlr-layer-shell` (such as GNOME) fall back to a
+//!   non-focusable window, and redundant `show()` calls while already visible
+//!   are skipped on every platform.
+
+use std::cell::Cell;
 
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
@@ -17,16 +27,42 @@ use crate::settings::OverlayAt;
 
 pub const LABEL: &str = "overlay";
 /// Room for the widest pill and its shadow, in logical pixels.
-const WIDTH: f64 = 560.0;
-const HEIGHT: f64 = 120.0;
+const WIDTH: u16 = 560;
+const HEIGHT: u16 = 120;
 /// From the screen's edge, or the taskbar, in logical pixels.
-const MARGIN: f64 = 16.0;
+const MARGIN: u16 = 16;
 
-/// Makes the hidden overlay window on first use.
+thread_local! {
+    /// Where the overlay is currently visible on the main thread, or `None`
+    /// while hidden. Prevents redundant `show()` calls on pill state updates
+    /// (`Listening` -> `Transcribing` -> `Pasted`).
+    static SHOWN: Cell<Option<OverlayAt>> = const { Cell::new(None) };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    None,
+    Show(OverlayAt),
+    Move(OverlayAt),
+    Hide,
+}
+
+fn transition(current: Option<OverlayAt>, wanted: Option<OverlayAt>) -> Action {
+    match (current, wanted) {
+        (None, None) => Action::None,
+        (Some(now), Some(next)) if now == next => Action::None,
+        (None, Some(at)) => Action::Show(at),
+        (Some(_), Some(at)) => Action::Move(at),
+        (Some(_), None) => Action::Hide,
+    }
+}
+
+/// Makes the hidden overlay window on first use and applies platform-specific
+/// non-focusing configuration before it is ever shown or realized.
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
         .title("Monday dictation")
-        .inner_size(WIDTH, HEIGHT)
+        .inner_size(f64::from(WIDTH), f64::from(HEIGHT))
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -36,31 +72,49 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .focusable(false)
         .focused(false)
         .visible(false)
-        .build()
+        .build()?;
+    platform::configure(&window)?;
+    Ok(window)
 }
 
-/// Shows the overlay at `at` on the screen the pointer is on, or hides it.
-/// Call it on the main thread.
+/// Shows the overlay at `at` on the active screen, moves it if `at` changed,
+/// or hides it. No-op when already in the requested state. Call on the main
+/// thread.
 pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
-    let shown = match at {
-        Some(at) => {
+    let action = transition(SHOWN.get(), at);
+    let result = match action {
+        Action::None => return,
+        Action::Show(at) => {
             let window = match app.get_webview_window(LABEL) {
                 Some(window) => Ok(window),
                 None => create(app),
             };
-            window.and_then(|window| place(app, &window, at).and_then(|()| platform::show(&window)))
+            window.and_then(|window| {
+                platform::place(app, &window, at).and_then(|()| platform::show(&window))
+            })
         }
-        None => match app.get_webview_window(LABEL) {
+        Action::Move(at) => match app.get_webview_window(LABEL) {
+            Some(window) => platform::place(app, &window, at),
+            None => create(app).and_then(|window| {
+                platform::place(app, &window, at).and_then(|()| platform::show(&window))
+            }),
+        },
+        Action::Hide => match app.get_webview_window(LABEL) {
             Some(window) => platform::hide(&window),
             None => Ok(()),
         },
     };
-    if let Err(error) = shown {
-        log::error!("could not show the dictation overlay: {error}");
+    match result {
+        Ok(()) => SHOWN.set(at),
+        Err(error) => log::error!("could not update the dictation overlay: {error}"),
     }
 }
 
-fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
+fn place_by_coordinates(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    at: OverlayAt,
+) -> tauri::Result<()> {
     let pointer = app
         .cursor_position()
         .ok()
@@ -70,10 +124,10 @@ fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Resul
     };
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let pixels = |logical: f64| {
+    let pixels = |logical: u16| {
         // Window sizes in pixels are small.
         #[expect(clippy::cast_possible_truncation)]
-        let pixels = (logical * scale).round() as i32;
+        let pixels = (f64::from(logical) * scale).round() as i32;
         pixels
     };
     let width = i32::try_from(area.size.width).unwrap_or(i32::MAX);
@@ -84,17 +138,27 @@ fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Resul
         OverlayAt::Top => area.position.y + pixels(MARGIN),
     };
     window.set_position(PhysicalPosition::new(x, y))?;
-    window.set_size(LogicalSize::new(WIDTH, HEIGHT))
+    window.set_size(LogicalSize::new(f64::from(WIDTH), f64::from(HEIGHT)))
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "shows a window without activating it")]
 mod platform {
-    use tauri::WebviewWindow;
+    use tauri::{AppHandle, WebviewWindow};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
         SetWindowPos, ShowWindow,
     };
+
+    use crate::settings::OverlayAt;
+
+    pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
+        Ok(())
+    }
+
+    pub fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
+        super::place_by_coordinates(app, window, at)
+    }
 
     /// On top of other always-on-top windows, and not active.
     pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
@@ -112,11 +176,98 @@ mod platform {
     }
 }
 
-/// Elsewhere the window cannot take focus, and the desktop decides the
-/// rest. GNOME may not keep it on top.
-#[cfg(not(windows))]
+/// Linux (Wayland / X11): uses `gtk-layer-shell` (`wlr-layer-shell`) on
+/// compositors that support it (KDE Plasma/`KWin`, Hyprland, Sway, niri, ...)
+/// so the overlay sits on `Layer::Overlay` with `KeyboardMode::None`, never
+/// stealing keyboard focus and anchoring cleanly at the top or bottom edge.
+/// Falls back to coordinate placement on GNOME/Mutter and X11.
+#[cfg(target_os = "linux")]
 mod platform {
-    use tauri::WebviewWindow;
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+    use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+    use tauri::{AppHandle, WebviewWindow};
+
+    use super::{HEIGHT, MARGIN, WIDTH};
+    use crate::settings::OverlayAt;
+
+    const NAMESPACE: &str = "monday-dictation-overlay";
+
+    pub fn configure(window: &WebviewWindow) -> tauri::Result<()> {
+        let gtk_window = window.gtk_window()?;
+        gtk_window.set_accept_focus(false);
+        if !gtk_layer_shell::is_supported() {
+            log::info!("wlr-layer-shell unavailable; dictation overlay using standard window");
+            return Ok(());
+        }
+        if gtk_window.is_realized() {
+            log::warn!("dictation overlay GTK window was already realized before layer-shell init");
+            return Ok(());
+        }
+        gtk_window.init_layer_shell();
+        gtk_window.set_layer(Layer::Overlay);
+        gtk_window.set_keyboard_mode(KeyboardMode::None);
+        // Reserve no screen space, while avoiding panels such as Plasma's taskbar.
+        gtk_window.set_exclusive_zone(0);
+        gtk_window.set_namespace(NAMESPACE);
+        gtk_window.set_size_request(i32::from(WIDTH), i32::from(HEIGHT));
+        log::info!("dictation overlay initialized with wlr-layer-shell (KeyboardMode::None)");
+        Ok(())
+    }
+
+    pub fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
+        let gtk_window = window.gtk_window()?;
+        if gtk_window.is_layer_window() {
+            // Leaving monitor unset (the default) lets the compositor place
+            // the surface on the active output.
+            let bottom = at == OverlayAt::Bottom;
+            gtk_window.set_anchor(Edge::Bottom, bottom);
+            gtk_window.set_anchor(Edge::Top, !bottom);
+            // Leaving Left and Right unanchored centers the surface horizontally.
+            gtk_window.set_anchor(Edge::Left, false);
+            gtk_window.set_anchor(Edge::Right, false);
+            let margin = i32::from(MARGIN);
+            gtk_window.set_layer_shell_margin(Edge::Bottom, if bottom { margin } else { 0 });
+            gtk_window.set_layer_shell_margin(Edge::Top, if bottom { 0 } else { margin });
+            gtk_window.set_size_request(i32::from(WIDTH), i32::from(HEIGHT));
+            gtk_window.resize(i32::from(WIDTH), i32::from(HEIGHT));
+            return Ok(());
+        }
+        super::place_by_coordinates(app, window, at)
+    }
+
+    pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
+        let gtk_window = window.gtk_window()?;
+        if gtk_window.is_layer_window() {
+            gtk_window.show_all();
+            return Ok(());
+        }
+        window.show()
+    }
+
+    pub fn hide(window: &WebviewWindow) -> tauri::Result<()> {
+        let gtk_window = window.gtk_window()?;
+        if gtk_window.is_layer_window() {
+            gtk_window.hide();
+            return Ok(());
+        }
+        window.hide()
+    }
+}
+
+/// Elsewhere (macOS) the window cannot take focus, and the OS decides the rest.
+#[cfg(not(any(windows, target_os = "linux")))]
+mod platform {
+    use tauri::{AppHandle, WebviewWindow};
+
+    use crate::settings::OverlayAt;
+
+    pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
+        Ok(())
+    }
+
+    pub fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
+        super::place_by_coordinates(app, window, at)
+    }
 
     pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
         window.show()
@@ -124,5 +275,75 @@ mod platform {
 
     pub fn hide(window: &WebviewWindow) -> tauri::Result<()> {
         window.hide()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_transitions_skip_redundant_shows_and_hides() {
+        assert_eq!(transition(None, None), Action::None);
+        assert_eq!(
+            transition(None, Some(OverlayAt::Bottom)),
+            Action::Show(OverlayAt::Bottom)
+        );
+        // Pill state changes at the same edge must not re-show the window.
+        assert_eq!(
+            transition(Some(OverlayAt::Bottom), Some(OverlayAt::Bottom)),
+            Action::None
+        );
+        assert_eq!(
+            transition(Some(OverlayAt::Top), Some(OverlayAt::Top)),
+            Action::None
+        );
+        // Changing Top <-> Bottom while visible moves without re-showing.
+        assert_eq!(
+            transition(Some(OverlayAt::Bottom), Some(OverlayAt::Top)),
+            Action::Move(OverlayAt::Top)
+        );
+        assert_eq!(
+            transition(Some(OverlayAt::Top), Some(OverlayAt::Bottom)),
+            Action::Move(OverlayAt::Bottom)
+        );
+        // Hiding transitions back to hidden.
+        assert_eq!(transition(Some(OverlayAt::Bottom), None), Action::Hide);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a live Wayland session with wlr-layer-shell (e.g. KDE Plasma)"]
+    fn live_wayland_layer_shell_configures_non_focusing_overlay() {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+        gtk::init().expect("GTK should initialize on the live display");
+        assert!(
+            gtk_layer_shell::is_supported(),
+            "expected wlr-layer-shell support on KDE Plasma Wayland"
+        );
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        assert!(!window.is_realized());
+        window.set_accept_focus(false);
+        window.init_layer_shell();
+        assert!(window.is_layer_window());
+        window.set_layer(Layer::Overlay);
+        window.set_keyboard_mode(KeyboardMode::None);
+        window.set_exclusive_zone(0);
+        window.set_namespace("monday-dictation-overlay-test");
+        window.set_anchor(Edge::Bottom, true);
+        window.set_anchor(Edge::Top, false);
+        window.set_anchor(Edge::Left, false);
+        window.set_anchor(Edge::Right, false);
+        window.set_layer_shell_margin(Edge::Bottom, i32::from(MARGIN));
+        window.set_size_request(i32::from(WIDTH), i32::from(HEIGHT));
+
+        assert_eq!(window.layer(), Layer::Overlay);
+        assert_eq!(window.keyboard_mode(), KeyboardMode::None);
+        assert_eq!(window.exclusive_zone(), 0);
+        assert!(window.is_anchor(Edge::Bottom));
+        assert!(!window.is_anchor(Edge::Top));
+        assert_eq!(window.layer_shell_margin(Edge::Bottom), i32::from(MARGIN));
     }
 }

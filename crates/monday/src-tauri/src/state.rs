@@ -13,7 +13,7 @@ use monday_core::{Command, Compute, EngineError, Event};
 
 use crate::chime::Chime;
 use crate::dictation::Dictation;
-use crate::hotkeys::Shortcuts;
+use crate::hotkeys::{PortalState, PortalTriggers, Shortcuts, ShortcutsMode};
 use crate::library::Library;
 use crate::look::Look;
 use crate::settings::{PerShortcut, Settings, SettingsChange, Shortcut};
@@ -162,6 +162,14 @@ pub struct AppState {
     /// The settings window is waiting for new keys for this shortcut, so
     /// no shortcut may act meanwhile.
     pub capturing_shortcut: Option<Shortcut>,
+    /// How global shortcuts work on this machine.
+    pub shortcuts_mode: ShortcutsMode,
+    /// Whether the desktop portal can open a shortcut configuration dialog.
+    pub can_configure_shortcuts: bool,
+    /// Trigger descriptions currently bound in the XDG `GlobalShortcuts` portal.
+    pub portal_triggers: PortalTriggers,
+    /// Last portal-level shortcut error (e.g. initial binding dismissed).
+    pub portal_error: Option<String>,
     /// Dictation into other apps.
     pub dictation: Dictation,
 }
@@ -206,6 +214,10 @@ impl AppState {
             settings,
             hotkey_errors: PerShortcut::default(),
             capturing_shortcut: None,
+            shortcuts_mode: ShortcutsMode::initial(),
+            can_configure_shortcuts: false,
+            portal_triggers: PortalTriggers::default(),
+            portal_error: None,
             dictation: Dictation::default(),
         }
     }
@@ -541,6 +553,31 @@ impl AppState {
                 ));
             }
         }
+    }
+
+    /// Applies the latest state reported by the XDG `GlobalShortcuts` portal.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        expect(dead_code, reason = "Linux portal only")
+    )]
+    pub fn apply_portal_state(&mut self, portal: PortalState) {
+        self.shortcuts_mode = ShortcutsMode::Portal;
+        self.can_configure_shortcuts = portal.can_configure;
+        self.portal_triggers = portal.triggers;
+        self.portal_error = portal.error;
+    }
+
+    /// Resets portal shortcut state after the portal session closes or the
+    /// desktop portal restarts unexpectedly.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        expect(dead_code, reason = "Linux portal only")
+    )]
+    pub fn clear_portal_state(&mut self) {
+        self.shortcuts_mode = ShortcutsMode::initial();
+        self.can_configure_shortcuts = false;
+        self.portal_triggers = PortalTriggers::default();
+        self.portal_error = None;
     }
 
     /// Applies one preference at once and saves the settings to `path`.

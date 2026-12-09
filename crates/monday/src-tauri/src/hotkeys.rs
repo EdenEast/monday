@@ -2,8 +2,55 @@
 
 use global_hotkey::GlobalHotKeyManager;
 use global_hotkey::hotkey::{Code, HotKey};
+use serde::Serialize;
+use ts_rs::TS;
 
 use crate::settings::{self, PerShortcut, Settings, Shortcut};
+
+#[cfg(target_os = "linux")]
+mod desktop_entry;
+#[cfg(target_os = "linux")]
+pub mod portal;
+
+/// How global shortcuts work on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum ShortcutsMode {
+    /// Monday registers and captures shortcuts directly (Windows, macOS).
+    Own,
+    /// The desktop's XDG `GlobalShortcuts` portal manages shortcuts (KDE, GNOME, Hyprland, ...).
+    Portal,
+    /// Wayland without the `GlobalShortcuts` portal: bind desktop commands to `monday ...`.
+    External,
+}
+
+impl ShortcutsMode {
+    /// Initial mode before any asynchronous desktop portal probe finishes.
+    pub const fn initial() -> Self {
+        if settings::OWN_SHORTCUT {
+            Self::Own
+        } else {
+            Self::External
+        }
+    }
+}
+
+/// Trigger descriptions currently assigned by the desktop portal. Empty strings
+/// mean a shortcut has no key bound yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PortalTriggers {
+    pub shortcuts: PerShortcut<String>,
+    pub cancel: String,
+}
+
+/// Latest state reported by the XDG `GlobalShortcuts` portal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortalState {
+    pub can_configure: bool,
+    pub triggers: PortalTriggers,
+    pub error: Option<String>,
+}
 
 /// Where shortcuts are registered.
 pub trait Shortcuts {

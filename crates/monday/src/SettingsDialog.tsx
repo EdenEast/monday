@@ -2,7 +2,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { AudioLines, BookA, Boxes, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, PasteWith, SettingChange, ShortcutName, ShortcutSetting, Pack } from "./bindings";
+import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
@@ -417,9 +417,15 @@ function DictationPage({ settings, models, change, openModels }: {
       </div>
 
       <p className="settings-note">
-        {settings.ownShortcuts
+        {settings.shortcuts === "own"
           ? <>Hold <kbd>{keyLabel(dictate.keys)}</kbd> to talk and let go to paste. Or tap it to talk hands-free, and tap again to finish. <kbd>Esc</kbd> stops and pastes nothing. Change the key in Shortcuts.</>
-          : <>Bind a key in your desktop to <code>monday dictate</code>. Press it to start, and again to paste. Bind another to <code>monday cancel</code> to stop and paste nothing.</>}
+          : settings.shortcuts === "portal"
+            ? dictate.keys !== ""
+              ? <>Hold <kbd>{keyLabel(dictate.keys)}</kbd> to talk and let go to paste. Or tap it to talk hands-free, and tap again to finish. {settings.cancel.keys !== "" ? <><kbd>{keyLabel(settings.cancel.keys)}</kbd> stops and pastes nothing.</> : "Click ✕ on the overlay to stop and paste nothing."} Change keys in Shortcuts.</>
+              : settings.canConfigureShortcuts
+                ? <>Set a Dictate shortcut in Shortcuts. Hold it to talk and let go to paste, or tap to talk hands-free.</>
+                : <>Bind <code>app.monday.Monday:dictate</code> in your compositor configuration. Hold it to talk and let go to paste, or tap to talk hands-free.</>
+            : <>Bind a key in your desktop to <code>monday dictate</code>. Press it to start, and again to paste. Bind another to <code>monday cancel</code> to stop and paste nothing.</>}
       </p>
 
       <div className="settings-group">Pasting</div>
@@ -904,21 +910,42 @@ function ShortcutsPage({ settings, change, run }: {
   useEffect(() => { captured.current = capturing; }, [capturing]);
   useEffect(() => () => { if (captured.current !== null) run(api.captureShortcut(null)); }, [run]);
 
+  const mode = settings.shortcuts;
+  const configure = () => run(api.configureShortcuts());
+
   return (
     <>
       <div className="dbody-head">
-        <div>
+        <div style={{ flex: 1 }}>
           <h3>Shortcuts</h3>
-          <div className="sub">These work even while Monday is in the background.</div>
+          <div className="sub">
+            {mode === "portal"
+              ? "Managed by your desktop. These work even while Monday is in the background."
+              : "These work even while Monday is in the background."}
+          </div>
         </div>
+        {mode === "portal" && settings.canConfigureShortcuts && (
+          <button type="button" className="btn" onClick={configure}>Configure shortcuts…</button>
+        )}
       </div>
+
+      {mode === "portal" && settings.shortcutsError !== null && (
+        <p className="setting-problem" role="alert" style={{ marginBottom: 12 }}>{settings.shortcutsError}</p>
+      )}
+
+      {mode === "portal" && !settings.canConfigureShortcuts && (
+        <p className="settings-note">
+          Your desktop manages these shortcuts through its own configuration instead of a shortcut dialog. Bind the shortcut IDs below in your compositor (for example in Hyprland: <code>bind = CTRL ALT, R, global, app.monday.Monday:record</code>).
+        </p>
+      )}
 
       <div className="field">
         <div>
           <strong>Recording shortcut</strong>
           <small>Starts and stops recording from any app.</small>
         </div>
-        <ShortcutControl which="record" name="recording" setting={settings.record} own={settings.ownShortcuts}
+        <ShortcutControl which="record" name="recording" setting={settings.record} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="record"
           command="toggle" problem={capturing === "record" ? problem : undefined} run={run} change={change} />
       </div>
 
@@ -927,7 +954,8 @@ function ShortcutsPage({ settings, change, run }: {
           <strong>Pause shortcut</strong>
           <small>Pauses and resumes a recording. Nothing is recorded while paused.</small>
         </div>
-        <ShortcutControl which="pause" name="pause" setting={settings.pause} own={settings.ownShortcuts}
+        <ShortcutControl which="pause" name="pause" setting={settings.pause} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="pause"
           command="pause" problem={capturing === "pause" ? problem : undefined} run={run} change={change} />
       </div>
 
@@ -935,11 +963,12 @@ function ShortcutsPage({ settings, change, run }: {
       <div className="field">
         <div>
           <strong>Dictate</strong>
-          <small>{settings.ownShortcuts
+          <small>{mode !== "external"
             ? "Hold to talk and let go to paste. Tap to talk hands-free, and tap again to finish."
             : "Press to start, and again to paste."}</small>
         </div>
-        <ShortcutControl which="dictate" name="dictation" setting={settings.dictate} own={settings.ownShortcuts}
+        <ShortcutControl which="dictate" name="dictation" setting={settings.dictate} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="dictate"
           command="dictate" problem={capturing === "dictate" ? problem : undefined} run={run} change={change} />
       </div>
       <div className="field">
@@ -947,10 +976,21 @@ function ShortcutsPage({ settings, change, run }: {
           <strong>Paste last dictation</strong>
           <small>Pastes it again where you are typing now.</small>
         </div>
-        <ShortcutControl which="pasteLast" name="paste last" setting={settings.pasteLast} own={settings.ownShortcuts}
+        <ShortcutControl which="pasteLast" name="paste last" setting={settings.pasteLast} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="paste-last"
           command="paste-last" problem={capturing === "pasteLast" ? problem : undefined} run={run} change={change} />
       </div>
-      {!settings.ownShortcuts && (
+      {mode === "portal" && (
+        <div className="field">
+          <div>
+            <strong>Cancel dictation</strong>
+            <small>Stops and pastes nothing. You can also click ✕ on the overlay.</small>
+          </div>
+          <PortalShortcutControl name="cancel dictation" setting={settings.cancel} portalId="cancel"
+            canConfigure={settings.canConfigureShortcuts} configure={configure} />
+        </div>
+      )}
+      {mode === "external" && (
         <div className="field">
           <div>
             <strong>Cancel dictation</strong>
@@ -1018,12 +1058,15 @@ function DeviceSelect({ label, chosen, names, choose }: {
 }
 
 /** One shortcut: its keys, and a button that captures new ones while `ShortcutsPage` listens. */
-function ShortcutControl({ which, name, setting, own, command, problem, run, change }: {
+function ShortcutControl({ which, name, setting, mode, canConfigure, configure, portalId, command, problem, run, change }: {
   which: ShortcutName;
   /** Names the shortcut in its buttons' labels. */
   name: string;
   setting: ShortcutSetting;
-  own: boolean;
+  mode: ShortcutsMode;
+  canConfigure: boolean;
+  configure: () => void;
+  portalId: string;
   command: string;
   /** Why the keys pressed while capturing were refused. */
   problem: string | undefined;
@@ -1032,12 +1075,16 @@ function ShortcutControl({ which, name, setting, own, command, problem, run, cha
 }) {
   const { capturing } = setting;
 
-  if (!own) {
+  if (mode === "external") {
     return (
       <small style={{ maxWidth: 280 }}>
         Wayland gives shortcuts to your desktop. Bind a key there to <code>monday {command}</code>, such as {setting.defaultKeys}.
       </small>
     );
+  }
+
+  if (mode === "portal") {
+    return <PortalShortcutControl name={name} setting={setting} portalId={portalId} canConfigure={canConfigure} configure={configure} />;
   }
 
   return (
@@ -1057,6 +1104,33 @@ function ShortcutControl({ which, name, setting, own, command, problem, run, cha
       {(capturing ? problem : setting.error) && (
         <p className="setting-problem">{capturing ? problem : setting.error}</p>
       )}
+    </div>
+  );
+}
+
+/** One portal-managed shortcut: shows the desktop's active trigger and opens the desktop shortcut dialog. */
+function PortalShortcutControl({ name, setting, portalId, canConfigure, configure }: {
+  name: string;
+  setting: ShortcutSetting;
+  portalId: string;
+  canConfigure: boolean;
+  configure: () => void;
+}) {
+  return (
+    <div>
+      <div className="field-ctl">
+        {setting.keys !== ""
+          ? <kbd>{keyLabel(setting.keys)}</kbd>
+          : canConfigure
+            ? <span className="setting-value">Not set</span>
+            : <code>app.monday.Monday:{portalId}</code>}
+        {canConfigure && (
+          <button type="button" className="btn" aria-label={`Change ${name} shortcut`} onClick={configure}>
+            Change
+          </button>
+        )}
+      </div>
+      {setting.error && <p className="setting-problem">{setting.error}</p>}
     </div>
   );
 }

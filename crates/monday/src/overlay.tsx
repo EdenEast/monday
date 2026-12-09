@@ -67,7 +67,7 @@ function useListeningSince(pill: Pill | undefined) {
 }
 
 function PillView({ view, level, since }: { view: OverlayView; level: number; since: number | null }) {
-  const { pill, escape } = view;
+  const { pill, escape, holdToTalk } = view;
   const stop = (
     <>
       {escape && <kbd aria-hidden="true">Esc</kbd>}
@@ -79,11 +79,10 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
   );
   switch (pill.kind) {
     case "listening": {
-      // Without Escape there is no hold-to-talk either (Wayland).
-      const finish = !escape ? "Press again to finish" : pill.handsFree ? "Tap again to finish" : "Let go to paste";
+      const finish = !holdToTalk ? "Press again to finish" : pill.handsFree ? "Tap again to finish" : "Let go to paste";
       const label = pill.loading
         ? "Listening · loading the model"
-        : pill.handsFree && escape ? "Listening · hands-free" : "Listening";
+        : pill.handsFree && holdToTalk ? "Listening · hands-free" : "Listening";
       return (
         <Shell icon={<span className="live-dot" />} label={label}
           hint={pill.loading ? `Keep talking. ${finish}.` : finish}

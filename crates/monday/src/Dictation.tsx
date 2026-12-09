@@ -16,7 +16,7 @@ export function DictationArea({ overview, run, openSettings }: {
   openSettings: (tab: "dictation") => void;
 }) {
   const { settings, dictations } = overview;
-  const own = settings.ownShortcuts;
+  const hasKey = settings.shortcuts !== "external" && settings.dictate.keys !== "";
   const dictateKeys = keyLabel(settings.dictate.keys);
 
   return (
@@ -36,9 +36,13 @@ export function DictationArea({ overview, run, openSettings }: {
         <div className="try">
           <label htmlFor="dictation-try">Practise here</label>
           <textarea id="dictation-try"
-            placeholder={own
+            placeholder={hasKey
               ? `Click here, hold ${dictateKeys} and say something. Let go to paste.`
-              : "Click here, press your dictate key, say something, and press it again."} />
+              : settings.shortcuts === "portal"
+                ? settings.canConfigureShortcuts
+                  ? "Set a Dictate shortcut in Settings → Shortcuts, then hold it here and say something."
+                  : "Bind app.monday.Monday:dictate in your compositor, then hold it here and say something."
+                : "Click here, press your dictate key, say something, and press it again."} />
           <small>This box is not saved. What you dictate also appears in Recent dictations below.</small>
         </div>
 

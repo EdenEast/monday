@@ -34,6 +34,13 @@ ts-rs = "=12.0.1"
 tauri-plugin-single-instance = "2"
 monday-core = { path = "../../core", features = ["cleanup"] }
 
+# Wayland global shortcuts through the XDG Desktop Portal, and non-focusing
+# Wayland dictation overlay through wlr-layer-shell.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "=0.18.2"
+gtk-layer-shell = { version = "=0.8.2", features = ["v0_6"] }
+zbus = "=5.19.0"
+
 # Pasting dictation: the clipboard, the paste keys, and the overlay
 # shown without taking focus.
 [target.'cfg(windows)'.dependencies]

@@ -390,7 +390,7 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
           <button type="button" className="rec-btn" disabled={!ready || overview.starting} onClick={startRecording}>
             <span className="r" aria-hidden="true" />
             Start recording
-            {settings.ownShortcuts && settings.record.error === null && (
+            {settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null && (
               <span className="kbd">{shortKeys(settings.record.keys)}</span>
             )}
           </button>
@@ -425,7 +425,9 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
             <button type="button" className="check" onClick={openDictation}>
               <AudioLines size={14} aria-hidden="true" />
               <span>Dictate in any app</span>
-              {settings.ownShortcuts && <span className="kbd">{shortKeys(settings.dictate.keys)}</span>}
+              {settings.shortcuts !== "external" && settings.dictate.keys !== "" && (
+                <span className="kbd">{shortKeys(settings.dictate.keys)}</span>
+              )}
             </button>
           )}
         </div>

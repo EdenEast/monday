@@ -142,6 +142,10 @@ pub enum Pasted {
     /// tell.
     Sent,
     Copied,
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only Windows checks elevated apps")
+    )]
     Blocked,
     /// No typing tool to press the keys (Wayland).
     #[cfg_attr(windows, expect(dead_code, reason = "Windows presses keys itself"))]

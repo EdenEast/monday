@@ -7,6 +7,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::dictation::{Dictated, Pill};
+use crate::hotkeys::ShortcutsMode;
 use crate::library;
 use crate::settings::{self, NotesChoice, OverlayAt, PasteWith, SettingsChange, Shortcut};
 use crate::state::AppState;
@@ -293,8 +294,12 @@ pub struct Settings {
     pub gpu: bool,
     pub gpu_supported: bool,
     pub export_folder: Option<String>,
-    /// Whether Monday registers its shortcuts itself.
-    pub own_shortcuts: bool,
+    /// How global shortcuts work on this machine.
+    pub shortcuts: ShortcutsMode,
+    /// Whether the desktop portal can open a shortcut configuration dialog.
+    pub can_configure_shortcuts: bool,
+    /// Portal-level shortcut error, such as a dismissed approval dialog.
+    pub shortcuts_error: Option<String>,
     /// The Android app: no system audio, shortcuts, file dialogs or
     /// command-line notes providers (ARCHITECTURE D6).
     pub mobile: bool,
@@ -302,6 +307,8 @@ pub struct Settings {
     pub pause: ShortcutSetting,
     pub dictate: ShortcutSetting,
     pub paste_last: ShortcutSetting,
+    /// Portal-managed shortcut that cancels dictation on Wayland.
+    pub cancel: ShortcutSetting,
     pub dictation: DictationSettings,
     pub notes: NotesSettings,
     /// In percent.
@@ -368,11 +375,14 @@ impl From<CleanupStyle> for cleanup::Style {
 
 /// What the dictation overlay shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct OverlayView {
     pub pill: Pill,
-    /// Escape stops a dictation; Monday cannot see it on Wayland.
+    /// Escape stops a dictation; Monday cannot take Escape on Wayland.
     pub escape: bool,
+    /// Whether Monday receives key release events for hold-to-talk dictation.
+    pub hold_to_talk: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -893,10 +903,24 @@ impl Settings {
             NotesChoice::Codex => notes::ProviderKind::Codex.company().map(str::to_owned),
         };
         let shortcut = |which: Shortcut| ShortcutSetting {
-            keys: settings.hotkey(which).to_owned(),
+            keys: if state.shortcuts_mode == ShortcutsMode::Portal {
+                state.portal_triggers.shortcuts.get(which).clone()
+            } else {
+                settings.hotkey(which).to_owned()
+            },
             default_keys: which.default_keys().to_owned(),
             error: state.hotkey_errors.get(which).clone(),
             capturing: state.capturing_shortcut == Some(which),
+        };
+        let cancel = ShortcutSetting {
+            keys: if state.shortcuts_mode == ShortcutsMode::Portal {
+                state.portal_triggers.cancel.clone()
+            } else {
+                String::new()
+            },
+            default_keys: String::new(),
+            error: None,
+            capturing: false,
         };
         Self {
             mic: settings.mic.clone(),
@@ -907,12 +931,15 @@ impl Settings {
                 .export_folder
                 .as_ref()
                 .map(|folder| folder.display().to_string()),
-            own_shortcuts: settings::OWN_SHORTCUT,
+            shortcuts: state.shortcuts_mode,
+            can_configure_shortcuts: state.can_configure_shortcuts,
+            shortcuts_error: state.portal_error.clone(),
             mobile: cfg!(mobile),
             record: shortcut(Shortcut::Record),
             pause: shortcut(Shortcut::Pause),
             dictate: shortcut(Shortcut::Dictate),
             paste_last: shortcut(Shortcut::PasteLast),
+            cancel,
             dictation: DictationSettings {
                 paste_with: settings.paste_with,
                 paste_space: settings.paste_space,
@@ -1282,5 +1309,40 @@ mod tests {
             Some("http://100.64.0.5:11434")
         );
         assert_eq!(remote.recipient.as_deref(), Some("another computer"));
+    }
+
+    #[test]
+    fn portal_shortcuts_replace_stored_keys_in_overview() {
+        use crate::hotkeys::{PortalState, PortalTriggers};
+        use crate::settings::PerShortcut;
+
+        let (_dir, _store, mut state) = setup();
+        state.apply_portal_state(PortalState {
+            can_configure: true,
+            triggers: PortalTriggers {
+                shortcuts: PerShortcut {
+                    record: "Ctrl+Alt+R".to_owned(),
+                    pause: "Ctrl+Alt+P".to_owned(),
+                    dictate: "Ctrl+Alt+D".to_owned(),
+                    paste_last: "Meta+Alt+V".to_owned(),
+                },
+                cancel: "Ctrl+Alt+X".to_owned(),
+            },
+            error: None,
+        });
+        let settings = Overview::new(&state, 0, 0).settings;
+        assert_eq!(settings.shortcuts, ShortcutsMode::Portal);
+        assert!(settings.can_configure_shortcuts);
+        assert_eq!(settings.shortcuts_error, None);
+        assert_eq!(settings.record.keys, "Ctrl+Alt+R");
+        assert_eq!(settings.paste_last.keys, "Meta+Alt+V");
+        assert_eq!(settings.cancel.keys, "Ctrl+Alt+X");
+
+        state.clear_portal_state();
+        let cleared = Overview::new(&state, 0, 0).settings;
+        assert_eq!(cleared.shortcuts, ShortcutsMode::initial());
+        assert!(!cleared.can_configure_shortcuts);
+        assert_eq!(cleared.shortcuts_error, None);
+        assert_eq!(cleared.cancel.keys, "");
     }
 }

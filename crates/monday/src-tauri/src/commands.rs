@@ -415,6 +415,13 @@ pub fn record_shortcut(
     Ok(())
 }
 
+/// Opens the desktop's native global shortcuts configuration dialog on Wayland
+/// desktops that implement the XDG `GlobalShortcuts` portal.
+#[tauri::command(async)]
+pub fn configure_shortcuts(shell: State<'_, Shell>) -> Answer<()> {
+    shell.configure_shortcuts()
+}
+
 /// The word list, oldest rule first.
 #[tauri::command(async)]
 pub fn word_rules(shell: State<'_, Shell>) -> Answer<Vec<WordRule>> {

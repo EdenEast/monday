@@ -121,6 +121,7 @@ pub fn run() {
             commands::choose_export_folder,
             commands::capture_shortcut,
             commands::record_shortcut,
+            commands::configure_shortcuts,
             commands::cancel_dictation,
             commands::clear_dictations,
             commands::word_rules,
@@ -217,6 +218,8 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
         .clone();
     let shell = Shell::start(app.handle(), &DataDir::new(root))?;
     app.manage(shell);
+    #[cfg(target_os = "linux")]
+    app.state::<Shell>().start_portal_hotkeys();
     WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
     app.state::<Shell>().first_run();
     log::info!("ready");

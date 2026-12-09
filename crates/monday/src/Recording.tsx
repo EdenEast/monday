@@ -111,7 +111,7 @@ export function SidebarDock({ overview, run, started, redundant }: {
         onClick={() => { started(); run(api.startRecording()); }}>
         <span className="r" aria-hidden="true" />
         Start recording
-        {settings.ownShortcuts && settings.record.error === null && (
+        {settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null && (
           <span className="kbd">{shortKeys(settings.record.keys)}</span>
         )}
       </button>

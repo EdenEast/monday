@@ -222,9 +222,13 @@ export type OverlayAt = "bottom" | "top";
  */
 export type OverlayView = { pill: Pill, 
 /**
- * Escape stops a dictation; Monday cannot see it on Wayland.
+ * Escape stops a dictation; Monday cannot take Escape on Wayland.
  */
-escape: boolean, };
+escape: boolean, 
+/**
+ * Whether Monday receives key release events for hold-to-talk dictation.
+ */
+holdToTalk: boolean, };
 
 /**
  * Everything but transcripts, sent on every change.
@@ -337,14 +341,26 @@ export type SettingChange = { "kind": "mic", device: string | null, } | { "kind"
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
- * Whether Monday registers its shortcuts itself.
+ * How global shortcuts work on this machine.
  */
-ownShortcuts: boolean, 
+shortcuts: ShortcutsMode, 
+/**
+ * Whether the desktop portal can open a shortcut configuration dialog.
+ */
+canConfigureShortcuts: boolean, 
+/**
+ * Portal-level shortcut error, such as a dismissed approval dialog.
+ */
+shortcutsError: string | null, 
 /**
  * The Android app: no system audio, shortcuts, file dialogs or
  * command-line notes providers (ARCHITECTURE D6).
  */
-mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, dictate: ShortcutSetting, pasteLast: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, 
+mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, dictate: ShortcutSetting, pasteLast: ShortcutSetting, 
+/**
+ * Portal-managed shortcut that cancels dictation on Wayland.
+ */
+cancel: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, 
 /**
  * In percent.
  */
@@ -369,6 +385,11 @@ error: string | null,
  * Monday is waiting for new keys.
  */
 capturing: boolean, };
+
+/**
+ * How global shortcuts work on this machine.
+ */
+export type ShortcutsMode = "own" | "portal" | "external";
 
 /**
  * A remote speaker.

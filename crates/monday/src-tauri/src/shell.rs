@@ -11,6 +11,8 @@
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -18,7 +20,11 @@ use std::time::{Duration, Instant};
 
 use crate::chime::Chime;
 use crate::dictation::{Dictation, Pasted, Pill};
-use crate::hotkeys::{Hotkeys, Shortcuts};
+#[cfg(target_os = "linux")]
+use crate::hotkeys::PortalState;
+#[cfg(target_os = "linux")]
+use crate::hotkeys::portal::{self, PortalAction, PortalHandle, PortalSink};
+use crate::hotkeys::{Hotkeys, Shortcuts, ShortcutsMode};
 use crate::library::Library;
 use crate::look::Look;
 #[cfg(desktop)]
@@ -68,6 +74,8 @@ pub struct Shell {
     player: Mutex<Player<playback::Playback>>,
     #[cfg(desktop)]
     tray: Tray,
+    #[cfg(target_os = "linux")]
+    portal: Mutex<Option<PortalHandle>>,
     data_dir: DataDir,
     settings_path: PathBuf,
     /// Audio comes from files, so no device may be used (see [`replay`]).
@@ -177,6 +185,8 @@ impl Shell {
             player: Mutex::new(Player::new()),
             #[cfg(desktop)]
             tray: Tray::new(app)?,
+            #[cfg(target_os = "linux")]
+            portal: Mutex::new(None),
             data_dir: data_dir.clone(),
             settings_path,
             replaying,
@@ -302,17 +312,19 @@ impl Shell {
             dictation.pill,
             ui.state.settings.dictation_overlay,
             ui.state.settings.overlay_at,
+            ui.state.shortcuts_mode,
         ));
         if let Some((seq, ..)) = pill {
             ui.pill_seq = seq;
         }
         // Escape is taken from other apps only while it cancels.
-        let escape = settings::OWN_SHORTCUT && ui.state.dictation.can_cancel();
+        let escape =
+            ui.state.shortcuts_mode == ShortcutsMode::Own && ui.state.dictation.can_cancel();
         let escape_changed = escape != ui.escape;
         ui.escape = escape;
         drop(ui);
-        if let Some((seq, pill, overlay_on, at)) = pill {
-            self.show_pill(seq, pill, overlay_on, at);
+        if let Some((seq, pill, overlay_on, at, shortcuts_mode)) = pill {
+            self.show_pill(seq, pill, overlay_on, at, shortcuts_mode);
         }
         if escape_changed {
             self.on_main_thread(move |_| {
@@ -413,7 +425,13 @@ impl Shell {
     /// a tap stays a tap while the main thread is busy.
     fn on_hotkey(&self, which: Shortcut, pressed: bool, at: Instant) {
         // While the settings wait for new keys, the old ones must not act.
-        if self.read(|state| state.capturing_shortcut.is_some()) {
+        let (capturing, paste_on_release) = self.read(|state| {
+            (
+                state.capturing_shortcut.is_some(),
+                state.shortcuts_mode == ShortcutsMode::Portal,
+            )
+        });
+        if capturing {
             return;
         }
         match (which, pressed) {
@@ -421,8 +439,10 @@ impl Shell {
             (Shortcut::Pause, true) => self.toggle_pause(),
             (Shortcut::Dictate, true) => self.dictate(|d| d.press(at)),
             (Shortcut::Dictate, false) => self.dictate(|d| d.release(at)),
-            (Shortcut::PasteLast, true) => self.paste_last(),
-            (Shortcut::Record | Shortcut::Pause | Shortcut::PasteLast, false) => {}
+            // Under the Wayland portal, `paste.rs` cannot poll physical key
+            // state, so trigger Paste Last on release after modifiers clear.
+            (Shortcut::PasteLast, pressed) if pressed != paste_on_release => self.paste_last(),
+            (Shortcut::Record | Shortcut::Pause | Shortcut::PasteLast, _) => {}
         }
     }
 
@@ -470,7 +490,53 @@ impl Shell {
 
     /// What the dictation overlay shows now, for its page as it loads.
     pub fn overlay_view(&self) -> Option<OverlayView> {
-        self.read(|state| state.dictation.pill).map(overlay_view)
+        self.read(|state| {
+            state
+                .dictation
+                .pill
+                .map(|pill| overlay_view(pill, state.shortcuts_mode))
+        })
+    }
+
+    /// Opens the desktop's native shortcut configuration dialog on Wayland
+    /// desktops that provide the XDG `GlobalShortcuts` portal.
+    pub fn configure_shortcuts(&self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            let handle = locked(&self.portal).clone().ok_or_else(|| {
+                "Your desktop does not provide the XDG GlobalShortcuts portal.".to_owned()
+            })?;
+            handle.configure()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = self;
+            Err("Desktop shortcut configuration is only available on Linux.".to_owned())
+        }
+    }
+
+    /// Starts the XDG `GlobalShortcuts` portal listener after `Shell` is
+    /// managed by Tauri so callbacks can access it directly without polling.
+    #[cfg(target_os = "linux")]
+    pub fn start_portal_hotkeys(&self) {
+        let settings = self.read(|state| state.settings.clone());
+        let sink = Arc::new(ShellPortalSink {
+            app: self.app.clone(),
+        });
+        portal::start(&settings, sink);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn attach_portal(&self, handle: PortalHandle, portal_state: PortalState) {
+        *locked(&self.portal) = Some(handle);
+        self.change(|state| state.apply_portal_state(portal_state));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn detach_portal(&self) {
+        *locked(&self.portal) = None;
+        self.cancel_dictation();
+        self.change(AppState::clear_portal_state);
     }
 
     fn dictate(&self, f: impl FnOnce(&mut Dictation) -> Option<Command>) {
@@ -514,12 +580,21 @@ impl Shell {
         mobile,
         expect(unused_variables, clippy::unused_self, reason = "desktop only")
     )]
-    fn show_pill(&self, seq: u32, pill: Option<Pill>, overlay_on: bool, at: OverlayAt) {
+    fn show_pill(
+        &self,
+        seq: u32,
+        pill: Option<Pill>,
+        overlay_on: bool,
+        at: OverlayAt,
+        shortcuts_mode: ShortcutsMode,
+    ) {
         #[cfg(desktop)]
         {
             let shown = pill.filter(|pill| overlay_on || pill.is_problem());
             if let Some(pill) = shown
-                && let Err(error) = self.app.emit_to(overlay::LABEL, "pill", overlay_view(pill))
+                && let Err(error) =
+                    self.app
+                        .emit_to(overlay::LABEL, "pill", overlay_view(pill, shortcuts_mode))
             {
                 log::error!("could not update the dictation overlay: {error}");
             }
@@ -812,6 +887,10 @@ impl Shell {
             return;
         };
         HOTKEYS.take();
+        #[cfg(target_os = "linux")]
+        if let Some(portal) = locked(&self.portal).take() {
+            portal.close();
+        }
         log::info!("quitting: stopping engine thread");
         if engine.shutdown().is_err() {
             log::error!("the engine thread panicked");
@@ -836,10 +915,11 @@ impl Shell {
     }
 }
 
-fn overlay_view(pill: Pill) -> OverlayView {
+fn overlay_view(pill: Pill, shortcuts: ShortcutsMode) -> OverlayView {
     OverlayView {
         pill,
-        escape: settings::OWN_SHORTCUT,
+        escape: shortcuts == ShortcutsMode::Own,
+        hold_to_talk: shortcuts != ShortcutsMode::External,
     }
 }
 
@@ -885,4 +965,53 @@ fn start_hotkeys(app: &AppHandle, settings: &Settings) -> PerShortcut<Option<Str
         }
     }));
     errors
+}
+
+#[cfg(target_os = "linux")]
+struct ShellPortalSink {
+    app: AppHandle,
+}
+
+#[cfg(target_os = "linux")]
+impl PortalSink for ShellPortalSink {
+    fn on_connected(&self, handle: PortalHandle, portal_state: PortalState) {
+        if let Some(shell) = self.app.try_state::<Shell>() {
+            shell.attach_portal(handle, portal_state);
+        }
+    }
+
+    fn on_state(&self, portal_state: PortalState) {
+        if let Some(shell) = self.app.try_state::<Shell>() {
+            shell.change(|state| state.apply_portal_state(portal_state));
+        }
+    }
+
+    fn on_action(&self, action: PortalAction, pressed: bool, at: Instant) {
+        let app = self.app.clone();
+        let queued = self.app.run_on_main_thread(move || {
+            let Some(shell) = app.try_state::<Shell>() else {
+                return;
+            };
+            match action {
+                PortalAction::Shortcut(which) => shell.on_hotkey(which, pressed, at),
+                PortalAction::CancelDictation if pressed => shell.cancel_dictation(),
+                PortalAction::CancelDictation => {}
+            }
+        });
+        if let Err(error) = queued {
+            log::error!("the main thread is gone: {error}");
+        }
+    }
+
+    fn on_disconnected(&self) {
+        let app = self.app.clone();
+        let queued = self.app.run_on_main_thread(move || {
+            if let Some(shell) = app.try_state::<Shell>() {
+                shell.detach_portal();
+            }
+        });
+        if let Err(error) = queued {
+            log::error!("the main thread is gone: {error}");
+        }
+    }
 }

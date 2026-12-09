@@ -54,9 +54,10 @@
               alsa-lib
               # ort's build script downloads ONNX Runtime over native TLS.
               openssl
-              # Tauri's window, dialogs and tray.
+              # Tauri's window, dialogs, tray and Wayland overlay.
               webkitgtk_4_1
               gtk3
+              gtk-layer-shell
               libsoup_3
             ] ++ runtimeLibs;
 

@@ -77,6 +77,7 @@ export const api = {
   captureShortcut: (which: ShortcutName | null) => invoke<void>("capture_shortcut", { which }),
   recordShortcut: (which: ShortcutName, held: HeldKeys, code: string) =>
     invoke<void>("record_shortcut", { which, held, code }),
+  configureShortcuts: () => invoke<void>("configure_shortcuts"),
 };
 
 type Events = {
