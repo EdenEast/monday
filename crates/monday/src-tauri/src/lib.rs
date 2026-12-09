@@ -218,8 +218,6 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
     let shell = Shell::start(app.handle(), &DataDir::new(root))?;
     app.manage(shell);
     WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
-    #[cfg(desktop)]
-    overlay::create(app.handle())?;
     app.state::<Shell>().first_run();
     log::info!("ready");
     Ok(())

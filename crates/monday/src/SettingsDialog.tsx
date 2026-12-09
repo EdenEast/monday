@@ -496,7 +496,7 @@ function DictationPage({ settings, models, change, openModels }: {
       <div className="field">
         <div>
           <strong>Keep the speech model loaded</strong>
-          <small>It takes about 1.5 s to load. Unloading it frees memory, and unloads the cleanup model too.</small>
+          <small>It takes about 1.5 s to load. Unloading it also unloads cleanup, which otherwise unloads after 5 minutes.</small>
         </div>
         <select aria-label="Keep the speech model loaded" value={unload ?? ""}
           onChange={({ currentTarget }) => change({

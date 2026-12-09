@@ -13,8 +13,9 @@
 //! speech is lost meanwhile.
 //!
 //! When cleanup is on, a local language model then tidies the whole text
-//! (see [`crate::cleanup`]). Its model loads with the speech model and
-//! unloads with it. If cleanup fails, the text is pasted as it was heard.
+//! (see [`crate::cleanup`]). It loads on demand, unloads after 5 minutes
+//! idle (or sooner if the speech model unloads first), and reloads on the
+//! next dictation. If cleanup fails, the text is pasted as it was heard.
 //!
 //! The word list, fixes and snippets both, is applied last, to the whole
 //! text: a phrase split across two chunks still matches, and the model
@@ -35,6 +36,7 @@ use crate::capture::{self, Buffer, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::cleanup::{Cleaner, Style};
 use crate::engine::Event;
 use crate::meeting::Source;
+use crate::memory;
 use crate::models::SpeechModel;
 use crate::pipeline::{self, Models, SpeechPath};
 use crate::store::Store;
@@ -45,6 +47,10 @@ use crate::word_list::Use;
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
 /// How long to wait for audio before looking for requests again.
 const POLL: Duration = Duration::from_millis(20);
+/// How long the cleanup model stays loaded when unused. S1-mini reloads in
+/// about 0.3 s, so unloading it sooner than the speech model frees its RAM
+/// without noticeable delay (#78).
+const CLEANER_IDLE: Duration = Duration::from_mins(5);
 
 /// What a dictation is doing, in the order it happens.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +143,7 @@ impl Dictation {
             requests: inbox,
             events,
             keep,
+            last_used: None,
             model: None,
             cleaner: None,
         };
@@ -177,6 +184,8 @@ struct Worker {
     requests: Receiver<Request>,
     events: SyncSender<Event>,
     keep: Option<Duration>,
+    /// When a dictation last ended while a model remained loaded.
+    last_used: Option<Instant>,
     /// The loaded model, which one it is and where it runs.
     model: Option<(SpeechModel, Compute, Box<dyn Transcriber>)>,
     /// The loaded cleanup model.
@@ -184,16 +193,65 @@ struct Worker {
 }
 
 impl Worker {
+    /// Effective idle limit for the cleanup model: [`CLEANER_IDLE`], or `keep`
+    /// when the speech timeout is shorter.
+    fn cleaner_limit(&self) -> Duration {
+        self.keep
+            .map_or(CLEANER_IDLE, |keep| keep.min(CLEANER_IDLE))
+    }
+
+    /// How long to wait before the next scheduled unload, if any model is loaded.
+    fn next_unload(&self, now: Instant) -> Option<Duration> {
+        let since = self.last_used?;
+        let elapsed = now.saturating_duration_since(since);
+        let speech_wait = self
+            .model
+            .is_some()
+            .then_some(self.keep)
+            .flatten()
+            .map(|keep| keep.saturating_sub(elapsed));
+        let cleaner_wait = self
+            .cleaner
+            .is_some()
+            .then(|| self.cleaner_limit().saturating_sub(elapsed));
+        match (speech_wait, cleaner_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    /// Unloads whichever models have been idle past their timeout.
+    fn unload_expired(&mut self, now: Instant) {
+        let Some(since) = self.last_used else {
+            return;
+        };
+        let elapsed = now.saturating_duration_since(since);
+        if self.model.is_some()
+            && let Some(keep) = self.keep
+            && elapsed >= keep
+        {
+            log::info!("dictation unused for {keep:?}: unloading its models");
+            self.unload();
+            return;
+        }
+        if self.cleaner.is_some() {
+            let limit = self.cleaner_limit();
+            if elapsed >= limit {
+                log::info!("dictation cleanup unused for {limit:?}: unloading cleanup model");
+                self.unload_cleaner();
+            }
+        }
+    }
+
     fn run(mut self) {
         loop {
-            let loaded = self.model.is_some() || self.cleaner.is_some();
-            let idle = self.keep.filter(|_| loaded);
-            let request = match idle {
-                Some(keep) => match self.requests.recv_timeout(keep) {
+            let wait = self.next_unload(Instant::now());
+            let request = match wait {
+                Some(timeout) => match self.requests.recv_timeout(timeout) {
                     Ok(request) => request,
                     Err(RecvTimeoutError::Timeout) => {
-                        log::info!("dictation unused for {keep:?}: unloading its models");
-                        self.unload();
+                        self.unload_expired(Instant::now());
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -216,13 +274,21 @@ impl Worker {
                         Err(End::Failed(error)) => DictationEvent::Failed(error),
                         Err(End::Quit) => return,
                     };
+                    if self.model.is_some() || self.cleaner.is_some() {
+                        self.last_used = Some(Instant::now());
+                    }
                     self.emit(event);
+                    // Reclaim temporary inference buffers after emitting so
+                    // pasting never waits on glibc arena trimming.
+                    if cleanup.is_none() {
+                        memory::reclaim();
+                    }
                 }
                 // Nothing is listening.
                 Request::Stop | Request::Cancel => {}
                 Request::Keep(keep) => self.keep = keep,
                 Request::Unload => self.unload(),
-                Request::UnloadCleaner => self.cleaner = None,
+                Request::UnloadCleaner => self.unload_cleaner(),
             }
         }
     }
@@ -230,6 +296,14 @@ impl Worker {
     fn unload(&mut self) {
         self.model = None;
         self.cleaner = None;
+        self.last_used = None;
+    }
+
+    fn unload_cleaner(&mut self) {
+        self.cleaner = None;
+        if self.model.is_none() {
+            self.last_used = None;
+        }
     }
 
     fn emit(&self, event: DictationEvent) {
@@ -581,5 +655,100 @@ mod tests {
         // About −30 dBFS, ordinary speech, is half way.
         let speech = loudness(10f32.powf(-1.5));
         assert!((speech - 0.5).abs() < 0.01, "{speech}");
+    }
+
+    struct DummyTranscriber;
+    impl Transcriber for DummyTranscriber {
+        fn transcribe(&mut self, _chunk: &SpeechChunk) -> Result<crate::asr::Transcript, BoxError> {
+            unreachable!()
+        }
+    }
+
+    struct DummyCleaner;
+    impl Cleaner for DummyCleaner {
+        fn clean(&mut self, text: &str, _style: Style) -> Result<String, BoxError> {
+            Ok(text.to_owned())
+        }
+    }
+
+    struct DummyModels;
+    impl Models for DummyModels {
+        fn missing(&self, _pack: crate::models::Pack) -> Vec<crate::models::ModelFile> {
+            Vec::new()
+        }
+        fn vad(&self, _source: Source) -> Result<Box<dyn crate::vad::Vad>, BoxError> {
+            unreachable!()
+        }
+        fn transcriber(
+            &self,
+            _speech: SpeechModel,
+            _compute: Compute,
+        ) -> Result<Box<dyn Transcriber>, BoxError> {
+            unreachable!()
+        }
+        fn diarizer(
+            &self,
+            _compute: Compute,
+        ) -> Result<Box<dyn crate::diarize::Diarizer>, BoxError> {
+            unreachable!()
+        }
+        fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn cleaner_unloads_sooner_than_speech_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&crate::data_dir::DataDir::new(dir.path().to_path_buf())).unwrap();
+        let (_tx, rx) = mpsc::channel();
+        let (ev_tx, _ev_rx) = mpsc::sync_channel(4);
+        let t0 = Instant::now();
+        let mut worker = Worker {
+            models: Arc::new(DummyModels),
+            store,
+            requests: rx,
+            events: ev_tx,
+            keep: Some(Duration::from_mins(30)),
+            last_used: Some(t0),
+            model: Some((
+                SpeechModel::default(),
+                Compute::Cpu,
+                Box::new(DummyTranscriber),
+            )),
+            cleaner: Some(Box::new(DummyCleaner)),
+        };
+
+        // Next unload is the 5-minute cleaner deadline, not the 30-minute speech deadline.
+        assert_eq!(worker.next_unload(t0), Some(Duration::from_mins(5)));
+
+        // At 5 minutes, only the cleaner unloads; the speech model stays loaded.
+        worker.unload_expired(t0 + Duration::from_mins(5));
+        assert!(worker.cleaner.is_none());
+        assert!(worker.model.is_some());
+        assert_eq!(
+            worker.next_unload(t0 + Duration::from_mins(5)),
+            Some(Duration::from_mins(25))
+        );
+
+        // At 30 minutes, the speech model unloads too.
+        worker.unload_expired(t0 + Duration::from_mins(30));
+        assert!(worker.model.is_none());
+        assert_eq!(worker.next_unload(t0 + Duration::from_mins(30)), None);
+
+        // Even with keep = None ("Always"), the cleaner still unloads at 5 minutes.
+        worker.keep = None;
+        worker.last_used = Some(t0);
+        worker.model = Some((
+            SpeechModel::default(),
+            Compute::Cpu,
+            Box::new(DummyTranscriber),
+        ));
+        worker.cleaner = Some(Box::new(DummyCleaner));
+        assert_eq!(worker.next_unload(t0), Some(Duration::from_mins(5)));
+        worker.unload_expired(t0 + Duration::from_mins(5));
+        assert!(worker.cleaner.is_none());
+        assert!(worker.model.is_some());
+        assert_eq!(worker.next_unload(t0 + Duration::from_mins(5)), None);
     }
 }

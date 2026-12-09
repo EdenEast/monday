@@ -13,6 +13,7 @@ use parakeet_rs::sortformer::{DiarizationConfig, Sortformer as Model};
 
 use crate::BoxError;
 use crate::meeting::Span;
+use crate::memory::Tracked;
 use crate::models;
 use crate::onnx::{self, Compute};
 use crate::store::{Relabel, WordedSegment};
@@ -41,19 +42,21 @@ pub trait Diarizer: Send {
 
 /// Sortformer through ONNX Runtime.
 pub struct Sortformer {
-    model: Model,
+    model: Tracked<Model>,
 }
 
 impl Sortformer {
     /// Loads the model, on the GPU if asked and able, else on the CPU.
     pub fn load(models_dir: &Path, compute: Compute) -> Result<Self, BoxError> {
-        let model = onnx::load("the diarization model", compute, |compute| {
-            Model::with_config(
-                models::DIARIZER.local_path(models_dir),
-                Some(onnx::config(onnx::model_threads(), compute)?),
-                DiarizationConfig::default(),
-            )
-            .map_err(|error| format!("loading the diarization model: {error}").into())
+        let model = Tracked::load("diarization model load", "diarization model unload", || {
+            onnx::load("the diarization model", compute, |compute| {
+                Model::with_config(
+                    models::DIARIZER.local_path(models_dir),
+                    Some(onnx::config(onnx::model_threads(), compute)?),
+                    DiarizationConfig::default(),
+                )
+                .map_err(|error| format!("loading the diarization model: {error}").into())
+            })
         })?;
         Ok(Self { model })
     }

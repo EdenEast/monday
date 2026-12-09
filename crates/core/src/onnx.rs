@@ -37,30 +37,49 @@ fn environment() -> Result<Environment, String> {
         .clone()
 }
 
+fn cpu_provider() -> parakeet_rs::ort::ep::ExecutionProviderDispatch {
+    parakeet_rs::ort::ep::CPU::default()
+        .with_arena_allocator(false)
+        .build()
+        .error_on_failure()
+}
+
 /// Session settings on the shared environment, with `threads` intra-op
-/// threads.
+/// threads, for variable-shape models (speech and diarization).
+///
+/// Disables the CPU memory arena and memory pattern: speech chunks vary from
+/// under a second to 30 s, so the arena retains peak working memory forever
+/// without helping steady-state latency (#78).
 pub(crate) fn config(threads: usize, compute: Compute) -> Result<ExecutionConfig, BoxError> {
     let config = ExecutionConfig::new()
         .with_environment(environment()?)
         .with_intra_threads(threads);
     Ok(match compute {
-        Compute::Cpu => config,
         // `parakeet-rs`'s own `DirectML` provider takes the first adapter
         // Windows lists, often a laptop's integrated GPU. Its CPU provider
         // plus this hook registers `DirectML` ourselves, asking for the
         // high-performance adapter (see `directml`).
         #[cfg(windows)]
         Compute::Gpu => config.with_custom_configure(|builder| {
-            use parakeet_rs::ort::ep::CPU;
             builder
-                .with_execution_providers([
-                    directml().build(),
-                    CPU::default().build().error_on_failure(),
-                ])
+                .with_memory_pattern(false)?
+                .with_execution_providers([directml().build(), cpu_provider()])
+                .map_err(Into::into)
+        }),
+        #[cfg(windows)]
+        Compute::Cpu => config.with_custom_configure(|builder| {
+            builder
+                .with_memory_pattern(false)?
+                .with_execution_providers([cpu_provider()])
                 .map_err(Into::into)
         }),
         #[cfg(not(windows))]
-        Compute::Gpu => config,
+        Compute::Cpu | Compute::Gpu => config.with_custom_configure(|builder| {
+            builder
+                .with_memory_pattern(false)?
+                .with_execution_providers([cpu_provider()])
+                .map_err(Into::into)
+        }),
     })
 }
 
@@ -123,9 +142,12 @@ pub(crate) fn load<T>(
 }
 
 /// Loads a plain ONNX model, such as Silero. Always on the CPU: it is tiny
-/// and runs on 32 ms frames, where a GPU only adds copying.
+/// and runs on fixed 32 ms frames, where keeping ONNX Runtime's default arena
+/// and memory pattern avoids per-frame allocation churn.
 pub(crate) fn session(path: &Path, threads: usize) -> Result<Session, BoxError> {
-    config(threads, Compute::Cpu)?
+    ExecutionConfig::new()
+        .with_environment(environment()?)
+        .with_intra_threads(threads)
         .build_session(path)
         .map_err(|error| format!("loading {}: {error}", path.display()).into())
 }

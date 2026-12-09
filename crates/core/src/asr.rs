@@ -12,6 +12,7 @@ use parakeet_rs::{ParakeetTDT, TimestampMode, Transcriber as _};
 
 use crate::BoxError;
 use crate::meeting::{Span, Word};
+use crate::memory::{self, Tracked};
 use crate::models::SpeechModel;
 use crate::onnx::{self, Compute};
 use crate::vad::{self, SpeechChunk};
@@ -30,7 +31,7 @@ pub trait Transcriber: Send {
 
 /// Parakeet through ONNX Runtime.
 pub struct Parakeet {
-    model: ParakeetTDT,
+    model: Tracked<ParakeetTDT>,
 }
 
 impl Parakeet {
@@ -42,15 +43,17 @@ impl Parakeet {
         compute: Compute,
     ) -> Result<Self, BoxError> {
         let threads = onnx::model_threads();
-        let model = onnx::load("the speech model", compute, |compute| {
-            // The decoder runs once per token on tiny tensors. On a GPU
-            // each run would pay for a round trip, so it stays on the CPU.
-            ParakeetTDT::from_pretrained_with_joint_config(
-                speech.dir(models_dir),
-                Some(onnx::config(threads, compute)?),
-                Some(onnx::config(threads, Compute::Cpu)?),
-            )
-            .map_err(|error| format!("loading the speech model: {error}").into())
+        let model = Tracked::load("speech model load", "speech model unload", || {
+            onnx::load("the speech model", compute, |compute| {
+                // The decoder runs once per token on tiny tensors. On a GPU
+                // each run would pay for a round trip, so it stays on the CPU.
+                ParakeetTDT::from_pretrained_with_joint_config(
+                    speech.dir(models_dir),
+                    Some(onnx::config(threads, compute)?),
+                    Some(onnx::config(threads, Compute::Cpu)?),
+                )
+                .map_err(|error| format!("loading the speech model: {error}").into())
+            })
         })?;
         Ok(Self { model })
     }
@@ -58,6 +61,7 @@ impl Parakeet {
 
 impl Transcriber for Parakeet {
     fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError> {
+        let before = memory::snapshot_if(log::Level::Debug);
         let result = self
             .model
             .transcribe_samples(
@@ -67,6 +71,7 @@ impl Transcriber for Parakeet {
                 Some(TimestampMode::Words),
             )
             .map_err(|error| format!("transcription failed: {error}"))?;
+        memory::log_delta(log::Level::Debug, "speech transcribe", before);
         let tokens = result
             .tokens
             .iter()

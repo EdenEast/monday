@@ -299,7 +299,9 @@ impl Default for Settings {
             paste_enter: false,
             dictation_overlay: true,
             overlay_at: OverlayAt::default(),
-            unload_speech_model: None,
+            // Unload Parakeet after 30 minutes idle by default so Monday does
+            // not hold ~680 MB of private RAM forever when unused (#78).
+            unload_speech_model: Some(30),
             speech_model: SpeechModel::default().id().to_owned(),
             cleanup: false,
             cleanup_style: Style::default(),
@@ -627,12 +629,12 @@ mod tests {
         // A file from before notes existed writes none, and never on its own.
         assert_eq!(settings.notes_setup(), NotesSetup::default());
         // One from before dictation pastes with Ctrl+V, adds a space, shows
-        // the overlay and keeps the model loaded.
+        // the overlay and unloads the speech model after 30 minutes idle.
         assert_eq!(settings.hotkey(Shortcut::Dictate), DEFAULT_DICTATE_HOTKEY);
         assert_eq!(settings.paste_with, PasteWith::CtrlV);
         assert!(settings.paste_space && !settings.paste_enter);
         assert!(settings.dictation_overlay);
-        assert_eq!(settings.keep_speech_model(), None);
+        assert_eq!(settings.keep_speech_model(), Some(Duration::from_mins(30)));
 
         // Notes configured by another app build are honoured with default template.
         let json = r#"{ "notes": "ollama", "auto_notes": true, "ollama_model": "qwen3.5:2b" }"#;

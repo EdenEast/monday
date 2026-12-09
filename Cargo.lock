@@ -1137,7 +1137,9 @@ dependencies = [
  "sha2",
  "symphonia",
  "tempfile",
+ "tracing-core",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -36,6 +36,7 @@ pub mod dictation;
 pub mod engine;
 pub mod import;
 pub mod meeting;
+pub mod memory;
 pub mod models;
 pub mod notes;
 mod onnx;

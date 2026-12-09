@@ -21,13 +21,35 @@ function Overlay() {
 
   useEffect(() => {
     let current = true;
-    invoke<OverlayView | null>("overlay").then((shown) => { if (current) setView(shown); }, () => {});
-    const pill = listen<OverlayView>("pill", ({ payload }) => setView(payload));
-    const loudness = listen<number>("level", ({ payload }) => setLevel(payload));
+    let receivedPill = false;
+    const stopListeners: (() => void)[] = [];
+
+    // Register listeners before reading the current pill so lazy first-use
+    // mounts cannot miss a transition or overwrite a newer event with a stale
+    // `invoke("overlay")` snapshot.
+    void Promise.all([
+      listen<OverlayView>("pill", ({ payload }) => {
+        receivedPill = true;
+        if (current) setView(payload);
+      }),
+      listen<number>("level", ({ payload }) => {
+        if (current) setLevel(payload);
+      }),
+    ]).then(([stopPill, stopLevel]) => {
+      if (!current) {
+        stopPill();
+        stopLevel();
+        return;
+      }
+      stopListeners.push(stopPill, stopLevel);
+      invoke<OverlayView | null>("overlay").then((shown) => {
+        if (current && !receivedPill) setView(shown);
+      }, () => {});
+    });
+
     return () => {
       current = false;
-      void pill.then((stop) => stop());
-      void loudness.then((stop) => stop());
+      for (const stop of stopListeners) stop();
     };
   }, []);
 

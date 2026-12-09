@@ -3,10 +3,12 @@
 //! and where the text went. It never takes focus, so the text still goes to
 //! the app the user was typing in.
 //!
-//! It is a second window with its own page (`overlay.html`), made hidden
-//! at start. The shell tells it what to show with `pill` events, and how
-//! loud the microphone is with `level` events. Tauri's `show` would make
-//! it the active window on Windows, so there it is shown without that.
+//! It is a second window with its own page (`overlay.html`), created lazily
+//! the first time it is shown so startup does not pay for a second `WebView`
+//! process when dictation is unused (#78). The shell tells it what to show
+//! with `pill` events, and how loud the microphone is with `level` events.
+//! Tauri's `show` would make it the active window on Windows, so there it is
+//! shown without that.
 
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
@@ -20,8 +22,8 @@ const HEIGHT: f64 = 120.0;
 /// From the screen's edge, or the taskbar, in logical pixels.
 const MARGIN: f64 = 16.0;
 
-/// Makes the hidden overlay window.
-pub fn create(app: &AppHandle) -> tauri::Result<()> {
+/// Makes the hidden overlay window on first use.
+fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
         .title("Monday dictation")
         .inner_size(WIDTH, HEIGHT)
@@ -34,19 +36,24 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .focusable(false)
         .focused(false)
         .visible(false)
-        .build()?;
-    Ok(())
+        .build()
 }
 
 /// Shows the overlay at `at` on the screen the pointer is on, or hides it.
 /// Call it on the main thread.
 pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
-    let Some(window) = app.get_webview_window(LABEL) else {
-        return;
-    };
     let shown = match at {
-        Some(at) => place(app, &window, at).and_then(|()| platform::show(&window)),
-        None => platform::hide(&window),
+        Some(at) => {
+            let window = match app.get_webview_window(LABEL) {
+                Some(window) => Ok(window),
+                None => create(app),
+            };
+            window.and_then(|window| place(app, &window, at).and_then(|()| platform::show(&window)))
+        }
+        None => match app.get_webview_window(LABEL) {
+            Some(window) => platform::hide(&window),
+            None => Ok(()),
+        },
     };
     if let Err(error) = shown {
         log::error!("could not show the dictation overlay: {error}");
