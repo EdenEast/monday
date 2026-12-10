@@ -54,6 +54,8 @@ export const api = {
   deleteModels: (pack: Pack) => invoke<void>("delete_models", { pack }),
   chooseImport: () => invoke<void>("choose_import"),
   cancelImport: () => invoke<void>("cancel_import"),
+  retryImport: () => invoke<void>("retry_import"),
+  dismissImport: () => invoke<void>("dismiss_import"),
   dismissProblems: () => invoke<void>("dismiss_problems"),
   /** Forgets the recent dictations. */
   clearDictations: () => invoke<void>("clear_dictations"),

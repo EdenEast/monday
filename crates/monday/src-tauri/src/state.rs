@@ -1,7 +1,7 @@
 //! What the UI knows, built from engine events and store reads. No Tauri
 //! types, so its rules are unit-tested; the window renders it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use monday_core::capture::Notice;
@@ -91,6 +91,8 @@ pub struct Processing {
 /// The file being imported (#16).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Import {
+    /// Kept in Rust so retry can reopen the original audio file.
+    pub file: PathBuf,
     /// The file name, for display.
     pub name: String,
     /// Transcription progress, from 0 to 1.
@@ -98,11 +100,23 @@ pub struct Import {
     /// Set once the file is a meeting; its speakers are then separated,
     /// with progress in [`AppState::processing`].
     pub meeting: Option<MeetingId>,
+    pub cancelling: bool,
+}
+
+/// An import's final outcome, retained until dismissed or another import starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportOutcome {
+    Ready(MeetingId),
+    Failed(String),
+    Cancelled,
 }
 
 impl Import {
     /// One line on how the import is going.
     pub fn status(&self, processing: &[Processing]) -> String {
+        if self.cancelling {
+            return format!("Cancelling import of {}", self.name);
+        }
         match self.meeting {
             None => format!("Importing {} · {:.0}%", self.name, self.progress * 100.0),
             Some(meeting) => {
@@ -143,6 +157,7 @@ pub struct AppState {
     /// The import in progress, from the moment it is asked for until its
     /// meeting is ready, it fails or it is cancelled.
     pub import: Option<Import>,
+    pub import_result: Option<(Import, ImportOutcome)>,
     /// Every note template. Only the shell changes them.
     pub templates: Vec<Template>,
     /// Meetings whose notes are being written.
@@ -205,6 +220,7 @@ impl AppState {
             last: None,
             processing: Vec::new(),
             import: None,
+            import_result: None,
             templates,
             writing_notes: Vec::new(),
             notes_failure: None,
@@ -311,21 +327,19 @@ impl AppState {
             Event::MeetingReady { meeting } => {
                 self.processing.retain(|p| p.meeting != *meeting);
                 reaction.reload = true;
-                // Show the labelled transcript of what was just recorded or
-                // imported.
+                // Record the import outcome without changing the meeting being
+                // read. The bottom bar offers to open the completed meeting.
                 let just_recorded = self.last == Some(*meeting);
-                let just_imported = self.end_import(*meeting);
-                if (just_recorded || just_imported)
-                    && self.library.selected.is_none()
-                    && !self.is_recording()
-                {
+                self.end_import(*meeting, ImportOutcome::Ready(*meeting));
+                if just_recorded && self.library.selected.is_none() && !self.is_recording() {
                     self.library.selected = Some(*meeting);
                 }
             }
             Event::MeetingFailed { meeting, error } => {
                 self.processing.retain(|p| p.meeting != *meeting);
-                self.end_import(*meeting);
-                self.problem(format!("Processing meeting {meeting} failed: {error}"));
+                if !self.end_import(*meeting, ImportOutcome::Failed(error.clone())) {
+                    self.problem(format!("Processing meeting {meeting} failed: {error}"));
+                }
                 reaction.reload = true;
                 reaction.show_window = true;
             }
@@ -334,6 +348,8 @@ impl AppState {
                 // A cancelled import can be deleted mid-processing.
                 self.processing.retain(|p| p.meeting != *meeting);
                 self.notes_failure.take_if(|(id, _)| id == meeting);
+                self.import_result
+                    .take_if(|(_, outcome)| *outcome == ImportOutcome::Ready(*meeting));
                 reaction.reload = true;
             }
             Event::Importing { file, progress } => {
@@ -341,27 +357,44 @@ impl AppState {
                     || file.display().to_string(),
                     |name| name.to_string_lossy().into_owned(),
                 );
-                self.import = Some(Import {
-                    name,
-                    progress: *progress,
-                    meeting: None,
-                });
+                if let Some(import) = &mut self.import {
+                    import.progress = *progress;
+                } else {
+                    // Preserve the current meeting even if the library's
+                    // fallback would become the newly imported meeting.
+                    if !self.is_recording() && self.library.selected.is_none() {
+                        self.library.selected = self.shown();
+                    }
+                    self.import_result = None;
+                    self.import = Some(Import {
+                        file: file.clone(),
+                        name,
+                        progress: *progress,
+                        meeting: None,
+                        cancelling: false,
+                    });
+                }
             }
             Event::Imported { meeting } => {
                 if let Some(import) = &mut self.import {
                     import.meeting = Some(*meeting);
                     import.progress = 1.0;
                 }
-                self.set_progress(*meeting, 0.0);
                 reaction.reload = true;
             }
-            Event::ImportCancelled => self.import = None,
+            Event::ImportCancelled => {
+                if let Some(import) = self.import.take() {
+                    self.import_result = Some((import, ImportOutcome::Cancelled));
+                }
+            }
             Event::ImportFailed { error } => {
-                let name = self
-                    .import
-                    .take()
-                    .map_or_else(|| "the file".to_owned(), |i| i.name);
-                self.problem(format!("Could not import {name}: {error}"));
+                // MeetingFailed may already have retained this import (for
+                // example, when cancellation cleanup failed).
+                if let Some(import) = self.import.take() {
+                    self.import_result = Some((import, ImportOutcome::Failed(error.clone())));
+                } else if self.import_result.is_none() {
+                    self.problem(format!("Could not import the file: {error}"));
+                }
                 reaction.show_window = true;
                 // A cancelled import that could not be removed is now Failed.
                 reaction.reload = true;
@@ -437,14 +470,39 @@ impl AppState {
     }
 
     /// Ends the import if `meeting` is its meeting. Says whether it was.
-    fn end_import(&mut self, meeting: MeetingId) -> bool {
-        self.import
+    fn end_import(&mut self, meeting: MeetingId, outcome: ImportOutcome) -> bool {
+        let Some(import) = self
+            .import
             .take_if(|import| import.meeting == Some(meeting))
-            .is_some()
+        else {
+            return false;
+        };
+        self.import_result = Some((import, outcome));
+        true
     }
 
     pub fn is_importing(&self) -> bool {
         self.import.is_some()
+    }
+
+    /// Claim a failed import once, replacing only the unfinished meeting it
+    /// owns. Repeated clicks cannot queue duplicate imports.
+    pub fn retry_import(&mut self) -> Vec<Command> {
+        if self.is_importing() {
+            return Vec::new();
+        }
+        let Some((import, _)) = self
+            .import_result
+            .take_if(|(_, outcome)| matches!(outcome, ImportOutcome::Failed(_)))
+        else {
+            return Vec::new();
+        };
+        let mut commands = Vec::new();
+        if let Some(meeting) = import.meeting {
+            commands.push(Command::DeleteMeeting(meeting));
+        }
+        commands.push(Command::ImportFile(import.file));
+        commands
     }
 
     /// The meeting being recorded, if it is `meeting`.
@@ -1285,7 +1343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_import_is_a_problem_and_a_cancelled_one_is_not() {
+    fn import_failures_and_cancellation_keep_their_own_outcomes() {
         let (_dir, mut state) = state(true);
         state.apply(&importing(0.1));
         let reaction = state.apply(&Event::ImportFailed {
@@ -1294,16 +1352,63 @@ mod tests {
         assert!(reaction.show_window);
         assert!(!state.is_importing());
         assert_eq!(
-            state.problems,
-            ["Could not import Standup.m4a: not a supported audio file"]
+            state.import_result.as_ref().map(|(_, outcome)| outcome),
+            Some(&ImportOutcome::Failed("not a supported audio file".into()))
+        );
+        assert!(state.problems.is_empty());
+        assert_eq!(
+            state.import_result.as_ref().unwrap().0.file,
+            Path::new("phone").join("Standup.m4a")
         );
 
         state.apply(&importing(0.1));
+        assert!(state.import_result.is_none());
         state.apply(&Event::Imported { meeting: M1 });
         state.apply(&Event::MeetingDeleted { meeting: M1 });
         assert!(!state.apply(&Event::ImportCancelled).show_window);
         assert!(!state.is_importing());
         assert!(state.processing.is_empty());
-        assert_eq!(state.problems.len(), 1);
+        assert_eq!(
+            state.import_result.as_ref().map(|(_, outcome)| outcome),
+            Some(&ImportOutcome::Cancelled)
+        );
+        assert!(state.problems.is_empty());
+    }
+
+    #[test]
+    fn retry_replaces_only_its_failed_import_and_only_once() {
+        let (_dir, mut state) = state(true);
+        state.apply(&importing(0.42));
+        assert!(state.retry_import().is_empty());
+        state.apply(&Event::Imported { meeting: M1 });
+        state.apply(&Event::MeetingFailed {
+            meeting: M1,
+            error: "speaker model failed".into(),
+        });
+        assert_eq!(
+            state.retry_import(),
+            vec![
+                Command::DeleteMeeting(M1),
+                Command::ImportFile(Path::new("phone").join("Standup.m4a")),
+            ]
+        );
+        assert!(state.retry_import().is_empty());
+
+        state.apply(&importing(0.1));
+        state.apply(&Event::ImportFailed {
+            error: "could not decode".into(),
+        });
+        assert_eq!(
+            state.retry_import(),
+            vec![Command::ImportFile(Path::new("phone").join("Standup.m4a"))]
+        );
+
+        state.apply(&importing(0.1));
+        state.apply(&Event::ImportCancelled);
+        assert!(state.retry_import().is_empty());
+        state.apply(&importing(0.1));
+        state.apply(&Event::Imported { meeting: M1 });
+        state.apply(&Event::MeetingReady { meeting: M1 });
+        assert!(state.retry_import().is_empty());
     }
 }

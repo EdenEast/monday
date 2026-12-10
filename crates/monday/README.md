@@ -22,6 +22,7 @@ npm.cmd run tauri -- dev
 
 - On first run it downloads the models (about 1.1 GB) if they are missing.
 - Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
+- **Import audio** or drop an audio file to start an import. The bottom bar shows transcription and speaker identification progress while you keep browsing. Cancel there to remove the unfinished import and keep the original file. Failures show the error with **Try again** and **Choose another file**. When it finishes, choose **Open meeting** in the bar.
 - **Settings → Recording** turns on a chime when a recording starts and stops, and the reminder to let people know you're recording. The chime plays before capture starts and after it stops, so the recording leaves it out.
 - `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it. Change them in Settings.
 - Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
@@ -68,6 +69,7 @@ It is not a member of the root Cargo workspace, so building the rest of Monday n
 
 ```powershell
 npm.cmd run build        # type-checks the page
+npm.cmd run test:import  # UI import lifecycle checks, using Edge or Playwright Chromium
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

@@ -8,6 +8,7 @@ import { useState, type RefObject } from "react";
 import { api } from "./api";
 import { libraryLabel, openBestMatch, searchLabel } from "./agent";
 import type { Hit, MeetingItem, Overview } from "./bindings";
+import { isImportRunning } from "./Import";
 import { LiveTimer, SidebarDock } from "./Recording";
 import { hasTag, NewTagDialog } from "./Tags";
 import { dateGroup, durationLabel, listWhen, relativeDay, Snippet, stateLabel, type DateBucket } from "./text";
@@ -30,7 +31,6 @@ type Props = {
   openLive: () => void;
   openSettings: () => void;
   importFile: () => void;
-  cancelImport: () => void;
   run: (request: Promise<unknown>) => void;
   started: () => void;
   /** The main column shows its own recording controls. */
@@ -47,7 +47,7 @@ const searchKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl 
 export function Library({
   overview, query, setQuery, searchRef, tag, setTag, results, resultsFor,
   open, openLive, openSettings,
-  importFile, cancelImport, run, started, dockRedundant, topBar,
+  importFile, run, started, dockRedundant, topBar,
 }: Props) {
   const live = overview.recording?.meeting;
   const isLive = live !== undefined && overview.shown === live;
@@ -82,12 +82,8 @@ export function Library({
           </span>
         )}
         <span className="sp" />
-        {overview.import ? (
-          <button type="button" className="btn ghost import-btn" onClick={cancelImport} title="Cancel import">
-            <X size={15} aria-hidden="true" /> Cancel
-          </button>
-        ) : !overview.settings.mobile && (
-          <button type="button" className="btn ghost import-btn" disabled={!overview.models.ready}
+        {!overview.settings.mobile && (
+          <button type="button" className="btn ghost import-btn" disabled={!overview.models.ready || isImportRunning(overview.import)}
             onClick={importFile} title="Import an audio file">
             <Download size={15} aria-hidden="true" /> Import
           </button>
@@ -98,12 +94,6 @@ export function Library({
           </button>
         )}
       </div>
-
-      {overview.import && (
-        <div className="import-status" role="status">
-          <span>{overview.import.status}</span>
-        </div>
-      )}
 
       <div className="search-row">
         <InputGroup className="search">

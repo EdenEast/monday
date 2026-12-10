@@ -142,7 +142,71 @@ pub struct Processing {
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct Import {
-    pub status: String,
+    pub name: String,
+    pub state: ImportState,
+}
+
+/// Percentages describe the current stage, never the whole import.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum ImportState {
+    Transcribing {
+        progress: f32,
+    },
+    Identifying {
+        progress: Option<f32>,
+    },
+    Cancelling,
+    Ready {
+        #[ts(type = "number")]
+        meeting: u64,
+    },
+    Failed {
+        error: String,
+    },
+    Cancelled,
+}
+
+impl Import {
+    fn new(state: &AppState) -> Option<Self> {
+        use crate::state::ImportOutcome;
+        if let Some(import) = &state.import {
+            let phase = if import.cancelling {
+                ImportState::Cancelling
+            } else if let Some(meeting) = import.meeting {
+                ImportState::Identifying {
+                    progress: state
+                        .processing
+                        .iter()
+                        .find(|p| p.meeting == meeting)
+                        .map(|p| p.progress),
+                }
+            } else {
+                ImportState::Transcribing {
+                    progress: import.progress,
+                }
+            };
+            return Some(Self {
+                name: import.name.clone(),
+                state: phase,
+            });
+        }
+        let (import, outcome) = state.import_result.as_ref()?;
+        let phase = match outcome {
+            ImportOutcome::Ready(meeting) => ImportState::Ready {
+                meeting: meeting.get(),
+            },
+            ImportOutcome::Failed(error) => ImportState::Failed {
+                error: error.clone(),
+            },
+            ImportOutcome::Cancelled => ImportState::Cancelled,
+        };
+        Some(Self {
+            name: import.name.clone(),
+            state: phase,
+        })
+    }
 }
 
 /// The models: which speech model runs, which models are on this device,
@@ -825,9 +889,7 @@ impl Overview {
                     progress: p.progress,
                 })
                 .collect(),
-            import: state.import.as_ref().map(|import| Import {
-                status: import.status(&state.processing),
-            }),
+            import: Import::new(state),
             models: Models {
                 in_use: state.settings.speech_model().into(),
                 ready: state.models_ready(),
@@ -1135,6 +1197,91 @@ mod tests {
 
     fn shown(state: &AppState) -> Option<u64> {
         Overview::new(state, 0, 0).shown
+    }
+
+    #[test]
+    fn importing_reports_stages_and_keeps_the_meeting_being_read() {
+        let (_dir, store, mut state) = setup();
+        let old = store.create_meeting(UNIX_EPOCH).unwrap();
+        state.library.reload().unwrap();
+        let file = std::path::PathBuf::from("Standup.m4a");
+        state.apply(&Event::Importing {
+            file: file.clone(),
+            progress: 0.42,
+        });
+        let task = Overview::new(&state, 0, 0).import.unwrap();
+        assert_eq!(task.name, "Standup.m4a");
+        assert!(
+            matches!(task.state, ImportState::Transcribing { progress } if (progress - 0.42).abs() < f32::EPSILON)
+        );
+
+        let imported = store.create_meeting(UNIX_EPOCH + at(60)).unwrap();
+        state.apply(&Event::Imported { meeting: imported });
+        assert_eq!(shown(&state), Some(old.get()));
+        assert!(matches!(
+            Overview::new(&state, 0, 0).import.unwrap().state,
+            ImportState::Identifying { progress: None }
+        ));
+        state.apply(&Event::Processing {
+            meeting: imported,
+            progress: 0.25,
+        });
+        assert!(matches!(
+            Overview::new(&state, 0, 0).import.unwrap().state,
+            ImportState::Identifying {
+                progress: Some(0.25)
+            }
+        ));
+
+        state.apply(&Event::MeetingReady { meeting: imported });
+        assert_eq!(shown(&state), Some(old.get()));
+        assert!(!state.is_importing());
+        assert!(
+            matches!(Overview::new(&state, 0, 0).import.unwrap().state, ImportState::Ready { meeting } if meeting == imported.get())
+        );
+
+        state.apply(&Event::Importing {
+            file,
+            progress: 0.0,
+        });
+        assert!(state.import_result.is_none());
+        state.import.as_mut().unwrap().cancelling = true;
+        state.apply(&Event::Importing {
+            file: "Standup.m4a".into(),
+            progress: 0.1,
+        });
+        assert!(matches!(
+            Overview::new(&state, 0, 0).import.unwrap().state,
+            ImportState::Cancelling
+        ));
+        state.apply(&Event::ImportCancelled);
+        assert!(matches!(
+            Overview::new(&state, 0, 0).import.unwrap().state,
+            ImportState::Cancelled
+        ));
+        state.import_result = None;
+        assert!(Overview::new(&state, 0, 0).import.is_none());
+    }
+
+    #[test]
+    fn a_failed_import_keeps_its_error_through_cleanup_failure_events() {
+        let (_dir, _store, mut state) = setup();
+        let meeting = meeting::MeetingId::new(1);
+        state.apply(&Event::Importing {
+            file: "Standup.m4a".into(),
+            progress: 0.4,
+        });
+        state.apply(&Event::Imported { meeting });
+        state.apply(&Event::MeetingFailed {
+            meeting,
+            error: "Could not remove unfinished meeting".into(),
+        });
+        state.apply(&Event::ImportFailed {
+            error: "Could not remove unfinished meeting".into(),
+        });
+        assert!(matches!(Overview::new(&state, 0, 0).import.unwrap().state,
+            ImportState::Failed { error } if error == "Could not remove unfinished meeting"));
+        assert!(state.problems.is_empty());
     }
 
     #[test]

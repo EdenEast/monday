@@ -139,7 +139,12 @@ export type Hit = { meeting: number, segment: number, at: number,
  */
 snippet: string, };
 
-export type Import = { status: string, };
+export type Import = { name: string, state: ImportState, };
+
+/**
+ * Percentages describe the current stage, never the whole import.
+ */
+export type ImportState = { "kind": "transcribing", progress: number, } | { "kind": "identifying", progress: number | null, } | { "kind": "cancelling" } | { "kind": "ready", meeting: number, } | { "kind": "failed", error: string, } | { "kind": "cancelled" };
 
 export type LineVoice = { "kind": "me" } | { "kind": "remote", speaker: number | null, };
 

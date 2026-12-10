@@ -274,7 +274,25 @@ pub fn choose_import(app: AppHandle) {
 
 #[tauri::command(async)]
 pub fn cancel_import(shell: State<'_, Shell>) {
+    shell.change(|state| {
+        if let Some(import) = &mut state.import {
+            import.cancelling = true;
+        }
+    });
     shell.send(Command::CancelImport);
+}
+
+#[tauri::command(async)]
+pub fn dismiss_import(shell: State<'_, Shell>) {
+    shell.change(|state| state.import_result = None);
+}
+
+/// Retry from the original audio, replacing any unfinished meeting.
+#[tauri::command(async)]
+pub fn retry_import(shell: State<'_, Shell>) {
+    for command in shell.change(crate::state::AppState::retry_import) {
+        shell.send(command);
+    }
 }
 
 /// The meeting as copied, with speaker names and times.
