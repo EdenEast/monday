@@ -41,7 +41,12 @@ export function App() {
   const [found, setFound] = useState<Search>({ query: "", tag: null, found: nothingFound });
   const [detail, setDetail] = useState<Detail>();
   const [active, setActive] = useState<number>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("settings")) return false;
+    window.history.replaceState(null, "", window.location.pathname);
+    return true;
+  });
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("notes");
   const [area, setArea] = useState<Area>(loadArea);
   const [notesLayout, setNotesLayout] = useState<NotesLayout>({});

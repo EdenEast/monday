@@ -19,6 +19,7 @@
 //!   are skipped on every platform.
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
@@ -31,12 +32,59 @@ const WIDTH: u16 = 560;
 const HEIGHT: u16 = 120;
 /// From the screen's edge, or the taskbar, in logical pixels.
 const MARGIN: u16 = 16;
+/// How long the hidden overlay `WebView` stays warm between dictations before it
+/// is destroyed to release its renderer process and memory (#86).
+const IDLE_DESTROY: Duration = Duration::from_secs(30);
 
 thread_local! {
     /// Where the overlay is currently visible on the main thread, or `None`
     /// while hidden. Prevents redundant `show()` calls on pill state updates
     /// (`Listening` -> `Transcribing` -> `Pasted`).
     static SHOWN: Cell<Option<OverlayAt>> = const { Cell::new(None) };
+    /// Generation counter bumped on every show, hide, or destroy so an older
+    /// idle-destroy timer never tears down a newly shown overlay.
+    static HIDE_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+fn next_seq() -> u64 {
+    let next = HIDE_SEQ.get().wrapping_add(1);
+    HIDE_SEQ.set(next);
+    next
+}
+
+/// Resets local state when the overlay window is destroyed (idle timeout or
+/// external close). Call on the main thread.
+pub fn on_destroyed() {
+    SHOWN.set(None);
+    let _ = next_seq();
+}
+
+fn should_destroy_idle(shown: Option<OverlayAt>, current_seq: u64, scheduled_seq: u64) -> bool {
+    shown.is_none() && current_seq == scheduled_seq
+}
+
+fn schedule_idle_destroy(app: &AppHandle, seq: u64) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("overlay-idle".into())
+        .spawn(move || {
+            std::thread::sleep(IDLE_DESTROY);
+            let main_app = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if !should_destroy_idle(SHOWN.get(), HIDE_SEQ.get(), seq) {
+                    return;
+                }
+                if let Some(window) = main_app.get_webview_window(LABEL) {
+                    log::info!("dictation overlay idle for {IDLE_DESTROY:?}: destroying window");
+                    if let Err(error) = window.destroy() {
+                        log::error!("could not destroy the dictation overlay: {error}");
+                    }
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        log::warn!("could not schedule dictation overlay idle destroy: {error}");
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +133,7 @@ pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
     let result = match action {
         Action::None => return,
         Action::Show(at) => {
+            let _ = next_seq();
             let window = match app.get_webview_window(LABEL) {
                 Some(window) => Ok(window),
                 None => create(app),
@@ -93,16 +142,26 @@ pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
                 platform::place(app, &window, at).and_then(|()| platform::show(&window))
             })
         }
-        Action::Move(at) => match app.get_webview_window(LABEL) {
-            Some(window) => platform::place(app, &window, at),
-            None => create(app).and_then(|window| {
-                platform::place(app, &window, at).and_then(|()| platform::show(&window))
-            }),
-        },
-        Action::Hide => match app.get_webview_window(LABEL) {
-            Some(window) => platform::hide(&window),
-            None => Ok(()),
-        },
+        Action::Move(at) => {
+            let _ = next_seq();
+            match app.get_webview_window(LABEL) {
+                Some(window) => platform::place(app, &window, at),
+                None => create(app).and_then(|window| {
+                    platform::place(app, &window, at).and_then(|()| platform::show(&window))
+                }),
+            }
+        }
+        Action::Hide => {
+            let seq = next_seq();
+            let hidden = match app.get_webview_window(LABEL) {
+                Some(window) => platform::hide(&window),
+                None => Ok(()),
+            };
+            if hidden.is_ok() && app.get_webview_window(LABEL).is_some() {
+                schedule_idle_destroy(app, seq);
+            }
+            hidden
+        }
     };
     match result {
         Ok(()) => SHOWN.set(at),
@@ -309,6 +368,13 @@ mod tests {
         );
         // Hiding transitions back to hidden.
         assert_eq!(transition(Some(OverlayAt::Bottom), None), Action::Hide);
+    }
+
+    #[test]
+    fn idle_destroy_only_runs_when_still_hidden_at_same_generation() {
+        assert!(should_destroy_idle(None, 3, 3));
+        assert!(!should_destroy_idle(None, 4, 3));
+        assert!(!should_destroy_idle(Some(OverlayAt::Bottom), 3, 3));
     }
 
     #[cfg(target_os = "linux")]

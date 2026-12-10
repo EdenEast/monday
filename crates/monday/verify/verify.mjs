@@ -608,6 +608,7 @@ await check("the new global shortcut records with the window hidden", async () =
 await check("a click on the tray icon brings the window back", async () => {
   powershell(`${win32} [void][W]::PostMessage([W]::Find(${app.pid}, 'tray_icon_app', '', $false), 6002, [IntPtr]::Zero, [IntPtr]0x202)`);
   await until("the window", () => windowShown(app.pid));
+  await app.reconnect();
   await app.shows("Recording", ".livepanel");
 });
 await check("a past meeting can be read while recording", async () => {

@@ -3,7 +3,7 @@
 use crate::look::Look;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri::{AppHandle, Manager, Wry};
 
 use crate::shell::Shell;
 
@@ -46,12 +46,7 @@ impl Tray {
                     "toggle" => shell.toggle_recording(),
                     "pause" => shell.toggle_pause(),
                     "copy" => shell.copy_last(),
-                    "settings" => {
-                        shell.show_window();
-                        if let Err(error) = app.emit("open-settings", ()) {
-                            log::error!("could not open the settings: {error}");
-                        }
-                    }
+                    "settings" => shell.open_settings(),
                     "quit" => app.exit(0),
                     _ => {}
                 }

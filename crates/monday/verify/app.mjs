@@ -34,32 +34,36 @@ export async function launch({ exe, data, mic, system, port = 9377 }) {
   });
   let exited;
   child.on("exit", (code) => { exited = { code }; });
-  const target = await until("the window's page", async () => {
-    if (exited) throw new Error(`the app exited with ${exited.code}; see ${log}`);
-    try {
-      const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      return pages.find(({ type }) => type === "page");
-    } catch { return undefined; }
-  }, 30);
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   const waiting = new Map();
   const consoleErrors = [];
   let id = 0;
-  socket.onmessage = ({ data: text }) => {
-    const message = JSON.parse(text);
-    if (message.id) waiting.get(message.id)?.(message);
-    if (message.method === "Runtime.exceptionThrown") consoleErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
-    if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") consoleErrors.push(JSON.stringify(message.params.args.map((a) => a.value ?? a.description)));
-    if (message.method === "Log.entryAdded" && message.params.entry.level === "error") consoleErrors.push(message.params.entry.text);
+  let socket;
+  const connect = async () => {
+    const target = await until("the window's page", async () => {
+      if (exited) throw new Error(`the app exited with ${exited.code}; see ${log}`);
+      try {
+        const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+        return pages.find(({ type }) => type === "page");
+      } catch { return undefined; }
+    }, 30);
+    socket = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    socket.onmessage = ({ data: text }) => {
+      const message = JSON.parse(text);
+      if (message.id) waiting.get(message.id)?.(message);
+      if (message.method === "Runtime.exceptionThrown") consoleErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+      if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") consoleErrors.push(JSON.stringify(message.params.args.map((a) => a.value ?? a.description)));
+      if (message.method === "Log.entryAdded" && message.params.entry.level === "error") consoleErrors.push(message.params.entry.text);
+    };
+    await send("Runtime.enable");
+    await send("Log.enable");
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => {
     const n = ++id;
     waiting.set(n, ({ result, error }) => { waiting.delete(n); error ? reject(new Error(error.message)) : resolve(result); });
     socket.send(JSON.stringify({ id: n, method, params }));
   });
-  await send("Runtime.enable");
-  await send("Log.enable");
+  await connect();
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -110,6 +114,11 @@ export async function launch({ exe, data, mic, system, port = 9377 }) {
     async shot(file) {
       const { data: png } = await send("Page.captureScreenshot", { format: "png" });
       fs.writeFileSync(file, Buffer.from(png, "base64"));
+    },
+    reconnect: async () => {
+      socket?.close();
+      waiting.clear();
+      await connect();
     },
     close: () => socket.close(),
     kill: () => child.kill(),

@@ -12,8 +12,9 @@
 //!   makes the text, [`paste`] puts it where the user types, and a second
 //!   window, the [`overlay`], says what is happening.
 //!
-//! Closing the window hides it, so a recording keeps going. Quit from the
-//! tray ends the app and waits for the engine.
+//! Closing the window destroys its `WebView` so tray-only mode drops the
+//! browser helper processes; clicking the tray recreates it on demand (#86).
+//! Quit from the tray ends the app and waits for the engine.
 //!
 //! On Android there is no tray, no global shortcut, no dictation and no
 //! second instance. A foreground service ([`recorder`]) keeps a recording
@@ -142,11 +143,19 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             #[cfg(desktop)]
-            WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                if let Err(error) = window.hide() {
-                    log::error!("could not hide the window: {error}");
+            WindowEvent::CloseRequested { .. } => {
+                if window.label() == "main"
+                    && let Some(shell) = window.try_state::<Shell>()
+                {
+                    shell.remember_window_geometry(window);
                 }
+            }
+            #[cfg(desktop)]
+            WindowEvent::Destroyed => {
+                if window.label() == overlay::LABEL {
+                    overlay::on_destroyed();
+                }
+                reclaim_after_window_destroyed(window.label());
             }
             WindowEvent::DragDrop(drag) => {
                 match drag {
@@ -219,7 +228,7 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
         .first()
         .ok_or("no window is configured")?
         .clone();
-    let shell = Shell::start(app.handle(), &DataDir::new(root))?;
+    let shell = Shell::start(app.handle(), &DataDir::new(root), window.clone())?;
     app.manage(shell);
     #[cfg(target_os = "linux")]
     app.state::<Shell>().start_portal_hotkeys();
@@ -227,6 +236,27 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
     app.state::<Shell>().first_run();
     log::info!("ready");
     Ok(())
+}
+
+/// Returns freed heap pages to the OS after a `WebView` window is destroyed,
+/// including a short follow-up pass once the GUI toolkit finishes tearing down
+/// widgets on the next event-loop tick (#86).
+#[cfg(desktop)]
+fn reclaim_after_window_destroyed(label: &str) {
+    monday_core::memory::reclaim();
+    if let Some(mem) = monday_core::memory::ProcessMemory::snapshot() {
+        log::info!("memory ({label} window destroyed): {mem}");
+    }
+    let label = label.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("memory-reclaim".into())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            monday_core::memory::reclaim();
+            if let Some(mem) = monday_core::memory::ProcessMemory::snapshot() {
+                log::debug!("memory ({label} window reclaimed): {mem}");
+            }
+        });
 }
 
 /// The per-user folder for meetings, models and settings.

@@ -46,7 +46,12 @@ use monday_core::meeting::{MeetingId, MeetingState};
 use monday_core::models::{self, Pack, SpeechModel};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
+use tauri::utils::config::WindowConfig;
+#[cfg(desktop)]
+use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
+use tauri::{WebviewUrl, Window};
 
 use crate::player::Player;
 #[cfg(mobile)]
@@ -84,6 +89,17 @@ pub struct Shell {
     replaying: bool,
     /// Set once quitting starts, so no chime plays as the app closes.
     quitting: AtomicBool,
+    /// Template for recreating the `"main"` window after it closes to the tray.
+    #[cfg(desktop)]
+    window_config: WindowConfig,
+}
+
+#[cfg(desktop)]
+#[derive(Debug, Clone, Copy)]
+struct WindowGeometry {
+    width: f64,
+    height: f64,
+    position: Option<(f64, f64)>,
 }
 
 struct Ui {
@@ -100,6 +116,9 @@ struct Ui {
     pill_seq: u32,
     /// Escape is taken from other apps, to cancel a dictation.
     escape: bool,
+    /// Last size and position of the `"main"` window before closing to the tray.
+    #[cfg(desktop)]
+    last_geometry: Option<WindowGeometry>,
 }
 
 /// `MONDAY_REPLAY_MIC` and `MONDAY_REPLAY_SYSTEM` replay two WAV files in
@@ -119,7 +138,12 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shell {
     /// Must run on the main thread, which owns the tray and the shortcuts.
-    pub fn start(app: &AppHandle, data_dir: &DataDir) -> Result<Self, Box<dyn Error>> {
+    #[cfg_attr(mobile, expect(unused_variables, reason = "desktop only"))]
+    pub fn start(
+        app: &AppHandle,
+        data_dir: &DataDir,
+        window_config: WindowConfig,
+    ) -> Result<Self, Box<dyn Error>> {
         log::info!("data folder: {}", data_dir.root().display());
         if let Err(error) = models::move_old_folders(&data_dir.models()) {
             log::warn!("could not move old model folders: {error}");
@@ -183,6 +207,8 @@ impl Shell {
                 shown: None,
                 pill_seq: 0,
                 escape: false,
+                #[cfg(desktop)]
+                last_geometry: None,
             }),
             player: Mutex::new(Player::new()),
             #[cfg(desktop)]
@@ -193,6 +219,8 @@ impl Shell {
             settings_path,
             replaying,
             quitting: AtomicBool::new(false),
+            #[cfg(desktop)]
+            window_config,
         };
         Ok(shell)
     }
@@ -298,7 +326,8 @@ impl Shell {
         let mut ui = locked(&self.ui);
         let (result, stored) = f(&mut ui.state);
         ui.revision += u32::from(stored);
-        let overview = ui.overview();
+        let main_open = self.app.get_webview_window("main").is_some();
+        let overview = main_open.then(|| ui.overview());
         let tray = (
             ui.state.look(),
             ui.state.summary(),
@@ -337,7 +366,9 @@ impl Shell {
                 });
             });
         }
-        if let Err(error) = self.app.emit("overview", overview) {
+        if let Some(overview) = overview
+            && let Err(error) = self.app.emit_to("main", "overview", overview)
+        {
             log::error!("could not update the window: {error}");
         }
         if tray_changed {
@@ -361,7 +392,9 @@ impl Shell {
             // Many a second, for the overlay only.
             Event::Dictation(DictationEvent::Level(level)) => {
                 #[cfg(desktop)]
-                if let Err(error) = self.app.emit_to(overlay::LABEL, "level", level) {
+                if self.app.get_webview_window(overlay::LABEL).is_some()
+                    && let Err(error) = self.app.emit_to(overlay::LABEL, "level", level)
+                {
                     log::error!("could not update the dictation overlay: {error}");
                 }
                 return;
@@ -655,6 +688,7 @@ impl Shell {
         {
             let shown = pill.filter(|pill| overlay_on || pill.is_problem());
             if let Some(pill) = shown
+                && self.app.get_webview_window(overlay::LABEL).is_some()
                 && let Err(error) =
                     self.app
                         .emit_to(overlay::LABEL, "pill", overlay_view(pill, shortcuts_mode))
@@ -678,26 +712,89 @@ impl Shell {
         }
     }
 
-    /// Brings the window forward. On Android the app is its window, which
-    /// the user opens.
+    /// Brings the window forward, recreating it if it was closed to the tray.
+    /// On Android the app is its window, which the user opens.
     #[cfg_attr(mobile, expect(clippy::unused_self, reason = "desktop only"))]
     pub fn show_window(&self) {
         #[cfg(desktop)]
-        self.show_desktop_window();
+        self.show_desktop_window(false);
+    }
+
+    /// Brings the window forward and opens Settings.
+    #[cfg(desktop)]
+    pub fn open_settings(&self) {
+        self.show_desktop_window(true);
+    }
+
+    /// Records the `"main"` window's logical size and position before it closes
+    /// to the tray so reopening restores where the user left it.
+    #[cfg(desktop)]
+    pub fn remember_window_geometry(&self, window: &Window) {
+        let Ok(scale) = window.scale_factor() else {
+            return;
+        };
+        let Ok(size) = window.inner_size() else {
+            return;
+        };
+        let logical = size.to_logical::<f64>(scale);
+        if logical.width <= 0.0 || logical.height <= 0.0 {
+            return;
+        }
+        let position = window.outer_position().ok().and_then(|pos| {
+            let p = pos.to_logical::<f64>(scale);
+            // Wayland reports (0, 0) when window coordinates are unavailable.
+            (pos.x != 0 || pos.y != 0).then_some((p.x, p.y))
+        });
+        locked(&self.ui).last_geometry = Some(WindowGeometry {
+            width: logical.width,
+            height: logical.height,
+            position,
+        });
     }
 
     #[cfg(desktop)]
-    fn show_desktop_window(&self) {
-        let Some(window) = self.app.get_webview_window("main") else {
-            return;
-        };
-        let shown = window
-            .show()
-            .and_then(|()| window.unminimize())
-            .and_then(|()| window.set_focus());
-        if let Err(error) = shown {
-            log::error!("could not show the window: {error}");
-        }
+    fn show_desktop_window(&self, open_settings: bool) {
+        self.on_main_thread(move |shell| {
+            if let Some(window) = shell.app.get_webview_window("main") {
+                let shown = window
+                    .show()
+                    .and_then(|()| window.unminimize())
+                    .and_then(|()| window.set_focus());
+                if let Err(error) = shown {
+                    log::error!("could not show the window: {error}");
+                }
+                if open_settings && let Err(error) = shell.app.emit_to("main", "open-settings", ())
+                {
+                    log::error!("could not open the settings: {error}");
+                }
+                return;
+            }
+            let started = Instant::now();
+            let mut config = shell.window_config.clone();
+            if let Some(geometry) = locked(&shell.ui).last_geometry {
+                config.width = geometry.width;
+                config.height = geometry.height;
+                if let Some((x, y)) = geometry.position {
+                    config.x = Some(x);
+                    config.y = Some(y);
+                }
+            }
+            if open_settings {
+                config.url = WebviewUrl::App("index.html?settings=1".into());
+            }
+            match WebviewWindowBuilder::from_config(&shell.app, &config)
+                .and_then(WebviewWindowBuilder::build)
+            {
+                Ok(window) => {
+                    let _ = window.set_focus();
+                    log::info!(
+                        "reopened main window in {:.0} ms",
+                        started.elapsed().as_secs_f64() * 1000.0
+                    );
+                }
+                Err(error) => log::error!("could not reopen the window: {error}"),
+            }
+        });
     }
 
     /// Imports a file dropped on the window. Only one file is imported at a
@@ -891,7 +988,9 @@ impl Shell {
         if let Some(playhead) = &mut locked(&self.ui).state.playhead {
             playhead.at = at;
         }
-        if let Err(error) = self.app.emit("playhead", views::ms(at)) {
+        if self.app.get_webview_window("main").is_some()
+            && let Err(error) = self.app.emit_to("main", "playhead", views::ms(at))
+        {
             log::error!("could not update the window: {error}");
         }
     }
