@@ -11,7 +11,7 @@ use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use std::time::Duration;
 
 use monday_core::Command;
-use monday_core::meeting::{MeetingId, SegmentId, SpeakerId};
+use monday_core::meeting::{MeetingId, SegmentId, Span, SpeakerId};
 use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
 use monday_core::search::Query;
 use monday_core::transcript::{Format, Loaded};
@@ -22,7 +22,7 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use crate::shell::Shell;
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview, Pack,
-    Placeholder, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
+    Placeholder, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.
@@ -102,6 +102,44 @@ pub fn resume_recording(shell: State<'_, Shell>) {
 #[tauri::command(async)]
 pub fn process_meeting(shell: State<'_, Shell>, meeting: u64) {
     shell.send(Command::ProcessMeeting(MeetingId::new(meeting)));
+}
+
+/// Transcribes a ready meeting again with the speech model in use, or finds
+/// its speakers again: all of it, or with `lines`, from the first line id to
+/// the last, in either order.
+#[tauri::command(async)]
+pub fn redo(
+    shell: State<'_, Shell>,
+    meeting: u64,
+    redo: Redo,
+    lines: Option<(u64, u64)>,
+) -> Answer<()> {
+    let meeting = MeetingId::new(meeting);
+    let part = match lines {
+        None => None,
+        Some((first, last)) => {
+            let transcript = shell.read(|state| state.library.store().transcript(meeting));
+            let span = |id: u64| {
+                transcript
+                    .as_ref()
+                    .ok()
+                    .and_then(|t| t.iter().find(|s| s.id == SegmentId::new(id)))
+                    .map(|s| s.span)
+                    .ok_or_else(|| "That line is no longer in the transcript.".to_owned())
+            };
+            let (first, last) = (span(first)?, span(last)?);
+            Some(Span::between(
+                first.start.min(last.start),
+                first.end().max(last.end()),
+            ))
+        }
+    };
+    shell.send(Command::Redo {
+        meeting,
+        redo: redo.into(),
+        part,
+    });
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -217,6 +255,15 @@ pub fn merge_speakers(shell: State<'_, Shell>, from: u64, into: u64) {
     shell.send(Command::MergeSpeakers {
         from: SpeakerId::new(from),
         into: SpeakerId::new(into),
+    });
+}
+
+/// Corrects a line's text by hand. Blank text is refused.
+#[tauri::command(async)]
+pub fn edit_segment(shell: State<'_, Shell>, segment: u64, text: &str) {
+    shell.send(Command::EditSegment {
+        segment: SegmentId::new(segment),
+        text: text.to_owned(),
     });
 }
 

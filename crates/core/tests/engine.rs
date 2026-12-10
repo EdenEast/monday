@@ -1,7 +1,7 @@
 //! The engine end to end, through its command/event API, with WAV replay
 //! for capture and fake models: lifecycle, live segments, processing,
-//! crash recovery, retries, labelling, pausing, importing files, and
-//! dictation.
+//! crash recovery, retries, labelling, pausing, importing files,
+//! processing and transcribing ready meetings again, and dictation.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -27,12 +27,13 @@ use monday_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{DictationError, DictationEvent};
-use monday_core::meeting::{MeetingId, MeetingState, Pause, Source, Span, Voice, Word};
+use monday_core::meeting::{MeetingId, MeetingState, Pause, Segment, Source, Span, Voice, Word};
 use monday_core::models::{ModelFile, Pack, SpeechModel};
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
+use monday_core::redo::Redo;
 use monday_core::search::Query;
-use monday_core::store::Store;
+use monday_core::store::{Relabel, Store};
 use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
 use monday_core::{BoxError, Command, Config, Engine, EngineError, Event};
 use monday_core::{Compute, NotesSetup};
@@ -89,13 +90,24 @@ impl Transcriber for FakeTranscriber {
     }
 }
 
-/// [`FakeTranscriber`] that takes its time.
-struct SlowTranscriber(Duration);
+/// [`FakeTranscriber`] that takes its time, and writes in capitals while
+/// `shout` is set, as a different speech model might hear it.
+struct SlowTranscriber {
+    delay: Duration,
+    shout: Arc<AtomicBool>,
+}
 
 impl Transcriber for SlowTranscriber {
     fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError> {
-        thread::sleep(self.0);
-        FakeTranscriber.transcribe(chunk)
+        thread::sleep(self.delay);
+        let mut transcript = FakeTranscriber.transcribe(chunk)?;
+        if self.shout.load(Ordering::SeqCst) {
+            transcript.text = transcript.text.to_uppercase();
+            for word in &mut transcript.words {
+                word.text = word.text.to_uppercase();
+            }
+        }
+        Ok(transcript)
     }
 }
 
@@ -145,6 +157,8 @@ struct FakeModels {
     diarizers: Arc<Mutex<Vec<Compute>>>,
     /// How long each chunk takes to transcribe, to keep an import running.
     transcribe_delay: Duration,
+    /// Transcribers built from now on write in capitals.
+    shout: Arc<AtomicBool>,
     /// How long each diarized block takes.
     diarize_delay: Duration,
     /// The cleanup model is not downloaded.
@@ -195,7 +209,10 @@ impl Models for FakeModels {
     ) -> Result<Box<dyn Transcriber>, BoxError> {
         self.transcribers.lock().unwrap().push(compute);
         self.speech_models.lock().unwrap().push(speech);
-        Ok(Box::new(SlowTranscriber(self.transcribe_delay)))
+        Ok(Box::new(SlowTranscriber {
+            delay: self.transcribe_delay,
+            shout: self.shout.clone(),
+        }))
     }
 
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
@@ -227,6 +244,34 @@ fn wav(path: &Path, rate: u32, channels: u16, parts: &[(f64, f32)]) {
     for &(seconds, level) in parts {
         for _ in 0..(seconds * f64::from(rate)) as usize * usize::from(channels) {
             writer.write_sample(level).unwrap();
+        }
+    }
+    writer.finalize().unwrap();
+}
+
+/// Writes a 48 kHz WAV of `(seconds, level)` parts as a 100 Hz square
+/// wave, which keeps its level through Opus. A constant level is DC, which
+/// Opus filters out, so audio read back from a track needs this.
+fn square_wav(path: &Path, channels: u16, parts: &[(f64, f32)]) {
+    let spec = hound::WavSpec {
+        channels,
+        sample_rate: 48_000,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(path, spec).unwrap();
+    let mut frame = 0usize;
+    for &(seconds, level) in parts {
+        for _ in 0..(seconds * 48_000.0) as usize {
+            let sign = if (frame / 240).is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            };
+            for _ in 0..channels {
+                writer.write_sample(sign * level).unwrap();
+            }
+            frame += 1;
         }
     }
     writer.finalize().unwrap();
@@ -664,6 +709,334 @@ fn a_failed_meeting_can_be_retried() {
     engine.send(Command::ProcessMeeting(meeting)).unwrap();
     assert!(matches!(
         until(&events, |_| true).pop(),
+        Some(Event::Error(EngineError::NotAllowed(_)))
+    ));
+    engine.shutdown().unwrap();
+}
+
+/// Asks for `redo` again and waits for its outcome. Returns what was seen.
+fn redo(
+    engine: &Engine,
+    events: &Receiver<Event>,
+    meeting: MeetingId,
+    redo: Redo,
+    part: Option<Span>,
+) -> Vec<Event> {
+    engine
+        .send(Command::Redo {
+            meeting,
+            redo,
+            part,
+        })
+        .unwrap();
+    until(events, |e| {
+        matches!(e, Event::Redone { .. } | Event::RedoFailed { .. })
+    })
+}
+
+#[test]
+fn a_ready_meeting_can_have_its_speakers_found_again() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let (engine, events) = Engine::start(config(&setup, models.clone())).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    let speaker = engine.store().speakers(meeting).unwrap()[0].id;
+    engine
+        .send(Command::RenameSpeaker {
+            speaker,
+            name: Some("Ana".into()),
+        })
+        .unwrap();
+    until(&events, |e| matches!(e, Event::MeetingChanged { .. }));
+    let before = engine.store().transcript(meeting).unwrap();
+
+    let seen = redo(&engine, &events, meeting, Redo::Speakers, None);
+    assert_eq!(
+        seen.first(),
+        Some(&Event::Redoing {
+            meeting,
+            redo: Redo::Speakers,
+            progress: 0.0
+        }),
+        "announced at once"
+    );
+    assert_eq!(
+        seen.last(),
+        Some(&Event::Redone {
+            meeting,
+            redo: Redo::Speakers
+        }),
+        "{seen:?}"
+    );
+    assert_eq!(models.diarizers.lock().unwrap().len(), 2, "diarized twice");
+    // The same voice is found where Ana was, so she keeps her name, and
+    // the meeting never left `Ready`.
+    let speakers = engine.store().speakers(meeting).unwrap();
+    assert_eq!(speakers.len(), 1);
+    assert_eq!(
+        (speakers[0].id, speakers[0].name.as_deref()),
+        (speaker, Some("Ana"))
+    );
+    assert_eq!(engine.store().transcript(meeting).unwrap(), before);
+    assert!(matches!(
+        engine.store().meeting(meeting).unwrap().unwrap().state,
+        MeetingState::Ready { .. }
+    ));
+    engine.shutdown().unwrap();
+}
+
+/// The meeting's lines as (voice, text), in order.
+fn lines(store: &Store, meeting: MeetingId) -> Vec<(Voice, String)> {
+    store
+        .transcript(meeting)
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.voice, s.text))
+        .collect()
+}
+
+#[test]
+fn a_ready_meeting_can_be_transcribed_again_keeping_its_speakers() {
+    let setup = setup();
+    square_wav(&setup.mic, 1, &[(1.0, 0.0), (2.0, 0.3), (1.0, 0.0)]);
+    square_wav(&setup.system, 2, &[(2.0, 0.0), (2.0, 0.5), (1.0, 0.0)]);
+    let models = FakeModels::default();
+    let (engine, events) = Engine::start(config(&setup, models.clone())).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    let speaker = engine.store().speakers(meeting).unwrap()[0].id;
+    engine
+        .send(Command::RenameSpeaker {
+            speaker,
+            name: Some("Ana".into()),
+        })
+        .unwrap();
+    until(&events, |e| matches!(e, Event::MeetingChanged { .. }));
+
+    // As if with another speech model.
+    models.shout.store(true, Ordering::SeqCst);
+    let seen = redo(&engine, &events, meeting, Redo::Transcript, None);
+    assert_eq!(
+        seen.first(),
+        Some(&Event::Redoing {
+            meeting,
+            redo: Redo::Transcript,
+            progress: 0.0
+        }),
+        "announced at once"
+    );
+    assert_eq!(
+        seen.last(),
+        Some(&Event::Redone {
+            meeting,
+            redo: Redo::Transcript
+        }),
+        "{seen:?}"
+    );
+
+    // Every line is new, the speaker and their name are kept, and the
+    // meeting never left `Ready`.
+    assert_eq!(
+        lines(engine.store(), meeting),
+        [
+            (Voice::Me, "ONE TWO THREE FOUR".into()),
+            (
+                Voice::Remote(Some(speaker)),
+                "ALPHA BETA GAMMA DELTA".into()
+            ),
+        ]
+    );
+    let speakers = engine.store().speakers(meeting).unwrap();
+    assert_eq!(speakers.len(), 1);
+    assert_eq!(speakers[0].name.as_deref(), Some("Ana"));
+    assert!(matches!(
+        engine.store().meeting(meeting).unwrap().unwrap().state,
+        MeetingState::Ready { .. }
+    ));
+    assert_eq!(
+        models.diarizers.lock().unwrap().len(),
+        1,
+        "not diarized again"
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn one_stretch_is_transcribed_again_and_the_rest_kept() {
+    let setup = setup();
+    // The mic speaks at 0.5–1.5 s; the remote speaker at 3–4 s and 6–7 s.
+    square_wav(&setup.mic, 1, &[(0.5, 0.0), (1.0, 0.3), (6.5, 0.0)]);
+    square_wav(
+        &setup.system,
+        2,
+        &[(3.0, 0.0), (1.0, 0.5), (2.0, 0.0), (1.0, 0.5), (1.0, 0.0)],
+    );
+    let models = FakeModels::default();
+    let (engine, events) = Engine::start(config(&setup, models.clone())).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    let speaker = engine.store().speakers(meeting).unwrap()[0].id;
+    let before = engine.store().transcript(meeting).unwrap();
+    assert_eq!(before.len(), 3, "{before:?}");
+    let (first, last) = (before[1].clone(), before[2].clone());
+
+    models.shout.store(true, Ordering::SeqCst);
+    // Part of the last line is enough: a stretch takes whole lines.
+    let part = Span::between(
+        last.span.start + Duration::from_millis(100),
+        last.span.end(),
+    );
+    let seen = redo(&engine, &events, meeting, Redo::Transcript, Some(part));
+    assert_eq!(
+        seen.last(),
+        Some(&Event::Redone {
+            meeting,
+            redo: Redo::Transcript
+        }),
+        "{seen:?}"
+    );
+
+    let after = engine.store().transcript(meeting).unwrap();
+    assert_eq!(
+        lines(engine.store(), meeting),
+        [
+            (Voice::Me, "one two three four".into()),
+            (
+                Voice::Remote(Some(speaker)),
+                "alpha beta gamma delta".into()
+            ),
+            (
+                Voice::Remote(Some(speaker)),
+                "ALPHA BETA GAMMA DELTA".into()
+            ),
+        ]
+    );
+    // The lines outside the stretch are untouched, ids included.
+    assert_eq!(after[..2], before[..2]);
+    assert_eq!(after[1], first);
+    // The new line sits where the old one did.
+    assert!(
+        near(after[2].span.start, last.span.start.as_secs_f64()),
+        "{:?}",
+        after[2].span
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn speakers_are_found_again_in_one_stretch_and_the_rest_kept() {
+    let setup = setup();
+    // The remote speaker at 3–4 s and 6–7 s.
+    square_wav(
+        &setup.system,
+        2,
+        &[(3.0, 0.0), (1.0, 0.5), (2.0, 0.0), (1.0, 0.5), (1.0, 0.0)],
+    );
+    let models = FakeModels::default();
+    let (engine, events) = Engine::start(config(&setup, models.clone())).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    let before = engine.store().transcript(meeting).unwrap();
+    let last = before
+        .iter()
+        .rfind(|s| matches!(s.voice, Voice::Remote(_)))
+        .unwrap()
+        .clone();
+    // The last remote line goes to nobody, as if it were missed.
+    engine
+        .store()
+        .relabel_lines(
+            meeting,
+            &[Relabel::Whole {
+                segment: last.id,
+                speaker: None,
+            }],
+            &[],
+        )
+        .unwrap();
+
+    let part = Span::between(last.span.start, last.span.end());
+    let seen = redo(&engine, &events, meeting, Redo::Speakers, Some(part));
+    assert!(
+        matches!(seen.last(), Some(Event::Redone { .. })),
+        "{seen:?}"
+    );
+    // The stretch had no speaker to match, so its voice is a new one. The
+    // lines outside it are untouched.
+    let after = engine.store().transcript(meeting).unwrap();
+    let speakers = engine.store().speakers(meeting).unwrap();
+    assert_eq!(speakers.len(), 2, "{speakers:?}");
+    let found = after.iter().find(|s| s.id == last.id).unwrap();
+    assert_eq!(found.voice, Voice::Remote(Some(speakers[1].id)));
+    let others = |lines: &[Segment]| -> Vec<Segment> {
+        lines.iter().filter(|s| s.id != last.id).cloned().collect()
+    };
+    assert_eq!(others(&after), others(&before));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_line_can_be_corrected_by_hand() {
+    let setup = setup();
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    let line = engine.store().transcript(meeting).unwrap()[1].clone();
+    engine
+        .send(Command::EditSegment {
+            segment: line.id,
+            text: "Alpha, beta and gamma.".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::MeetingChanged { meeting }]
+    );
+    let edited = engine.store().transcript(meeting).unwrap()[1].clone();
+    assert_eq!((edited.id, edited.voice), (line.id, line.voice));
+    assert_eq!(edited.text, "Alpha, beta and gamma.");
+
+    // Blank text is refused, and the line stays.
+    engine
+        .send(Command::EditSegment {
+            segment: line.id,
+            text: " ".into(),
+        })
+        .unwrap();
+    assert!(matches!(
+        until(&events, |_| true).pop(),
+        Some(Event::Error(_))
+    ));
+    assert_eq!(engine.store().transcript(meeting).unwrap()[1], edited);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn only_a_ready_meeting_can_be_processed_again() {
+    let setup = setup();
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    engine
+        .send(Command::Redo {
+            meeting: MeetingId::new(99),
+            redo: Redo::Transcript,
+            part: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        until(&events, |_| true).pop(),
+        Some(Event::Error(EngineError::NotAllowed(_)))
+    ));
+    engine.send(Command::StartRecording).unwrap();
+    let Some(Event::RecordingStarted { meeting }) =
+        until(&events, |e| matches!(e, Event::RecordingStarted { .. })).pop()
+    else {
+        unreachable!()
+    };
+    engine
+        .send(Command::Redo {
+            meeting,
+            redo: Redo::Speakers,
+            part: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        until(&events, |e| matches!(e, Event::Error(_))).pop(),
         Some(Event::Error(EngineError::NotAllowed(_)))
     ));
     engine.shutdown().unwrap();
@@ -1719,6 +2092,40 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
         "{seen:?}"
     );
     assert_eq!(engine.store().notes(meeting).unwrap().unwrap(), rewritten);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn finding_speakers_again_keeps_the_notes() {
+    let setup = setup();
+    let ollama = FakeOllama::start();
+    let config = config(&setup, FakeModels::default()).with_notes(NotesSetup {
+        provider: Some(ollama.provider()),
+        automatic: true,
+        template: TemplateId::default(),
+    });
+    let (engine, events) = Engine::start(config).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    until(&events, |e| matches!(e, Event::NotesReady { .. }));
+    let written = engine.store().notes(meeting).unwrap().unwrap();
+
+    // The meeting stays ready, so no automatic notes are written. The
+    // notes thread works in order, so they would start before this failing
+    // request's.
+    redo(&engine, &events, meeting, Redo::Speakers, None);
+    engine
+        .send(Command::WriteNotes {
+            meeting,
+            template: TemplateId::Own(1),
+        })
+        .unwrap();
+    let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
+    let writing = seen
+        .iter()
+        .filter(|e| matches!(e, Event::WritingNotes { .. }))
+        .count();
+    assert_eq!(writing, 1, "{seen:?}");
+    assert_eq!(engine.store().notes(meeting).unwrap().unwrap(), written);
     engine.shutdown().unwrap();
 }
 

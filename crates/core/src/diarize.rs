@@ -12,7 +12,7 @@ use std::time::Duration;
 use parakeet_rs::sortformer::{DiarizationConfig, Sortformer as Model};
 
 use crate::BoxError;
-use crate::meeting::Span;
+use crate::meeting::{Span, Word};
 use crate::memory::Tracked;
 use crate::models;
 use crate::onnx::{self, Compute};
@@ -155,10 +155,11 @@ fn speaker_at(turns: &[Turn], span: Span) -> Option<NonZeroU32> {
 
 /// After the meeting, step 2: gives each system segment a speaker.
 ///
-/// Each word gets the speaker it overlaps most. A word with no speaker
-/// takes its neighbour's. A segment whose words change speaker is split
-/// there. Speakers are renumbered 1, 2, … in order of first appearance, so
-/// "Speaker 1" is whoever talked first.
+/// Each word gets the speaker it overlaps most (see [`by_speaker`]). A
+/// segment whose words change speaker is split there, unless the user
+/// edited it, which goes whole to whoever said most of it. Speakers are
+/// renumbered 1, 2, … in order of first appearance, so "Speaker 1" is
+/// whoever talked first.
 pub fn attach(segments: &[WordedSegment], turns: &[Turn]) -> Vec<Relabel> {
     let mut ordinals: Vec<NonZeroU32> = Vec::new();
     let mut ordinal = |speaker: Option<NonZeroU32>| -> Option<NonZeroU32> {
@@ -174,51 +175,76 @@ pub fn attach(segments: &[WordedSegment], turns: &[Turn]) -> Vec<Relabel> {
 
     let mut relabels = Vec::with_capacity(segments.len());
     for segment in segments {
-        if segment.words.is_empty() {
-            relabels.push(Relabel::Whole {
-                segment: segment.id,
-                speaker: ordinal(speaker_at(turns, segment.span)),
-            });
-            continue;
-        }
-        let mut speakers: Vec<Option<NonZeroU32>> = segment
-            .words
-            .iter()
-            .map(|word| speaker_at(turns, word.span))
-            .collect();
-        // Fill gaps from the previous word, then leading gaps from the next.
-        for i in 1..speakers.len() {
-            if speakers[i].is_none() {
-                speakers[i] = speakers[i - 1];
+        let mut pieces = by_speaker(segment.span, &segment.words, turns);
+        if segment.edited && pieces.len() > 1 {
+            // Splitting would lose the user's text: the whole line goes to
+            // whoever said most of its words.
+            let mut counts: Vec<(Option<NonZeroU32>, usize)> = Vec::new();
+            for (speaker, words) in &pieces {
+                match counts.iter_mut().find(|(s, _)| s == speaker) {
+                    Some((_, count)) => *count += words.len(),
+                    None => counts.push((*speaker, words.len())),
+                }
             }
-        }
-        for i in (0..speakers.len().saturating_sub(1)).rev() {
-            if speakers[i].is_none() {
-                speakers[i] = speakers[i + 1];
-            }
-        }
-        let mut pieces: Vec<(Option<NonZeroU32>, Vec<crate::meeting::Word>)> = Vec::new();
-        for (word, speaker) in segment.words.iter().zip(speakers) {
-            match pieces.last_mut() {
-                Some((current, words)) if *current == speaker => words.push(word.clone()),
-                _ => pieces.push((speaker, vec![word.clone()])),
-            }
+            let most = counts
+                .iter()
+                .max_by_key(|(_, count)| *count)
+                .and_then(|(s, _)| *s);
+            pieces = vec![(most, Vec::new())];
         }
         let pieces: Vec<_> = pieces
             .into_iter()
             .map(|(speaker, words)| (ordinal(speaker), words))
             .collect();
-        relabels.push(if let [(speaker, _)] = pieces.as_slice() {
-            Relabel::Whole {
+        relabels.push(match pieces.as_slice() {
+            [(speaker, _)] => Relabel::Whole {
                 segment: segment.id,
                 speaker: *speaker,
-            }
-        } else {
-            Relabel::Split {
+            },
+            _ => Relabel::Split {
                 segment: segment.id,
                 pieces,
-            }
+            },
         });
     }
     relabels
+}
+
+/// One line's words grouped into runs by speaker, with each run's speaker
+/// as the turns number them.
+///
+/// Each word gets the speaker it overlaps most. A word with no speaker
+/// takes its neighbour's. A line without words is one run, with the
+/// speaker of its whole span, so the result is never empty.
+pub fn by_speaker(
+    span: Span,
+    words: &[Word],
+    turns: &[Turn],
+) -> Vec<(Option<NonZeroU32>, Vec<Word>)> {
+    if words.is_empty() {
+        return vec![(speaker_at(turns, span), Vec::new())];
+    }
+    let mut speakers: Vec<Option<NonZeroU32>> = words
+        .iter()
+        .map(|word| speaker_at(turns, word.span))
+        .collect();
+    // Fill gaps from the previous word, then leading gaps from the next.
+    for i in 1..speakers.len() {
+        if speakers[i].is_none() {
+            speakers[i] = speakers[i - 1];
+        }
+    }
+    for i in (0..speakers.len().saturating_sub(1)).rev() {
+        if speakers[i].is_none() {
+            speakers[i] = speakers[i + 1];
+        }
+    }
+    let mut pieces: Vec<(Option<NonZeroU32>, Vec<Word>)> = Vec::new();
+    for (word, speaker) in words.iter().zip(speakers) {
+        match pieces.last_mut() {
+            Some((current, words)) if *current == speaker => words.push(word.clone()),
+            _ => pieces.push((speaker, vec![word.clone()])),
+        }
+    }
+    pieces
 }

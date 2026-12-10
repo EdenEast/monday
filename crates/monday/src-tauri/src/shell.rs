@@ -386,8 +386,12 @@ impl Shell {
         );
         let mut reaction = self.change_meetings(|state| {
             let reaction = state.apply(event);
-            // Notes written later replace the export without them.
-            if let Event::MeetingReady { meeting } | Event::NotesReady { meeting } = event {
+            // Notes written later, or a transcript done again, replace the
+            // export.
+            if let Event::MeetingReady { meeting }
+            | Event::NotesReady { meeting }
+            | Event::Redone { meeting, .. } = event
+            {
                 state.export_ready(*meeting);
             }
             let stored = detail_changed || reaction.reload;

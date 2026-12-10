@@ -50,6 +50,8 @@ pub struct Overview {
     pub starting: bool,
     pub recording: Option<Recording>,
     pub processing: Vec<Processing>,
+    /// Ready meetings being transcribed or having speakers found again.
+    pub redoing: Vec<Redoing>,
     pub import: Option<Import>,
     pub models: Models,
     /// Newest first.
@@ -149,6 +151,56 @@ pub struct Processing {
     pub meeting: u64,
     /// From 0 to 1.
     pub progress: f32,
+}
+
+/// What a ready meeting has done again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum Redo {
+    /// Transcribed again, keeping the speakers.
+    Transcript,
+    /// Speakers found again, keeping the text.
+    Speakers,
+}
+
+impl From<monday_core::redo::Redo> for Redo {
+    fn from(redo: monday_core::redo::Redo) -> Self {
+        match redo {
+            monday_core::redo::Redo::Transcript => Self::Transcript,
+            monday_core::redo::Redo::Speakers => Self::Speakers,
+        }
+    }
+}
+
+impl From<Redo> for monday_core::redo::Redo {
+    fn from(redo: Redo) -> Self {
+        match redo {
+            Redo::Transcript => Self::Transcript,
+            Redo::Speakers => Self::Speakers,
+        }
+    }
+}
+
+/// A ready meeting having part of its processing done again.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Redoing {
+    #[ts(type = "number")]
+    pub meeting: u64,
+    pub redo: Redo,
+    /// From 0 to 1.
+    pub progress: f32,
+}
+
+impl From<&crate::state::Redoing> for Redoing {
+    fn from(redoing: &crate::state::Redoing) -> Self {
+        Self {
+            meeting: redoing.meeting.get(),
+            redo: redoing.redo.into(),
+            progress: redoing.progress,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -926,6 +978,7 @@ impl Overview {
                     progress: p.progress,
                 })
                 .collect(),
+            redoing: state.redoing.iter().map(Redoing::from).collect(),
             import: Import::new(state),
             models: Models {
                 in_use: state.settings.speech_model().into(),

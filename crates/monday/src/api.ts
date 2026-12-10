@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, NotesChoice, Overview, Pack, SettingChange, ShortcutName,
-  TemplateText, WordKind, WordRule,
+  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, NotesChoice, Overview, Pack, Redo, SettingChange,
+  ShortcutName, TemplateText, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -21,7 +21,14 @@ export const api = {
   pauseRecording: () => invoke<void>("pause_recording"),
   resumeRecording: () => invoke<void>("resume_recording"),
 
+  /** Finalises an interrupted meeting or retries a failed one. */
   processMeeting: (meeting: number) => invoke<void>("process_meeting", { meeting }),
+  /**
+   * Transcribes a ready meeting again, keeping its speakers, or detects its speakers again, keeping the words:
+   * all of it, or from one line id to another.
+   */
+  redo: (meeting: number, redo: Redo, lines: [number, number] | null) =>
+    invoke<void>("redo", { meeting, redo, lines }),
   writeNotes: (meeting: number, choice: NotesChoice, template: string) =>
     invoke<void>("write_notes", { meeting, choice, template }),
   /** `null` gives the start of a new template. */
@@ -35,6 +42,8 @@ export const api = {
   untagMeeting: (meeting: number, tag: string) => invoke<void>("untag_meeting", { meeting, tag }),
   renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
   mergeSpeakers: (from: number, into: number) => invoke<void>("merge_speakers", { from, into }),
+  /** Corrects a line's text by hand. Blank text is refused. */
+  editSegment: (segment: number, text: string) => invoke<void>("edit_segment", { segment, text }),
   moveSegment: (segment: number, speaker: number) => invoke<void>("move_segment", { segment, speaker }),
   deleteMeeting: (meeting: number) => invoke<void>("delete_meeting", { meeting }),
   render: (meeting: number, format: ExportFormat) => invoke<string>("render", { meeting, format }),

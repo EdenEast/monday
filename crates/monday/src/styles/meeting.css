@@ -246,6 +246,8 @@
 .findbar .btn { height: 28px; padding: 0 8px; }
 .wordsbar { flex-wrap: wrap; background: var(--warn-soft); }
 .wordsbar .btn { padding: 0 10px; }
+.pickbar { flex-wrap: wrap; background: var(--accent-soft); }
+.pickbar .btn { padding: 0 10px; }
 
 .tx-scroll-fade {
   position: relative;
@@ -403,6 +405,49 @@ button.ts:hover,
 }
 .move-to .btn { height: 26px; padding: 0 9px; font-size: 12.5px; }
 
+/* A line's menu: shown on hover or focus, and always on touch screens */
+.line-menu {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+}
+.line:hover .line-menu, .line:focus-within .line-menu, .line-menu[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .line-menu { opacity: 1; } }
+
+/* Correcting a line by hand */
+.line-edit { display: grid; gap: 8px; }
+.line-edit textarea {
+  width: 100%;
+  min-height: 4.5em;
+  field-sizing: content;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-ctl);
+  background: var(--surface);
+  line-height: 1.55;
+}
+.line-edit textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.line-edit-actions { display: flex; gap: 6px; font-family: var(--sans); }
+.line-edit-actions .btn { height: 28px; padding: 0 10px; font-size: 13px; }
+
+/* Choosing lines to transcribe again */
+.line .pick-row {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.line .pick-row:hover { box-shadow: inset 0 0 0 1px var(--accent-line); }
+.line .pick-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.line[data-picked] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 /* Playing state (sage) */
 .line[data-current] {
   background: var(--accent-soft);
@@ -541,4 +586,4 @@ button.ts:hover,
 .speakers-view .speaker-sample-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); line-height: 1.6; font-size: 14px; margin: 12px 0; }
 .speaker-example-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .speaker-merge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; font-size: 12.5px; color: var(--ink-3); }
-.speaker-list select { max-width: 100%; min-width: 0; }
+.speaker-list select { max-width: 100%; min-width: 0; }.pick-end { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); white-space: nowrap; }

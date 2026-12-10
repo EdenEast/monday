@@ -12,7 +12,10 @@
 //!   devices, and the meeting clock; resuming starts capture again into the
 //!   same workers (see [`crate::clock`]);
 //! - the processor finishes stopped and imported meetings one at a time: it
-//!   waits for their transcription to drain, then diarizes;
+//!   waits for their transcription to drain, then diarizes. It also
+//!   transcribes ready meetings or finds their speakers again (see
+//!   [`crate::redo`]), in the same queue, so one heavy model job runs at a
+//!   time;
 //! - a download thread while models download;
 //! - an import thread while a file is transcribed (see [`crate::import`]).
 //!   It hands the new meeting to the processor; the import's cancel reaches
@@ -54,11 +57,12 @@ use crate::data_dir::DataDir;
 use crate::dictation::{self, Dictation, DictationError, DictationEvent};
 use crate::import;
 use crate::meeting::{
-    MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, SpeakerId, Track,
+    MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, Span, SpeakerId, Track,
 };
 use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
-use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
+use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, ProcessError, TrackWorker};
+use crate::redo::{self, Redo};
 use crate::rewrite::{self, RewriteEvent};
 use crate::store::{self, Store, StoreError};
 use crate::vad::SpeechChunk;
@@ -177,6 +181,16 @@ pub enum Command {
     ResumeRecording,
     /// Finalises an `Interrupted` meeting or retries a `Failed` one.
     ProcessMeeting(MeetingId),
+    /// Transcribes a `Ready` meeting again with the speech model in use, or
+    /// finds its speakers again: all of it (`part` is `None`), or the lines
+    /// within `part`, on the meeting clock. Speaker names are kept, and the
+    /// meeting stays `Ready`. Its outcome arrives as [`Event::Redone`] or
+    /// [`Event::RedoFailed`].
+    Redo {
+        meeting: MeetingId,
+        redo: Redo,
+        part: Option<Span>,
+    },
     /// Downloads the files this pack still needs (D9). A speech model's
     /// pack includes the models every speech model shares. One download
     /// runs at a time.
@@ -214,6 +228,12 @@ pub enum Command {
     MergeSpeakers {
         from: SpeakerId,
         into: SpeakerId,
+    },
+    /// Corrects a line's text by hand, in a `Ready` meeting. The word list
+    /// leaves it alone from then on. Blank text is refused.
+    EditSegment {
+        segment: SegmentId,
+        text: String,
     },
     /// Gives one remote segment to another speaker.
     MoveSegment {
@@ -317,6 +337,25 @@ pub enum Event {
     /// Processing failed; the meeting is `Failed` and can be retried.
     MeetingFailed {
         meeting: MeetingId,
+        error: String,
+    },
+    /// Part or all of a `Ready` meeting is being transcribed or having its
+    /// speakers found again; `progress` runs from 0 to 1. It may wait
+    /// behind other processing at 0.
+    Redoing {
+        meeting: MeetingId,
+        redo: Redo,
+        progress: f32,
+    },
+    /// The meeting was done again; re-read it.
+    Redone {
+        meeting: MeetingId,
+        redo: Redo,
+    },
+    /// Doing it again failed. The transcript is as it was.
+    RedoFailed {
+        meeting: MeetingId,
+        redo: Redo,
         error: String,
     },
     /// A title, tag, speaker, segment or state changed; re-read the meeting.
@@ -569,7 +608,21 @@ impl SessionThreads {
     }
 }
 
-/// Work for the processor thread.
+/// Work for the processor thread, done one at a time.
+enum Work {
+    Process(Job),
+    /// Transcribe a ready meeting or find its speakers again.
+    Redo {
+        meeting: MeetingId,
+        redo: Redo,
+        part: Option<Span>,
+        /// The speech model and where it runs: the settings when queued.
+        speech: SpeechModel,
+        compute: Compute,
+    },
+}
+
+/// Diarizing a meeting, for the processor thread.
 struct Job {
     meeting: MeetingId,
     ended_at: SystemTime,
@@ -593,7 +646,7 @@ struct EngineThread {
     store: Store,
     events: SyncSender<Event>,
     recording: Option<Session>,
-    jobs: Option<Sender<Job>>,
+    jobs: Option<Sender<Work>>,
     processor: Option<JoinHandle<()>>,
     cancel: Arc<AtomicBool>,
     download: Option<Download>,
@@ -750,6 +803,11 @@ impl EngineThread {
             Command::PauseRecording => self.pause(),
             Command::ResumeRecording => self.resume(),
             Command::ProcessMeeting(meeting) => self.process(meeting),
+            Command::Redo {
+                meeting,
+                redo,
+                part,
+            } => self.redo(meeting, redo, part),
             Command::DownloadModels(pack) => self.download_models(pack),
             Command::CancelDownload => {
                 if let Some(download) = self.download.as_ref().filter(|d| d.is_running()) {
@@ -786,6 +844,11 @@ impl EngineThread {
             }
             Command::MergeSpeakers { from, into } => {
                 let meeting = self.store.merge_speakers(from, into)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::EditSegment { segment, text } => {
+                let meeting = self.store.edit_segment(segment, &text)?;
                 self.emit(Event::MeetingChanged { meeting });
                 Ok(())
             }
@@ -1175,8 +1238,12 @@ impl EngineThread {
     }
 
     fn queue(&self, job: Job) {
+        self.queue_work(Work::Process(job));
+    }
+
+    fn queue_work(&self, work: Work) {
         if let Some(jobs) = &self.jobs
-            && jobs.send(job).is_err()
+            && jobs.send(work).is_err()
         {
             log::error!("the processor has stopped");
         }
@@ -1228,6 +1295,37 @@ impl EngineThread {
             threads: None,
             compute: self.config.compute,
             import: None,
+        });
+        Ok(())
+    }
+
+    /// Queues doing part of a ready meeting again. The meeting stays ready,
+    /// so nothing changes until the result is stored.
+    fn redo(&self, meeting: MeetingId, redo: Redo, part: Option<Span>) -> Result<(), EngineError> {
+        let found = self
+            .store
+            .meeting(meeting)?
+            .ok_or_else(|| EngineError::NotAllowed(format!("meeting {meeting} does not exist")))?;
+        if !matches!(found.state, MeetingState::Ready { .. }) {
+            return Err(EngineError::NotAllowed(format!(
+                "meeting {meeting} is not ready, so it cannot be processed again"
+            )));
+        }
+        if !self.missing_models().is_empty() {
+            return Err(EngineError::ModelsMissing);
+        }
+        // It may wait behind another meeting before any progress is sent.
+        self.emit(Event::Redoing {
+            meeting,
+            redo,
+            progress: 0.0,
+        });
+        self.queue_work(Work::Redo {
+            meeting,
+            redo,
+            part,
+            speech: self.config.speech,
+            compute: self.config.compute,
         });
         Ok(())
     }
@@ -1303,7 +1401,7 @@ impl EngineThread {
                     compute: config.compute,
                     import: Some(thread_control.clone()),
                 };
-                jobs.is_some_and(|jobs| jobs.send(job).is_ok())
+                jobs.is_some_and(|jobs| jobs.send(Work::Process(job)).is_ok())
             });
         })?;
         self.import = Some(ImportRun { control, thread });
@@ -1402,7 +1500,7 @@ fn spawn<T: Send + 'static>(
 
 fn run_processor(
     config: &Config,
-    queue: &Receiver<Job>,
+    queue: &Receiver<Work>,
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
     notes: &Sender<NotesRequest>,
@@ -1411,50 +1509,127 @@ fn run_processor(
         Ok(store) => store,
         Err(error) => {
             log::error!("the processor cannot open the store: {error}");
-            for job in queue {
-                if let Some(threads) = job.threads {
-                    threads.join();
-                }
-                if let Some(control) = job.import {
-                    let error = format!("could not open the store: {error}");
-                    control.end(events, [Event::ImportFailed { error }]);
+            let error = format!("could not open the store: {error}");
+            for work in queue {
+                match work {
+                    Work::Process(job) => {
+                        if let Some(threads) = job.threads {
+                            threads.join();
+                        }
+                        if let Some(control) = job.import {
+                            control.end(
+                                events,
+                                [Event::ImportFailed {
+                                    error: error.clone(),
+                                }],
+                            );
+                        }
+                    }
+                    Work::Redo { meeting, redo, .. } => {
+                        let _ = events.send(Event::RedoFailed {
+                            meeting,
+                            redo,
+                            error: error.clone(),
+                        });
+                    }
                 }
             }
             return;
         }
     };
-    for job in queue {
-        if let Some(threads) = job.threads {
-            threads.join();
-        }
-        // An import's own flag also stops it on a cancel; the engine sets
-        // it at shutdown too.
-        let stop = job.import.as_ref().map_or(cancel, |c| c.stop_flag());
-        let outcome = if cancel.load(Ordering::Relaxed) {
-            None
-        } else {
-            pipeline::diarize_meeting(
-                &store,
-                config.models.as_ref(),
-                job.meeting,
-                job.ended_at,
-                job.compute,
-                events,
-                stop,
-            )
-        };
-        let ready = matches!(outcome, Some(Event::MeetingReady { .. }));
-        match &job.import {
-            Some(control) => import::finished(&store, Some(job.meeting), outcome, control, events),
-            None => {
-                if let Some(outcome) = outcome {
-                    let _ = events.send(outcome);
+    for work in queue {
+        match work {
+            Work::Process(job) => process_job(config, &store, job, events, cancel, notes),
+            Work::Redo {
+                meeting,
+                redo,
+                part,
+                speech,
+                compute,
+            } => {
+                // Shutting down: nothing has changed, so nothing is lost.
+                if cancel.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let mut last = Instant::now();
+                let result = redo::redo(
+                    &store,
+                    config.models.as_ref(),
+                    speech,
+                    compute,
+                    meeting,
+                    redo,
+                    part,
+                    cancel,
+                    &mut |progress| {
+                        if last.elapsed() >= PROGRESS_EVERY {
+                            last = Instant::now();
+                            let _ = events.send(Event::Redoing {
+                                meeting,
+                                redo,
+                                progress,
+                            });
+                        }
+                    },
+                );
+                match result {
+                    Ok(()) => {
+                        log::info!("did {redo:?} again for meeting {meeting}");
+                        let _ = events.send(Event::Redone { meeting, redo });
+                    }
+                    Err(ProcessError::Cancelled) => {}
+                    Err(ProcessError::Failed(error)) => {
+                        log::error!("doing {redo:?} again for meeting {meeting} failed: {error}");
+                        let _ = events.send(Event::RedoFailed {
+                            meeting,
+                            redo,
+                            error,
+                        });
+                    }
                 }
             }
         }
-        if ready {
-            let _ = notes.send(NotesRequest::Ready(job.meeting));
+    }
+}
+
+fn process_job(
+    config: &Config,
+    store: &Store,
+    job: Job,
+    events: &SyncSender<Event>,
+    cancel: &AtomicBool,
+    notes: &Sender<NotesRequest>,
+) {
+    if let Some(threads) = job.threads {
+        threads.join();
+    }
+    // An import's own flag also stops it on a cancel; the engine sets
+    // it at shutdown too.
+    let stop = job.import.as_ref().map_or(cancel, |c| c.stop_flag());
+    let outcome = if cancel.load(Ordering::Relaxed) {
+        None
+    } else {
+        pipeline::diarize_meeting(
+            store,
+            config.models.as_ref(),
+            job.meeting,
+            job.ended_at,
+            job.compute,
+            events,
+            stop,
+        )
+    };
+    let ready = matches!(outcome, Some(Event::MeetingReady { .. }));
+    match &job.import {
+        Some(control) => import::finished(store, Some(job.meeting), outcome, control, events),
+        None => {
+            if let Some(outcome) = outcome {
+                let _ = events.send(outcome);
+            }
         }
+    }
+    if ready {
+        let _ = notes.send(NotesRequest::Ready(job.meeting));
     }
 }
 

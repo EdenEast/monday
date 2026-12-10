@@ -271,7 +271,11 @@ tags: Array<Tag>,
  * A recording is on its way: its chime is playing, or its devices are
  * opening.
  */
-starting: boolean, recording: Recording | null, processing: Array<Processing>, import: Import | null, models: Models, 
+starting: boolean, recording: Recording | null, processing: Array<Processing>, 
+/**
+ * Ready meetings being transcribed or having speakers found again.
+ */
+redoing: Array<Redoing>, import: Import | null, models: Models, 
 /**
  * Newest first.
  */
@@ -365,6 +369,20 @@ recorded: number,
 remind: boolean, };
 
 /**
+ * What a ready meeting has done again.
+ */
+export type Redo = "transcript" | "speakers";
+
+/**
+ * A ready meeting having part of its processing done again.
+ */
+export type Redoing = { meeting: number, redo: Redo, 
+/**
+ * From 0 to 1.
+ */
+progress: number, };
+
+/**
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
@@ -433,7 +451,7 @@ export type Speaker = { id: number, name: string,
 /**
  * Stable label, even after the speaker is named.
  */
-label: string,
+label: string, 
 /**
  * The name the user gave, if any. `name` falls back to "Speaker N".
  */

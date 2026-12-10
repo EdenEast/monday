@@ -12,7 +12,7 @@ import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
 import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
-import { megabytes, percent, shortKeys } from "./text";
+import { megabytes, percent, shortKeys, speechModel } from "./text";
 
 const noHits: readonly Hit[] = [];
 const noNotes: readonly string[] = [];
@@ -491,13 +491,6 @@ function find(overview: Overview | undefined, { query, tag, found }: Search): Re
     const item = byId.get(meeting);
     return item ? [{ meeting: item, hits, notes }] : [];
   });
-}
-
-/** The speech model in use. */
-function speechModel(models: Models) {
-  const found = models.speech.find((model) => model.id === models.inUse);
-  if (!found) throw new Error(`unknown speech model ${models.inUse}`);
-  return found;
 }
 
 /** Shown while the speech model in use cannot run yet. */

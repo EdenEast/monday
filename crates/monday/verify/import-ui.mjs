@@ -13,7 +13,7 @@ const shortcut = { keys: '', defaultKeys: '', error: null, capturing: false };
 const meeting = (id, title) => ({ id, title, startedAt: 0, length: 60000, state: { kind: 'ready' }, tags: [] });
 let overview = {
   seq: 1, revision: 1, shown: 1, meetings: [meeting(1, 'Existing meeting'), meeting(2, 'Imported meeting')],
-  tags: [], starting: false, recording: null, processing: [], import: null,
+  tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [],
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 100,

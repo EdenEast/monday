@@ -11,7 +11,7 @@ const listeners = new Map();
 const shortcut = { keys: '', defaultKeys: '', error: null, capturing: false };
 const meeting = { id: 1, title: 'Speaker identification', startedAt: 0, length: 60000, state: { kind: 'ready' }, tags: [] };
 let overview = {
-  seq: 1, revision: 1, shown: 1, meetings: [meeting], tags: [], starting: false, recording: null, processing: [], import: null,
+  seq: 1, revision: 1, shown: 1, meetings: [meeting], tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
   problems: [], notice: null, playhead: { meeting: 1, at: 40000, playing: false, example: null }, writingNotes: [], notesFailure: null, dictations: [],
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 175,

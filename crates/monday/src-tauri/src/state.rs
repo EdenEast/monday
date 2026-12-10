@@ -9,6 +9,7 @@ use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId, Voice};
 use monday_core::models::{Pack, Progress};
 use monday_core::notes::templates::Template;
+use monday_core::redo::Redo;
 use monday_core::{Command, Compute, EngineError, Event};
 
 use crate::chime::Chime;
@@ -109,6 +110,14 @@ pub struct Processing {
     pub progress: f32,
 }
 
+/// A ready meeting having part of its processing done again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Redoing {
+    pub meeting: MeetingId,
+    pub redo: Redo,
+    pub progress: f32,
+}
+
 /// The file being imported (#16).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Import {
@@ -175,6 +184,9 @@ pub struct AppState {
     /// processes.
     pub last: Option<MeetingId>,
     pub processing: Vec<Processing>,
+    /// Ready meetings being transcribed or having speakers found again.
+    /// They stay ready meanwhile.
+    pub redoing: Vec<Redoing>,
     /// The import in progress, from the moment it is asked for until its
     /// meeting is ready, it fails or it is cancelled.
     pub import: Option<Import>,
@@ -240,6 +252,7 @@ impl AppState {
             recording: None,
             last: None,
             processing: Vec::new(),
+            redoing: Vec::new(),
             import: None,
             import_result: None,
             templates,
@@ -396,6 +409,40 @@ impl AppState {
                 reaction.chime = self.settings.chimes.then_some(Chime::Stop);
             }
             Event::Processing { meeting, progress } => self.set_progress(*meeting, *progress),
+            Event::Redoing {
+                meeting,
+                redo,
+                progress,
+            } => {
+                let entry = Redoing {
+                    meeting: *meeting,
+                    redo: *redo,
+                    progress: *progress,
+                };
+                match self.redoing.iter_mut().find(|r| r.meeting == *meeting) {
+                    Some(found) => *found = entry,
+                    None => self.redoing.push(entry),
+                }
+            }
+            Event::Redone { meeting, .. } => {
+                self.redoing.retain(|r| r.meeting != *meeting);
+                reaction.reload = true;
+            }
+            Event::RedoFailed {
+                meeting,
+                redo,
+                error,
+            } => {
+                self.redoing.retain(|r| r.meeting != *meeting);
+                self.problem(match redo {
+                    Redo::Transcript => {
+                        format!("Transcribing meeting {meeting} again failed: {error}")
+                    }
+                    Redo::Speakers => {
+                        format!("Detecting speakers in meeting {meeting} again failed: {error}")
+                    }
+                });
+            }
             Event::MeetingReady { meeting } => {
                 self.processing.retain(|p| p.meeting != *meeting);
                 reaction.reload = true;
@@ -419,6 +466,7 @@ impl AppState {
             Event::MeetingDeleted { meeting } => {
                 // A cancelled import can be deleted mid-processing.
                 self.processing.retain(|p| p.meeting != *meeting);
+                self.redoing.retain(|r| r.meeting != *meeting);
                 self.notes_failure.take_if(|(id, _)| id == meeting);
                 self.import_result
                     .take_if(|(_, outcome)| *outcome == ImportOutcome::Ready(*meeting));
@@ -822,6 +870,7 @@ impl AppState {
         } else if self.dictation.is_active() {
             Look::Dictating
         } else if !self.processing.is_empty()
+            || !self.redoing.is_empty()
             || !self.writing_notes.is_empty()
             || self.is_importing()
             || self.models.download.is_some()
@@ -850,6 +899,13 @@ impl AppState {
         }
         if let Some(p) = self.processing.first() {
             return format!("Monday: processing {:.0}%", p.progress * 100.0);
+        }
+        if let Some(r) = self.redoing.first() {
+            let doing = match r.redo {
+                Redo::Transcript => "transcribing again",
+                Redo::Speakers => "detecting speakers",
+            };
+            return format!("Monday: {doing} {:.0}%", r.progress * 100.0);
         }
         if !self.writing_notes.is_empty() {
             return "Monday: writing notes".into();
@@ -1009,6 +1065,41 @@ mod tests {
         assert!(reaction.reload);
         assert!(state.processing.is_empty());
         assert_eq!(state.summary(), "Monday: idle");
+    }
+
+    #[test]
+    fn doing_a_meeting_again_is_tracked_until_it_ends() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::Redoing {
+            meeting: M1,
+            redo: Redo::Transcript,
+            progress: 0.25,
+        });
+        assert_eq!(state.look(), Look::Busy);
+        assert_eq!(state.summary(), "Monday: transcribing again 25%");
+        let done = Event::Redone {
+            meeting: M1,
+            redo: Redo::Transcript,
+        };
+        assert!(state.apply(&done).reload);
+        assert!(state.redoing.is_empty());
+
+        state.apply(&Event::Redoing {
+            meeting: M1,
+            redo: Redo::Speakers,
+            progress: 0.5,
+        });
+        assert_eq!(state.summary(), "Monday: detecting speakers 50%");
+        state.apply(&Event::RedoFailed {
+            meeting: M1,
+            redo: Redo::Speakers,
+            error: "boom".into(),
+        });
+        assert!(state.redoing.is_empty());
+        assert_eq!(
+            state.problems[0],
+            "Detecting speakers in meeting 1 again failed: boom"
+        );
     }
 
     #[test]

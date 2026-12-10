@@ -3,11 +3,11 @@ import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Check, ChevronLeft, Clock3, Copy, Ellipsis, Lock, PanelRight, Pause, Pencil, Share } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "./api";
-import type { Detail, ExportFormat, Overview } from "./bindings";
+import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
 import { LiveTimer } from "./Recording";
 import { Confirm } from "./Confirm";
 import { TagEditor } from "./Tags";
-import { clock, durationLabel, initials, meetingDateTime, speakerSummary, stateLabel, tone, voiceKey } from "./text";
+import { clock, durationLabel, initials, meetingDateTime, speakerSummary, speechModel, stateLabel, tone, voiceKey } from "./text";
 import type { Line } from "./TranscriptLine";
 
 export type MeetingTab = "transcript" | "notes" | "speakers";
@@ -36,11 +36,16 @@ type Props = {
 
 /** The meeting's title, facts, actions and section tabs. */
 export function MeetingHeader({
-  overview, detail, lines, voices, isLive, tab, setTab, showNotesTab, noteMatches, canShowNotes, notesToggle, openNotes, browse, run, say,
+  overview, detail, lines, voices, isLive, tab, setTab, showNotesTab, noteMatches, canShowNotes, notesToggle, openNotes, browse,
+  run, say,
 }: Props) {
   const { meeting, speakers } = detail;
-  const state = stateLabel(meeting, overview.processing);
-  const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing";
+  const state = stateLabel(meeting, overview.processing, overview.redoing);
+  const busy = overview.redoing.some((r) => r.meeting === meeting.id);
+  const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing" && !busy;
+  // Transcribing or detecting speakers again needs a ready meeting and the models.
+  const canRedo = meeting.state.kind === "ready" && !busy && overview.models.ready;
+  const [asking, setAsking] = useState<Redo>();
   const canExport = lines.length > 0;
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -120,13 +125,18 @@ export function MeetingHeader({
             )}
             <Menu onAction={(value) => {
               if (value === "rename") setRenaming(true);
+              if (value === "retranscribe") setAsking("transcript");
+              if (value === "speakers") setAsking("speakers");
               if (value === "delete") setDeleting(true);
             }}>
-              <MenuTrigger className="icon-btn" aria-label="Meeting actions" title="Rename or delete">
+              <MenuTrigger className="icon-btn" aria-label="Meeting actions" title="More actions">
                 <Ellipsis size={16} aria-hidden="true" />
               </MenuTrigger>
               <MenuContent className="menu">
                 <MenuItem value="rename">Rename meeting</MenuItem>
+                <MenuSeparator />
+                <MenuItem value="retranscribe" disabled={!canRedo}>Transcribe again…</MenuItem>
+                <MenuItem value="speakers" disabled={!canRedo}>Detect speakers again…</MenuItem>
                 <MenuSeparator />
                 <MenuItem value="delete" disabled={!deletable} destructive>Delete meeting…</MenuItem>
               </MenuContent>
@@ -211,6 +221,21 @@ export function MeetingHeader({
           </TabsList>
         </Tabs>
       )}
+
+      <Confirm open={asking === "transcript"} setOpen={(open) => setAsking(open ? "transcript" : undefined)}
+        title={`Transcribe “${meeting.title}” again?`} action="Transcribe again" disabled={!canRedo}
+        confirm={() => run(api.redo(meeting.id, "transcript", null))}>
+        Monday listens to the recording again with {speechModel(overview.models).name}. Every line is replaced.
+        Speaker names are kept. Lines you edited by hand are replaced too. Notes keep their text, but may lose their
+        links to lines.
+      </Confirm>
+
+      <Confirm open={asking === "speakers"} setOpen={(open) => setAsking(open ? "speakers" : undefined)}
+        title={`Detect the speakers in “${meeting.title}” again?`} action="Detect speakers" disabled={!canRedo}
+        confirm={() => run(api.redo(meeting.id, "speakers", null))}>
+        Monday works out again who spoke when. The words stay the same. A speaker who matches one you named keeps
+        the name. Lines you moved to another speaker by hand may move back.
+      </Confirm>
 
       <Confirm open={deleting} setOpen={setDeleting} title={`Delete “${meeting.title}”?`} action="Delete meeting"
         confirm={() => run(api.deleteMeeting(meeting.id))}>

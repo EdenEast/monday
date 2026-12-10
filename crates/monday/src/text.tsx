@@ -1,4 +1,4 @@
-import type { LineVoice, MeetingItem, MeetingState, Processing, Speaker, Term } from "./bindings";
+import type { LineVoice, MeetingItem, MeetingState, Models, Processing, Redoing, Speaker, Term } from "./bindings";
 
 /** `mm:ss`, or `h:mm:ss` past an hour. */
 export function clock(ms: number) {
@@ -103,16 +103,24 @@ export function speakerSummary(names: readonly string[], isLive = false) {
   return `${clean.slice(0, 3).join(", ")} and ${clean.length - 3} more`;
 }
 
-/** Where a meeting is, unless it is simply ready. */
-export function stateLabel(meeting: MeetingItem, processing: readonly Processing[]) {
+/** Where a meeting is, unless it is simply ready. A ready meeting may be having part of its processing done again. */
+export function stateLabel(meeting: MeetingItem, processing: readonly Processing[], redoing: readonly Redoing[] = []) {
+  const again = redoing.find((r) => r.meeting === meeting.id);
   const labels: Record<MeetingState["kind"], string | undefined> = {
     recording: "Recording",
     interrupted: "Interrupted",
     processing: `Processing ${percent(processing.find((p) => p.meeting === meeting.id)?.progress ?? 0)}`,
-    ready: undefined,
+    ready: again && `${again.redo === "transcript" ? "Transcribing again" : "Detecting speakers"} ${percent(again.progress)}`,
     failed: "Processing failed",
   };
   return labels[meeting.state.kind];
+}
+
+/** The speech model in use. */
+export function speechModel(models: Models) {
+  const found = models.speech.find((model) => model.id === models.inUse);
+  if (!found) throw new Error(`unknown speech model ${models.inUse}`);
+  return found;
 }
 
 /** Same key, same voice. */

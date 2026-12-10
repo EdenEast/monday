@@ -7,6 +7,7 @@ import { ArrowDownRight, Check, Download, Hash, Pause, Search, Settings as Setti
 import appIcon from "../src-tauri/icons/icon.svg";
 import { useState, type RefObject } from "react";
 import { api } from "./api";
+import { Confirm } from "./Confirm";
 import { libraryLabel, openBestMatch, searchLabel } from "./agent";
 import type { Hit, MeetingItem, Overview } from "./bindings";
 import { isImportRunning } from "./Import";
@@ -57,10 +58,14 @@ export function Library({
   /** The meeting selected in the list. */
   const chosen = isLive ? null : overview.shown;
   const trimmed = query.trim();
-  // The meeting whose menu is open, and the one being given a new tag.
+  // The meeting whose menu is open, the one being given a new tag, and the one being deleted.
   const [menuFor, setMenuFor] = useState<number>();
   const [naming, setNaming] = useState<number>();
+  const [deleting, setDeleting] = useState<MeetingItem>();
   const menuMeeting = overview.meetings.find(({ id }) => id === menuFor);
+  // As the meeting's own menu: not while it records, processes or is transcribed again.
+  const deletable = menuMeeting !== undefined && menuMeeting.state.kind !== "recording"
+    && menuMeeting.state.kind !== "processing" && !overview.redoing.some((r) => r.meeting === menuMeeting.id);
 
   // Group meetings by date bucket when not searching.
   const grouped = new Map<DateBucket, Result[]>();
@@ -152,7 +157,10 @@ export function Library({
 
         <Menu
           onPayloadChange={(payload) => setMenuFor(typeof payload === "number" ? payload : undefined)}
-          onAction={(value) => { if (value === "new-tag") setNaming(menuFor); }}>
+          onAction={(value) => {
+            if (value === "new-tag") setNaming(menuFor);
+            if (value === "delete") setDeleting(menuMeeting);
+          }}>
         <Listbox className="meeting-list" aria-label={libraryLabel} data-results-for={resultsFor}
           value={chosen === null ? null : String(chosen)}
           onValueChange={(value) => { if (value) open(Number(value)); }} activation="manual">
@@ -181,8 +189,16 @@ export function Library({
             ))}
             {overview.tags.length > 0 && <MenuSeparator />}
             <MenuItem value="new-tag">New tag…</MenuItem>
+            <MenuSeparator />
+            <MenuItem value="delete" disabled={!deletable} destructive>Delete meeting…</MenuItem>
           </MenuContent>
         </Menu>
+
+        <Confirm open={deleting !== undefined} setOpen={(open) => { if (!open) setDeleting(undefined); }}
+          title={`Delete “${deleting?.title ?? ""}”?`} action="Delete meeting"
+          confirm={() => { if (deleting) run(api.deleteMeeting(deleting.id)); }}>
+          Its transcript and audio are removed from this device. This cannot be undone.
+        </Confirm>
 
         <NewTagDialog meeting={overview.meetings.find(({ id }) => id === naming)} tags={overview.tags}
           close={() => setNaming(undefined)} run={run} />
@@ -212,14 +228,14 @@ export function Library({
 function MeetingRow({ entry: { meeting, hits, notes }, overview, searching, selected, open }: {
   entry: Result; overview: Overview; searching: boolean; selected: boolean; open: (meeting: number) => void;
 }) {
-  const state = stateLabel(meeting, overview.processing);
+  const state = stateLabel(meeting, overview.processing, overview.redoing);
   const matches = hits.length + notes.length;
   const snippet = hits[0]?.snippet ?? notes[0];
   return (
     <ListboxItem value={String(meeting.id)} label={meeting.title} className="meeting"
       onClick={() => { if (selected) open(meeting.id); }}
       onKeyDown={({ key }) => { if (selected && (key === "Enter" || key === " ")) open(meeting.id); }}>
-      {/* Right-click or a long press tags it. */}
+      {/* Right-click or a long press tags or deletes it. */}
       <MenuContextTrigger payload={meeting.id} className="meeting-area">
         <div className="t"><span>{meeting.title}</span></div>
         <div className="m">
