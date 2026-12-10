@@ -1,4 +1,10 @@
 /* ---------- docked player ---------- */
+.player-shell { flex: none; }
+.example-player { background: var(--bg); border-top: 1px solid var(--line); }
+.example-player .player-bar { border-top: 0; }
+.example-player-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px 0 clamp(20px, 3vw, 40px); font-size: 13px; }
+.example-player-heading strong { margin-right: auto; }
+.example-player-heading small { flex-basis: 100%; color: var(--ink-3); font-size: 12px; }
 .player-bar {
   flex: none;
   display: flex;

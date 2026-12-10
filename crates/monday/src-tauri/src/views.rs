@@ -128,6 +128,18 @@ pub struct Playhead {
     pub at: u64,
     /// False while paused.
     pub playing: bool,
+    pub example: Option<PlayingExample>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct PlayingExample {
+    #[ts(type = "number")]
+    pub speaker: u64,
+    pub clip: SpeakerExample,
+    #[ts(type = "number | null")]
+    #[serde(rename = "returnTo")]
+    pub return_to: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -602,8 +614,33 @@ pub struct Speaker {
     #[ts(type = "number")]
     pub id: u64,
     pub name: String,
+    /// Stable label, even after the speaker is named.
+    pub label: String,
     /// The name the user gave, if any. `name` falls back to "Speaker N".
     pub given_name: Option<String>,
+    pub examples: Vec<SpeakerExample>,
+}
+
+/// A real speech span, capped for identification, in meeting milliseconds.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct SpeakerExample {
+    #[ts(type = "number")]
+    pub segment: u64,
+    #[ts(type = "number")]
+    pub at: u64,
+    #[ts(type = "number")]
+    pub end: u64,
+}
+
+impl From<crate::examples::Example> for SpeakerExample {
+    fn from(example: crate::examples::Example) -> Self {
+        Self {
+            segment: example.segment.get(),
+            at: ms(example.span.start),
+            end: ms(example.span.end()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -940,6 +977,11 @@ impl Overview {
                 meeting: playhead.meeting.get(),
                 at: ms(playhead.at),
                 playing: playhead.playing,
+                example: playhead.example.map(|example| PlayingExample {
+                    speaker: example.speaker.get(),
+                    clip: example.clip.into(),
+                    return_to: example.return_to.map(ms),
+                }),
             }),
             settings: Settings::new(state),
             dictations: state.dictation.recent.iter().cloned().collect(),
@@ -1098,7 +1140,16 @@ impl Detail {
                 .map(|speaker| Speaker {
                     id: speaker.id.get(),
                     name: transcript::speaker_name(speaker),
+                    label: format!("Speaker {}", speaker.ordinal),
                     given_name: speaker.name.clone(),
+                    examples: crate::examples::for_speaker(
+                        &detail.segments,
+                        &detail.pauses,
+                        speaker.id,
+                    )
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
                 })
                 .collect(),
             rows: transcript::rows(&detail.segments, &detail.pauses)
@@ -1396,6 +1447,7 @@ mod tests {
             meeting,
             at: at(3),
             playing: true,
+            example: None,
         };
         state.library.selected = Some(opened);
         // A request on its way when its meeting was left.

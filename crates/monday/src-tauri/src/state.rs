@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use monday_core::capture::Notice;
 use monday_core::dictation::{DictationError, DictationEvent};
-use monday_core::meeting::MeetingId;
+use monday_core::meeting::{MeetingId, SegmentId, SpeakerId, Voice};
 use monday_core::models::{Pack, Progress};
 use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
@@ -80,6 +80,27 @@ pub struct Playhead {
     pub at: Duration,
     /// False while paused.
     pub playing: bool,
+    /// Explicit preview mode, including where to return in this meeting.
+    pub example: Option<SpeakerPreview>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpeakerPreview {
+    pub speaker: SpeakerId,
+    pub clip: crate::examples::Example,
+    pub return_to: Option<Duration>,
+}
+
+impl Playhead {
+    /// Ending a preview restores the previous meeting position, paused.
+    pub fn after_example(self) -> Option<Self> {
+        self.example?.return_to.map(|at| Self {
+            at,
+            playing: false,
+            example: None,
+            ..self
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -262,6 +283,57 @@ impl AppState {
             self.playhead = Some(playhead);
         }
         shown
+    }
+
+    /// Resolve an example from stored speech, never from client-supplied bounds.
+    pub fn example_player(
+        &self,
+        meeting: MeetingId,
+        segment: SegmentId,
+        at: Option<Duration>,
+        playing: bool,
+    ) -> Result<Playhead, String> {
+        if self.shown() != Some(meeting)
+            || self
+                .recording
+                .as_ref()
+                .is_some_and(|live| live.meeting == meeting)
+        {
+            return Err("examples are available in the recorded meeting on screen".into());
+        }
+        let detail = self
+            .library
+            .load(meeting)
+            .map_err(|e| e.to_string())?
+            .ok_or("this meeting no longer exists")?;
+        let speaker = detail
+            .segments
+            .iter()
+            .find_map(|line| match line.voice {
+                Voice::Remote(Some(speaker)) if line.id == segment => Some(speaker),
+                _ => None,
+            })
+            .ok_or("this speaker example no longer exists")?;
+        let clip = crate::examples::for_speaker(&detail.segments, &detail.pauses, speaker)
+            .into_iter()
+            .find(|clip| clip.segment == segment)
+            .ok_or("this line has no speech example")?;
+        let return_to = self
+            .playhead
+            .filter(|p| p.meeting == meeting)
+            .and_then(|p| p.example.map_or(Some(p.at), |example| example.return_to));
+        Ok(Playhead {
+            meeting,
+            at: at
+                .unwrap_or(clip.span.start)
+                .clamp(clip.span.start, clip.span.end()),
+            playing,
+            example: Some(SpeakerPreview {
+                speaker,
+                clip,
+                return_to,
+            }),
+        })
     }
 
     pub fn is_recording(&self) -> bool {
@@ -827,6 +899,91 @@ mod tests {
             dir,
             AppState::new(installed, library, Settings::default(), Vec::new()),
         )
+    }
+
+    #[test]
+    fn speaker_examples_keep_bounds_and_restore_the_original_meeting_position() {
+        use monday_core::meeting::Span;
+        use monday_core::store::{Processed, Relabel};
+        use std::num::NonZeroU32;
+        use std::time::UNIX_EPOCH;
+        let (_dir, mut state) = state(true);
+        let store = state.library.store();
+        let meeting = store.create_meeting(UNIX_EPOCH).unwrap();
+        let line = store
+            .insert_segment(
+                meeting,
+                Source::System,
+                Span::between(Duration::from_secs(10), Duration::from_secs(16)),
+                "A real sentence",
+                &[],
+            )
+            .unwrap();
+        store
+            .finish_processing(
+                meeting,
+                &Processed {
+                    relabels: vec![Relabel::Whole {
+                        segment: line.id,
+                        speaker: NonZeroU32::new(1),
+                    }],
+                    duplicates: vec![],
+                },
+                UNIX_EPOCH + Duration::from_secs(60),
+            )
+            .unwrap();
+        state.library.reload().unwrap();
+        let original = Playhead {
+            meeting,
+            at: Duration::from_secs(40),
+            playing: true,
+            example: None,
+        };
+        state.place_player(original);
+        let preview = state.example_player(meeting, line.id, None, true).unwrap();
+        assert_eq!(preview.at, Duration::from_secs(10));
+        assert_eq!(
+            preview.example.unwrap().clip.span.end(),
+            Duration::from_secs(16)
+        );
+        state.place_player(preview);
+        // Pause and seek both retain the original meeting position, and a
+        // client cannot scrub outside the example's stored speech span.
+        let paused = state
+            .example_player(meeting, line.id, Some(Duration::from_secs(14)), false)
+            .unwrap();
+        assert!(!paused.playing);
+        assert_eq!(paused.at, Duration::from_secs(14));
+        state.place_player(paused);
+        let clipped = state
+            .example_player(meeting, line.id, Some(Duration::from_secs(99)), true)
+            .unwrap();
+        assert_eq!(clipped.at, Duration::from_secs(16));
+        assert_eq!(
+            clipped.after_example(),
+            Some(Playhead {
+                playing: false,
+                ..original
+            })
+        );
+        assert!(
+            state
+                .example_player(MeetingId::new(99), line.id, None, true)
+                .is_err()
+        );
+        assert!(
+            state
+                .example_player(meeting, SegmentId::new(999), None, true)
+                .is_err()
+        );
+        state.playhead = None;
+        assert_eq!(
+            state
+                .example_player(meeting, line.id, None, true)
+                .unwrap()
+                .after_example(),
+            None
+        );
     }
 
     #[test]

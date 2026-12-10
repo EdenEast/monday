@@ -152,7 +152,8 @@ export function MeetingPane({
 
   const playhead = overview.playhead?.meeting === meeting.id ? overview.playhead : null;
   const lineAt = useCallback((at: number) => lines.findLast((line) => line.at <= at)?.id, [lines]);
-  const currentId = usePlayhead(playhead, lineAt);
+  const playedLine = usePlayhead(playhead, lineAt);
+  const currentId = playhead?.example?.clip.segment ?? playedLine;
   const current = currentId === undefined ? undefined : lineById.get(currentId);
   const reading = useRef(true);
   const [away, setAway] = useState(false);
@@ -173,10 +174,10 @@ export function MeetingPane({
   }
 
   useLayoutEffect(() => {
-    if (currentId === undefined || transcriptCovered || behindTranscript) return;
+    if (currentId === undefined || transcriptCovered || behindTranscript || playhead?.example) return;
     if (reading.current || currentInView()) showCurrent();
     else setAway(true);
-  }, [currentId, transcriptCovered, behindTranscript]);
+  }, [currentId, transcriptCovered, behindTranscript, playhead?.example]);
 
   function jumpTo(segment: number) {
     setTab("transcript");
@@ -196,10 +197,23 @@ export function MeetingPane({
     }
   }
 
+  function openExampleSource(segment: number) {
+    // Keep the example paused while reading context, and do not follow its
+    // playback position over the line the user explicitly asked to read.
+    if (playhead?.example && playhead.playing) run(api.pausePlayback());
+    reading.current = false;
+    openSource(segment);
+  }
+
   const seek = useCallback((at: number, playing: boolean) => {
     reading.current = true;
     return api.seek(meeting.id, at, playing);
   }, [meeting.id]);
+
+  const exampleSegment = playhead?.example?.clip.segment;
+  const seekPlayer = useCallback((at: number, playing: boolean) =>
+    exampleSegment === undefined ? seek(at, playing) : api.playExample(meeting.id, exampleSegment, at, playing),
+  [exampleSegment, meeting.id, seek]);
 
   const play = useCallback((line: Line, heard: Heard) => {
     reading.current = true;
@@ -357,18 +371,22 @@ export function MeetingPane({
               </div>
 
               {viewingNotesTab && <NotesTabPanel {...notesProps} />}
-              {showSpeakers && <SpeakersPanel speakers={speakers} run={run} />}
+              {!isLive && speakers.length > 0 && <SpeakersPanel speakers={speakers} lineById={lineById}
+                meeting={meeting.id} playhead={playhead} hidden={!showSpeakers} openSource={openExampleSource} run={run} />}
             </div>
 
             {playhead && !isLive && (
               <PlayerBar
+                key={exampleSegment ?? "meeting"}
                 playhead={playhead}
+                exampleName={speakers.find(speaker => speaker.id === playhead.example?.speaker)?.name}
+                openSource={openExampleSource}
                 end={detail.end}
                 speed={overview.settings.playbackSpeed}
                 activity={playerActivity}
                 pinTimes={hasSearchHits ? hitTimes : citedTimes}
                 pinKind={hasSearchHits ? "match" : "citation"}
-                seek={seek}
+                seek={seekPlayer}
                 close={closePlayer}
                 run={run}
               />

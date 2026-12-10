@@ -793,14 +793,49 @@ impl Shell {
     /// Anything already playing stops. A failure is shown as a problem.
     /// Another meeting is ignored: it was left while this was on its way.
     pub fn seek(&self, meeting: MeetingId, at: Duration, playing: bool) {
-        self.start_playback(&mut locked(&self.player), meeting, at, playing);
+        self.start_playback(
+            &mut locked(&self.player),
+            Playhead {
+                meeting,
+                at,
+                playing,
+                example: None,
+            },
+        );
+    }
+
+    pub fn play_example(
+        &self,
+        meeting: MeetingId,
+        segment: monday_core::meeting::SegmentId,
+        at: Option<Duration>,
+        playing: bool,
+    ) -> Result<(), String> {
+        let mut player = locked(&self.player);
+        let playhead = self.read(|state| state.example_player(meeting, segment, at, playing))?;
+        self.start_playback(&mut player, playhead);
+        Ok(())
+    }
+
+    pub fn back_to_meeting(&self) {
+        let mut player = locked(&self.player);
+        if self.read(|state| state.playhead.is_some_and(|p| p.example.is_some())) {
+            player.stop();
+            self.change(|state| state.playhead = state.playhead.and_then(Playhead::after_example));
+        }
     }
 
     /// Plays on from where the player is.
     pub fn resume_playback(&self) {
         let mut player = locked(&self.player);
-        if let Some(Playhead { meeting, at, .. }) = self.read(|state| state.playhead) {
-            self.start_playback(&mut player, meeting, at, true);
+        if let Some(playhead) = self.read(|state| state.playhead) {
+            self.start_playback(
+                &mut player,
+                Playhead {
+                    playing: true,
+                    ..playhead
+                },
+            );
         }
     }
 
@@ -824,32 +859,20 @@ impl Shell {
     }
 
     /// Reads and plays the meeting on its own thread.
-    fn start_playback(
-        &self,
-        player: &mut Player<playback::Playback>,
-        meeting: MeetingId,
-        at: Duration,
-        playing: bool,
-    ) {
-        let placed = self.change(|state| {
-            state.place_player(Playhead {
-                meeting,
-                at,
-                playing,
-            })
-        });
+    fn start_playback(&self, player: &mut Player<playback::Playback>, playhead: Playhead) {
+        let placed = self.change(|state| state.place_player(playhead));
         if !placed {
             return;
         }
         let request = player.begin();
-        if !playing {
+        if !playhead.playing {
             return;
         }
         let app = self.app.clone();
         let spawned = thread::Builder::new()
             .name("playback".into())
             .spawn(move || {
-                app.state::<Self>().run_playback(request, meeting, at);
+                app.state::<Self>().run_playback(request, playhead);
             });
         if let Err(error) = spawned {
             self.end_playback(player, request, Some(error.to_string()));
@@ -857,10 +880,16 @@ impl Shell {
     }
 
     /// Plays a request until it finishes or another replaces it.
-    fn run_playback(&self, request: u64, meeting: MeetingId, at: Duration) {
-        let from = at.saturating_sub(PLAY_MARGIN);
+    fn run_playback(&self, request: u64, playhead: Playhead) {
+        let at = playhead.at;
+        // Clips start at the chosen voice, without another speaker's lead-in.
+        let from = if playhead.example.is_some() {
+            at
+        } else {
+            at.saturating_sub(PLAY_MARGIN)
+        };
         let started = self
-            .load_meeting(meeting, from)
+            .load_meeting(playhead, from)
             .and_then(|(mix, speed, output)| {
                 locked(&self.player).start(request, || {
                     playback::play_mix(mix, speed, output.as_deref()).map_err(|e| e.to_string())
@@ -878,7 +907,12 @@ impl Shell {
                 return self.end_playback(&mut player, request, None);
             };
             // The lead-in belongs to what was asked for.
-            self.move_playhead(at.max(from + stream.played()));
+            let moved = at.max(from + stream.played());
+            self.move_playhead(
+                playhead
+                    .example
+                    .map_or(moved, |e| moved.min(e.clip.span.end())),
+            );
             drop(player);
             thread::sleep(PLAY_POLL);
         }
@@ -906,7 +940,7 @@ impl Shell {
     ) {
         if player.finish(request) {
             self.change(|state| {
-                state.playhead = None;
+                state.playhead = state.playhead.and_then(Playhead::after_example);
                 if let Some(error) = error {
                     state.problem(format!("could not play: {error}"));
                 }
@@ -918,7 +952,7 @@ impl Shell {
     /// play them.
     fn load_meeting(
         &self,
-        meeting: MeetingId,
+        playhead: Playhead,
         from: Duration,
     ) -> Result<(Mix, f64, Option<String>), String> {
         if self.replaying {
@@ -928,16 +962,25 @@ impl Shell {
             let tracks = state
                 .library
                 .store()
-                .tracks(meeting)
+                .tracks(playhead.meeting)
                 .map_err(|e| e.to_string())?;
-            let speed = state.settings.playback_speed();
+            let speed = if playhead.example.is_some() {
+                1.0
+            } else {
+                state.settings.playback_speed()
+            };
             Ok::<_, String>((tracks, speed, state.settings.output.clone()))
         })?;
         if tracks.is_empty() {
             return Err("this meeting has no audio".into());
         }
-        let paths: Vec<_> = tracks.iter().map(|track| &track.audio_path).collect();
-        let mix = Mix::open(&paths, from).map_err(|e| e.to_string())?;
+        let mix = if let Some(example) = playhead.example {
+            example.clip.open(&tracks, from)
+        } else {
+            let paths: Vec<_> = tracks.iter().map(|track| &track.audio_path).collect();
+            Mix::open(&paths, from)
+        }
+        .map_err(|e| e.to_string())?;
         Ok((mix, speed, output))
     }
 

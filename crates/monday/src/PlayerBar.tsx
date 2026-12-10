@@ -69,8 +69,10 @@ function clusterPins(times: readonly number[], end: number): PinCluster[] {
 }
 
 /** Shown while a meeting is listened to, playing or paused. */
-export function PlayerBar({ playhead, end, speed, activity, pinTimes, pinKind, seek, close, run }: {
+export function PlayerBar({ playhead, exampleName, openSource, end, speed, activity, pinTimes, pinKind, seek, close, run }: {
   playhead: Playhead;
+  exampleName: string | undefined;
+  openSource: (segment: number) => void;
   /** Where the meeting ends, in ms. */
   end: number;
   speed: number;
@@ -85,13 +87,18 @@ export function PlayerBar({ playhead, end, speed, activity, pinTimes, pinKind, s
   /** Where the slider is while it is being moved. */
   const [moving, setMoving] = useState<number>();
   const { playing } = playhead;
-  const safeEnd = Math.max(1, end);
-  const shown = Math.min(Math.max(0, moving ?? at), safeEnd);
-  const pct = (shown / safeEnd) * 100;
-  const playedBars = Math.round((shown / safeEnd) * BAR_COUNT);
+  const example = playhead.example;
+  const start = example?.clip.at ?? 0;
+  const safeEnd = Math.max(start + 1, example?.clip.end ?? end);
+  const duration = safeEnd - start;
+  const shown = Math.min(Math.max(start, moving ?? at), safeEnd);
+  const pct = ((shown - start) / duration) * 100;
+  const playedBars = Math.round(((shown - start) / duration) * BAR_COUNT);
 
-  const bars = useMemo(() => buildWaveform(activity, safeEnd), [activity, safeEnd]);
-  const clusters = useMemo(() => clusterPins(pinTimes, safeEnd), [pinTimes, safeEnd]);
+  const bars = useMemo(() => buildWaveform(example
+    ? activity.filter(item => item.at >= start && item.at < safeEnd).map(item => ({ ...item, at: item.at - start }))
+    : activity, duration), [activity, example, start, safeEnd, duration]);
+  const clusters = useMemo(() => example ? [] : clusterPins(pinTimes, safeEnd), [example, pinTimes, safeEnd]);
 
   // React's `onChange` is the DOM's `input`. This one waits for the release.
   const slider = useRef<HTMLInputElement>(null);
@@ -104,64 +111,73 @@ export function PlayerBar({ playhead, end, speed, activity, pinTimes, pinKind, s
   }, [seek, playing, run]);
 
   const jumpBy = (deltaMs: number) => {
-    const target = Math.max(0, Math.min(safeEnd, shown + deltaMs));
+    const target = Math.max(start, Math.min(safeEnd, shown + deltaMs));
     run(seek(target, playing));
   };
 
   const matchCls = pinKind === "match" ? " match" : "";
 
   return (
-    <div className="player-bar" role="group" aria-label="Meeting player">
-      <button type="button" className="player-skip" aria-label="Back 15 seconds" title="Back 15 seconds" onClick={() => jumpBy(-15_000)}>
-        <RotateCcw size={15} aria-hidden="true" /> 15
-      </button>
-      <button type="button" className="player-toggle" aria-label={playing ? "Pause meeting" : "Play meeting"}
-        onClick={() => run(playing ? api.pausePlayback() : api.resumePlayback())}>
-        {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} />}
-      </button>
-      <button type="button" className="player-skip" aria-label="Forward 15 seconds" title="Forward 15 seconds" onClick={() => jumpBy(15_000)}>
-        15 <RotateCw size={15} aria-hidden="true" />
-      </button>
+    <div className={example ? "player-shell example-player" : "player-shell"}>
+      {example && <div className="example-player-heading">
+        <strong>Speaker example · {exampleName ?? "Speaker"}</strong>
+        <button type="button" className="btn" onClick={() => openSource(example.clip.segment)}>View in transcript</button>
+        <button type="button" className="btn" onClick={() => run(api.backToMeeting())}>Back to meeting</button>
+        {example.returnTo !== null && <small>Meeting saved at {clock(example.returnTo)}</small>}
+      </div>}
+      <div className="player-bar" role="group" aria-label={example ? "Speaker example player" : "Meeting player"}>
+        {!example && <button type="button" className="player-skip" aria-label="Back 15 seconds" title="Back 15 seconds" onClick={() => jumpBy(-15_000)}>
+          <RotateCcw size={15} aria-hidden="true" /> 15
+        </button>}
+        <button type="button" className="player-toggle" aria-label={example ? playing ? "Pause example" : "Resume example" : playing ? "Pause meeting" : "Play meeting"}
+          onClick={() => run(playing ? api.pausePlayback() : api.resumePlayback())}>
+          {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} />}
+        </button>
+        {!example && <button type="button" className="player-skip" aria-label="Forward 15 seconds" title="Forward 15 seconds" onClick={() => jumpBy(15_000)}>
+          15 <RotateCw size={15} aria-hidden="true" />
+        </button>}
 
-      <span className="player-time">{clock(shown)}</span>
+        <span className="player-time">{clock(shown - start)}</span>
 
-      <div className="track">
-        <svg className="wave" viewBox={`0 0 ${BAR_COUNT} ${WAVE_HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
-          {bars.map((h, i) => {
-            const height = (h / 100) * WAVE_HEIGHT;
-            return (
-              <rect key={i} className={i < playedBars ? "p" : undefined}
-                x={i + 0.15} y={(WAVE_HEIGHT - height) / 2} width={0.7} height={height} />
-            );
-          })}
-        </svg>
-        <i className="playhead" style={{ left: `${pct.toFixed(2)}%` }} aria-hidden="true" />
-        {clusters.map((cluster, idx) => cluster.count === 1 ? (
-          <i key={idx} className={`pin${matchCls}`} style={{ left: `${cluster.mid.toFixed(2)}%` }} aria-hidden="true" />
-        ) : (
-          <span key={idx} aria-hidden="true">
-            <i className={`pin-span${matchCls}`}
-              style={{ left: `${cluster.start.toFixed(2)}%`, width: `${Math.max(1.4, cluster.end - cluster.start).toFixed(2)}%` }} />
-            <i className={`pin cluster${matchCls}`} style={{ left: `${cluster.mid.toFixed(2)}%` }}>{cluster.count}</i>
-          </span>
-        ))}
-        <input ref={slider} type="range" aria-label="Position in meeting" aria-valuetext={clock(shown)}
-          min={0} max={safeEnd} step={1000} value={shown}
-          onChange={({ currentTarget }) => setMoving(currentTarget.valueAsNumber)} />
+        <div className="track">
+          <svg className="wave" viewBox={`0 0 ${BAR_COUNT} ${WAVE_HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+            {bars.map((h, i) => {
+              const height = (h / 100) * WAVE_HEIGHT;
+              return (
+                <rect key={i} className={i < playedBars ? "p" : undefined}
+                  x={i + 0.15} y={(WAVE_HEIGHT - height) / 2} width={0.7} height={height} />
+              );
+            })}
+          </svg>
+          <i className="playhead" style={{ left: `${pct.toFixed(2)}%` }} aria-hidden="true" />
+          {clusters.map((cluster, idx) => cluster.count === 1 ? (
+            <i key={idx} className={`pin${matchCls}`} style={{ left: `${cluster.mid.toFixed(2)}%` }} aria-hidden="true" />
+          ) : (
+            <span key={idx} aria-hidden="true">
+              <i className={`pin-span${matchCls}`}
+                style={{ left: `${cluster.start.toFixed(2)}%`, width: `${Math.max(1.4, cluster.end - cluster.start).toFixed(2)}%` }} />
+              <i className={`pin cluster${matchCls}`} style={{ left: `${cluster.mid.toFixed(2)}%` }}>{cluster.count}</i>
+            </span>
+          ))}
+          <input ref={slider} type="range" aria-label={example ? "Position in example" : "Position in meeting"} aria-valuetext={clock(shown - start)}
+            min={start} max={safeEnd} step={example ? 100 : 1000} value={shown}
+            onChange={({ currentTarget }) => setMoving(currentTarget.valueAsNumber)} />
+        </div>
+
+        <span className="player-time">{clock(duration)}</span>
+
+        {example ? <span className="player-time">1×</span> : <select className="player-speed" aria-label="Playback speed" title="Playback speed" value={speed}
+          onChange={({ currentTarget }) => run(api.changeSetting({ kind: "playbackSpeed", percent: Number(currentTarget.value) }))}>
+          {[...new Set([...speeds, speed])].sort((a, b) => a - b).map((p) => (
+            <option key={p} value={p}>{p / 100}×</option>
+          ))}
+        </select>}
+
+        <button type="button" className="icon-btn" aria-label={example ? "Close example" : "Close player"} title={example ? "Close example" : "Close player"}
+          onClick={example ? () => run(api.backToMeeting()) : close}>
+          <X size={15} aria-hidden="true" />
+        </button>
       </div>
-
-      <span className="player-time">{clock(end)}</span>
-
-      <select className="player-speed" aria-label="Playback speed" title="Playback speed" value={speed}
-        onChange={({ currentTarget }) => run(api.changeSetting({ kind: "playbackSpeed", percent: Number(currentTarget.value) }))}>
-        {[...new Set([...speeds, speed])].sort((a, b) => a - b).map((p) => (
-          <option key={p} value={p}>{p / 100}×</option>
-        ))}
-      </select>
-
-      <button type="button" className="icon-btn" aria-label="Close player" title="Close player" onClick={close}>
-        <X size={15} aria-hidden="true" />
-      </button>
     </div>
   );
 }

@@ -14,6 +14,7 @@ const BLOCK: usize = 9_600;
 /// interleaved 48 kHz stereo. A track that ends first is silent from there.
 pub struct Mix {
     tracks: Vec<Track>,
+    remaining: usize,
 }
 
 struct Track {
@@ -33,11 +34,26 @@ impl Mix {
                 })
             })
             .collect::<io::Result<_>>()?;
-        Ok(Self { tracks })
+        Ok(Self {
+            tracks,
+            remaining: usize::MAX,
+        })
+    }
+
+    /// Ends this mix after `duration`, measured in the original audio.
+    pub fn take(mut self, duration: Duration) -> Self {
+        let frames = duration.as_nanos() * 48_000 / 1_000_000_000;
+        self.remaining = usize::try_from(frames)
+            .unwrap_or(usize::MAX / 2)
+            .saturating_mul(2);
+        self
     }
 
     /// The next 100 ms, or less at the end. `None` once every track has ended.
     pub fn next_block(&mut self) -> Option<Vec<f32>> {
+        if self.remaining == 0 {
+            return None;
+        }
         let mut block = Vec::with_capacity(BLOCK);
         for track in &mut self.tracks {
             let channels = usize::from(track.reader.channels());
@@ -57,6 +73,8 @@ impl Mix {
         for sample in &mut block {
             *sample = sample.clamp(-1.0, 1.0);
         }
+        block.truncate(self.remaining);
+        self.remaining -= block.len();
         (!block.is_empty()).then_some(block)
     }
 }
@@ -104,6 +122,23 @@ mod tests {
                 middle.iter().any(|s| s.abs() > 0.2)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_clip_stops_at_its_boundary_even_between_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [track(dir.path(), 1, 2, 1)];
+        let mut clip = Mix::open(&paths, Duration::from_secs(1))
+            .unwrap()
+            .take(Duration::from_millis(150));
+        let samples: Vec<_> = std::iter::from_fn(|| clip.next_block()).flatten().collect();
+        assert_eq!(samples.len(), 14_400);
+        assert!(samples.iter().any(|s| s.abs() > 0.2));
+        assert!(clip.next_block().is_none());
+        let mut empty = Mix::open(&paths, Duration::ZERO)
+            .unwrap()
+            .take(Duration::ZERO);
+        assert!(empty.next_block().is_none());
     }
 
     #[test]
