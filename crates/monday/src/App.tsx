@@ -4,6 +4,8 @@ import { api, on } from "./api";
 import { handleBack } from "./back";
 import type { Detail, Found, Hit, Models, Overview, SpeechModel } from "./bindings";
 import { DictationArea } from "./Dictation";
+import { Confirm } from "./Confirm";
+import { ImportStrip, isImportRunning } from "./Import";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
@@ -49,6 +51,12 @@ export function App() {
   // At phone width the list and a meeting take turns on screen.
   const [browsing, setBrowsing] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
+  const [confirmCancelImport, setConfirmCancelImport] = useState(false);
+  const importTask = overview?.import;
+  const importing = isImportRunning(importTask);
+  useEffect(() => {
+    if (!importing) setConfirmCancelImport(false);
+  }, [importing]);
   const searchRef = useRef<HTMLInputElement>(null);
   // Counts the requests to focus search. The field may be hidden until the next render.
   const [searchFocus, setSearchFocus] = useState(0);
@@ -88,6 +96,12 @@ export function App() {
   }, []);
   const say = useCallback((text: string) => setMessage({ text, error: false }), []);
 
+  const openImportedMeeting = useCallback((meeting: number) => {
+    setArea("meetings");
+    setBrowsing(false);
+    setActive(undefined);
+    run(api.select(meeting).then(() => api.dismissImport()));
+  }, [run]);
   // Good news clears itself. A problem waits to be read.
   useEffect(() => {
     if (!message || message.error) return;
@@ -224,6 +238,14 @@ export function App() {
   );
 
   const openLive = () => { setActive(undefined); setBrowsing(false); run(api.select(null)); };
+  const importActions = overview.import ? {
+    task: overview.import,
+    cancel: () => setConfirmCancelImport(true),
+    retry: () => run(api.retryImport()),
+    choose: () => run(api.chooseImport()),
+    dismiss: () => run(api.dismissImport()),
+    openMeeting: openImportedMeeting,
+  } : null;
 
   return (
     <div className="shell">
@@ -256,7 +278,6 @@ export function App() {
             openLive={openLive}
             openSettings={() => openSettings("notes")}
             importFile={() => run(api.chooseImport())}
-            cancelImport={() => run(api.cancelImport())}
             run={run}
             started={() => setActive(undefined)}
             dockRedundant={mainHasControls}
@@ -303,6 +324,17 @@ export function App() {
         </div>
       )}
 
+      {importActions && (
+        <ImportStrip {...importActions} />
+      )}
+
+      <Confirm open={confirmCancelImport && importing} setOpen={setConfirmCancelImport}
+        title="Cancel this import?" action="Cancel import" cancelLabel="Keep importing"
+        disabled={!importing || importTask?.state.kind === "cancelling"}
+        confirm={() => run(api.cancelImport())}>
+        This removes the unfinished import. Your original audio file stays unchanged.
+      </Confirm>
+
       <SettingsDialog
         open={settingsOpen}
         setOpen={setSettingsOpen}
@@ -317,9 +349,9 @@ export function App() {
       {dragging && (
         <div className="drop-overlay">
           <div>
-            <strong>{overview.import ? "Another file is being imported" : "Drop to import as a meeting"}</strong>
+            <strong>{importing ? "Another file is being imported" : "Drop to import as a meeting"}</strong>
             <span>
-              {overview.import
+              {importing
                 ? "Wait for it to finish, or cancel it, then drop this file again."
                 : "WAV, MP3, M4A, FLAC, Ogg or Opus"}
             </span>
@@ -395,7 +427,7 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
             )}
           </button>
           {!settings.mobile && (
-            <button type="button" className="btn" disabled={!ready} onClick={importFile}>
+            <button type="button" className="btn" disabled={!ready || isImportRunning(overview.import)} onClick={importFile}>
               <Download size={16} aria-hidden="true" /> Import audio
             </button>
           )}

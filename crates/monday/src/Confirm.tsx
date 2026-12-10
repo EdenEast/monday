@@ -4,7 +4,7 @@ import {
 import type { ReactNode } from "react";
 
 /** Asks before a destructive action. */
-export function Confirm({ open, setOpen, title, action, confirm, disabled, children }: {
+export function Confirm({ open, setOpen, title, action, confirm, disabled, cancelLabel = "Cancel", children }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   title: string;
@@ -12,6 +12,7 @@ export function Confirm({ open, setOpen, title, action, confirm, disabled, child
   confirm: () => void;
   /** The action cannot be taken now. */
   disabled?: boolean;
+  cancelLabel?: string;
   children: ReactNode;
 }) {
   return (
@@ -21,7 +22,7 @@ export function Confirm({ open, setOpen, title, action, confirm, disabled, child
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{children}</AlertDialogDescription>
         <div className="dialog-actions">
-          <AlertDialogClose className="btn">Cancel</AlertDialogClose>
+          <AlertDialogClose className="btn">{cancelLabel}</AlertDialogClose>
           <AlertDialogClose className="btn danger" disabled={disabled} onClick={confirm}>{action}</AlertDialogClose>
         </div>
       </AlertDialogContent>

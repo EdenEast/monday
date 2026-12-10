@@ -109,6 +109,8 @@ pub fn run() {
             commands::delete_models,
             commands::choose_import,
             commands::cancel_import,
+            commands::retry_import,
+            commands::dismiss_import,
             commands::render,
             commands::save_meeting,
             commands::seek,
