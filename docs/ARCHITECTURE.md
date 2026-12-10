@@ -115,7 +115,23 @@ It is an open source alternative to Granola.
 
 - VAD cuts each stream into speech chunks on pauses. Each chunk is transcribed live. That text is the transcript.
 - Raw audio is always saved (D10), so a "re-transcribe with a bigger model" pass can be added later without redesign.
+- **Built: transcribing again on request.** A `Ready` meeting can be transcribed again with the speech model in use: all of it, or a stretch of lines the user picks (`Command::Redo` with `Redo::Transcript`, `monday_core::redo`). It runs in the processor's queue, so one heavy model job runs at a time.
+  - The audio is read back from the tracks and goes through the recording's own VAD and transcriber (`SpeechPath`), so the new lines read like recorded ones.
+  - A stretch is widened until no line on either track crosses its edges, so no line is cut in two. Each track is read with up to 250 ms of audio either side, so edge words are not clipped, but never into a line that stays.
+  - Speakers and their names are kept. The old system lines serve as speaker turns, and each new word takes the speaker of the old line it overlaps, as diarization does. New mic lines that repeat the system track are dropped (D16).
+  - The meeting stays `Ready`, and the old lines are swapped for the new ones in one transaction. A failure, a shutdown or a crash leaves the transcript as it was, so nothing needs recovering. Notes keep their text but lose links to the lines replaced.
+  - Measured on Windows (release, CPU) with a 48 s two-voice text-to-speech import: the whole meeting took 3.2 s, and one line took 1.7 s, including model loading. Both gave the same text and speakers as the import, with no clipped or doubled words at the edges.
+- **Built: detecting speakers again.** The speakers of a `Ready` meeting can be found again, for all of it or a stretch (`Command::Redo` with `Redo::Speakers`). It runs in the same queue, and the meeting stays `Ready`, so its notes are kept.
+  - The system track's stretch is diarized afresh, with the same margins as transcribing again, and each word gets the speaker it overlaps. Lines are split where the speaker changes, as after a recording.
+  - The diarizer numbers its speakers anew. Each number is matched to the meeting's speaker it shares the most time with, so that speaker keeps their name. A number left over becomes a new speaker, and a speaker left without lines is removed. All of it lands in one transaction.
+  - Diarizing a stretch on its own gives the model a fresh start, so it can tell voices apart that the whole-meeting pass mixed up.
+  - Measured on the same import, with the speakers named and two lines given to the wrong speaker by hand: detecting speakers from 00:24 to the end put both back, kept both names, and left the earlier lines alone. The whole meeting took 1.6 s.
 - Diarization runs after the meeting and attaches speakers to existing segments.
+- **Built: correcting a line by hand.** On a `Ready` meeting, each transcript line can be edited (`Command::EditSegment`). Blank text is refused. The line is marked `edited`, and its word timings are dropped, because they no longer match the text.
+  - Rules from the word list (D23) skip edited lines, so the user's text is not rewritten.
+  - Detecting speakers again does not split an edited line. It goes to the speaker who said most of its words.
+  - Transcribing a stretch again replaces edited lines in it too; the window says so first.
+- In the window, each line has a menu: edit the text, transcribe this line again, or pick a stretch to transcribe again or detect speakers in, starting at that line. The stretch ends at a line the user picks, or at the end with "To the end". The meeting menu holds transcribing the whole meeting again, detecting speakers again, and delete. Delete is also in the right-click menu of the meetings list.
 - **May change** after real use. The alternative is a fast live draft plus an automatic higher-quality final pass.
 
 ### D6. UI: one Tauri app on desktop and Android
@@ -224,7 +240,7 @@ It is an open source alternative to Granola.
 - Audio is written to disk in small chunks as it arrives.
 - Each transcript segment is committed to SQLite when produced.
 - On startup, a meeting left in `Recording` state is marked `Interrupted` and can be finalised (diarized) normally.
-- **Built and tested with a real kill:** after `taskkill /F` at 25 s, both tracks decoded to 24.99 s, the committed segments were there, and finalising made the meeting `Ready`. An interrupted meeting's end time is its longest track. Speech in a chunk that was still open at the crash has audio but no text (re-transcribing is out of scope for v1).
+- **Built and tested with a real kill:** after `taskkill /F` at 25 s, both tracks decoded to 24.99 s, the committed segments were there, and finalising made the meeting `Ready`. An interrupted meeting's end time is its longest track. Speech in a chunk that was still open at the crash has audio but no text, until the meeting is transcribed again (D5).
 - **Built:** quitting while a meeting is processing stops once its transcription drains; the meeting stays `Processing` and is processed again on the next start.
 - **Built (D18):** a crash while paused loses nothing from before the pause. On pausing, each track ends its open speech chunk, so its text is committed, and closes its Ogg page early. The pause stays open in the store with no length; finalising gives the meeting an end time from its audio and the known pauses.
 
@@ -396,7 +412,7 @@ crates/
   monday/    monday          Tauri app for desktop (D21) and Android (D6). Its own workspace.
 ```
 
-- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
+- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `redo`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
 - `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
 
 ## Core API
@@ -411,11 +427,13 @@ engine.send(Command::PauseRecording)?;               // capture stops; the meeti
 engine.send(Command::ResumeRecording)?;
 engine.send(Command::StopRecording)?;
 engine.send(Command::ProcessMeeting(meeting))?;      // finalise Interrupted, retry Failed
+engine.send(Command::Redo { meeting, redo, part })?;  // a Ready meeting's transcript or speakers, all or a Span
 engine.send(Command::DownloadModels)?;
 engine.send(Command::RenameMeeting { meeting, title })?;
 engine.send(Command::RenameSpeaker { speaker, name })?;
 engine.send(Command::MergeSpeakers { from, into })?;
 engine.send(Command::MoveSegment { segment, speaker })?;
+engine.send(Command::EditSegment { segment, text })?;  // a Ready meeting's line, by hand
 engine.send(Command::DeleteMeeting(meeting))?;
 engine.send(Command::UseDevices(devices))?;      // from the next recording
 engine.send(Command::ImportFile(path))?;         // an audio file as a meeting (D19)
@@ -434,6 +452,9 @@ enum Event {
     Processing { meeting: MeetingId, progress: f32 },
     MeetingReady { meeting: MeetingId },
     MeetingFailed { meeting: MeetingId, error: String },
+    Redoing { meeting: MeetingId, redo: Redo, progress: f32 },  // the meeting stays Ready
+    Redone { meeting: MeetingId, redo: Redo },
+    RedoFailed { meeting: MeetingId, redo: Redo, error: String },  // the transcript is as it was
     MeetingChanged { meeting: MeetingId },  // after a rename, merge, move or retry
     MeetingDeleted { meeting: MeetingId },
     Importing { file: PathBuf, progress: f32 },  // decoding and transcribing; no meeting yet
@@ -463,7 +484,7 @@ The Tauri app wraps this shape directly, on desktop and Android: commands become
 ```
 Meeting   id, title, started_at, ended_at, state
 Track     meeting_id, source (Mic | System), audio_path, sample_rate
-Segment   id, meeting_id, source, start_ms, end_ms, text, speaker_id?
+Segment   id, meeting_id, source, start_ms, end_ms, text, speaker_id?, edited
 Speaker   id, meeting_id, ordinal, name?          -- system-track speakers only
 Pause     meeting_id, at_ms, length_ms?            -- length unknown while paused or after a crash
 Notes     meeting_id, provider, model?, written_at, edited
@@ -536,7 +557,7 @@ Spikes first, because each one can invalidate a decision.
 13. **Tauri desktop app** (D21). **Done** on Windows, without notes.
 14. **Note templates** (#13, D4). **Done.**
 15. **Android app** (D6). **Built** as a debug APK; tested on an emulator, not yet on a phone.
-16. **Later.** Source links (#14), re-transcribe action, import and save on Android, a release-signed APK.
+16. **Later.** Source links (#14), import and save on Android, a release-signed APK. **Done:** transcribing a meeting, or part of one, again, and detecting its speakers again.
 
 ## Risks
 

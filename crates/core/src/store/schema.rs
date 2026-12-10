@@ -160,4 +160,10 @@ CREATE TABLE word_heard (
 -- can be applied again after it changes. NULL: `text` is as heard.
 ALTER TABLE segments ADD COLUMN heard TEXT;
 ",
+    r"
+-- A line the user corrected by hand. The word list leaves its text alone,
+-- and separating speakers never splits it, since a split rebuilds the text
+-- from the timed words, which keep what the model heard.
+ALTER TABLE segments ADD COLUMN edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1));
+",
 ];

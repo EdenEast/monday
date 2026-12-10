@@ -5,7 +5,8 @@
 //! Every segment is stored with the word list applied to its text, so
 //! search, notes and exports see the fixed words. The words keep what the
 //! model wrote, and so does the segment's `heard` column when the list
-//! changed its text. [`Store::refix`] applies a changed list again.
+//! changed its text. [`Store::refix`] applies a changed list again, except
+//! to lines the user edited by hand ([`Store::edit_segment`]).
 //!
 //! Each actor opens its own [`Store`] (one connection each) on the same file.
 //! The database runs in WAL mode, so readers never block the writer, and a
@@ -117,6 +118,9 @@ pub struct WordedSegment {
     pub span: Span,
     pub text: String,
     pub words: Vec<Word>,
+    /// The user edited its text, so it is never split: a split would
+    /// rebuild the text from the words, as heard.
+    pub edited: bool,
 }
 
 /// A transcript line before it is stored.
@@ -155,6 +159,17 @@ pub enum Relabel {
         segment: SegmentId,
         pieces: Vec<(Option<NonZeroU32>, Vec<Word>)>,
     },
+}
+
+/// A transcript line that takes the place of others, when part of a meeting
+/// is transcribed again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLine {
+    pub source: Source,
+    /// The speaker of a system line; `None` if not known. Mic lines are
+    /// always "Me" and ignore it.
+    pub speaker: Option<SpeakerId>,
+    pub segment: NewSegment,
 }
 
 /// Everything processing changes, applied in one transaction.
@@ -465,39 +480,7 @@ impl Store {
             speakers.push((ordinal, id));
             Ok(Some(id))
         };
-        for relabel in &processed.relabels {
-            match relabel {
-                Relabel::Whole { segment, speaker } => {
-                    let speaker = speaker_id(*speaker)?;
-                    let changed = tx.execute(
-                        "UPDATE segments SET speaker_id = ?3
-                         WHERE id = ?1 AND meeting_id = ?2 AND source = 'system'",
-                        params![segment, meeting, speaker],
-                    )?;
-                    found(changed, "system segment")?;
-                }
-                Relabel::Split { segment, pieces } => {
-                    let changed = tx.execute(
-                        "DELETE FROM segments
-                         WHERE id = ?1 AND meeting_id = ?2 AND source = 'system'",
-                        params![segment, meeting],
-                    )?;
-                    found(changed, "system segment")?;
-                    for (speaker, words) in pieces {
-                        let (Some(first), Some(last)) = (words.first(), words.last()) else {
-                            return Err(StoreError::Invalid("a split piece has no words".into()));
-                        };
-                        let span = Span::between(first.span.start, last.span.end());
-                        // From the words as heard, so the list is applied
-                        // to each piece as to any new line.
-                        let text = join_words(words);
-                        let heard = Heard { text: &text, words };
-                        let speaker = speaker_id(*speaker)?;
-                        insert_segment(&tx, &fixes, meeting, Source::System, span, heard, speaker)?;
-                    }
-                }
-            }
-        }
+        apply_relabels(&tx, &fixes, meeting, &processed.relabels, &mut speaker_id)?;
         for segment in &processed.duplicates {
             tx.execute(
                 "DELETE FROM segments WHERE id = ?1 AND meeting_id = ?2 AND source = 'mic'",
@@ -509,6 +492,109 @@ impl Store {
         tx.execute(
             "UPDATE meetings SET state = ?2, ended_at_ms = ?3, error = ?4 WHERE id = ?1",
             params![meeting, name, ended_at, error],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replaces lines of a `Ready` meeting with new ones, in one
+    /// transaction, so a failure leaves the transcript as it was. Lines in
+    /// `remove` that are already gone are skipped. A speaker that is gone,
+    /// such as one merged away meanwhile, leaves its line without one.
+    /// Notes keep their text, but lose links to the lines removed.
+    pub fn replace_lines(
+        &self,
+        meeting: MeetingId,
+        remove: &[SegmentId],
+        lines: &[NewLine],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        match meeting_state(&tx, meeting)?.as_deref() {
+            None => return Err(StoreError::NotFound("meeting")),
+            Some("ready") => {}
+            Some(_) => {
+                return Err(StoreError::Invalid(
+                    "only a ready meeting can be transcribed again".into(),
+                ));
+            }
+        }
+        for segment in remove {
+            tx.execute(
+                "DELETE FROM segments WHERE id = ?1 AND meeting_id = ?2",
+                params![segment, meeting],
+            )?;
+        }
+        let list = word_list(&tx)?;
+        for line in lines {
+            let speaker = match (line.source, line.speaker) {
+                (Source::System, Some(speaker)) => tx
+                    .query_row(
+                        "SELECT id FROM speakers WHERE id = ?1 AND meeting_id = ?2",
+                        params![speaker, meeting],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
+                _ => None,
+            };
+            let NewSegment { span, text, words } = &line.segment;
+            let heard = Heard { text, words };
+            insert_segment(&tx, &list, meeting, line.source, *span, heard, speaker)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Gives lines of a `Ready` meeting speakers found again, in one
+    /// transaction, so a failure leaves them as they were.
+    ///
+    /// `known` matches some of the relabels' ordinals to speakers the
+    /// meeting has, which keep their names. Each other ordinal gets a new
+    /// speaker. Speakers left without lines are removed.
+    pub fn relabel_lines(
+        &self,
+        meeting: MeetingId,
+        relabels: &[Relabel],
+        known: &[(NonZeroU32, SpeakerId)],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        match meeting_state(&tx, meeting)?.as_deref() {
+            None => return Err(StoreError::NotFound("meeting")),
+            Some("ready") => {}
+            Some(_) => {
+                return Err(StoreError::Invalid(
+                    "only a ready meeting can have its speakers found again".into(),
+                ));
+            }
+        }
+        let fixes = word_list(&tx)?;
+        let mut speakers: Vec<(NonZeroU32, SpeakerId)> = Vec::new();
+        for &(ordinal, speaker) in known {
+            // One merged away meanwhile is treated as new.
+            if speaker_meeting(&tx, speaker).ok() == Some(meeting) {
+                speakers.push((ordinal, speaker));
+            }
+        }
+        let mut speaker_id = |ordinal: Option<NonZeroU32>| -> Result<Option<SpeakerId>> {
+            let Some(ordinal) = ordinal else {
+                return Ok(None);
+            };
+            if let Some(&(_, id)) = speakers.iter().find(|(o, _)| *o == ordinal) {
+                return Ok(Some(id));
+            }
+            tx.execute(
+                "INSERT INTO speakers (meeting_id, ordinal)
+                 SELECT ?1, COALESCE(MAX(ordinal), 0) + 1 FROM speakers WHERE meeting_id = ?1",
+                params![meeting],
+            )?;
+            let id = SpeakerId::new(id_from_rowid(tx.last_insert_rowid()));
+            speakers.push((ordinal, id));
+            Ok(Some(id))
+        };
+        apply_relabels(&tx, &fixes, meeting, relabels, &mut speaker_id)?;
+        tx.execute(
+            "DELETE FROM speakers WHERE meeting_id = ?1 AND id NOT IN
+             (SELECT speaker_id FROM segments WHERE meeting_id = ?1 AND speaker_id IS NOT NULL)",
+            params![meeting],
         )?;
         tx.commit()?;
         Ok(())
@@ -600,6 +686,37 @@ impl Store {
         tx.execute("DELETE FROM speakers WHERE id = ?1", params![from])?;
         tx.commit()?;
         Ok(from_meeting)
+    }
+
+    /// Sets a line's text, as the user corrected it, in a `Ready` meeting.
+    /// The line keeps its id, speaker and times. From now on the word list
+    /// leaves it alone. Blank text is refused. Returns the line's meeting.
+    pub fn edit_segment(&self, segment: SegmentId, text: &str) -> Result<MeetingId> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(StoreError::Invalid("a line needs some text".into()));
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let (meeting, state): (MeetingId, String) = tx
+            .query_row(
+                "SELECT s.meeting_id, m.state FROM segments s
+                 JOIN meetings m ON m.id = s.meeting_id WHERE s.id = ?1",
+                params![segment],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound("segment"))?;
+        if state != "ready" {
+            return Err(StoreError::Invalid(
+                "a line can be edited once the meeting is ready".into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE segments SET text = ?2, heard = NULL, edited = 1 WHERE id = ?1",
+            params![segment, text],
+        )?;
+        tx.commit()?;
+        Ok(meeting)
     }
 
     /// Gives one system segment to another speaker of the same meeting,
@@ -768,6 +885,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT s.meeting_id, s.id, coalesce(s.heard, s.text)
              FROM segments s JOIN meetings m ON m.id = s.meeting_id
+             WHERE s.edited = 0
              ORDER BY m.started_at_ms DESC, m.id DESC, s.start_ms, s.id",
         )?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
@@ -1050,7 +1168,7 @@ impl Store {
     /// The meeting's system segments with their words, in time order.
     pub fn system_segments(&self, meeting: MeetingId) -> Result<Vec<WordedSegment>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, start_ms, end_ms, text FROM segments
+            "SELECT id, start_ms, end_ms, text, edited FROM segments
              WHERE meeting_id = ?1 AND source = 'system' ORDER BY start_ms, id",
         )?;
         let rows = stmt.query_map(params![meeting], |row| {
@@ -1059,6 +1177,7 @@ impl Store {
                 span: span_columns(row, 1, 2)?,
                 text: row.get(3)?,
                 words: Vec::new(),
+                edited: row.get(4)?,
             })
         })?;
         let mut segments = collect(rows)?;
@@ -1091,6 +1210,62 @@ impl Store {
         })?;
         collect(rows)
     }
+}
+
+/// Gives system lines the speakers `relabels` names, splitting lines where
+/// they say. `speaker_id` turns each ordinal into a speaker.
+fn apply_relabels(
+    tx: &Connection,
+    fixes: &WordList,
+    meeting: MeetingId,
+    relabels: &[Relabel],
+    speaker_id: &mut dyn FnMut(Option<NonZeroU32>) -> Result<Option<SpeakerId>>,
+) -> Result<()> {
+    for relabel in relabels {
+        match relabel {
+            Relabel::Whole { segment, speaker } => {
+                let speaker = speaker_id(*speaker)?;
+                let changed = tx.execute(
+                    "UPDATE segments SET speaker_id = ?3
+                     WHERE id = ?1 AND meeting_id = ?2 AND source = 'system'",
+                    params![segment, meeting, speaker],
+                )?;
+                found(changed, "system segment")?;
+            }
+            Relabel::Split { segment, pieces } => {
+                let changed = tx.execute(
+                    "DELETE FROM segments
+                     WHERE id = ?1 AND meeting_id = ?2 AND source = 'system'",
+                    params![segment, meeting],
+                )?;
+                found(changed, "system segment")?;
+                for (speaker, words) in pieces {
+                    let (Some(first), Some(last)) = (words.first(), words.last()) else {
+                        return Err(StoreError::Invalid("a split piece has no words".into()));
+                    };
+                    let span = Span::between(first.span.start, last.span.end());
+                    // From the words as heard, so the list is applied
+                    // to each piece as to any new line.
+                    let text = join_words(words);
+                    let heard = Heard { text: &text, words };
+                    let speaker = speaker_id(*speaker)?;
+                    insert_segment(tx, fixes, meeting, Source::System, span, heard, speaker)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A meeting's state column; `None` if there is no such meeting.
+fn meeting_state(conn: &Connection, meeting: MeetingId) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT state FROM meetings WHERE id = ?1",
+            params![meeting],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Joins words that already carry their punctuation.
@@ -1245,7 +1420,7 @@ fn stale_lines(
 ) -> Result<Vec<(SegmentId, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT id, text, coalesce(heard, text) FROM segments
-         WHERE ?1 IS NULL OR meeting_id = ?1",
+         WHERE (?1 IS NULL OR meeting_id = ?1) AND edited = 0",
     )?;
     let rows = stmt.query_map(params![meeting], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?))

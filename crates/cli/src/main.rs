@@ -27,6 +27,7 @@ use monday_core::meeting::{
 use monday_core::models::{self, Pack, Progress, SpeechModel};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
+use monday_core::redo::Redo;
 use monday_core::search::Query;
 use monday_core::store::{Place, Store, WordedSegment};
 use monday_core::transcript::{Format, Loaded, voice_name};
@@ -82,6 +83,14 @@ Commands:
                           claude and codex send the text to Anthropic or
                           OpenAI
   finalise ID             Process an interrupted or failed meeting
+  retranscribe ID [FROM TO]
+                          Transcribe a ready meeting again with --speech:
+                          all of it, or the lines between FROM and TO
+                          seconds. Speakers and their names are kept
+  detect-speakers ID [FROM TO]
+                          Detect who spoke again in a ready meeting, all of
+                          it or between FROM and TO seconds. Speakers who
+                          match the old ones keep their names
   search TEXT             Search every title, transcript and note. A word
                           matches words that start with it; \"a phrase\"
                           matches whole words. Filters: tag:NAME,
@@ -183,6 +192,9 @@ fn main() -> ExitCode {
         ["finalise" | "finalize", id] => {
             parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
         }
+        [redo @ ("retranscribe" | "detect-speakers"), id, range @ ..] => {
+            parse_id(id).and_then(|id| redo_meeting(&data_dir, speech, compute, id, redo, range))
+        }
         ["search", query @ ..] => search(&data_dir, &query.join(" ")),
         ["cleanup", text @ ..] if !text.is_empty() => cleanup(&data_dir, &text.join(" "), style),
         ["devices"] => devices(),
@@ -234,6 +246,13 @@ fn parse_id(text: &str) -> Result<MeetingId> {
         text.parse()
             .map_err(|_| format!("not a meeting id: {text}"))?,
     ))
+}
+
+fn parse_seconds(text: &str) -> Result<Duration> {
+    text.parse::<f64>()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .ok_or_else(|| format!("not a number of seconds: {text}").into())
 }
 
 struct RecordOptions {
@@ -521,6 +540,7 @@ fn transcribe(
             span,
             text: transcript.text,
             words: transcript.words,
+            edited: false,
         });
     }
     #[expect(clippy::cast_precision_loss, reason = "a ratio")]
@@ -828,6 +848,56 @@ fn finalise(
     let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
     engine.send(Command::ProcessMeeting(meeting))?;
     wait_ready(&events, meeting)?;
+    print_meeting(engine.store(), meeting)?;
+    engine.shutdown().map_err(|_| "engine thread panicked")?;
+    Ok(())
+}
+
+fn redo_meeting(
+    data_dir: &DataDir,
+    speech: SpeechModel,
+    compute: Compute,
+    meeting: MeetingId,
+    command: &str,
+    range: &[&str],
+) -> Result {
+    let (redo, doing) = if command == "retranscribe" {
+        (Redo::Transcript, "Transcribing")
+    } else {
+        (Redo::Speakers, "Detecting speakers")
+    };
+    let part = match range {
+        [] => None,
+        [from, to] => Some(Span::between(parse_seconds(from)?, parse_seconds(to)?)),
+        _ => return Err("give both FROM and TO, or neither".into()),
+    };
+    let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
+    engine.send(Command::Redo {
+        meeting,
+        redo,
+        part,
+    })?;
+    let started = Instant::now();
+    let mut done = false;
+    for event in &events {
+        match event {
+            Event::Redoing { progress, .. } => {
+                eprint!("\r{doing} {:>3.0}%", progress * 100.0);
+                let _ = io::stderr().flush();
+            }
+            Event::Redone { meeting: m, .. } if m == meeting => {
+                eprintln!("\r{doing} 100% in {:.1} s", started.elapsed().as_secs_f64());
+                done = true;
+                break;
+            }
+            Event::RedoFailed { error, .. } => return Err(error.into()),
+            Event::Error(error) => return Err(error.into()),
+            _ => {}
+        }
+    }
+    if !done {
+        return Err("the engine stopped".into());
+    }
     print_meeting(engine.store(), meeting)?;
     engine.shutdown().map_err(|_| "engine thread panicked")?;
     Ok(())

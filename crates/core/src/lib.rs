@@ -41,6 +41,7 @@ pub mod models;
 pub mod notes;
 mod onnx;
 pub mod pipeline;
+pub mod redo;
 pub mod rewrite;
 
 pub mod search;

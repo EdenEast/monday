@@ -27,7 +27,6 @@
 //! crash during a pause loses nothing from before it (D14).
 
 use std::num::{NonZeroU16, NonZeroU32};
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -485,7 +484,10 @@ pub fn process(
         .filter(|path| path.exists());
     let mut turns = Vec::new();
     if let Some(path) = system {
-        turns = diarize_track(&path, length, diarizer, cancel, progress)?;
+        // As far as the audio goes, which can run a little past the clock.
+        let audio = opus_file::longest([&path]);
+        let window = Span::between(Duration::ZERO, length.max(audio));
+        turns = diarize_track(&path, window, diarizer, cancel, progress)?;
     }
     let turns = diarize::merge_turns(turns);
     let relabels = diarize::attach(&store.system_segments(meeting)?, &turns);
@@ -557,19 +559,25 @@ pub(crate) fn diarize_meeting(
     }
 }
 
-fn diarize_track(
+/// Diarizes `window` of a track, or less if the track ends sooner.
+/// Returns turns on the meeting clock. `progress` runs from 0 to 1 across
+/// the window.
+pub(crate) fn diarize_track(
     path: &Path,
-    length: Duration,
+    window: Span,
     diarizer: &mut dyn Diarizer,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<Vec<diarize::Turn>, ProcessError> {
+    let mut reader = opus_file::Reader::open(path, window.start)?;
+    let channels = usize::from(reader.channels());
+    let wanted = usize::try_from(window.len.as_micros() * u128::from(opus_file::RATE) / 1_000_000)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(channels);
     let mut resampler = Resampler::new(opus_file::RATE, vad::RATE);
     let mut pending = Vec::with_capacity(DIARIZE_BLOCK * 2);
     let mut turns = Vec::new();
-    let mut failure: Option<ProcessError> = None;
     let mut samples_fed = 0usize;
-    let channels = usize::from(opus_file::channels(path)?);
     let mut mono = Vec::new();
     let mut feed = |block: &[f32], turns: &mut Vec<diarize::Turn>| -> Result<(), ProcessError> {
         if cancel.load(Ordering::Relaxed) {
@@ -578,31 +586,33 @@ fn diarize_track(
         turns.extend(diarizer.feed(block)?);
         samples_fed += block.len();
         #[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
-        let done = samples_fed as f32 / vad::RATE as f32 / length.as_secs_f32();
+        let done = samples_fed as f32 / vad::RATE as f32 / window.len.as_secs_f32().max(0.001);
         progress(done.min(0.99));
         Ok(())
     };
-    opus_file::read(path, &mut |samples| {
+    let mut read = 0;
+    while read < wanted
+        && let Some(samples) = reader.next_samples()
+    {
+        let samples = &samples[..samples.len().min(wanted - read)];
+        read += samples.len();
         mono.clear();
         downmix(samples, channels, &mut mono);
         resampler.process(&mono, &mut pending);
         while pending.len() >= DIARIZE_BLOCK {
-            if let Err(error) = feed(&pending[..DIARIZE_BLOCK], &mut turns) {
-                failure = Some(error);
-                return ControlFlow::Break(());
-            }
+            feed(&pending[..DIARIZE_BLOCK], &mut turns)?;
             pending.drain(..DIARIZE_BLOCK);
         }
-        ControlFlow::Continue(())
-    })?;
-    if let Some(error) = failure {
-        return Err(error);
     }
     resampler.flush(&mut pending);
     if !pending.is_empty() {
         feed(&pending, &mut turns)?;
     }
     turns.extend(diarizer.flush()?);
+    // The diarizer counts from the start of the window.
+    for turn in &mut turns {
+        turn.span.start += window.start;
+    }
     Ok(turns)
 }
 

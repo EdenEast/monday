@@ -10,6 +10,7 @@ use monday_core::meeting::{
 use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind, TemplateId};
 use monday_core::search::Query;
 use monday_core::store::{Place, Processed, Relabel, Store, StoreError};
+use monday_core::word_list::{NewRule, RuleKind};
 
 fn secs(s: f64) -> Duration {
     Duration::from_secs_f64(s)
@@ -876,4 +877,121 @@ fn editing_a_note_keeps_its_sources_and_blank_text_removes_it() {
     // Notes go with their meeting.
     store.delete_meeting(id).unwrap();
     assert_eq!(store.notes(id).unwrap(), None);
+}
+
+#[test]
+fn an_edited_line_keeps_its_text_through_the_word_list() {
+    let (_dir, _data, store) = open();
+    let meeting = store.create_meeting(at(1)).unwrap();
+    let span = Span::between(secs(1.0), secs(2.0));
+    let heard = store
+        .insert_segment(
+            meeting,
+            Source::Mic,
+            span,
+            "ship the cube ernetes change",
+            &[],
+        )
+        .unwrap();
+
+    // Not while the meeting records: processing may still split the line.
+    assert!(matches!(
+        store.edit_segment(heard.id, "Ship it."),
+        Err(StoreError::Invalid(_))
+    ));
+    store
+        .finish_processing(meeting, &Processed::default(), at(10))
+        .unwrap();
+    assert!(matches!(
+        store.edit_segment(heard.id, "   "),
+        Err(StoreError::Invalid(_))
+    ));
+    assert_eq!(
+        store
+            .edit_segment(heard.id, "  Ship the Kubernetes change today. ")
+            .unwrap(),
+        meeting
+    );
+    let edited = &store.transcript(meeting).unwrap()[0];
+    assert_eq!(
+        (edited.id, edited.text.as_str()),
+        (heard.id, "Ship the Kubernetes change today.")
+    );
+    // Search finds the new words.
+    assert_eq!(search(&store, "today"), [(meeting, vec![line(edited)])]);
+
+    // A new rule for what the model heard leaves the edit alone.
+    store
+        .add_word_rule(&NewRule {
+            kind: RuleKind::Fix,
+            heard: vec!["cube ernetes".into()],
+            write: "K8s".into(),
+        })
+        .unwrap();
+    assert_eq!(store.stale_lines(meeting).unwrap(), 0);
+    assert_eq!(store.refix(None).unwrap(), 0);
+    assert_eq!(
+        store
+            .find_heard(&["cube ernetes".into()], 10)
+            .unwrap()
+            .matches,
+        0
+    );
+    assert_eq!(
+        store.transcript(meeting).unwrap()[0].text,
+        "Ship the Kubernetes change today."
+    );
+}
+
+#[test]
+fn speakers_found_again_keep_names_where_matched() {
+    let (_dir, _data, store) = open();
+    let (id, segments) = labelled_meeting(&store);
+    let old = store.speakers(id).unwrap();
+    store.rename_speaker(old[0].id, Some("Ana")).unwrap();
+
+    // Both lines are now heard as one voice, matched to Ana; a third voice
+    // the old speakers never had takes no line here.
+    let relabels = [
+        Relabel::Whole {
+            segment: segments[0].id,
+            speaker: ordinal(7),
+        },
+        Relabel::Whole {
+            segment: segments[1].id,
+            speaker: ordinal(7),
+        },
+    ];
+    store
+        .relabel_lines(id, &relabels, &[(NonZeroU32::new(7).unwrap(), old[0].id)])
+        .unwrap();
+    let speakers = store.speakers(id).unwrap();
+    assert_eq!(speakers.len(), 1, "the speaker left without lines is gone");
+    assert_eq!(
+        (speakers[0].id, speakers[0].name.as_deref()),
+        (old[0].id, Some("Ana"))
+    );
+
+    // A voice matched to nobody becomes a new speaker after the others.
+    store
+        .relabel_lines(
+            id,
+            &[Relabel::Whole {
+                segment: segments[1].id,
+                speaker: ordinal(1),
+            }],
+            &[],
+        )
+        .unwrap();
+    let speakers = store.speakers(id).unwrap();
+    assert_eq!(speakers.len(), 2);
+    assert_eq!(speakers[1].ordinal.get(), 2);
+    assert_eq!(speakers[1].name, None);
+
+    // Only a ready meeting.
+    let recording = store.create_meeting(at(5)).unwrap();
+    assert!(matches!(
+        store.relabel_lines(recording, &[], &[]),
+        Err(StoreError::Invalid(_))
+    ));
 }

@@ -1,14 +1,15 @@
+import { Menu, MenuContent, MenuItem, MenuSeparator } from "@ui-sdk/react/menu";
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
-import type { Detail, Hit, Overview, Term } from "./bindings";
+import type { Detail, Hit, Overview, Redo, Term } from "./bindings";
 import { MeetingHeader, type MeetingTab } from "./MeetingHeader";
 import { dividerWidth, NotesDock, NotesTabPanel } from "./NotesDock";
 import { PlayerBar, usePlayhead } from "./PlayerBar";
 import { LivePanel } from "./Recording";
 import type { SettingsTab } from "./SettingsDialog";
 import { SpeakersPanel } from "./SpeakersPanel";
-import { voiceKey } from "./text";
+import { clock, voiceKey } from "./text";
 import { PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
 
 export type NotesLayout = { open?: boolean; width?: number };
@@ -49,6 +50,37 @@ export function MeetingPane({
   const lineById = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
 
   const [tab, setTab] = useState<MeetingTab>("transcript");
+  // Choosing lines to transcribe or detect speakers in again: the first chosen, then the last or the end.
+  const [picking, setPicking] = useState<Picking>();
+  // The line whose menu is open, and the one being edited.
+  const [lineMenuFor, setLineMenuFor] = useState<number>();
+  const [editing, setEditing] = useState<number>();
+  const stopEditing = useCallback(() => setEditing(undefined), []);
+  useEffect(() => { setPicking(undefined); setEditing(undefined); }, [meeting.id]);
+  const busy = overview.redoing.some((r) => r.meeting === meeting.id);
+  // A line can be edited or done again once the meeting is ready and nothing else changes it.
+  const lineActions = !isLive && meeting.state.kind === "ready" && !busy && !picking;
+  const picked = useMemo(() => {
+    if (picking?.first === undefined) return [];
+    const from = lines.findIndex((line) => line.id === picking.first);
+    const to = picking.toEnd ? lines.length - 1
+      : picking.last === undefined ? from : lines.findIndex((line) => line.id === picking.last);
+    if (from < 0 || to < 0) return [];
+    return lines.slice(Math.min(from, to), Math.max(from, to) + 1);
+  }, [picking, lines]);
+  const pickedIds = useMemo(() => new Set(picked.map((line) => line.id)), [picked]);
+  // A click starts the stretch, then ends it; with "To the end" each click moves its start.
+  const pickLine = useCallback((segment: number) => setPicking((now) => {
+    if (!now) return now;
+    const { redo, first, last, toEnd } = now;
+    return first === undefined || last !== undefined || toEnd ? { redo, toEnd, first: segment } : { ...now, last: segment };
+  }), []);
+  const pickedFirst = picked.at(0);
+  const pickedLast = picked.at(-1);
+  function redoPicked() {
+    if (picking && pickedFirst && pickedLast) run(api.redo(meeting.id, picking.redo, [pickedFirst.id, pickedLast.id]));
+    setPicking(undefined);
+  }
   const showSpeakers = tab === "speakers" && !isLive && speakers.length > 0;
   const [moving, setMoving] = useState<number>();
   const hasSearchHits = query.trim().length > 0 && hits.length > 0;
@@ -302,6 +334,12 @@ export function MeetingPane({
                   </div>
                 )}
 
+                {picking && (
+                  <PickBar picking={picking} count={picked.length} from={pickedFirst?.at}
+                    setToEnd={(toEnd) => setPicking({ ...picking, toEnd })}
+                    cancel={() => setPicking(undefined)} confirm={redoPicked} />
+                )}
+
                 {!isLive && detail.staleLines > 0 && (
                   <div className="findbar wordsbar" role="status">
                     <span>
@@ -329,6 +367,15 @@ export function MeetingPane({
                         setAway(!reading.current);
                       }
                     }}>
+                    <Menu
+                      onPayloadChange={(payload) => setLineMenuFor(typeof payload === "number" ? payload : undefined)}
+                      onAction={(value) => {
+                        if (lineMenuFor === undefined) return;
+                        if (value === "edit") setEditing(lineMenuFor);
+                        if (value === "again") run(api.redo(meeting.id, "transcript", [lineMenuFor, lineMenuFor]));
+                        if (value === "from-here") setPicking({ redo: "transcript", first: lineMenuFor });
+                        if (value === "speakers-from-here") setPicking({ redo: "speakers", first: lineMenuFor });
+                      }}>
                     {rows.map((row) => row.kind === "pause" ? (
                       <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
                     ) : (
@@ -344,11 +391,26 @@ export function MeetingPane({
                         canPlay={!isLive}
                         liveTail={isLive && !overview.recording?.paused && row.id === lastLineId}
                         moving={moving === row.id}
+                        pick={picking ? pickLine : undefined}
+                        picked={pickedIds.has(row.id)}
+                        hasMenu={lineActions}
+                        editing={editing === row.id}
+                        stopEditing={stopEditing}
                         play={play}
                         move={startMoving}
                         run={run}
                       />
                     ))}
+                      <MenuContent className="menu">
+                        <MenuItem value="edit">Edit text</MenuItem>
+                        <MenuSeparator />
+                        <MenuItem value="again" disabled={!overview.models.ready}>Transcribe this line again</MenuItem>
+                        <MenuItem value="from-here" disabled={!overview.models.ready}>Transcribe from here…</MenuItem>
+                        <MenuItem value="speakers-from-here" disabled={!overview.models.ready}>
+                          Detect speakers from here…
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
                     {!lines.length && (
                       <p className="empty-transcript">
                         {isLive
@@ -416,5 +478,43 @@ export function MeetingPane({
         />
       )}
     </main>
+  );
+}
+
+type Picking = { redo: Redo; first?: number; last?: number; toEnd?: boolean };
+
+/** Says which lines are chosen to do again, with "To the end" and the buttons that act on them. */
+function PickBar({ picking, count, from, setToEnd, cancel, confirm }: {
+  picking: Picking;
+  /** How many lines are chosen. */
+  count: number;
+  /** When the first chosen line starts. */
+  from: number | undefined;
+  setToEnd: (toEnd: boolean) => void;
+  cancel: () => void;
+  confirm: () => void;
+}) {
+  const speakers = picking.redo === "speakers";
+  const lines = <b>{count} {count === 1 ? "line" : "lines"}</b>;
+  const span = <>from {from === undefined ? "" : clock(from)}{picking.toEnd ? " to the end" : ""}</>;
+  const message = from === undefined
+    ? speakers ? "Choose the first line to detect speakers in." : "Choose the first line to transcribe again."
+    : picking.last === undefined && !picking.toEnd
+      ? <>Choose the last line, or {speakers ? "detect speakers in" : "transcribe"} the line at <b>{clock(from)}</b> on its own.</>
+      : speakers ? <>Detect speakers in {lines}, {span}.</> : <>Transcribe {lines} again, {span}.</>;
+  return (
+    <div className="findbar pickbar" role="group"
+      aria-label={speakers ? "Choose lines to detect speakers in" : "Choose lines to transcribe again"}>
+      <span aria-live="polite">{message}</span>
+      <span className="sp" />
+      <label className="pick-end">
+        <input type="checkbox" checked={picking.toEnd ?? false} onChange={({ currentTarget }) => setToEnd(currentTarget.checked)} />
+        To the end
+      </label>
+      <button type="button" className="btn" onClick={cancel}>Cancel</button>
+      <button type="button" className="btn primary" disabled={from === undefined} onClick={confirm}>
+        {speakers ? "Detect speakers" : "Transcribe again"}
+      </button>
+    </div>
   );
 }

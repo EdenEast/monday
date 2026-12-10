@@ -39,6 +39,7 @@ fn segment(id: u64, words: Vec<Word>) -> WordedSegment {
         ),
         text,
         words,
+        edited: false,
     }
 }
 
@@ -134,5 +135,31 @@ fn turns_cut_at_window_edges_are_joined() {
     assert_eq!(
         merged,
         [turn(1, 0.0, 2.0), turn(2, 0.5, 0.9), turn(1, 3.0, 4.0)]
+    );
+}
+
+#[test]
+fn an_edited_line_is_not_split_but_goes_to_who_said_most_of_it() {
+    let words = vec![
+        word("one", 0.0, 0.5),
+        word("two", 0.5, 1.0),
+        word("three", 2.0, 2.5),
+        word("four", 2.5, 3.0),
+        word("five", 3.0, 3.5),
+    ];
+    let turns = [turn(1, 0.0, 1.5), turn(2, 1.5, 4.0)];
+    let mut line = segment(1, words);
+    assert!(matches!(
+        attach(&[line.clone()], &turns).as_slice(),
+        [Relabel::Split { .. }]
+    ));
+    line.edited = true;
+    // Speaker 2 said three words of five; renumbered by first appearance.
+    assert_eq!(
+        attach(&[line], &turns),
+        [Relabel::Whole {
+            segment: SegmentId::new(1),
+            speaker: NonZeroU32::new(1),
+        }]
     );
 }
