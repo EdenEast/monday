@@ -1,4 +1,5 @@
 import { AudioLines, ChevronDown, Download, Mic, Settings as SettingsIcon, Volume2 } from "lucide-react";
+import appIcon from "../src-tauri/icons/icon.svg";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
@@ -377,7 +378,7 @@ function TopBar({ area, setArea, recording, openSettings }: {
   return (
     <header className="topbar">
       <span className="top-brand">
-        <span className="mark"><AudioLines size={15} strokeWidth={2.2} aria-hidden="true" /></span>
+        <img className="mark" src={appIcon} alt="" />
         Monday
       </span>
       <nav className="tabs" role="tablist" aria-label="Areas">
@@ -412,7 +413,7 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
       </button>
       <div className="welcome-in">
         <div className="orb" aria-hidden="true">
-          <AudioLines size={44} strokeWidth={2} />
+          <img src={appIcon} width={64} height={64} alt="" />
         </div>
         <h1>Ready when you are</h1>
         <p>

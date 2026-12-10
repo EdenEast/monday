@@ -31,11 +31,6 @@
 .top-brand .mark {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--bg);
-  display: grid;
-  place-items: center;
 }
 .tabs { display: flex; gap: 2px; }
 .tab {

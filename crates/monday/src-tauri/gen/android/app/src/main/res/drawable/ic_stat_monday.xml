@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from icons/icon.svg by npm run icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="128" android:viewportHeight="128">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M24 100 V28 H43 L60 55 V83 L43 58 V100 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M104 100 V28 H85 L68 55 V83 L85 58 V100 Z" />
+</vector>

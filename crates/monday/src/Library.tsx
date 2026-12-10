@@ -3,7 +3,8 @@ import { Listbox, ListboxGroup, ListboxGroupLabel, ListboxItem } from "@ui-sdk/r
 import {
   Menu, MenuCheckboxItem, MenuContent, MenuContextTrigger, MenuItem, MenuItemIndicator, MenuSeparator,
 } from "@ui-sdk/react/menu";
-import { ArrowDownRight, AudioLines, Check, Download, Hash, Pause, Search, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import { ArrowDownRight, Check, Download, Hash, Pause, Search, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import appIcon from "../src-tauri/icons/icon.svg";
 import { useState, type RefObject } from "react";
 import { api } from "./api";
 import { libraryLabel, openBestMatch, searchLabel } from "./agent";
@@ -77,7 +78,7 @@ export function Library({
       <div className="brand">
         {topBar ? <h2 className="brand-name">Meetings</h2> : (
           <span className="brand-name">
-            <span className="mark"><AudioLines size={15} strokeWidth={2.2} aria-hidden="true" /></span>
+            <img className="mark" src={appIcon} alt="" />
             Monday
           </span>
         )}

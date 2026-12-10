@@ -31,11 +31,6 @@
 .brand .mark {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--bg);
-  display: grid;
-  place-items: center;
   flex: none;
 }
 .brand .sp { flex: 1; }

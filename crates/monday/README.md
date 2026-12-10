@@ -57,6 +57,14 @@ While files are replayed, no device is listed, opened or played to.
 
 ## How it works
 
+### Update app icons
+
+Edit `src-tauri/icons/icon.svg`, then run `npm run icons` from this folder.
+The command regenerates the desktop PNG and ICO, all Android launcher sizes, and the monochrome recording notification icon.
+The favicon, app header, and welcome screen use the SVG directly.
+
+### App structure
+
 - `src-tauri/`: the Rust side. `state.rs` is what the UI knows, built from engine events. `shell.rs` owns it and the engine. `commands.rs` is everything the page may ask for. `views.rs` is everything the page is told.
 - `src/`: the React page. It renders the latest `Overview`, and reads the transcript and notes when the meeting shown or its `revision` changes.
 - `src/bindings.ts` is generated from `views.rs` by `cargo test` in `src-tauri`. Do not edit it.

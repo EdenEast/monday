@@ -38,7 +38,7 @@
     radial-gradient(circle, var(--accent-soft) 0 45%, transparent 46%),
     repeating-radial-gradient(circle, transparent 0 13px, color-mix(in srgb, var(--accent) 12%, transparent) 13px 14px);
 }
-.orb svg { position: relative; }
+.orb img { position: relative; }
 .welcome-in h1 {
   font: 500 38px/1.15 var(--serif);
   letter-spacing: -.015em;
