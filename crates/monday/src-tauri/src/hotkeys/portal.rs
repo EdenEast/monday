@@ -77,7 +77,7 @@ struct PortalInner {
 
 type RawShortcutList = Vec<(String, HashMap<String, OwnedValue>)>;
 
-const PORTAL_IDS: [(PortalAction, &str, &str); 5] = [
+const PORTAL_IDS: [(PortalAction, &str, &str); 6] = [
     (
         PortalAction::Shortcut(Shortcut::Record),
         "record",
@@ -97,6 +97,11 @@ const PORTAL_IDS: [(PortalAction, &str, &str); 5] = [
         PortalAction::Shortcut(Shortcut::PasteLast),
         "paste-last",
         "Paste last dictation",
+    ),
+    (
+        PortalAction::Shortcut(Shortcut::Command),
+        "command",
+        "Rewrite the selected text",
     ),
     (PortalAction::CancelDictation, "cancel", "Cancel dictation"),
 ];
@@ -154,7 +159,9 @@ pub fn start(settings: &Settings, sink: Arc<dyn PortalSink>) {
         pause: settings.hotkey(Shortcut::Pause).to_owned(),
         dictate: settings.hotkey(Shortcut::Dictate).to_owned(),
         paste_last: settings.hotkey(Shortcut::PasteLast).to_owned(),
+        command: settings.hotkey(Shortcut::Command).to_owned(),
     };
+
     let spawned = thread::Builder::new()
         .name("portal-hotkeys".into())
         .spawn(move || run_portal(preferred, sink));
@@ -286,11 +293,12 @@ fn bind_active_session(inner: &PortalInner) -> Result<(), String> {
                 }
             }
             log::info!(
-                "XDG GlobalShortcuts bound: record={:?}, pause={:?}, dictate={:?}, paste-last={:?}, cancel={:?}",
+                "XDG GlobalShortcuts bound: record={:?}, pause={:?}, dictate={:?}, paste-last={:?}, command={:?}, cancel={:?}",
                 triggers.shortcuts.record,
                 triggers.shortcuts.pause,
                 triggers.shortcuts.dictate,
                 triggers.shortcuts.paste_last,
+                triggers.shortcuts.command,
                 triggers.cancel,
             );
             inner.sink.on_state(PortalState {
@@ -417,11 +425,12 @@ fn listen_signals(inner: &PortalInner, signals: MessageIterator) {
                 if sig_session == inner.current_session_path() {
                     let triggers = parse_triggers(&list);
                     log::info!(
-                        "XDG GlobalShortcuts updated: record={:?}, pause={:?}, dictate={:?}, paste-last={:?}, cancel={:?}",
+                        "XDG GlobalShortcuts updated: record={:?}, pause={:?}, dictate={:?}, paste-last={:?}, command={:?}, cancel={:?}",
                         triggers.shortcuts.record,
                         triggers.shortcuts.pause,
                         triggers.shortcuts.dictate,
                         triggers.shortcuts.paste_last,
+                        triggers.shortcuts.command,
                         triggers.cancel,
                     );
                     inner.session_state().bound = true;

@@ -19,7 +19,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::chime::Chime;
-use crate::dictation::{Dictation, Pasted, Pill};
+use crate::dictation::{Dictation, Next, Pasted, Pill};
 #[cfg(target_os = "linux")]
 use crate::hotkeys::PortalState;
 #[cfg(target_os = "linux")]
@@ -29,7 +29,7 @@ use crate::library::Library;
 use crate::look::Look;
 #[cfg(desktop)]
 use crate::overlay;
-use crate::paste::{self, Paste};
+use crate::paste::{self, Destination, Paste};
 use crate::settings::{
     self, NotesChoice, OverlayAt, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
 };
@@ -40,6 +40,8 @@ use monday_core::audio::playback;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::dictation::DictationEvent;
+use monday_core::rewrite::RewriteEvent;
+
 use monday_core::meeting::{MeetingId, MeetingState};
 use monday_core::models::{self, Pack, SpeechModel};
 use monday_core::notes::{TemplateId, templates};
@@ -369,6 +371,9 @@ impl Shell {
                 "engine: dictation done, {} words",
                 text.split_whitespace().count()
             ),
+            Event::Rewrite(RewriteEvent::Done(rewritten)) => {
+                log::info!("engine: rewrite done by {}", rewritten.author);
+            }
             _ => log::info!("engine: {event:?}"),
         }
         // These change the open meeting's details without changing the list.
@@ -404,8 +409,10 @@ impl Shell {
         if let Some(chime) = reaction.chime {
             self.play_chime(chime);
         }
-        if let Some(text) = reaction.paste.take() {
-            self.paste(text);
+        match reaction.dictation.take() {
+            Some(Next::Paste { text, into }) => self.paste(text, into),
+            Some(Next::Send(command)) => self.send_now(command),
+            None => {}
         }
     }
 
@@ -439,6 +446,15 @@ impl Shell {
             (Shortcut::Pause, true) => self.toggle_pause(),
             (Shortcut::Dictate, true) => self.dictate(|d| d.press(at)),
             (Shortcut::Dictate, false) => self.dictate(|d| d.release(at)),
+            (Shortcut::Command, true) => {
+                let provider = self.read(|state| state.settings.command_provider());
+                self.dictate(|d| d.press_command(at, provider));
+            }
+            // The keys are up, so the selection can be copied.
+            (Shortcut::Command, false) => {
+                self.dictate(|d| d.release(at));
+                self.read_selection();
+            }
             // Under the Wayland portal, `paste.rs` cannot poll physical key
             // state, so trigger Paste Last on release after modifiers clear.
             (Shortcut::PasteLast, pressed) if pressed != paste_on_release => self.paste_last(),
@@ -451,7 +467,14 @@ impl Shell {
         self.dictate(Dictation::toggle);
     }
 
-    /// Stops a dictation and pastes nothing.
+    /// Starts or finishes a hands-free command, as `monday command` does.
+    pub fn toggle_command(&self) {
+        let provider = self.read(|state| state.settings.command_provider());
+        self.dictate(|d| d.toggle_command(provider));
+        self.read_selection();
+    }
+
+    /// Stops a dictation or command and pastes nothing.
     pub fn cancel_dictation(&self) {
         self.dictate(Dictation::cancel);
     }
@@ -459,7 +482,40 @@ impl Shell {
     /// Pastes the last dictation again, where the user is typing now.
     pub fn paste_last(&self) {
         if let Some(text) = self.change(|state| state.dictation.paste_last()) {
-            self.paste(text);
+            self.paste(text, Destination::Focused);
+        }
+    }
+
+    /// Copies the selection for the command under way, on a thread of its
+    /// own, if it has not been read yet.
+    fn read_selection(&self) {
+        let Some(run) = self.change(|state| state.dictation.selection_wanted()) else {
+            return;
+        };
+        let (with, overrides) =
+            self.read(|state| (state.settings.paste_with, state.settings.paste_apps.clone()));
+        let app = self.app.clone();
+        let spawned = thread::Builder::new()
+            .name("selection".into())
+            .spawn(move || {
+                let (selected, window) = paste::read_selection(with, &overrides);
+                log::info!(
+                    "command: selection {}, window {}",
+                    match &selected {
+                        paste::Selected::Text(text) =>
+                            format!("of {} characters", text.chars().count()),
+                        other => format!("{other:?}"),
+                    },
+                    if window.is_some() { "known" } else { "unknown" }
+                );
+                app.state::<Self>()
+                    .dictate(|d| d.selected(run, selected, window));
+            });
+        if let Err(error) = spawned {
+            log::error!("could not read the selection: {error}");
+            self.dictate(|d| {
+                d.selected(run, paste::Selected::Unreadable(Pasted::NoClipboard), None)
+            });
         }
     }
 
@@ -475,6 +531,7 @@ impl Shell {
             overrides: Vec::new(),
             space: false,
             enter: false,
+            into: Destination::Focused,
         };
         let spawned = thread::Builder::new()
             .name("copy".into())
@@ -546,21 +603,25 @@ impl Shell {
         };
         // The chime plays as the microphone opens. Parakeet makes no words
         // of a tone, so it does not end up in the text.
-        if command == Command::StartDictation && self.read(|state| state.settings.chimes) {
+        let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
+        if opens_mic && self.read(|state| state.settings.chimes) {
             self.play_chime(Chime::Start);
         }
         self.send_now(command);
     }
 
     /// Pastes dictated text on its own thread, which waits for the keys to
-    /// come up and the app to read the clipboard.
-    fn paste(&self, text: String) {
+    /// come up and the app to read the clipboard. A rewrite replaces the
+    /// selection exactly, so it gets no space or Enter after it.
+    fn paste(&self, text: String, into: Destination) {
+        let dictated = into == Destination::Focused;
         let request = self.read(|state| Paste {
             text,
             with: state.settings.paste_with,
             overrides: state.settings.paste_apps.clone(),
-            space: state.settings.paste_space,
-            enter: state.settings.paste_enter,
+            space: dictated && state.settings.paste_space,
+            enter: dictated && state.settings.paste_enter,
+            into,
         });
         let app = self.app.clone();
         let spawned = thread::Builder::new().name("paste".into()).spawn(move || {

@@ -7,11 +7,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{FORMAT, NotesError, Reply, schema, unless_stopped};
+use super::{Ask, NotesError, Reply, unless_stopped};
 
-/// How long a model may take. Small models on a CPU are slow on long
-/// meetings.
-const TIMEOUT: Duration = Duration::from_mins(30);
 /// How long listing the models may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -33,11 +30,11 @@ pub fn models(url: &str) -> Result<Vec<String>, NotesError> {
     Ok(names)
 }
 
-/// Asks `model` for notes on the transcript in `request`.
+/// Sends `ask` to `model` and returns its reply.
 pub(super) fn chat(
     url: &str,
     model: &str,
-    request: &str,
+    ask: &Ask<'_>,
     stop: &std::sync::atomic::AtomicBool,
 ) -> Result<Reply, NotesError> {
     #[derive(Deserialize)]
@@ -53,16 +50,17 @@ pub(super) fn chat(
         "stream": false,
         // Thinking models would spend their time and context on it.
         "think": false,
-        "format": schema(),
-        "options": { "num_ctx": context_size(FORMAT.len() + request.len()) },
+        "format": ask.schema,
+        "options": { "num_ctx": context_size(ask.system.len() + ask.message.len()) },
         "messages": [
-            { "role": "system", "content": FORMAT },
-            { "role": "user", "content": request },
+            { "role": "system", "content": ask.system },
+            { "role": "user", "content": ask.message },
         ],
     })
     .to_string();
     let url = url.to_owned();
-    let reply = unless_stopped(stop, move || call(&url, "/api/chat", Some(&body), TIMEOUT))?;
+    let timeout = ask.timeout;
+    let reply = unless_stopped(stop, move || call(&url, "/api/chat", Some(&body), timeout))?;
     let chat: Chat = serde_json::from_str(&reply)
         .map_err(|error| NotesError::BadReply(format!("Ollama answered oddly: {error}")))?;
     Ok(Reply {
@@ -73,6 +71,8 @@ pub(super) fn chat(
 
 /// The context window for a request of `chars` characters, in tokens:
 /// room for the request at about three characters a token, plus the reply.
+/// A rewrite's reply is about as long as its selection, which the floor
+/// covers for any selection worth speaking a command over.
 /// Rounded up to a multiple of 4096, between 8192 and 131072.
 fn context_size(chars: usize) -> u32 {
     const STEP: usize = 4096;
@@ -104,7 +104,7 @@ fn call(
     };
     let mut response = response.map_err(|error| {
         NotesError::Provider(format!(
-            "Could not reach Ollama at {url}: {error}. Start Ollama, or choose another notes provider."
+            "Could not reach Ollama at {url}: {error}. Start Ollama, or choose another provider."
         ))
     })?;
     let status = response.status();

@@ -309,6 +309,8 @@ pub struct Settings {
     pub pause: ShortcutSetting,
     pub dictate: ShortcutSetting,
     pub paste_last: ShortcutSetting,
+    /// Rewrites the selected text as a spoken instruction asks (#82).
+    pub command: ShortcutSetting,
     /// Portal-managed shortcut that cancels dictation on Wayland.
     pub cancel: ShortcutSetting,
     pub dictation: DictationSettings,
@@ -341,6 +343,10 @@ pub struct DictationSettings {
     /// Tidies dictations with S1-mini, once it is downloaded.
     pub cleanup: bool,
     pub cleanup_style: CleanupStyle,
+    /// Who rewrites selected text in command mode.
+    pub command_provider: NotesChoice,
+    /// Who receives the selected text, when it leaves the device.
+    pub command_recipient: Option<String>,
 }
 
 /// How S1-mini tidies a dictation. Mirrors `monday_core::cleanup::Style`,
@@ -600,6 +606,7 @@ pub enum ShortcutName {
     Pause,
     Dictate,
     PasteLast,
+    Command,
 }
 
 /// A preference the window may set directly. A new shortcut and the export
@@ -629,6 +636,9 @@ pub enum SettingChange {
     },
     AutoNotes {
         on: bool,
+    },
+    CommandProvider {
+        choice: NotesChoice,
     },
     NotesTemplate {
         #[ts(type = "string")]
@@ -708,6 +718,7 @@ impl From<ShortcutName> for Shortcut {
             ShortcutName::Pause => Self::Pause,
             ShortcutName::Dictate => Self::Dictate,
             ShortcutName::PasteLast => Self::PasteLast,
+            ShortcutName::Command => Self::Command,
         }
     }
 }
@@ -725,6 +736,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::OllamaUrl { url } => Self::OllamaUrl(url),
             SettingChange::OllamaModel { model } => Self::OllamaModel(model),
             SettingChange::AutoNotes { on } => Self::AutoNotes(on),
+            SettingChange::CommandProvider { choice } => Self::CommandProvider(choice),
             SettingChange::NotesTemplate { template } => Self::NotesTemplate(template),
             SettingChange::DefaultShortcut { which } => {
                 let which = Shortcut::from(which);
@@ -901,19 +913,7 @@ impl MeetingItem {
 impl Settings {
     fn new(state: &AppState) -> Self {
         let settings = &state.settings;
-        let recipient = match settings.notes {
-            NotesChoice::Off => None,
-            NotesChoice::Ollama => settings.ollama_url().and_then(|url| {
-                (!notes::Provider::Ollama {
-                    url: url.to_owned(),
-                    model: String::new(),
-                }
-                .stays_on_device())
-                .then(|| "another computer".to_owned())
-            }),
-            NotesChoice::Claude => notes::ProviderKind::Claude.company().map(str::to_owned),
-            NotesChoice::Codex => notes::ProviderKind::Codex.company().map(str::to_owned),
-        };
+        let recipient = settings.recipient(settings.notes);
         let shortcut = |which: Shortcut| ShortcutSetting {
             keys: if state.shortcuts_mode == ShortcutsMode::Portal {
                 state.portal_triggers.shortcuts.get(which).clone()
@@ -951,6 +951,7 @@ impl Settings {
             pause: shortcut(Shortcut::Pause),
             dictate: shortcut(Shortcut::Dictate),
             paste_last: shortcut(Shortcut::PasteLast),
+            command: shortcut(Shortcut::Command),
             cancel,
             dictation: DictationSettings {
                 paste_with: settings.paste_with,
@@ -962,7 +963,10 @@ impl Settings {
                 unload_speech_model: settings.unload_speech_model,
                 cleanup: settings.cleanup,
                 cleanup_style: settings.cleanup_style.into(),
+                command_provider: settings.command_provider,
+                command_recipient: settings.recipient(settings.command_provider),
             },
+
             notes: NotesSettings {
                 choice: settings.notes,
                 ollama_url: settings.ollama_url().map(str::to_owned),
@@ -1338,6 +1342,7 @@ mod tests {
                     pause: "Ctrl+Alt+P".to_owned(),
                     dictate: "Ctrl+Alt+D".to_owned(),
                     paste_last: "Meta+Alt+V".to_owned(),
+                    command: "Ctrl+Alt+E".to_owned(),
                 },
                 cancel: "Ctrl+Alt+X".to_owned(),
             },

@@ -74,6 +74,9 @@ impl RuleKind {
 pub enum Use {
     Meeting,
     Dictation,
+    /// A spoken command-mode instruction (#82). Fixes only: a snippet
+    /// would put its text into the instruction.
+    Instruction,
 }
 
 /// A rule as stored.

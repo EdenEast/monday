@@ -18,7 +18,8 @@ use monday_core::cleanup::Style;
 #[cfg(test)]
 use monday_core::cleanup::Styling;
 use monday_core::models::SpeechModel;
-use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, TemplateId};
+use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, ProviderKind, TemplateId};
+
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
 
@@ -28,15 +29,17 @@ pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
 pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Alt+P";
 /// The dictation shortcut until the user picks another.
 pub const DEFAULT_DICTATE_HOTKEY: &str = "Ctrl+Alt+D";
+/// The command-mode shortcut until the user picks another (#82): E for edit.
+pub const DEFAULT_COMMAND_HOTKEY: &str = "Ctrl+Alt+E";
 /// The paste-last shortcut until the user picks another: Win+Alt+V, beside
 /// Windows' own Win+V for clipboard history.
 pub const DEFAULT_PASTE_LAST_HOTKEY: &str = "Alt+Super+V";
 
 /// Whether Monday registers its shortcuts itself. Wayland gives global
 /// shortcuts only to the compositor, so on Linux the user binds keys there
-/// to `monday toggle`, `monday pause`, `monday dictate`, `monday cancel`
-/// and `monday paste-last` instead, and the hotkey settings are unused. Android has no global
-/// shortcuts.
+/// to `monday toggle`, `monday pause`, `monday dictate`, `monday command`,
+/// `monday cancel` and `monday paste-last` instead, and the hotkey settings
+/// are unused. Android has no global shortcuts.
 pub const OWN_SHORTCUT: bool = cfg!(not(any(target_os = "linux", mobile)));
 
 /// Whether this build is the mobile (Android) app.
@@ -54,10 +57,19 @@ pub enum Shortcut {
     Dictate,
     /// Pastes the last dictation again.
     PasteLast,
+    /// Rewrites the selected text as a spoken instruction asks (#82).
+    /// Held or tapped like [`Self::Dictate`].
+    Command,
 }
 
 impl Shortcut {
-    pub const ALL: [Self; 4] = [Self::Record, Self::Pause, Self::Dictate, Self::PasteLast];
+    pub const ALL: [Self; 5] = [
+        Self::Record,
+        Self::Pause,
+        Self::Dictate,
+        Self::PasteLast,
+        Self::Command,
+    ];
 
     pub fn default_keys(self) -> &'static str {
         match self {
@@ -65,6 +77,7 @@ impl Shortcut {
             Self::Pause => DEFAULT_PAUSE_HOTKEY,
             Self::Dictate => DEFAULT_DICTATE_HOTKEY,
             Self::PasteLast => DEFAULT_PASTE_LAST_HOTKEY,
+            Self::Command => DEFAULT_COMMAND_HOTKEY,
         }
     }
 
@@ -75,6 +88,7 @@ impl Shortcut {
             Self::Pause => "pause shortcut",
             Self::Dictate => "dictation shortcut",
             Self::PasteLast => "paste-last shortcut",
+            Self::Command => "command shortcut",
         }
     }
 }
@@ -86,6 +100,7 @@ pub struct PerShortcut<T> {
     pub pause: T,
     pub dictate: T,
     pub paste_last: T,
+    pub command: T,
 }
 
 impl<T> PerShortcut<T> {
@@ -95,6 +110,7 @@ impl<T> PerShortcut<T> {
             Shortcut::Pause => &self.pause,
             Shortcut::Dictate => &self.dictate,
             Shortcut::PasteLast => &self.paste_last,
+            Shortcut::Command => &self.command,
         }
     }
 
@@ -104,6 +120,7 @@ impl<T> PerShortcut<T> {
             Shortcut::Pause => &mut self.pause,
             Shortcut::Dictate => &mut self.dictate,
             Shortcut::PasteLast => &mut self.paste_last,
+            Shortcut::Command => &mut self.command,
         }
     }
 }
@@ -116,7 +133,7 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Who writes meeting notes.
+/// Who writes meeting notes, or rewrites text in command mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "../../src/bindings.ts")]
@@ -180,6 +197,7 @@ pub enum SettingsChange {
     OllamaUrl(String),
     OllamaModel(String),
     AutoNotes(bool),
+    CommandProvider(NotesChoice),
     NotesTemplate(TemplateId),
     /// In percent.
     PlaybackSpeed(u16),
@@ -225,6 +243,8 @@ pub struct Settings {
     pub dictate_hotkey: String,
     /// The global shortcut that pastes the last dictation again.
     pub paste_last_hotkey: String,
+    /// The global shortcut that rewrites the selected text (#82).
+    pub command_hotkey: String,
     /// Legacy theme preference, preserved when saving existing settings.
     pub theme: ThemeMode,
     /// Runs speech and diarization on the graphics card (#34). Off by
@@ -250,6 +270,10 @@ pub struct Settings {
     pub claude_model: Option<String>,
     /// The model `codex` uses; `None` is its default.
     pub codex_model: Option<String>,
+    /// Who rewrites selected text in command mode (#82). It shares the
+    /// Ollama address and the models above with notes. Off by default, so
+    /// no text leaves the device until the user picks a provider.
+    pub command_provider: NotesChoice,
     /// How fast meetings play, in percent of how fast they were recorded.
     pub playback_speed: u16,
     /// Plays a short sound when a recording starts and when it stops (#18).
@@ -302,6 +326,7 @@ impl Default for Settings {
             pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_owned(),
             dictate_hotkey: DEFAULT_DICTATE_HOTKEY.to_owned(),
             paste_last_hotkey: DEFAULT_PASTE_LAST_HOTKEY.to_owned(),
+            command_hotkey: DEFAULT_COMMAND_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
             gpu: false,
             export_folder: None,
@@ -312,6 +337,7 @@ impl Default for Settings {
             ollama_model: None,
             claude_model: None,
             codex_model: None,
+            command_provider: NotesChoice::Off,
             playback_speed: 100,
             chimes: false,
             consent_reminder: true,
@@ -347,6 +373,7 @@ impl Settings {
             Shortcut::Pause => &self.pause_hotkey,
             Shortcut::Dictate => &self.dictate_hotkey,
             Shortcut::PasteLast => &self.paste_last_hotkey,
+            Shortcut::Command => &self.command_hotkey,
         }
     }
 
@@ -356,6 +383,7 @@ impl Settings {
             Shortcut::Pause => &mut self.pause_hotkey,
             Shortcut::Dictate => &mut self.dictate_hotkey,
             Shortcut::PasteLast => &mut self.paste_last_hotkey,
+            Shortcut::Command => &mut self.command_hotkey,
         }
     }
 
@@ -428,9 +456,10 @@ impl Settings {
             .filter(|url| !url.is_empty())
     }
 
-    /// Who writes notes, and how without asking.
-    pub fn notes_setup(&self) -> NotesSetup {
-        let provider = match self.notes {
+    /// The provider a choice names, with its settings. `None` when off, or
+    /// Ollama without an address or model.
+    pub fn provider(&self, choice: NotesChoice) -> Option<Provider> {
+        match choice {
             NotesChoice::Off => None,
             NotesChoice::Ollama => {
                 self.ollama_url()
@@ -446,9 +475,36 @@ impl Settings {
             NotesChoice::Codex => Some(Provider::Codex {
                 model: self.codex_model.clone(),
             }),
-        };
+        }
+    }
+
+    /// Who rewrites selected text in command mode, if anyone.
+    pub fn command_provider(&self) -> Option<Provider> {
+        self.provider(self.command_provider)
+    }
+
+    /// Who receives text sent to the provider `choice` names: a company, or
+    /// "another computer" for Ollama elsewhere. `None` keeps it on the device.
+    pub fn recipient(&self, choice: NotesChoice) -> Option<String> {
+        match choice {
+            NotesChoice::Off => None,
+            NotesChoice::Ollama => self.ollama_url().and_then(|url| {
+                (!Provider::Ollama {
+                    url: url.to_owned(),
+                    model: String::new(),
+                }
+                .stays_on_device())
+                .then(|| "another computer".to_owned())
+            }),
+            NotesChoice::Claude => ProviderKind::Claude.company().map(str::to_owned),
+            NotesChoice::Codex => ProviderKind::Codex.company().map(str::to_owned),
+        }
+    }
+
+    /// Who writes notes, and how without asking.
+    pub fn notes_setup(&self) -> NotesSetup {
         NotesSetup {
-            provider,
+            provider: self.provider(self.notes),
             automatic: self.auto_notes,
             template: self.notes_template(),
         }
@@ -648,6 +704,33 @@ mod tests {
     }
 
     #[test]
+    fn command_mode_is_off_until_a_provider_is_chosen() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.command_provider(), None);
+        assert_eq!(settings.hotkey(Shortcut::Command), "Ctrl+Alt+E");
+        settings.command_provider = NotesChoice::Codex;
+        assert_eq!(
+            settings.command_provider(),
+            Some(Provider::Codex { model: None })
+        );
+        assert_eq!(
+            settings.recipient(NotesChoice::Codex).as_deref(),
+            Some("OpenAI")
+        );
+        // Ollama shares the notes address and model, and needs a model.
+        settings.command_provider = NotesChoice::Ollama;
+        assert_eq!(settings.command_provider(), None);
+        settings.ollama_model = Some("qwen3:4b".into());
+        assert!(settings.command_provider().is_some());
+        assert_eq!(settings.recipient(NotesChoice::Ollama), None);
+        settings.ollama_url = Some("http://192.168.1.5:11434".into());
+        assert_eq!(
+            settings.recipient(NotesChoice::Ollama).as_deref(),
+            Some("another computer")
+        );
+    }
+
+    #[test]
     fn settings_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(&dir.path().join("new folder"));
@@ -658,6 +741,7 @@ mod tests {
             pause_hotkey: "Alt+Super+P".to_owned(),
             dictate_hotkey: "Ctrl+Super+D".to_owned(),
             paste_last_hotkey: "Ctrl+Super+L".to_owned(),
+            command_hotkey: "Ctrl+Super+E".to_owned(),
             theme: ThemeMode::Light,
             gpu: true,
             export_folder: Some(PathBuf::from("Notes/Meetings")),
@@ -668,7 +752,9 @@ mod tests {
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
+            command_provider: NotesChoice::Claude,
             playback_speed: 150,
+
             chimes: true,
             consent_reminder: false,
             paste_with: PasteWith::CtrlShiftV,

@@ -12,7 +12,8 @@ use monday_core::notes::templates::Template;
 use monday_core::{Command, Compute, EngineError, Event};
 
 use crate::chime::Chime;
-use crate::dictation::Dictation;
+use crate::dictation::{Dictation, Next};
+
 use crate::hotkeys::{PortalState, PortalTriggers, Shortcuts, ShortcutsMode};
 use crate::library::Library;
 use crate::look::Look;
@@ -183,8 +184,8 @@ pub struct Reaction {
     pub reload: bool,
     /// A chime to play. Capture has already stopped (#18).
     pub chime: Option<Chime>,
-    /// Dictated text to paste.
-    pub paste: Option<String>,
+    /// Dictated text to paste, or a command's rewrite to ask for.
+    pub dictation: Option<Next>,
 }
 
 impl AppState {
@@ -392,8 +393,9 @@ impl AppState {
             }
             Event::DownloadCancelled(_) => self.models.download = None,
             Event::ModelsDeleted(pack) => self.models.installed.retain(|m| m != pack),
+            Event::Rewrite(event) => reaction.dictation = self.dictation.apply_rewrite(event),
             Event::Dictation(event) => {
-                reaction.paste = self.dictation.apply(event);
+                reaction.dictation = self.dictation.apply(event);
                 // The microphone has closed. A recording starting cancels
                 // dictation, and must not record its chime.
                 let closed = matches!(
@@ -505,7 +507,8 @@ impl AppState {
         f: impl FnOnce(&mut Dictation) -> Option<Command>,
     ) -> Option<Command> {
         let command = f(&mut self.dictation)?;
-        let refused = if command != Command::StartDictation {
+        let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
+        let refused = if !opens_mic {
             None
         } else if self.starting || self.is_recording() {
             Some(DictationError::MeetingRecording)
@@ -633,6 +636,7 @@ impl AppState {
             }
             SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
+            SettingsChange::CommandProvider(choice) => new.command_provider = choice,
             SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),
             SettingsChange::PlaybackSpeed(percent) => new.playback_speed = percent,
             SettingsChange::Chimes(on) => new.chimes = on,
@@ -982,7 +986,14 @@ mod tests {
         let done = state.apply(&Event::Dictation(DictationEvent::Done {
             text: "Hello there.".into(),
         }));
-        assert_eq!(done.paste.as_deref(), Some("Hello there."));
+        assert_eq!(
+            done.dictation,
+            Some(Next::Paste {
+                text: "Hello there.".into(),
+                into: crate::paste::Destination::Focused,
+            })
+        );
+
         state.dictation.pasted(crate::dictation::Pasted::Sent);
         assert_eq!(state.look(), Look::Idle);
 

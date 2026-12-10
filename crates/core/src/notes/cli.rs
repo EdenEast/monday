@@ -1,10 +1,10 @@
 //! The user's own `claude` (Claude Code) and `codex` commands. They sign in
-//! with the user's account, so notes count against their subscription, and
-//! Monday never holds a key.
+//! with the user's account, so notes and rewrites count against their
+//! subscription, and Monday never holds a key.
 //!
 //! Each runs once per request, in an empty scratch folder, with no tools
 //! (Claude) or a read-only sandbox (Codex), and without saving a session.
-//! The transcript goes in on stdin: Windows limits a command line to about
+//! The request goes in on stdin: Windows limits a command line to about
 //! 32,000 characters, which a long meeting exceeds.
 
 use std::io::{self, Read, Write};
@@ -17,20 +17,17 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{FORMAT, NotesError, Reply, schema};
+use super::{Ask, NotesError, Reply};
 
-/// How long a command may take before it is stopped.
-const TIMEOUT: Duration = Duration::from_mins(15);
-
-/// Asks Claude Code for notes. Its JSON messages carry the reply, checked
+/// Sends `ask` to Claude Code. Its JSON messages carry the reply, checked
 /// against the schema, and the model that wrote it.
 pub(super) fn claude(
     model: Option<&str>,
-    request: &str,
+    ask: &Ask<'_>,
     stop: &AtomicBool,
 ) -> Result<Reply, NotesError> {
     let scratch = Scratch::new()?;
-    let schema = schema().to_string();
+    let schema = ask.schema.to_string();
     let mut args = vec![
         "-p",
         "--output-format",
@@ -41,7 +38,7 @@ pub(super) fn claude(
         "--json-schema",
         &schema,
         // No tools, MCP servers or user settings: it only reads the
-        // transcript and answers.
+        // request and answers.
         "--tools",
         "",
         "--strict-mcp-config",
@@ -49,12 +46,19 @@ pub(super) fn claude(
         "",
         "--no-session-persistence",
         "--system-prompt",
-        FORMAT,
+        ask.system,
     ];
     if let Some(model) = model {
         args.extend(["--model", model]);
     }
-    let output = run("claude", &args, request, scratch.path(), stop)?;
+    let output = run(
+        "claude",
+        &args,
+        ask.message,
+        scratch.path(),
+        ask.timeout,
+        stop,
+    )?;
     claude_reply(&output.stdout, model).unwrap_or_else(|| Err(output.failure("claude")))
 }
 
@@ -107,18 +111,18 @@ fn claude_reply(stdout: &str, asked: Option<&str>) -> Option<Result<Reply, Notes
     None
 }
 
-/// Asks Codex for notes. Codex has no system prompt of its own, so the
-/// instructions go before the transcript, and it writes its last message,
-/// checked against the schema, to a file.
+/// Sends `ask` to Codex. Codex has no system prompt of its own, so the
+/// rules go before the message, and it writes its last message, checked
+/// against the schema, to a file.
 pub(super) fn codex(
     model: Option<&str>,
-    request: &str,
+    ask: &Ask<'_>,
     stop: &AtomicBool,
 ) -> Result<Reply, NotesError> {
     let scratch = Scratch::new()?;
     let schema_file = scratch.path().join("schema.json");
     let reply_file = scratch.path().join("reply.json");
-    std::fs::write(&schema_file, schema().to_string()).map_err(|error| scratch_error(&error))?;
+    std::fs::write(&schema_file, ask.schema.to_string()).map_err(|error| scratch_error(&error))?;
     let folder = scratch.path().to_string_lossy().into_owned();
     let schema_arg = schema_file.to_string_lossy().into_owned();
     let reply_arg = reply_file.to_string_lossy().into_owned();
@@ -140,8 +144,8 @@ pub(super) fn codex(
     }
     // The prompt is read from stdin.
     args.push("-");
-    let input = format!("{FORMAT}\n\n{request}");
-    let output = run("codex", &args, &input, scratch.path(), stop)?;
+    let input = format!("{}\n\n{}", ask.system, ask.message);
+    let output = run("codex", &args, &input, scratch.path(), ask.timeout, stop)?;
     match std::fs::read_to_string(&reply_file) {
         Ok(text) if output.status.success() && !text.trim().is_empty() => Ok(Reply {
             text,
@@ -176,12 +180,13 @@ impl Output {
 }
 
 /// Runs a command with `input` on stdin and collects what it prints. Stops
-/// it when `stop` is set or it runs past the timeout.
+/// it when `stop` is set or it runs past `timeout`.
 fn run(
     program: &str,
     args: &[&str],
     input: &str,
     folder: &Path,
+    timeout: Duration,
     stop: &AtomicBool,
 ) -> Result<Output, NotesError> {
     let mut command = Command::new(program);
@@ -203,7 +208,7 @@ fn run(
         NotesError::Provider(if error.kind() == io::ErrorKind::NotFound {
             format!(
                 "The {program} command was not found. Install it and sign in, \
-                 or choose another notes provider."
+                 or choose another provider."
             )
         } else {
             format!("Could not run {program}: {error}")
@@ -238,7 +243,7 @@ fn run(
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -253,8 +258,12 @@ fn run(
                 NotesError::Cancelled
             } else {
                 NotesError::Provider(format!(
-                    "{program} took longer than {} minutes",
-                    TIMEOUT.as_secs() / 60
+                    "{program} took longer than {}",
+                    if timeout.as_secs() >= 120 {
+                        format!("{} minutes", timeout.as_secs() / 60)
+                    } else {
+                        format!("{} seconds", timeout.as_secs())
+                    }
                 ))
             });
         }

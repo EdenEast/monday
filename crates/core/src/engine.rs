@@ -26,7 +26,10 @@
 //!   [`crate::dictation`]). It keeps its own speech model, and the cleanup
 //!   model when cleanup is on, loaded between dictations. Dictation waits
 //!   while a meeting records: starting a recording cancels any dictation
-//!   and unloads those models.
+//!   and unloads those models. It also hears command mode's spoken
+//!   instruction (#82);
+//! - a rewrite thread while command mode rewrites a selection (see
+//!   [`crate::rewrite`]). The UI runs one at a time.
 //!
 //! On start, meetings left `Recording` by a crash become `Interrupted`
 //! (D14) and can be finalised with [`Command::ProcessMeeting`]. Meetings
@@ -56,8 +59,10 @@ use crate::meeting::{
 use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
 use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, TrackWorker};
+use crate::rewrite::{self, RewriteEvent};
 use crate::store::{self, Store, StoreError};
 use crate::vad::SpeechChunk;
+use crate::word_list::Use;
 
 /// Queued commands. Commands are rare and handled quickly.
 const COMMAND_CAPACITY: usize = 16;
@@ -250,6 +255,22 @@ pub enum Command {
     StopDictation,
     /// Stops listening and keeps nothing.
     CancelDictation,
+    /// Listens for a command-mode instruction (#82), as `StartDictation`
+    /// does, but with no cleanup and without snippets. `StopDictation` and
+    /// `CancelDictation` end it, and its text arrives as
+    /// [`DictationEvent::Done`].
+    StartInstruction,
+    /// Rewrites `selection` as `instruction` asks. Its outcome arrives as
+    /// [`Event::Rewrite`]. The provider is named each time, so the UI
+    /// decides where the text goes.
+    Rewrite {
+        provider: Provider,
+        selection: String,
+        instruction: String,
+    },
+    /// Abandons the running rewrite, which then ends as
+    /// [`RewriteEvent::Cancelled`].
+    CancelRewrite,
     /// Unloads dictation's speech model after this long unused; `None`
     /// keeps it loaded.
     KeepSpeechModel(Option<Duration>),
@@ -348,6 +369,8 @@ pub enum Event {
     ModelsDeleted(Pack),
     /// A dictation's progress and its text.
     Dictation(DictationEvent),
+    /// How a rewrite ended. Every `Rewrite` ends in exactly one.
+    Rewrite(RewriteEvent),
     /// Something failed. The engine keeps running.
     Error(EngineError),
 }
@@ -579,6 +602,8 @@ struct EngineThread {
     notes_thread: Option<JoinHandle<()>>,
     /// `None` if its thread could not start.
     dictation: Option<Dictation>,
+    /// Stops the latest rewrite.
+    rewrite: Option<Arc<AtomicBool>>,
 }
 
 /// The model download running, or just finished.
@@ -652,6 +677,7 @@ impl EngineThread {
             notes: Some(notes),
             notes_thread,
             dictation,
+            rewrite: None,
         }
     }
 
@@ -681,6 +707,8 @@ impl EngineThread {
         if let Some(dictation) = self.dictation.take() {
             dictation.shut_down();
         }
+        // Its thread ends on its own; its event finds no one listening.
+        self.cancel_rewrite();
         // Abandon diarization, but let queued transcription finish.
         self.cancel.store(true, Ordering::Relaxed);
         if self.recording.is_some() {
@@ -714,6 +742,7 @@ impl EngineThread {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one short arm per command")]
     fn handle(&mut self, command: Command) -> Result<(), EngineError> {
         match command {
             Command::StartRecording => self.start(),
@@ -795,7 +824,23 @@ impl EngineThread {
                 Ok(())
             }
             Command::StartDictation => {
-                self.start_dictation();
+                self.start_dictation(Use::Dictation);
+                Ok(())
+            }
+            Command::StartInstruction => {
+                self.start_dictation(Use::Instruction);
+                Ok(())
+            }
+            Command::Rewrite {
+                provider,
+                selection,
+                instruction,
+            } => {
+                self.rewrite(provider, selection, instruction);
+                Ok(())
+            }
+            Command::CancelRewrite => {
+                self.cancel_rewrite();
                 Ok(())
             }
             Command::StopDictation => {
@@ -818,7 +863,9 @@ impl EngineThread {
         }
     }
 
-    fn start_dictation(&self) {
+    /// Starts dictation, or command mode's instruction when `words` is
+    /// [`Use::Instruction`].
+    fn start_dictation(&self, words: Use) {
         let refused = if self.recording.is_some() {
             Some(DictationError::MeetingRecording)
         } else if !self.missing_models().is_empty() {
@@ -832,11 +879,52 @@ impl EngineThread {
                 capture: self.config.capture.clone(),
                 speech: self.config.speech,
                 compute: self.config.compute,
-                cleanup: self
-                    .config
-                    .cleanup
-                    .filter(|_| self.config.models.missing(Pack::Cleanup).is_empty()),
+                cleanup: self.config.cleanup.filter(|_| {
+                    words == Use::Dictation && self.config.models.missing(Pack::Cleanup).is_empty()
+                }),
+                words,
             }),
+        }
+    }
+
+    /// Rewrites on a thread of its own, which ends in one
+    /// [`Event::Rewrite`]. A rewrite already running is abandoned.
+    fn rewrite(&mut self, provider: Provider, selection: String, instruction: String) {
+        self.cancel_rewrite();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.rewrite = Some(stop.clone());
+        let events = self.events.clone();
+        let spawned = thread::Builder::new()
+            .name("monday-rewrite".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let event = match rewrite::rewrite(&provider, &selection, &instruction, &stop) {
+                    Ok(rewritten) => {
+                        log::info!(
+                            "rewrite: {} answered in {:.1} s",
+                            rewritten.author,
+                            started.elapsed().as_secs_f64()
+                        );
+                        RewriteEvent::Done(rewritten)
+                    }
+                    Err(rewrite::RewriteError::Cancelled) => RewriteEvent::Cancelled,
+                    Err(error) => {
+                        log::warn!("rewrite failed: {error}");
+                        RewriteEvent::Failed(error)
+                    }
+                };
+                let _ = events.send(Event::Rewrite(event));
+            });
+        if let Err(error) = spawned {
+            self.emit(Event::Rewrite(RewriteEvent::Failed(
+                rewrite::RewriteError::Provider(format!("could not start a thread: {error}")),
+            )));
+        }
+    }
+
+    fn cancel_rewrite(&mut self) {
+        if let Some(stop) = self.rewrite.take() {
+            stop.store(true, Ordering::Relaxed);
         }
     }
 

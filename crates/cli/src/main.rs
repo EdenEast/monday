@@ -75,6 +75,12 @@ Commands:
                           codex; claude and codex send the transcript to
                           Anthropic or OpenAI. --url is where Ollama listens.
                           --prompt uses FILE instead of the general template
+  rewrite PROVIDER INSTRUCTION [--model NAME] [--url URL]
+                          Rewrite the text on stdin as INSTRUCTION asks, as
+                          command mode does, and print it with the time it
+                          took. PROVIDER and the options are as for notes;
+                          claude and codex send the text to Anthropic or
+                          OpenAI
   finalise ID             Process an interrupted or failed meeting
   search TEXT             Search every title, transcript and note. A word
                           matches words that start with it; \"a phrase\"
@@ -173,6 +179,7 @@ fn main() -> ExitCode {
         ["notes", id, provider, rest @ ..] => {
             parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
         }
+        ["rewrite", provider, rest @ ..] => rewrite(provider, rest),
         ["finalise" | "finalize", id] => {
             parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
         }
@@ -696,27 +703,21 @@ fn export(data_dir: &DataDir, meeting: MeetingId, args: &[&str]) -> Result {
     Ok(())
 }
 
-/// Writes a meeting's notes with the provider named, then prints them.
-fn write_notes(data_dir: &DataDir, meeting: MeetingId, provider: &str, args: &[&str]) -> Result {
+/// The provider named, with its `--model` and `--url` options taken from
+/// `args`. Returns the arguments left over.
+fn provider<'a>(name: &str, args: &[&'a str]) -> Result<(Provider, Vec<&'a str>)> {
     let mut model = None;
     let mut url = notes::DEFAULT_OLLAMA_URL.to_owned();
-    let mut prompt = None;
+    let mut left = Vec::new();
     let mut rest = args.iter();
     while let Some(&arg) = rest.next() {
         match arg {
             "--model" => model = Some((*rest.next().ok_or("--model needs a name")?).to_owned()),
             "--url" => (*rest.next().ok_or("--url needs an address")?).clone_into(&mut url),
-            "--prompt" => {
-                let file = rest.next().ok_or("--prompt needs a file")?;
-                prompt = Some(
-                    std::fs::read_to_string(file)
-                        .map_err(|error| format!("could not read {file}: {error}"))?,
-                );
-            }
-            other => return Err(format!("unknown option {other}").into()),
+            other => left.push(other),
         }
     }
-    let provider = match provider {
+    let provider = match name {
         "ollama" => Provider::Ollama {
             url,
             model: model.ok_or("ollama needs --model; `ollama list` shows yours")?,
@@ -727,6 +728,60 @@ fn write_notes(data_dir: &DataDir, meeting: MeetingId, provider: &str, args: &[&
             return Err(format!("unknown provider {other}: use ollama, claude or codex").into());
         }
     };
+    Ok((provider, left))
+}
+
+/// Rewrites stdin as the instruction asks, as command mode does.
+fn rewrite(provider_name: &str, args: &[&str]) -> Result {
+    let (provider, instruction) = provider(provider_name, args)?;
+    if instruction.is_empty() {
+        return Err("rewrite needs an instruction, such as \"make it shorter\"".into());
+    }
+    let mut selection = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut selection)?;
+    if selection.trim().is_empty() {
+        return Err("rewrite reads the text to rewrite from stdin, and it was empty".into());
+    }
+    let started = Instant::now();
+    eprintln!("Rewriting with {}…", provider.kind().name());
+    let rewritten = monday_core::rewrite::rewrite(
+        &provider,
+        &selection,
+        &instruction.join(" "),
+        &AtomicBool::new(false),
+    )?;
+    eprintln!(
+        "Written by {} in {:.1} s",
+        rewritten.author,
+        started.elapsed().as_secs_f64()
+    );
+    print!("{}", rewritten.text);
+    Ok(())
+}
+
+/// Writes a meeting's notes with the provider named, then prints them.
+fn write_notes(
+    data_dir: &DataDir,
+    meeting: MeetingId,
+    provider_name: &str,
+    args: &[&str],
+) -> Result {
+    let (provider, rest) = provider(provider_name, args)?;
+    let mut prompt = None;
+    let mut rest = rest.into_iter();
+    while let Some(arg) = rest.next() {
+        match arg {
+            "--prompt" => {
+                let file = rest.next().ok_or("--prompt needs a file")?;
+                prompt = Some(
+                    std::fs::read_to_string(file)
+                        .map_err(|error| format!("could not read {file}: {error}"))?,
+                );
+            }
+            other => return Err(format!("unknown option {other}").into()),
+        }
+    }
+
     let (template, prompt) = if let Some(prompt) = prompt {
         (None, prompt)
     } else {

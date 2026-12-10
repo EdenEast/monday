@@ -20,6 +20,9 @@
 //! The word list, fixes and snippets both, is applied last, to the whole
 //! text: a phrase split across two chunks still matches, and the model
 //! never rewrites a snippet.
+//!
+//! The same thread hears command mode's spoken instruction (#82). That is
+//! never cleaned up, and gets the word list's fixes but not its snippets.
 
 use std::fmt;
 use std::io;
@@ -110,6 +113,8 @@ pub(crate) enum Request {
         compute: Compute,
         /// Tidies the text in this style; `None` leaves it as heard.
         cleanup: Option<Style>,
+        /// Which rules of the word list apply.
+        words: Use,
     },
     /// Closes the microphone and reports what was said.
     Stop,
@@ -267,13 +272,15 @@ impl Worker {
                     speech,
                     compute,
                     cleanup,
+                    words,
                 } => {
-                    let event = match self.dictate(capture.as_ref(), speech, compute, cleanup) {
-                        Ok(text) => DictationEvent::Done { text },
-                        Err(End::Cancelled) => DictationEvent::Cancelled,
-                        Err(End::Failed(error)) => DictationEvent::Failed(error),
-                        Err(End::Quit) => return,
-                    };
+                    let event =
+                        match self.dictate(capture.as_ref(), speech, compute, cleanup, words) {
+                            Ok(text) => DictationEvent::Done { text },
+                            Err(End::Cancelled) => DictationEvent::Cancelled,
+                            Err(End::Failed(error)) => DictationEvent::Failed(error),
+                            Err(End::Quit) => return,
+                        };
                     if self.model.is_some() || self.cleaner.is_some() {
                         self.last_used = Some(Instant::now());
                     }
@@ -318,6 +325,7 @@ impl Worker {
         speech_model: SpeechModel,
         compute: Compute,
         cleanup: Option<Style>,
+        words: Use,
     ) -> Result<String, End> {
         if self
             .model
@@ -405,7 +413,8 @@ impl Worker {
         self.poll()?;
         // A list that cannot be read must not lose what was said.
         match self.store.word_list() {
-            Ok(list) => Ok(list.apply(&text, Use::Dictation)),
+            Ok(list) => Ok(list.apply(&text, words)),
+
             Err(error) => {
                 log::warn!("dictation: could not read the word list: {error}");
                 Ok(text)

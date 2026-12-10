@@ -8,14 +8,25 @@
 //!
 //! The last few dictations are kept, as text in memory only, so one whose
 //! paste failed can still be copied, or pasted again with Paste last.
+//!
+//! Command mode (#82) runs through the same phases with its own key: the
+//! spoken instruction is heard like a dictation, and meanwhile the shell
+//! reads the selected text ([`Dictation::selection_wanted`]). Once both are
+//! in, the engine rewrites the selection, and the rewrite is pasted over it
+//! only if the same window is still in front. No selection, a cancel or a
+//! failure pastes nothing, so the original text is left alone.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use monday_core::Command;
 use monday_core::dictation::{DictationError, DictationEvent};
+use monday_core::notes::Provider;
+use monday_core::rewrite::RewriteEvent;
 use serde::Serialize;
 use ts_rs::TS;
+
+use crate::paste::{Destination, Selected, Target};
 
 /// A press shorter than this is a tap, which talks hands-free.
 pub const TAP: Duration = Duration::from_millis(300);
@@ -49,12 +60,40 @@ pub enum Phase {
         loading: bool,
     },
     Transcribing,
+    /// Command mode: the instruction is heard, and the selection is being
+    /// read or rewritten.
+    Rewriting,
     /// The text is on its way into the app.
     Pasting,
-    /// Cancelled here, and waiting for the engine to end that dictation.
-    /// Every start ends in one `Done`, `Cancelled` or `Failed`; until it
-    /// comes, the key does nothing, so it cannot end a newer dictation.
+    /// Cancelled here, and waiting for the engine to end that dictation,
+    /// or that rewrite. Every start ends in one `Done`, `Cancelled` or
+    /// `Failed`; until it comes, the key does nothing, so it cannot end a
+    /// newer dictation.
     Cancelling,
+}
+
+/// Who a rewrite is sent to, for the overlay to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum Recipient {
+    /// Ollama on this machine: the text stays on the device.
+    ThisDevice,
+    /// Ollama on another computer.
+    AnotherComputer,
+    Anthropic,
+    OpenAi,
+}
+
+impl Recipient {
+    pub fn of(provider: &Provider) -> Self {
+        match provider {
+            Provider::Ollama { .. } if provider.stays_on_device() => Self::ThisDevice,
+            Provider::Ollama { .. } => Self::AnotherComputer,
+            Provider::Claude { .. } => Self::Anthropic,
+            Provider::Codex { .. } => Self::OpenAi,
+        }
+    }
 }
 
 /// What the overlay shows.
@@ -70,6 +109,11 @@ pub enum Pill {
     Transcribing,
     /// S1-mini is tidying the text.
     Cleaning,
+    /// A model is rewriting the selection.
+    #[serde(rename_all = "camelCase")]
+    Rewriting {
+        to: Recipient,
+    },
     Pasted {
         words: u32,
     },
@@ -88,6 +132,22 @@ pub enum Pill {
     KeysHeld,
     /// The clipboard could not be used, so nothing was pasted.
     NoClipboard,
+    /// Command mode found no selected text. Nothing changed.
+    NoSelection,
+    /// Command mode could not press the copy keys, for the reason given.
+    /// Nothing changed.
+    SelectionUnreadable {
+        why: Pasted,
+    },
+    /// Command mode has no provider to rewrite with yet.
+    NoCommandProvider,
+    /// The rewrite failed or took too long. Nothing changed.
+    RewriteFailed,
+    /// Another window came in front, so the rewrite was only copied.
+    WindowChanged,
+    /// The desktop would not say which window had the selection, so the
+    /// rewrite was only copied.
+    UnknownWindow,
     /// The microphone heard no speech.
     Silence,
     NoMic,
@@ -107,6 +167,7 @@ impl Pill {
             Self::Listening { .. }
                 | Self::Transcribing
                 | Self::Cleaning
+                | Self::Rewriting { .. }
                 | Self::Pasted { .. }
                 | Self::Copied
                 | Self::Cancelled
@@ -116,13 +177,23 @@ impl Pill {
     /// How long it stays. `None` stays until the dictation moves on.
     pub fn lasts(self) -> Option<Duration> {
         match self {
-            Self::Listening { .. } | Self::Transcribing | Self::Cleaning => None,
+            Self::Listening { .. }
+            | Self::Transcribing
+            | Self::Cleaning
+            | Self::Rewriting { .. } => None,
             Self::Cancelled => Some(CANCELLED_FOR),
-            Self::Blocked | Self::NoPasteTool | Self::NotPasted | Self::KeysHeld => {
-                Some(NOT_PASTED_FOR)
-            }
+            Self::Blocked
+            | Self::NoPasteTool
+            | Self::NotPasted
+            | Self::KeysHeld
+            | Self::WindowChanged
+            | Self::UnknownWindow => Some(NOT_PASTED_FOR),
             Self::Pasted { .. }
             | Self::Copied
+            | Self::NoSelection
+            | Self::SelectionUnreadable { .. }
+            | Self::NoCommandProvider
+            | Self::RewriteFailed
             | Self::Silence
             | Self::NoMic
             | Self::Failed
@@ -159,6 +230,33 @@ pub enum Pasted {
     )]
     KeysHeld,
     NoClipboard,
+    /// A rewrite was only copied: another window came in front.
+    WindowChanged,
+    /// A rewrite was only copied: the desktop would not say which window
+    /// had the selection.
+    UnknownWindow,
+}
+
+/// What the shell does next for a dictation or command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    Paste { text: String, into: Destination },
+    Send(Command),
+}
+
+/// A command-mode run, from its key press to its paste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CommandRun {
+    /// Tells a late selection from an earlier run apart.
+    id: u32,
+    provider: Provider,
+    /// Asked of the shell already.
+    reading: bool,
+    /// The selected text, and the window it is in.
+    selection: Option<(String, Option<Target>)>,
+    instruction: Option<String>,
+    /// The engine is rewriting; its end is still to come.
+    rewriting: bool,
 }
 
 /// A dictation's text, kept to copy or paste again.
@@ -187,6 +285,9 @@ pub struct Dictation {
     /// Newest first, at most [`RECENT`]. The one being pasted is first.
     pub recent: VecDeque<Dictated>,
     next_id: u32,
+    /// The command-mode run under way, if this is one.
+    command: Option<CommandRun>,
+    next_run: u32,
 }
 
 impl Default for Dictation {
@@ -198,6 +299,8 @@ impl Default for Dictation {
             words: 0,
             recent: VecDeque::new(),
             next_id: 1,
+            command: None,
+            next_run: 1,
         }
     }
 }
@@ -210,25 +313,39 @@ impl Dictation {
 
     /// Escape would cancel it.
     pub fn can_cancel(&self) -> bool {
-        matches!(self.phase, Phase::Listening { .. } | Phase::Transcribing)
+        matches!(
+            self.phase,
+            Phase::Listening { .. } | Phase::Transcribing | Phase::Rewriting
+        )
     }
 
     /// The dictate key went down.
     pub fn press(&mut self, now: Instant) -> Option<Command> {
         match self.phase {
             Phase::Idle => Some(self.start(Hold::Held(now))),
+            _ => self.press_again(false),
+        }
+    }
+
+    /// The command key went down. `provider` rewrites the selection; without
+    /// one, the overlay says to choose one.
+    pub fn press_command(&mut self, now: Instant, provider: Option<Provider>) -> Option<Command> {
+        match self.phase {
+            Phase::Idle => self.start_command(Hold::Held(now), provider),
+            _ => self.press_again(true),
+        }
+    }
+
+    /// The key went down during a dictation, or a command when `command`.
+    /// Only the key that started it finishes a hands-free one.
+    fn press_again(&mut self, command: bool) -> Option<Command> {
+        match self.phase {
             Phase::Listening {
                 hold: Hold::HandsFree,
                 ..
-            } => Some(self.stop()),
+            } if self.command.is_some() == command => Some(self.stop()),
             // A held key cannot go down again; the text is already coming.
-            Phase::Listening {
-                hold: Hold::Held(_),
-                ..
-            }
-            | Phase::Transcribing
-            | Phase::Pasting
-            | Phase::Cancelling => None,
+            _ => None,
         }
     }
 
@@ -253,8 +370,17 @@ impl Dictation {
     pub fn toggle(&mut self) -> Option<Command> {
         match self.phase {
             Phase::Idle => Some(self.start(Hold::HandsFree)),
-            Phase::Listening { .. } => Some(self.stop()),
-            Phase::Transcribing | Phase::Pasting | Phase::Cancelling => None,
+            Phase::Listening { .. } if self.command.is_none() => Some(self.stop()),
+            _ => None,
+        }
+    }
+
+    /// Starts or finishes a hands-free command, as `monday command` does.
+    pub fn toggle_command(&mut self, provider: Option<Provider>) -> Option<Command> {
+        match self.phase {
+            Phase::Idle => self.start_command(Hold::HandsFree, provider),
+            Phase::Listening { .. } if self.command.is_some() => Some(self.stop()),
+            _ => None,
         }
     }
 
@@ -266,6 +392,16 @@ impl Dictation {
                 self.show(Some(Pill::Cancelled));
                 Some(Command::CancelDictation)
             }
+            Phase::Rewriting if self.command.as_ref().is_some_and(|run| run.rewriting) => {
+                self.phase = Phase::Cancelling;
+                self.show(Some(Pill::Cancelled));
+                Some(Command::CancelRewrite)
+            }
+            // Only the selection is still coming, and it will be ignored.
+            Phase::Rewriting => {
+                self.end(Pill::Cancelled);
+                None
+            }
             Phase::Idle | Phase::Pasting | Phase::Cancelling => None,
         }
     }
@@ -273,6 +409,123 @@ impl Dictation {
     fn start(&mut self, hold: Hold) -> Command {
         self.listen(hold, false);
         Command::StartDictation
+    }
+
+    fn start_command(&mut self, hold: Hold, provider: Option<Provider>) -> Option<Command> {
+        let Some(provider) = provider else {
+            self.end(Pill::NoCommandProvider);
+            return None;
+        };
+        self.command = Some(CommandRun {
+            id: self.next_run,
+            provider,
+            reading: false,
+            selection: None,
+            instruction: None,
+            rewriting: false,
+        });
+        self.next_run += 1;
+        self.listen(hold, false);
+        Some(Command::StartInstruction)
+    }
+
+    /// The selection should be read now, once the shortcut's keys are up:
+    /// returns the run to read it for, once per run.
+    pub fn selection_wanted(&mut self) -> Option<u32> {
+        if matches!(self.phase, Phase::Idle | Phase::Cancelling | Phase::Pasting) {
+            return None;
+        }
+        let run = self.command.as_mut().filter(|run| !run.reading)?;
+        run.reading = true;
+        Some(run.id)
+    }
+
+    /// The selection of run `run` was read, in `window`.
+    pub fn selected(
+        &mut self,
+        run: u32,
+        selected: Selected,
+        window: Option<Target>,
+    ) -> Option<Command> {
+        if !self.can_cancel()
+            || self
+                .command
+                .as_ref()
+                .is_none_or(|current| current.id != run)
+        {
+            return None;
+        }
+        let pill = match selected {
+            Selected::Text(text) => {
+                if let Some(run) = &mut self.command {
+                    run.selection = Some((text, window));
+                }
+                return self.rewrite();
+            }
+            Selected::Nothing => Pill::NoSelection,
+            Selected::Unreadable(why) => Pill::SelectionUnreadable { why },
+        };
+        if self.phase == Phase::Rewriting {
+            self.end(pill);
+            None
+        } else {
+            // Still listening: stop that, and say why.
+            self.phase = Phase::Cancelling;
+            self.show(Some(pill));
+            Some(Command::CancelDictation)
+        }
+    }
+
+    /// Asks for the rewrite once the instruction and the selection are in.
+    fn rewrite(&mut self) -> Option<Command> {
+        if self.phase != Phase::Rewriting {
+            return None;
+        }
+        let run = self.command.as_mut().filter(|run| !run.rewriting)?;
+        let (Some((selection, _)), Some(instruction)) = (&run.selection, &run.instruction) else {
+            return None;
+        };
+        run.rewriting = true;
+        Some(Command::Rewrite {
+            provider: run.provider.clone(),
+            selection: selection.clone(),
+            instruction: instruction.clone(),
+        })
+    }
+
+    /// Follows the engine's rewrite. Returns the rewrite to paste.
+    pub fn apply_rewrite(&mut self, event: &RewriteEvent) -> Option<Next> {
+        if !self.command.as_ref().is_some_and(|run| run.rewriting) {
+            return None;
+        }
+        // The end of a rewrite cancelled here. Its text is dropped.
+        if self.phase == Phase::Cancelling {
+            self.phase = Phase::Idle;
+            self.command = None;
+            return None;
+        }
+        match event {
+            RewriteEvent::Done(rewritten) => {
+                let window = self
+                    .command
+                    .take()
+                    .and_then(|run| run.selection)
+                    .and_then(|(_, window)| window);
+                self.keep(rewritten.text.clone());
+                Some(Next::Paste {
+                    text: self.pasting(),
+                    into: Destination::Window(window),
+                })
+            }
+            RewriteEvent::Cancelled => {
+                self.end(Pill::Cancelled);
+                None
+            }
+            RewriteEvent::Failed(_) => {
+                self.end(Pill::RewriteFailed);
+                None
+            }
+        }
     }
 
     fn stop(&mut self) -> Command {
@@ -289,8 +542,9 @@ impl Dictation {
         }));
     }
 
-    /// Follows the engine. Returns the text to paste, once there is some.
-    pub fn apply(&mut self, event: &DictationEvent) -> Option<String> {
+    /// Follows the engine. Returns the text to paste, or for a command
+    /// the rewrite to ask for, once there is one.
+    pub fn apply(&mut self, event: &DictationEvent) -> Option<Next> {
         match event {
             DictationEvent::Listening { loading } => {
                 if let Phase::Listening { hold, .. } = self.phase {
@@ -313,18 +567,30 @@ impl Dictation {
             DictationEvent::Done { .. } | DictationEvent::Cancelled | DictationEvent::Failed(_)
                 if self.phase == Phase::Cancelling =>
             {
-                self.phase = Phase::Idle;
+                if !self.command.as_ref().is_some_and(|run| run.rewriting) {
+                    self.phase = Phase::Idle;
+                    self.command = None;
+                }
             }
             // No dictation is waiting for an end.
             DictationEvent::Done { .. } | DictationEvent::Cancelled | DictationEvent::Failed(_)
-                if !self.can_cancel() => {}
+                if !matches!(self.phase, Phase::Listening { .. } | Phase::Transcribing) => {}
             DictationEvent::Done { text } => {
                 let text = text.trim();
                 if text.is_empty() {
                     self.end(Pill::Silence);
+                } else if let Some(run) = &mut self.command {
+                    run.instruction = Some(text.to_owned());
+                    let to = Recipient::of(&run.provider);
+                    self.phase = Phase::Rewriting;
+                    self.show(Some(Pill::Rewriting { to }));
+                    return self.rewrite().map(Next::Send);
                 } else {
                     self.keep(text.to_owned());
-                    return Some(self.pasting());
+                    return Some(Next::Paste {
+                        text: self.pasting(),
+                        into: Destination::Focused,
+                    });
                 }
             }
             // The engine cancelled it: a recording started.
@@ -401,6 +667,8 @@ impl Dictation {
             Pasted::Refused => Pill::NotPasted,
             Pasted::KeysHeld => Pill::KeysHeld,
             Pasted::NoClipboard => Pill::NoClipboard,
+            Pasted::WindowChanged => Pill::WindowChanged,
+            Pasted::UnknownWindow => Pill::UnknownWindow,
         });
     }
 
@@ -413,6 +681,7 @@ impl Dictation {
 
     fn end(&mut self, pill: Pill) {
         self.phase = Phase::Idle;
+        self.command = None;
         self.show(Some(pill));
     }
 
@@ -426,6 +695,9 @@ impl Dictation {
 
 #[cfg(test)]
 mod tests {
+    use monday_core::notes::{Author, ProviderKind};
+    use monday_core::rewrite::{RewriteError, Rewritten};
+
     use super::*;
 
     fn later(ms: u64) -> Instant {
@@ -450,7 +722,10 @@ mod tests {
             d.apply(&DictationEvent::Done {
                 text: " Book the flights to Lisbon. ".into()
             }),
-            Some("Book the flights to Lisbon.".into())
+            Some(Next::Paste {
+                text: "Book the flights to Lisbon.".into(),
+                into: Destination::Focused,
+            })
         );
         assert_eq!(d.phase, Phase::Pasting);
         // Another press waits for the paste.
@@ -607,6 +882,160 @@ mod tests {
         d.clear();
         assert!(d.recent.is_empty());
         assert_eq!(d.paste_last(), None);
+    }
+
+    fn claude() -> Provider {
+        Provider::Claude { model: None }
+    }
+
+    fn rewritten(text: &str) -> RewriteEvent {
+        RewriteEvent::Done(Rewritten {
+            text: text.into(),
+            author: Author {
+                provider: ProviderKind::Claude,
+                model: None,
+            },
+        })
+    }
+
+    #[test]
+    fn a_command_rewrites_the_selection_once_both_are_in() {
+        let mut d = Dictation::default();
+        let now = Instant::now();
+        assert_eq!(
+            d.press_command(now, Some(claude())),
+            Some(Command::StartInstruction)
+        );
+        assert_eq!(d.release(now + TAP * 3), Some(Command::StopDictation));
+        let run = d.selection_wanted().unwrap();
+        assert_eq!(d.selection_wanted(), None);
+        // The instruction is in first; the rewrite waits for the selection.
+        assert_eq!(
+            d.apply(&DictationEvent::Done {
+                text: " make it shorter ".into()
+            }),
+            None
+        );
+        assert_eq!(
+            d.pill,
+            Some(Pill::Rewriting {
+                to: Recipient::Anthropic
+            })
+        );
+        assert!(d.can_cancel());
+        assert_eq!(
+            d.selected(run, Selected::Text("A long sentence.".into()), None),
+            Some(Command::Rewrite {
+                provider: Provider::Claude { model: None },
+                selection: "A long sentence.".into(),
+                instruction: "make it shorter".into(),
+            })
+        );
+        assert_eq!(
+            d.apply_rewrite(&rewritten("Short.")),
+            Some(Next::Paste {
+                text: "Short.".into(),
+                into: Destination::Window(None),
+            })
+        );
+        assert_eq!(d.phase, Phase::Pasting);
+        d.pasted(Pasted::UnknownWindow);
+        assert_eq!(d.pill, Some(Pill::UnknownWindow));
+        assert_eq!(d.recent[0].text, "Short.");
+        assert_eq!(d.recent[0].pasted, Some(Pasted::UnknownWindow));
+
+        // The selection may come first; then the instruction sends it.
+        let mut early = Dictation::default();
+        early.toggle_command(Some(claude()));
+        let run = early.selection_wanted().unwrap();
+        assert_eq!(early.selected(run, Selected::Text("Hi".into()), None), None);
+        early.toggle_command(Some(claude()));
+        assert!(matches!(
+            early.apply(&DictationEvent::Done {
+                text: "translate to French".into()
+            }),
+            Some(Next::Send(Command::Rewrite { .. }))
+        ));
+    }
+
+    #[test]
+    fn a_command_without_a_selection_or_provider_changes_nothing() {
+        let mut d = Dictation::default();
+        assert_eq!(d.press_command(Instant::now(), None), None);
+        assert_eq!(d.pill, Some(Pill::NoCommandProvider));
+        assert_eq!(d.phase, Phase::Idle);
+
+        assert_eq!(
+            d.toggle_command(Some(claude())),
+            Some(Command::StartInstruction)
+        );
+        let run = d.selection_wanted().unwrap();
+        assert_eq!(
+            d.selected(run, Selected::Nothing, None),
+            Some(Command::CancelDictation)
+        );
+        assert_eq!(d.pill, Some(Pill::NoSelection));
+        // The key waits for the engine to end the instruction.
+        assert_eq!(d.toggle_command(Some(claude())), None);
+        d.apply(&DictationEvent::Cancelled);
+        assert_eq!(d.phase, Phase::Idle);
+        assert_eq!(d.pill, Some(Pill::NoSelection));
+
+        // A selection read for an earlier run is ignored.
+        d.toggle_command(Some(claude()));
+        assert_eq!(d.selected(run, Selected::Text("old".into()), None), None);
+        let again = d.selection_wanted().unwrap();
+        assert_ne!(again, run);
+        d.toggle_command(Some(claude()));
+        d.apply(&DictationEvent::Done {
+            text: "shorter".into(),
+        });
+        assert_eq!(
+            d.selected(again, Selected::Unreadable(Pasted::NoTool), None),
+            None
+        );
+        assert_eq!(
+            d.pill,
+            Some(Pill::SelectionUnreadable {
+                why: Pasted::NoTool
+            })
+        );
+        assert!(d.recent.is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_rewrite_pastes_nothing() {
+        let rewriting = || {
+            let mut d = Dictation::default();
+            d.toggle_command(Some(claude()));
+            // The dictate key does not finish a command.
+            assert_eq!(d.press(Instant::now()), None);
+            assert_eq!(d.toggle(), None);
+            let run = d.selection_wanted().unwrap();
+            d.selected(run, Selected::Text("Hello.".into()), None);
+            d.toggle_command(Some(claude()));
+            d.apply(&DictationEvent::Done {
+                text: "shorter".into(),
+            });
+            d
+        };
+        let mut d = rewriting();
+        assert_eq!(d.cancel(), Some(Command::CancelRewrite));
+        assert_eq!(d.pill, Some(Pill::Cancelled));
+        assert_eq!(d.toggle_command(Some(claude())), None);
+        // Its late text is dropped.
+        assert_eq!(d.apply_rewrite(&rewritten("Hi.")), None);
+        assert_eq!(d.phase, Phase::Idle);
+        assert!(d.recent.is_empty());
+
+        let mut failed = rewriting();
+        failed.apply_rewrite(&RewriteEvent::Failed(RewriteError::Provider("down".into())));
+        assert_eq!(failed.pill, Some(Pill::RewriteFailed));
+        assert!(failed.pill.unwrap().is_problem());
+        assert!(failed.recent.is_empty());
+        // A stray end changes nothing.
+        failed.apply_rewrite(&RewriteEvent::Cancelled);
+        assert_eq!(failed.pill, Some(Pill::RewriteFailed));
     }
 
     #[test]

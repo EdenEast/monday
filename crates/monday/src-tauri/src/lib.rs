@@ -67,6 +67,8 @@ pub fn run() {
                     Some("toggle") => shell.toggle_recording(),
                     Some("pause") => shell.toggle_pause(),
                     Some("dictate") => shell.toggle_dictation(),
+                    Some("command") => shell.toggle_command(),
+
                     Some("cancel") => shell.cancel_dictation(),
                     Some("paste-last") => shell.paste_last(),
                     _ => shell.show_window(),

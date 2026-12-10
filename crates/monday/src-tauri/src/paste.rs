@@ -14,11 +14,24 @@
 //!
 //! Only the text is restored: an image on the clipboard is lost. Nor is it
 //! restored if something else was copied meanwhile: that is the user's now.
+//!
+//! Command mode (#82) also reads the selection: it presses the app's copy
+//! keys, which match its paste keys (Ctrl+Shift+C where Ctrl+Shift+V
+//! pastes, so a terminal is not sent Ctrl+C), takes what was copied, and
+//! puts the old clipboard text back. It notes the window in front, and
+//! pastes the rewrite only if that window is still in front.
 
 use std::time::Duration;
 
 use crate::dictation::Pasted;
 use crate::settings::{self, PasteApp, PasteWith};
+
+/// How long an app gets to copy its selection after the copy keys.
+#[cfg_attr(
+    not(any(windows, target_os = "linux")),
+    expect(dead_code, reason = "desktop only")
+)]
+const COPY_WITHIN: Duration = Duration::from_millis(500);
 
 /// How long the app gets to read the clipboard before the old text returns.
 /// Apps read it when they handle the keys, which can take a moment.
@@ -39,6 +52,29 @@ pub struct Paste {
     pub space: bool,
     /// Presses Enter after pasting.
     pub enter: bool,
+    /// Where the text may go.
+    pub into: Destination,
+}
+
+/// Where pasted text may go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// Whichever app has focus: a dictation goes where the user is typing.
+    Focused,
+    /// Only the window a command's selection came from, so a rewrite never
+    /// lands in another app. `None` when the desktop would not say which
+    /// window that was; then the text is only copied.
+    Window(Option<Target>),
+}
+
+/// The window in front, as far as the desktop tells: the window itself on
+/// Windows, the app on Linux, where compositors expose only that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target(platform::Window);
+
+/// The window in front now, if the desktop says.
+pub fn target() -> Option<Target> {
+    platform::window().map(Target)
 }
 
 /// Pastes on the calling thread, which it blocks for a moment.
@@ -47,7 +83,39 @@ pub fn paste(paste: &Paste) -> Pasted {
     if paste.space {
         text.push(' ');
     }
+    if let Destination::Window(from) = &paste.into {
+        let refused = match (from, target()) {
+            (Some(from), Some(now)) if *from == now => None,
+            (Some(_), _) => Some(Pasted::WindowChanged),
+            (None, _) => Some(Pasted::UnknownWindow),
+        };
+        if let Some(refused) = refused {
+            log::info!("command: the text stays copied: {refused:?}");
+            return match platform::paste(&text, PasteWith::CopyOnly, &[], false) {
+                Pasted::Copied => refused,
+                other => other,
+            };
+        }
+    }
     platform::paste(&text, paste.with, &paste.overrides, paste.enter)
+}
+
+/// What reading the selection found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selected {
+    Text(String),
+    /// The app copied nothing: no text was selected.
+    Nothing,
+    /// The copy keys could not be pressed, for the reason given.
+    Unreadable(Pasted),
+}
+
+/// Copies the selection in the app in front with its copy keys, and puts
+/// the clipboard back. Blocks the calling thread for up to a second or
+/// two. Also returns the window in front.
+pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Option<Target>) {
+    let (selected, window) = platform::read_selection(with, overrides);
+    (selected, window.map(Target))
 }
 
 /// Resolves the effective paste mode for the currently focused application.
@@ -115,6 +183,7 @@ mod platform {
     use windows_sys::Win32::Security::{
         GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
@@ -129,8 +198,11 @@ mod platform {
         IsWindowVisible,
     };
 
-    use super::{PasteApp, PasteWith, Pasted, SETTLE, dedup_sorted, resolve_with};
+    use super::{
+        COPY_WITHIN, PasteApp, PasteWith, Pasted, SETTLE, Selected, dedup_sorted, resolve_with,
+    };
 
+    const VK_C: VIRTUAL_KEY = 0x43;
     const VK_V: VIRTUAL_KEY = 0x56;
     /// Keys that change what the paste keys mean while held.
     const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN];
@@ -205,14 +277,7 @@ mod platform {
                 Pasted::NoClipboard
             };
         }
-        let saved = match clipboard.get_text() {
-            Ok(old) => Saved::Text(old),
-            Err(arboard::Error::ContentNotAvailable) => Saved::Empty,
-            Err(error) => {
-                log::warn!("could not read the clipboard: {error}");
-                Saved::Unknown
-            }
-        };
+        let saved = save(&mut clipboard);
         if !copy(&mut clipboard) {
             return Pasted::NoClipboard;
         }
@@ -229,6 +294,22 @@ mod platform {
             log::info!("the clipboard changed while pasting: it stays as it is");
             return Pasted::Sent;
         }
+        restore(&mut clipboard, saved);
+        Pasted::Sent
+    }
+
+    fn save(clipboard: &mut Clipboard) -> Saved {
+        match clipboard.get_text() {
+            Ok(old) => Saved::Text(old),
+            Err(arboard::Error::ContentNotAvailable) => Saved::Empty,
+            Err(error) => {
+                log::warn!("could not read the clipboard: {error}");
+                Saved::Unknown
+            }
+        }
+    }
+
+    fn restore(clipboard: &mut Clipboard, saved: Saved) {
         let restored = match saved {
             Saved::Text(old) => clipboard.set().exclude_from_history().text(old),
             Saved::Empty => clipboard.clear(),
@@ -237,7 +318,74 @@ mod platform {
         if let Err(error) = restored {
             log::warn!("could not put the clipboard back: {error}");
         }
-        Pasted::Sent
+    }
+
+    /// The window in front and its process, so a window handle reused by
+    /// another app is not taken for it.
+    pub type Window = (usize, u32);
+
+    pub fn window() -> Option<Window> {
+        let window = unsafe { GetForegroundWindow() };
+        if window.is_null() {
+            return None;
+        }
+        let mut process_id = 0;
+        unsafe { GetWindowThreadProcessId(window, &raw mut process_id) };
+        Some((window.addr(), process_id))
+    }
+
+    pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Option<Window>) {
+        // The copy keys must not mix with the shortcut's keys still held.
+        if !wait_for_keys_up() {
+            return (Selected::Unreadable(Pasted::KeysHeld), window());
+        }
+        let front = window();
+        let keys: &[VIRTUAL_KEY] = match resolve_with(with, overrides) {
+            PasteWith::CtrlShiftV => &[VK_CONTROL, VK_SHIFT, VK_C],
+            PasteWith::ShiftInsert => &[VK_CONTROL, VK_INSERT],
+            PasteWith::CtrlV | PasteWith::CopyOnly => &[VK_CONTROL, VK_C],
+        };
+        if blocked() {
+            return (Selected::Unreadable(Pasted::Blocked), front);
+        }
+        let mut clipboard = match Clipboard::new() {
+            Ok(clipboard) => clipboard,
+            Err(error) => {
+                log::error!("could not open the clipboard: {error}");
+                return (Selected::Unreadable(Pasted::NoClipboard), front);
+            }
+        };
+        let saved = save(&mut clipboard);
+        // Changes whenever anything is copied, even the same text again.
+        let before = unsafe { GetClipboardSequenceNumber() };
+        if !press(keys) {
+            log::error!("Windows refused the copy keys");
+            return (Selected::Unreadable(Pasted::Refused), front);
+        }
+        let since = Instant::now();
+        while unsafe { GetClipboardSequenceNumber() } == before {
+            if since.elapsed() > COPY_WITHIN {
+                return (Selected::Nothing, front);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        // The app may still hold the clipboard open while it writes.
+        let mut text = None;
+        for _ in 0..10 {
+            match clipboard.get_text() {
+                Ok(copied) => {
+                    text = Some(copied);
+                    break;
+                }
+                Err(arboard::Error::ContentNotAvailable) => break,
+                Err(_) => thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        restore(&mut clipboard, saved);
+        match text {
+            Some(text) if !text.trim().is_empty() => (Selected::Text(text), front),
+            _ => (Selected::Nothing, front),
+        }
     }
 
     fn is_down(key: VIRTUAL_KEY) -> bool {
@@ -434,7 +582,9 @@ mod platform {
     use std::time::{Duration, Instant};
 
     use super::linux_parse;
-    use super::{PasteApp, PasteWith, Pasted, SETTLE, dedup_sorted, resolve_with};
+    use super::{
+        COPY_WITHIN, PasteApp, PasteWith, Pasted, SETTLE, Selected, dedup_sorted, resolve_with,
+    };
 
     /// How long to wait for a compositor or X11 query before falling back to
     /// the global paste mode.
@@ -446,10 +596,79 @@ mod platform {
         None => "kdotool",
     };
 
+    /// How long to give the user to let go of the shortcut before the copy
+    /// keys, since Wayland does not tell Monday whether keys are held.
+    const KEYS_SETTLE: Duration = Duration::from_millis(250);
+
     /// Why a tool did not press the keys.
     enum Failure {
         Missing,
         Refused,
+    }
+
+    impl Failure {
+        fn pasted(&self) -> Pasted {
+            match self {
+                Self::Missing => Pasted::NoTool,
+                Self::Refused => Pasted::Refused,
+            }
+        }
+    }
+
+    /// The app in front: compositors name the app, not the window.
+    pub type Window = String;
+
+    pub fn window() -> Option<Window> {
+        focused_app()
+    }
+
+    pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Option<Window>) {
+        std::thread::sleep(KEYS_SETTLE);
+        let front = window();
+        // ydotool takes Linux key codes: Ctrl 29, Shift 42, C 46, Insert 110.
+        let (wtype, ydotool): (&[&str], &[&str]) = match resolve_with(with, overrides) {
+            PasteWith::CtrlShiftV => (
+                &[
+                    "-M", "ctrl", "-M", "shift", "-k", "c", "-m", "shift", "-m", "ctrl",
+                ],
+                &["29:1", "42:1", "46:1", "46:0", "42:0", "29:0"],
+            ),
+            PasteWith::ShiftInsert => (
+                &["-M", "ctrl", "-k", "Insert", "-m", "ctrl"],
+                &["29:1", "110:1", "110:0", "29:0"],
+            ),
+            PasteWith::CtrlV | PasteWith::CopyOnly => (
+                &["-M", "ctrl", "-k", "c", "-m", "ctrl"],
+                &["29:1", "46:1", "46:0", "29:0"],
+            ),
+        };
+        let old = read_clipboard();
+        // Emptied first, so text there now is what the app copied.
+        if let Err(error) = copy(None) {
+            log::error!("could not clear the clipboard with wl-copy: {error}");
+            return (Selected::Unreadable(Pasted::NoClipboard), front);
+        }
+        let pressed = run_either(wtype, ydotool);
+        let mut copied = None;
+        if pressed.is_ok() {
+            let since = Instant::now();
+            while since.elapsed() <= COPY_WITHIN {
+                copied = read_clipboard().filter(|text| !text.trim().is_empty());
+                if copied.is_some() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        if let Err(error) = copy(old.as_deref()) {
+            log::warn!("could not put the clipboard back: {error}");
+        }
+        let selected = match (pressed, copied) {
+            (Err(failure), _) => Selected::Unreadable(failure.pasted()),
+            (Ok(()), Some(text)) => Selected::Text(text),
+            (Ok(()), None) => Selected::Nothing,
+        };
+        (selected, front)
     }
 
     pub fn paste(text: &str, with: PasteWith, overrides: &[PasteApp], enter: bool) -> Pasted {
@@ -463,10 +682,7 @@ mod platform {
             return Pasted::Copied;
         }
         if let Err(failure) = keys(with) {
-            return match failure {
-                Failure::Missing => Pasted::NoTool,
-                Failure::Refused => Pasted::Refused,
-            };
+            return failure.pasted();
         }
         if enter {
             thread::sleep(Duration::from_millis(50));
@@ -841,10 +1057,20 @@ mod linux_parse {
 /// Dictation is desktop only for now.
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
-    use super::{PasteApp, PasteWith, Pasted};
+    use super::{PasteApp, PasteWith, Pasted, Selected};
+
+    pub type Window = ();
 
     pub fn paste(_: &str, _: PasteWith, _: &[PasteApp], _: bool) -> Pasted {
         Pasted::NoTool
+    }
+
+    pub fn window() -> Option<Window> {
+        None
+    }
+
+    pub fn read_selection(_: PasteWith, _: &[PasteApp]) -> (Selected, Option<Window>) {
+        (Selected::Unreadable(Pasted::NoTool), None)
     }
 
     pub fn focused_app() -> Option<String> {

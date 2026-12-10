@@ -22,6 +22,8 @@ use monday_core::audio::opus_file;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
 use monday_core::cleanup::{Cleaner, Style, Styling};
+use monday_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
+
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{DictationError, DictationEvent};
@@ -1536,16 +1538,28 @@ fn write_notes(meeting: MeetingId) -> Command {
     }
 }
 
-/// A stand-in for Ollama on this machine. Each chat request is answered
-/// with one summary point citing the first transcript line, and its body
-/// is kept for the test to read.
+/// A stand-in for Ollama on this machine. Each chat request's body is kept
+/// for the test to read, and answered with what `answer` makes of it.
 struct FakeOllama {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeOllama {
+    /// Answers with one summary point citing the first transcript line.
     fn start() -> Self {
+        Self::answering(|body| {
+            let line = body
+                .split('[')
+                .find_map(|part| part.split(']').next()?.parse::<u64>().ok())
+                .unwrap_or(0);
+            format!(
+                r#"{{"summary":[{{"text":"They counted.","sources":[{line}]}}],"decisions":[],"actions":[]}}"#
+            )
+        })
+    }
+
+    fn answering(answer: fn(&str) -> String) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1554,15 +1568,10 @@ impl FakeOllama {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
                 let body = read_request(&mut stream);
-                let line = body
-                    .split('[')
-                    .find_map(|part| part.split(']').next()?.parse::<u64>().ok())
-                    .unwrap_or(0);
+                let content = answer(&body);
                 seen.lock().unwrap().push(body);
-                let notes = format!(
-                    r#"{{"summary":[{{"text":"They counted.","sources":[{line}]}}],"decisions":[],"actions":[]}}"#
-                );
-                let reply = serde_json::json!({ "message": { "content": notes } }).to_string();
+                let reply = serde_json::json!({ "message": { "content": content } }).to_string();
+
                 let _ = std::io::Write::write_all(
                     &mut stream,
                     format!(
@@ -2090,4 +2099,113 @@ fn an_unused_speech_model_is_unloaded_when_asked() {
     );
     engine.shutdown().unwrap();
     assert_eq!(transcribers.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn an_instruction_gets_fixes_but_no_snippets_or_cleanup() {
+    use monday_core::word_list::{NewRule, RuleKind};
+    let setup = setup();
+    let models = FakeModels::default();
+    let cleanups = models.cleanups.clone();
+    let config = config(&setup, models).with_cleanup(Some(Style::default()));
+    let (engine, events) = Engine::start(config).unwrap();
+    let rule = |kind, heard: &str, write: &str| NewRule {
+        kind,
+        heard: vec![heard.into()],
+        write: write.into(),
+    };
+    let store = engine.store();
+    store
+        .add_word_rule(&rule(RuleKind::Fix, "two three", "2-3"))
+        .unwrap();
+    store
+        .add_word_rule(&rule(RuleKind::Snippet, "four", "Thanks, Alex"))
+        .unwrap();
+
+    engine.send(Command::StartInstruction).unwrap();
+    let seen = dictation(&events);
+    assert!(!seen.contains(&DictationEvent::Cleaning), "{seen:?}");
+    assert_eq!(
+        seen.last(),
+        Some(&DictationEvent::Done {
+            text: "one 2-3 four".into()
+        })
+    );
+    assert!(cleanups.lock().unwrap().is_empty());
+    engine.shutdown().unwrap();
+}
+
+fn rewrite_ended(events: &Receiver<Event>) -> RewriteEvent {
+    match until(events, |e| matches!(e, Event::Rewrite(_))).pop() {
+        Some(Event::Rewrite(end)) => end,
+        other => panic!("no rewrite ended: {other:?}"),
+    }
+}
+
+#[test]
+fn a_rewrite_sends_the_instruction_and_selection_and_returns_the_text() {
+    let setup = setup();
+    let ollama = FakeOllama::answering(|_| r#"{"text": "Ship Friday."}"#.into());
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+
+    engine
+        .send(Command::Rewrite {
+            provider: ollama.provider(),
+            selection: "We are going to ship on Friday, I think.\n".into(),
+            instruction: "make it shorter".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        rewrite_ended(&events),
+        RewriteEvent::Done(Rewritten {
+            text: "Ship Friday.\n".into(),
+            author: Author {
+                provider: ProviderKind::Ollama,
+                model: Some("fake-model".into()),
+            },
+        })
+    );
+    let requests = ollama.requests.lock().unwrap().clone();
+    let request: serde_json::Value = serde_json::from_str(&requests[0]).unwrap();
+    let message = request["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        message.starts_with("Instruction: make it shorter"),
+        "{message}"
+    );
+    assert!(message.contains("<text>\nWe are going to ship on Friday, I think.\n\n</text>"));
+    assert_eq!(request["format"]["required"], serde_json::json!(["text"]));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_rewrite_can_be_cancelled_and_a_bad_reply_fails() {
+    let setup = setup();
+    // Accepts the request and never answers.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent = Provider::Ollama {
+        url: format!("http://{}", listener.local_addr().unwrap()),
+        model: "slow".into(),
+    };
+    thread::spawn(move || {
+        let held: Vec<_> = listener.incoming().collect();
+        drop(held);
+    });
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    let rewrite = |provider: Provider| Command::Rewrite {
+        provider,
+        selection: "Hello.".into(),
+        instruction: "translate to French".into(),
+    };
+
+    engine.send(rewrite(silent)).unwrap();
+    engine.send(Command::CancelRewrite).unwrap();
+    assert_eq!(rewrite_ended(&events), RewriteEvent::Cancelled);
+
+    let chatty = FakeOllama::answering(|_| "Sure! Bonjour.".into());
+    engine.send(rewrite(chatty.provider())).unwrap();
+    assert!(matches!(
+        rewrite_ended(&events),
+        RewriteEvent::Failed(RewriteError::BadReply(_))
+    ));
+    engine.shutdown().unwrap();
 }

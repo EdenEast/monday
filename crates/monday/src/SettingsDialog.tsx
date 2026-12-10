@@ -501,6 +501,8 @@ function DictationPage({ settings, models, change, openModels }: {
 
       <CleanupSection dictation={dictation} model={models.cleanup} change={change} openModels={openModels} />
 
+      <CommandSection settings={settings} change={change} />
+
       <div className="settings-group">Memory</div>
       <div className="field">
         <div>
@@ -701,6 +703,63 @@ function CleanupSection({ dictation, model, change, openModels }: {
           onClick={() => restyle({ context: style.context === "email" ? "general" : "email" })} />
       </div>
 
+    </>
+  );
+}
+
+const commandChoices: { value: NotesChoice; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "ollama", label: "Ollama" },
+  { value: "claude", label: "Claude" },
+  { value: "codex", label: "Codex" },
+];
+
+/** Command mode (#82): which provider rewrites the selected text. */
+function CommandSection({ settings, change }: {
+  settings: Overview["settings"];
+  change: (change: SettingChange) => void;
+}) {
+  const { dictation, command, notes } = settings;
+  const choice = dictation.commandProvider;
+  const keys = settings.shortcuts !== "external" && command.keys !== ""
+    ? <>hold <kbd>{keyLabel(command.keys)}</kbd></>
+    : settings.shortcuts === "external"
+      ? <>press the key you bound to <code>monday command</code></>
+      : <>hold your Command shortcut (set it in Shortcuts)</>;
+  const detail = choice === "off"
+    ? "Command mode does nothing until you choose who rewrites."
+    : choice === "ollama"
+      ? notes.ollamaModel === null
+        ? "Choose an Ollama model in Meeting notes first. Command mode uses the same one."
+        : `Uses ${notes.ollamaModel}, the Ollama model chosen in Meeting notes.`
+      : choice === "claude"
+        ? "Uses your own claude command and Claude subscription."
+        : "Uses your own codex command and ChatGPT subscription.";
+
+  return (
+    <>
+      <div className="settings-group">Command mode</div>
+      <p className="settings-note">
+        Select text in any app, then {keys} and say how to change it, such as “make it shorter” or “translate to French”.
+        Monday pastes the rewrite over your selection. If another window comes in front meanwhile, the rewrite is only copied.
+      </p>
+      <div className="field">
+        <div>
+          <strong>Rewrite with</strong>
+          <small>{detail}</small>
+          {choice !== "off" && (
+            <small className="dest">
+              {dictation.commandRecipient !== null
+                ? <><Cloud size={13} aria-hidden="true" /> Your selected text and instruction are sent to {dictation.commandRecipient}</>
+                : <><Lock size={13} aria-hidden="true" /> Your selected text stays on this device</>}
+            </small>
+          )}
+        </div>
+        <select aria-label="Rewrite with" value={choice}
+          onChange={({ currentTarget }) => change({ kind: "commandProvider", choice: currentTarget.value as NotesChoice })}>
+          {commandChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </div>
     </>
   );
 }
@@ -984,6 +1043,7 @@ function ShortcutsPage({ settings, change, run }: {
     : settings.pause.capturing ? "pause"
     : settings.dictate.capturing ? "dictate"
     : settings.pasteLast.capturing ? "pasteLast"
+    : settings.command.capturing ? "command"
     : null;
   const [problem, setProblem] = useState<string>();
 
@@ -1082,6 +1142,17 @@ function ShortcutsPage({ settings, change, run }: {
           canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="paste-last"
           command="paste-last" problem={capturing === "pasteLast" ? problem : undefined} run={run} change={change} />
       </div>
+      <div className="field">
+        <div>
+          <strong>Command</strong>
+          <small>{mode !== "external"
+            ? "Select text, then hold this and say how to rewrite it. Tap to talk hands-free."
+            : "Select text, press this, say how to rewrite it, and press it again."}</small>
+        </div>
+        <ShortcutControl which="command" name="command" setting={settings.command} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="command"
+          command="command" problem={capturing === "command" ? problem : undefined} run={run} change={change} />
+      </div>
       {mode === "portal" && (
         <div className="field">
           <div>
@@ -1136,7 +1207,8 @@ function StoragePage({ settings, change, run }: {
       <div className="storage-note">
         <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
         <span>
-          Audio recordings, transcripts, dictation and speech models stay on this device. Dictation keeps no audio. Your last 10 dictations are kept as text in memory, and cleared when Monday quits. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider.
+          Audio recordings, transcripts, dictation and speech models stay on this device. Dictation keeps no audio. Your last 10 dictations are kept as text in memory, and cleared when Monday quits. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider, or choose a cloud provider for command mode.
+
         </span>
       </div>
     </>

@@ -115,6 +115,9 @@ function notPasted(pasted: Pasted | null): string | null {
     case "refused": return "Your desktop blocked the paste, so the text was left on the clipboard.";
     case "keysHeld": return "Keys were still held down, so the text was left on the clipboard.";
     case "noClipboard": return "Monday couldn’t use the clipboard.";
+    case "windowChanged": return "Another window came in front, so the rewrite was left on the clipboard.";
+    case "unknownWindow": return "Your desktop doesn’t say which window has focus, so the rewrite was left on the clipboard.";
+
     case "sent": case "copied": case null: return null;
   }
 }

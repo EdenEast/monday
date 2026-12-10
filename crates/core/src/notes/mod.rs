@@ -9,6 +9,8 @@
 //!   turns the model's JSON into notes. Both are pure, so they are tested
 //!   without a model.
 //! - [`write`] does the whole job for one meeting and stores the result.
+//! - [`ask`] sends one request to a provider. Rewriting a selection
+//!   ([`crate::rewrite`]) uses it too.
 //!
 //! Each transcript line goes to the model with its segment id, and each note
 //! comes back with the ids it is based on. Ids the meeting does not have are
@@ -443,6 +445,34 @@ pub(crate) struct Reply {
     pub model: Option<String>,
 }
 
+/// One request to a provider: fixed rules, the user's message, and the JSON
+/// schema the reply must follow.
+pub(crate) struct Ask<'a> {
+    pub system: &'a str,
+    pub message: &'a str,
+    pub schema: Value,
+    /// How long the model may take before the request fails.
+    pub timeout: Duration,
+}
+
+/// How long a model may take to write notes. Small models on a CPU are slow
+/// on long meetings.
+const NOTES_TIMEOUT: Duration = Duration::from_mins(30);
+
+/// Sends `ask` to `provider` and waits for its reply. Blocks until the model
+/// answers; `stop` abandons the request.
+pub(crate) fn ask(
+    provider: &Provider,
+    ask: &Ask<'_>,
+    stop: &AtomicBool,
+) -> Result<Reply, NotesError> {
+    match provider {
+        Provider::Ollama { url, model } => ollama::chat(url, model, ask, stop),
+        Provider::Claude { model } => cli::claude(model.as_deref(), ask, stop),
+        Provider::Codex { model } => cli::codex(model.as_deref(), ask, stop),
+    }
+}
+
 /// Writes notes for a `Ready` meeting and stores them, replacing any it
 /// had. `template` is recorded as the one `prompt` came from. Blocks until
 /// the model answers. `stop` abandons the work.
@@ -462,11 +492,17 @@ pub fn write(
         return Err(NotesError::NoTranscript);
     }
     let request = expand(prompt, &loaded.transcript());
-    let reply = match provider {
-        Provider::Ollama { url, model } => ollama::chat(url, model, &request, stop)?,
-        Provider::Claude { model } => cli::claude(model.as_deref(), &request, stop)?,
-        Provider::Codex { model } => cli::codex(model.as_deref(), &request, stop)?,
-    };
+    let reply = ask(
+        provider,
+        &Ask {
+            system: FORMAT,
+            message: &request,
+            schema: schema(),
+            timeout: NOTES_TIMEOUT,
+        },
+        stop,
+    )?;
+
     let known: Vec<SegmentId> = loaded.segments.iter().map(|s| s.id).collect();
     let notes = parse_reply(&reply.text, &known)?;
     if stop.load(Ordering::Relaxed) {

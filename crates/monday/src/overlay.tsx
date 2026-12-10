@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { AudioLines, Check, Clipboard, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
 import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { OverlayView, Pill } from "./bindings";
+import type { OverlayView, Pasted, Pill, Recipient } from "./bindings";
 
 const BARS = 7;
 /** Each bar's share of the level, so they do not move as one. */
@@ -93,6 +93,28 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
       return <Shell icon={<><AudioLines size={16} aria-hidden="true" /><span className="busy" /></>} label="Transcribing…" end={stop} />;
     case "cleaning":
       return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>} label="Tidying up…" end={stop} />;
+    case "rewriting":
+      return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>} label="Rewriting…"
+        hint={sentTo(pill.to)} end={stop} />;
+    case "noSelection":
+      return <Shell tone="warn" icon={<TriangleExclamationPoint size={16} aria-hidden="true" />} label="Select some text first"
+        hint="Nothing was changed. Select text, then use the command key." />;
+    case "selectionUnreadable":
+      return <Shell tone="warn" icon={<TriangleExclamationPoint size={16} aria-hidden="true" />} label="Couldn’t read the selection"
+        hint={unreadable(pill.why)} />;
+    case "noCommandProvider":
+      return <Shell tone="warn" icon={<TriangleExclamationPoint size={16} aria-hidden="true" />} label="Choose who rewrites first"
+        hint="Settings → Dictation → Command mode" />;
+    case "rewriteFailed":
+      return <Shell tone="warn" icon={<TriangleExclamationPoint size={16} aria-hidden="true" />} label="Couldn’t rewrite that"
+        hint="Your text was not changed. Try again." />;
+    case "windowChanged":
+      return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
+        hint="Another window came in front. Paste the rewrite yourself." />;
+    case "unknownWindow":
+      return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
+        hint="Monday can’t tell which window has focus here. Paste the rewrite yourself." />;
+
     case "pasted":
       return <Shell tone="ok" icon={<Check size={17} aria-hidden="true" />}
         label={`Paste sent · ${pill.words} ${pill.words === 1 ? "word" : "words"}`} />;
@@ -133,7 +155,29 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
   }
 }
 
+/** Where a rewrite's text goes, so a cloud provider is never a surprise. */
+function sentTo(to: Recipient): string {
+  switch (to) {
+    case "thisDevice": return "On this device";
+    case "anotherComputer": return "Sent to Ollama on another computer";
+    case "anthropic": return "Sent to Anthropic";
+    case "openAi": return "Sent to OpenAI";
+  }
+}
+
+/** Why the copy keys could not be pressed. */
+function unreadable(why: Pasted): string {
+  switch (why) {
+    case "blocked": return "That app runs as administrator. Nothing was changed.";
+    case "noTool": return "Install wtype or ydotool. Nothing was changed.";
+    case "keysHeld": return "Keys were still held down. Nothing was changed.";
+    case "noClipboard": return "The clipboard couldn’t be used. Nothing was changed.";
+    default: return "Your desktop blocked the copy keys. Nothing was changed.";
+  }
+}
+
 function Shell({ icon, label, hint, end, tone }: {
+
   icon: ReactNode;
   label: string;
   hint?: string;

@@ -67,7 +67,15 @@ unloadSpeechModel: number | null,
 /**
  * Tidies dictations with S1-mini, once it is downloaded.
  */
-cleanup: boolean, cleanupStyle: CleanupStyle, };
+cleanup: boolean, cleanupStyle: CleanupStyle, 
+/**
+ * Who rewrites selected text in command mode.
+ */
+commandProvider: NotesChoice, 
+/**
+ * Who receives the selected text, when it leaves the device.
+ */
+commandRecipient: string | null, };
 
 export type ExportFormat = "markdown" | "text";
 
@@ -194,7 +202,7 @@ export type NoteItem = { text: string, sources: number[], };
 export type NoteKind = "summary" | "decision" | "action";
 
 /**
- * Who writes meeting notes.
+ * Who writes meeting notes, or rewrites text in command mode.
  */
 export type NotesChoice = "off" | "ollama" | "claude" | "codex";
 
@@ -302,12 +310,12 @@ export type PasteWith = "ctrlV" | "ctrlShiftV" | "shiftInsert" | "copyOnly";
 /**
  * How pasting went.
  */
-export type Pasted = "sent" | "copied" | "blocked" | "noTool" | "refused" | "keysHeld" | "noClipboard";
+export type Pasted = "sent" | "copied" | "blocked" | "noTool" | "refused" | "keysHeld" | "noClipboard" | "windowChanged" | "unknownWindow";
 
 /**
  * What the overlay shows.
  */
-export type Pill = { "kind": "listening", handsFree: boolean, loading: boolean, } | { "kind": "transcribing" } | { "kind": "cleaning" } | { "kind": "pasted", words: number, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" };
+export type Pill = { "kind": "listening", handsFree: boolean, loading: boolean, } | { "kind": "transcribing" } | { "kind": "cleaning" } | { "kind": "rewriting", to: Recipient, } | { "kind": "pasted", words: number, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "noSelection" } | { "kind": "selectionUnreadable", why: Pasted, } | { "kind": "noCommandProvider" } | { "kind": "rewriteFailed" } | { "kind": "windowChanged" } | { "kind": "unknownWindow" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" };
 
 /**
  * Text in a prompt that is replaced when notes are written.
@@ -334,6 +342,11 @@ export type Processing = { meeting: number,
  */
 progress: number, };
 
+/**
+ * Who a rewrite is sent to, for the overlay to say.
+ */
+export type Recipient = "thisDevice" | "anotherComputer" | "anthropic" | "openAi";
+
 export type Recording = { meeting: number, paused: boolean, 
 /**
  * Time recorded when this was sent, pauses excluded.
@@ -348,7 +361,7 @@ remind: boolean, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -369,6 +382,10 @@ shortcutsError: string | null,
  */
 mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, dictate: ShortcutSetting, pasteLast: ShortcutSetting, 
 /**
+ * Rewrites the selected text as a spoken instruction asks (#82).
+ */
+command: ShortcutSetting, 
+/**
  * Portal-managed shortcut that cancels dictation on Wayland.
  */
 cancel: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, 
@@ -385,7 +402,7 @@ chimes: boolean,
  */
 consentReminder: boolean, };
 
-export type ShortcutName = "record" | "pause" | "dictate" | "pasteLast";
+export type ShortcutName = "record" | "pause" | "dictate" | "pasteLast" | "command";
 
 export type ShortcutSetting = { keys: string, defaultKeys: string, 
 /**
