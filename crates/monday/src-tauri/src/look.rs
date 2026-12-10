@@ -7,7 +7,7 @@
     expect(dead_code, reason = "the icon and labels are the tray's")
 )]
 
-/// The tray icon's colour and shape, and its menu's words.
+/// The tray icon's tint and its menu's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
     Idle,
@@ -20,10 +20,8 @@ pub enum Look {
     Dictating,
 }
 
-/// The icon's width and height, in pixels.
-pub const ICON_SIZE: u32 = 32;
+const APP_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/icon.png");
 
-const IDLE_RGB: [u8; 3] = [0x9a, 0x9a, 0x9a];
 const RECORDING_RGB: [u8; 3] = [0xe5, 0x48, 0x4d];
 const BUSY_RGB: [u8; 3] = [0xf0, 0xa3, 0x3a];
 const PAUSED_RGB: [u8; 3] = [0x5b, 0x8d, 0xf6];
@@ -50,51 +48,24 @@ impl Look {
         matches!(self, Self::Recording | Self::Paused)
     }
 
-    /// The icon's pixels. Paused and dictating differ in shape, not only
-    /// colour, so they read at a glance and without colour vision.
-    pub fn rgba(self) -> Vec<u8> {
-        match self {
-            Self::Idle => dot(IDLE_RGB),
-            Self::Recording => dot(RECORDING_RGB),
-            Self::Paused => bars(PAUSED_RGB),
-            Self::Busy => dot(BUSY_RGB),
-            Self::Dictating => ring(DICTATING_RGB),
+    /// Monday's icon, with a status tint while active. Keep the source's
+    /// brightness and alpha so the M and rounded corners stay intact.
+    pub fn icon(self) -> tauri::image::Image<'static> {
+        let tint = match self {
+            Self::Idle => return APP_ICON.clone(),
+            Self::Recording => RECORDING_RGB,
+            Self::Paused => PAUSED_RGB,
+            Self::Busy => BUSY_RGB,
+            Self::Dictating => DICTATING_RGB,
+        };
+        let mut rgba = APP_ICON.rgba().to_vec();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            let brightness = pixel[0].max(pixel[1]).max(pixel[2]);
+            for (channel, tint) in pixel[..3].iter_mut().zip(tint) {
+                *channel = u8::try_from(u16::from(tint) * u16::from(brightness) / 255)
+                    .expect("a scaled colour channel fits in a byte");
+            }
         }
+        tauri::image::Image::new_owned(rgba, APP_ICON.width(), APP_ICON.height())
     }
-}
-
-/// A filled circle in the given colour.
-fn dot(rgb: [u8; 3]) -> Vec<u8> {
-    let center = f64::from(ICON_SIZE) / 2.0;
-    let radius_sq = (center - 2.0).powi(2);
-    pixels(rgb, |x, y| {
-        let (dx, dy) = (f64::from(x) + 0.5 - center, f64::from(y) + 0.5 - center);
-        dx * dx + dy * dy <= radius_sq
-    })
-}
-
-/// A circle's outline in the given colour.
-fn ring(rgb: [u8; 3]) -> Vec<u8> {
-    let center = f64::from(ICON_SIZE) / 2.0;
-    let outer = (center - 2.0).powi(2);
-    let inner = (center - 8.0).powi(2);
-    pixels(rgb, |x, y| {
-        let (dx, dy) = (f64::from(x) + 0.5 - center, f64::from(y) + 0.5 - center);
-        (inner..=outer).contains(&(dx * dx + dy * dy))
-    })
-}
-
-/// Two upright bars, the usual pause sign, in the given colour.
-fn bars(rgb: [u8; 3]) -> Vec<u8> {
-    pixels(rgb, |x, y| {
-        (4..28).contains(&y) && ((6..13).contains(&x) || (19..26).contains(&x))
-    })
-}
-
-/// Opaque where `inside` holds.
-fn pixels([r, g, b]: [u8; 3], inside: impl Fn(u32, u32) -> bool) -> Vec<u8> {
-    (0..ICON_SIZE)
-        .flat_map(|y| (0..ICON_SIZE).map(move |x| (x, y)))
-        .flat_map(|(x, y)| [r, g, b, if inside(x, y) { 255 } else { 0 }])
-        .collect()
 }

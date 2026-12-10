@@ -1,7 +1,6 @@
 //! Tray icon and its menu.
 
-use crate::look::{ICON_SIZE, Look};
-use tauri::image::Image;
+use crate::look::Look;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -37,7 +36,7 @@ impl Tray {
             .menu(&menu)
             .show_menu_on_left_click(false)
             .tooltip("Monday: idle")
-            .icon(image(Look::Idle))
+            .icon(Look::Idle.icon())
             .on_menu_event(|app, event| {
                 let Some(shell) = app.try_state::<Shell>() else {
                     return;
@@ -82,7 +81,7 @@ impl Tray {
     pub fn show(&self, look: Look, tooltip: &str, can_copy: bool) {
         let shown = self
             .icon
-            .set_icon(Some(image(look)))
+            .set_icon(Some(look.icon()))
             .and_then(|()| self.icon.set_tooltip(Some(tooltip)))
             .and_then(|()| self.toggle.set_text(look.toggle_label()))
             .and_then(|()| self.pause.set_text(look.pause_label()))
@@ -92,8 +91,4 @@ impl Tray {
             log::error!("could not update the tray icon: {error}");
         }
     }
-}
-
-fn image(look: Look) -> Image<'static> {
-    Image::new_owned(look.rgba(), ICON_SIZE, ICON_SIZE)
 }
