@@ -515,17 +515,17 @@ button.ts:hover,
   list-style: none;
 }
 .speaker-list li {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: var(--r-card);
   background: var(--bg);
   border: 1px solid var(--line);
 }
-.speaker-list input,
-.speaker-list select {
+.speaker-heading { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.speaker-expand { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--ink-2); font: 600 13.5px var(--sans); }
+.speaker-expand:hover { color: var(--accent); }
+.speaker-list form { min-width: 0; }
+.speaker-list input, .speaker-list select {
   font: inherit;
   color: var(--ink);
   background: var(--surface);
@@ -533,5 +533,12 @@ button.ts:hover,
   border-radius: var(--r-ctl);
   padding: 6px 10px;
 }
-.speaker-list input { width: 100%; }
-
+.speaker-list input { width: 100%; min-width: 0; }
+.speaker-details { padding-top: 14px; margin-top: 8px; border-top: 1px solid var(--line); }
+.speaker-example-nav { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+.speaker-example-nav .btn { min-width: 34px; min-height: 34px; padding: 6px; }
+.speaker-example-duration { margin-left: auto; font-variant-numeric: tabular-nums; }
+.speakers-view .speaker-sample-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); line-height: 1.6; font-size: 14px; margin: 12px 0; }
+.speaker-example-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.speaker-merge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; font-size: 12.5px; color: var(--ink-3); }
+.speaker-list select { max-width: 100%; min-width: 0; }

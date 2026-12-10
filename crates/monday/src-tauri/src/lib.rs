@@ -22,6 +22,7 @@
 mod chime;
 mod commands;
 mod dictation;
+mod examples;
 mod hotkeys;
 mod library;
 mod logging;
@@ -114,6 +115,8 @@ pub fn run() {
             commands::render,
             commands::save_meeting,
             commands::seek,
+            commands::play_example,
+            commands::back_to_meeting,
             commands::pause_playback,
             commands::resume_playback,
             commands::stop_playback,

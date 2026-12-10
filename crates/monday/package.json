@@ -8,6 +8,7 @@
     "dev": "vite --host 127.0.0.1 --port 1428 --strictPort",
     "build": "tsc --noEmit && vite build",
     "test:import": "node verify/import-ui.mjs",
+    "test:speakers": "node verify/speakers-ui.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

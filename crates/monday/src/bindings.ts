@@ -339,7 +339,9 @@ export type Playhead = { meeting: number, at: number,
 /**
  * False while paused.
  */
-playing: boolean, };
+playing: boolean, example: PlayingExample | null, };
+
+export type PlayingExample = { speaker: number, clip: SpeakerExample, returnTo: number | null, };
 
 export type Processing = { meeting: number, 
 /**
@@ -429,9 +431,18 @@ export type ShortcutsMode = "own" | "portal" | "external";
  */
 export type Speaker = { id: number, name: string, 
 /**
+ * Stable label, even after the speaker is named.
+ */
+label: string,
+/**
  * The name the user gave, if any. `name` falls back to "Speaker N".
  */
-givenName: string | null, };
+givenName: string | null, examples: Array<SpeakerExample>, };
+
+/**
+ * A real speech span, capped for identification, in meeting milliseconds.
+ */
+export type SpeakerExample = { segment: number, at: number, end: number, };
 
 /**
  * A speech model's id. Mirrors `monday_core::models::SpeechModel`, which

@@ -40,8 +40,11 @@ export const api = {
   render: (meeting: number, format: ExportFormat) => invoke<string>("render", { meeting, format }),
   /** The path saved to, or `null` if the dialog was closed. */
   saveMeeting: (meeting: number) => invoke<string | null>("save_meeting", { meeting }),
-  /** Puts the player at a point in a meeting. The overview's `playhead` says where it is. */
+  /** Plays the meeting normally, leaving any speaker example mode. */
   seek: (meeting: number, at: number, playing: boolean) => invoke<void>("seek", { meeting, at, playing }),
+  /** Bounds and source are resolved from stored speech. `at` scrubs within the example. */
+  playExample: (meeting: number, segment: number, at: number | null = null, playing = true) => invoke<void>("play_example", { meeting, segment, at, playing }),
+  backToMeeting: () => invoke<void>("back_to_meeting"),
   pausePlayback: () => invoke<void>("pause_playback"),
   resumePlayback: () => invoke<void>("resume_playback"),
   /** Leaves the meeting being listened to. */

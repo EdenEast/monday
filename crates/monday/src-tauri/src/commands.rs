@@ -331,10 +331,33 @@ pub fn save_meeting(
 }
 
 /// Puts the player `at` ms into a meeting, playing or paused. The overview
-/// says where it is.
+/// says where it is. This leaves any speaker example mode.
 #[tauri::command(async)]
 pub fn seek(shell: State<'_, Shell>, meeting: u64, at: u64, playing: bool) {
     shell.seek(MeetingId::new(meeting), Duration::from_millis(at), playing);
+}
+
+/// Play or scrub a stored speaker example. Bounds and source come from Rust.
+#[tauri::command(async)]
+pub fn play_example(
+    shell: State<'_, Shell>,
+    meeting: u64,
+    segment: u64,
+    at: Option<u64>,
+    playing: bool,
+) -> Result<(), String> {
+    shell.play_example(
+        MeetingId::new(meeting),
+        monday_core::meeting::SegmentId::new(segment),
+        at.map(Duration::from_millis),
+        playing,
+    )?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn back_to_meeting(shell: State<'_, Shell>) {
+    shell.back_to_meeting();
 }
 
 #[tauri::command(async)]
