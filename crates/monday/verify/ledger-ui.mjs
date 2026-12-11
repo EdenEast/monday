@@ -115,9 +115,20 @@ try {
   await page.getByText("62% · You can read now.", { exact: true }).waitFor();
   await page.getByText("Notes are written after speakers are found.", { exact: true }).waitFor();
 
-  // 6. Phone layout (360px): no horizontal overflow.
+  // 6. Phone layout (360px): no horizontal overflow, and Settings nav tabs do not overlap.
   await page.setViewportSize({ width: 360, height: 740 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator(".dnav button").first().waitFor();
+  const navOverlap = await page.evaluate(() => {
+    const rects = [...document.querySelectorAll(".dnav button")].map((el) => el.getBoundingClientRect());
+    for (let i = 1; i < rects.length; i++) {
+      if (rects[i].left < rects[i - 1].right - 0.5) return true;
+    }
+    return false;
+  });
+  assert.equal(navOverlap, false, "Settings nav buttons must not overlap on narrow screens");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
 
   assert.deepEqual(errors, []);
   console.log("Ledger UI passed: Paper/Night themes, Appearance & Theme Editor checks/fixes, Recording/Paused/Processing states, and phone layout.");

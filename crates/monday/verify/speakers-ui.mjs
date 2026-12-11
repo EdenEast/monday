@@ -116,13 +116,19 @@ try {
   await speakers.getByRole("combobox", { name: "Merge Speaker 2 into", exact: true }).selectOption("1");
   assert.deepEqual(await lastCall(), ["merge", 2, 1]);
 
-  // Narrow / phone layout: no horizontal overflow, bottom tabs work, and Show in transcript shows the goback strip.
+  // Narrow / phone layout: no horizontal overflow, Speakers only visible on its own tab, and Show in transcript shows the goback strip.
   await page.setViewportSize({ width: 360, height: 740 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  // On Transcript tab, the Speakers panel must be hidden.
+  assert.equal(await speakers.isVisible(), false);
+  await page.locator(".ptabs-bar").getByRole("button", { name: "Notes" }).click();
+  assert.equal(await speakers.isVisible(), false);
   await page.locator(".ptabs-bar").getByRole("button", { name: "Speakers" }).click();
   await speakers.waitFor();
+  assert.equal(await speakers.isVisible(), true);
   await speakers.getByRole("button", { name: "Show example of Speaker 1 in transcript at 0:00:10" }).click();
   await page.locator(".goback-strip").waitFor();
+  assert.equal(await speakers.isVisible(), false);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.deepEqual(errors, []);
   if (process.env.MONDAY_SPEAKERS_SHOT) await page.screenshot({ path: process.env.MONDAY_SPEAKERS_SHOT, animations: "disabled" });

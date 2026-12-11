@@ -55,7 +55,7 @@ impl Recorder {
 
 fn show(plugin: &PluginHandle<Wry>, look: Look, text: &str) {
     let shown = match look {
-        Look::Idle => plugin.run_mobile_plugin::<()>("hide", ()),
+        Look::Idle | Look::Dictating => plugin.run_mobile_plugin::<()>("hide", ()),
         Look::Recording | Look::Paused | Look::Busy => plugin.run_mobile_plugin(
             "show",
             Show {
