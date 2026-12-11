@@ -2,10 +2,9 @@
 // audio devices, models, or the user's data. Uses a private, ephemeral port.
 // npm run test:import (requires Edge, or: npx playwright install chromium)
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright";
 import { createServer } from "vite";
+import { launchBrowser } from "./browser.mjs";
 
 const mockApi = `
 const listeners = new Map();
@@ -51,8 +50,7 @@ const server = await createServer({ root, configFile: false, server: { host: "12
 let browser;
 try {
   await server.listen();
-  const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-  browser = await chromium.launch({ headless: true, ...(existsSync(edge) ? { executablePath: edge } : {}) });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));

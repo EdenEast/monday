@@ -7,7 +7,7 @@ import { notesConfigured, providerName } from "./notes";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
-import { clock, displayName, Highlight, Snippet } from "./text";
+import { clock, displayName, Highlight, Snippet, speakerColor } from "./text";
 import type { Line } from "./TranscriptLine";
 
 type SideTab = "matches" | "notes";
@@ -126,7 +126,7 @@ function NotesSurface({
           </Tabs>
         ) : showHead && (
           <div className="notes-head">
-            <h2 id="meeting-notes-title">Meeting notes</h2>
+            <h2 id="meeting-notes-title">Notes</h2>
             <span className="sp" />
             {canWriteNotes && configured && templatePicker}
             {closeButton}
@@ -172,9 +172,13 @@ function NotesSurface({
             </div>
 
             {notes ? (
-              <NotesContent notes={notes} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
+              <NotesContent notes={notes} speakers={detail.speakers} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
             ) : (
-              <p className="notes-src notes-empty">No meeting notes yet.</p>
+              <p className="notes-src notes-empty">
+                {meeting.state.kind === "processing"
+                  ? "Notes are written after speakers are found."
+                  : "No meeting notes yet."}
+              </p>
             )}
           </>
         )}
@@ -261,8 +265,9 @@ function NotesResizeHandle({ width, min, max, resize }: {
   );
 }
 
-function NotesContent({ notes, terms, lineById, currentId, playing, openSource }: {
+function NotesContent({ notes, speakers, terms, lineById, currentId, playing, openSource }: {
   notes: MeetingNotes;
+  speakers: Detail["speakers"];
   terms: readonly Term[];
   lineById: ReadonlyMap<number, Line>;
   currentId: number | undefined;
@@ -294,7 +299,7 @@ function NotesContent({ notes, terms, lineById, currentId, playing, openSource }
                           {cited.length === 0 ? (
                             <span>No transcript reference</span>
                           ) : (
-                            cited.map(({ id, at, name }) => {
+                            cited.map(({ id, at, name, voice }) => {
                               const isCurrent = id === currentId;
                               return (
                                 <span key={id} className="note-cite">
@@ -306,7 +311,9 @@ function NotesContent({ notes, terms, lineById, currentId, playing, openSource }
                                       : <Play size={9} fill="currentColor" aria-hidden="true" />}
                                     {clock(at)}
                                   </button>
-                                  <span>{displayName(name)}</span>
+                                  <span className="note-owner" style={{ color: speakerColor(voice, speakers) }}>
+                                    {displayName(name)}
+                                  </span>
                                 </span>
                               );
                             })

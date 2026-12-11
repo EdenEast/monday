@@ -1,10 +1,9 @@
 // Runs the real App, MeetingPane and player against controlled native events.
 // Uses an ephemeral port, without devices, models, or the user's data.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright";
 import { createServer } from "vite";
+import { launchBrowser } from "./browser.mjs";
 
 const mockApi = `
 const listeners = new Map();
@@ -71,91 +70,61 @@ const server = await createServer({ root, configFile: false, logLevel: "error", 
 let browser;
 try {
   await server.listen();
-  const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-  browser = await chromium.launch({ headless: true, ...(existsSync(edge) ? { executablePath: edge } : {}) });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/src/api.ts", route => route.fulfill({ contentType: "application/javascript", body: mockApi }));
   await page.goto(server.resolvedUrls.local[0]);
-  await page.getByRole("heading", {name:"Speaker identification",exact:true}).waitFor();
-  const section = name => page.getByRole("tab",{name:new RegExp('^'+name)});
-  const speakers = page.locator('.speakers-view');
-  const expand = id => speakers.getByRole('button',{name:`Examples for Speaker ${id}`,exact:true});
-  const play = id => speakers.getByRole('button',{name:`Play example of Speaker ${id}`,exact:true});
-  const next = id => speakers.getByRole('button',{name:`Next example of Speaker ${id}`,exact:true});
-  const previous = id => speakers.getByRole('button',{name:`Previous example of Speaker ${id}`,exact:true});
-  const lastCall = () => page.evaluate(()=>window.speakerTest.calls.at(-1));
-  await section('Speakers').click();
-  assert.equal(await expand(1).getAttribute('aria-expanded'),'false');
-  assert.equal(await play(1).isVisible(),false);
-  assert.equal(await speakers.getByRole('textbox',{name:'Name of Speaker 1',exact:true}).isVisible(),true);
-  await expand(1).click();
-  await play(1).click();
-  const player=page.getByRole('group',{name:'Speaker example player',exact:true});
-  await player.waitFor();
-  assert.deepEqual(await lastCall(),['playExample',1,2,null,true]);
-  await page.getByText('Meeting saved at 00:40',{exact:true}).waitFor();
-  assert.equal(await player.getByRole('slider').getAttribute('min'),'10000');
-  assert.equal(await player.getByRole('slider').getAttribute('max'),'16000');
-  assert.equal(await player.getByRole('button',{name:'Forward 15 seconds',exact:true}).count(),0);
-  assert.equal(await player.getByRole('combobox',{name:'Playback speed',exact:true}).count(),0);
-  await page.evaluate(()=>window.speakerTest.move(12000));
-  await speakers.getByRole('button',{name:'Pause example of Speaker 1',exact:true}).waitFor();
-  await player.getByRole('button',{name:'Pause example',exact:true}).click();
-  await player.getByRole('button',{name:'Resume example',exact:true}).waitFor();
-  await player.getByRole('slider').evaluate(element=>{
-    element.value='13000'; element.dispatchEvent(new Event('change',{bubbles:true}));
-  });
-  await page.waitForFunction(()=>window.speakerTest.calls.at(-1)?.[3]===13000);
-  assert.deepEqual(await lastCall(),['playExample',1,2,13000,false]);
-  await player.getByRole('button',{name:'Resume example',exact:true}).click();
-  assert.deepEqual(await lastCall(),['resume']);
-  await next(1).click();
-  assert.deepEqual(await lastCall(),['playExample',1,5,null,true]);
-  await next(1).click();
-  await next(1).click();
-  assert.deepEqual(await lastCall(),['playExample',1,2,null,true]);
-  await previous(1).click();
-  assert.deepEqual(await lastCall(),['playExample',1,1,null,true]);
-  await next(1).click();
-  await speakers.getByRole('button',{name:/View example of Speaker 1 in transcript/}).click();
-  await page.waitForFunction(()=>document.querySelector('[data-segment="2"]')===document.activeElement);
-  assert.equal(await section('Transcript').getAttribute('aria-selected'),'true');
-  await player.getByRole('button',{name:'Resume example',exact:true}).waitFor();
-  await section('Speakers').click();
-  assert.equal(await expand(1).getAttribute('aria-expanded'),'true');
-  await expand(1).click();
-  assert.equal(await play(1).isVisible(),false);
-  assert.equal(await player.isVisible(),true);
-  await page.getByRole('button',{name:'Back to meeting',exact:true}).click();
-  const meetingPlayer=page.getByRole('group',{name:'Meeting player',exact:true});
-  await meetingPlayer.waitFor();
-  assert.equal(await meetingPlayer.getByRole('slider').inputValue(),'40000');
-  assert.equal(await meetingPlayer.getByRole('combobox',{name:'Playback speed'}).inputValue(),'175');
-  await expand(1).click();
-  await play(1).click();
-  await expand(2).click();
-  await play(2).click();
-  assert.deepEqual(await lastCall(),['playExample',1,4,null,true]);
-  assert.equal(await next(2).isDisabled(),true);
-  assert.equal(await previous(2).isDisabled(),true);
-  await page.evaluate(()=>window.speakerTest.finish());
-  await meetingPlayer.waitFor();
-  assert.equal(await meetingPlayer.getByRole('slider').inputValue(),'40000');
-  await expand(3).click();
-  await speakers.getByText('No audio example available.',{exact:true}).waitFor();
-  const name=speakers.getByRole('textbox',{name:'Name of Speaker 1',exact:true});
-  await name.fill('Alex'); await name.press('Enter');
-  assert.deepEqual(await lastCall(),['rename',1,'Alex']);
-  await speakers.getByRole('combobox',{name:'Merge Speaker 2 into',exact:true}).selectOption('1');
-  assert.deepEqual(await lastCall(),['merge',2,1]);
-  await page.setViewportSize({width:320,height:700});
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await play(1).click();
-  await player.waitFor();
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  assert.deepEqual(errors,[]);
-  if(process.env.MONDAY_SPEAKERS_SHOT) await page.screenshot({path:process.env.MONDAY_SPEAKERS_SHOT,animations:'disabled'});
-  console.log('Speakers integration passed: collapsed naming, arrow wrapping, explicit player mode, bounded scrubbing, pause/resume, transcript focus, retained expansion, meeting return, completion, merging, and narrow layout.');
+  await page.getByRole("heading", { name: "Speaker identification", exact: true }).waitFor();
+  const speakers = page.locator("aside.side.spks");
+  const lastCall = () => page.evaluate(() => window.speakerTest.calls.at(-1));
+
+  // Open the Ledger Speakers side panel on desktop beside the transcript and player.
+  await page.getByRole("button", { name: "Speakers", exact: true }).click();
+  await speakers.waitFor();
+
+  // Unnamed speakers open on paper with their name field and up to 3 examples visible.
+  assert.equal(await speakers.getByRole("textbox", { name: "Name of Speaker 1", exact: true }).isVisible(), true);
+  const firstPlay = speakers.getByRole("button", { name: "Play example of Speaker 1", exact: true }).first();
+  await firstPlay.click();
+  assert.deepEqual(await lastCall(), ["playExample", 1, 2, null, true]);
+
+  // While an example plays, the meeting player stays visible and shows "Paused at 0:00:40".
+  const meetingPlayer = page.getByRole("group", { name: "Meeting player", exact: true });
+  await meetingPlayer.getByText("Paused at 0:00:40", { exact: true }).waitFor();
+  await page.evaluate(() => window.speakerTest.move(12000));
+  await speakers.getByRole("button", { name: "Pause example of Speaker 1", exact: true }).waitFor();
+  await speakers.getByText(/Playing 0:02 of 0:06/).waitFor();
+
+  // "Show in transcript" rings the line in the transcript without hiding Speakers.
+  await speakers.getByRole("button", { name: "Show example of Speaker 1 in transcript at 0:00:10" }).click();
+  assert.equal(await page.locator('.line[data-segment="2"]').getAttribute("data-highlighted"), "true");
+  assert.equal(await speakers.isVisible(), true);
+
+  // Speaker 3 has no audio examples.
+  await speakers.getByText("No audio example available.", { exact: true }).waitFor();
+
+  // Naming a speaker sends renameSpeaker.
+  const name = speakers.getByRole("textbox", { name: "Name of Speaker 1", exact: true });
+  await name.fill("Alex");
+  await name.press("Enter");
+  assert.deepEqual(await lastCall(), ["rename", 1, "Alex"]);
+
+  // Merging Speaker 2 into Speaker 1 via "Same person as…".
+  await speakers.locator("section").nth(1).getByRole("button", { name: "Same person as…" }).click();
+  await speakers.getByRole("combobox", { name: "Merge Speaker 2 into", exact: true }).selectOption("1");
+  assert.deepEqual(await lastCall(), ["merge", 2, 1]);
+
+  // Narrow / phone layout: no horizontal overflow, bottom tabs work, and Show in transcript shows the goback strip.
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator(".ptabs-bar").getByRole("button", { name: "Speakers" }).click();
+  await speakers.waitFor();
+  await speakers.getByRole("button", { name: "Show example of Speaker 1 in transcript at 0:00:10" }).click();
+  await page.locator(".goback-strip").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+  if (process.env.MONDAY_SPEAKERS_SHOT) await page.screenshot({ path: process.env.MONDAY_SPEAKERS_SHOT, animations: "disabled" });
+  console.log("Speakers integration passed: Ledger side panel, unnamed open on paper, example playback + Paused at, Show in transcript ring, naming, merging, and phone layout.");
 } finally { await browser?.close(); await server.close(); }

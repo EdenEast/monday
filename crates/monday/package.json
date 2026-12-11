@@ -10,6 +10,7 @@
     "test:import": "node verify/import-ui.mjs",
     "test:speakers": "node verify/speakers-ui.mjs",
     "test:redo": "node verify/redo-ui.mjs",
+    "test:ledger": "node verify/ledger-ui.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

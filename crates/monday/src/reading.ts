@@ -1,20 +1,15 @@
 /**
- * Reading preferences, stored locally in the webview.
+ * Reading typography preferences, stored locally in the webview.
  *
- * `readingOptions` is the one list of every choice: its stored value, its
- * label in Settings, and the CSS value it sets. Types, loading and the
- * Settings page all come from it.
+ * Colour themes live in `theme.ts` (Settings › Appearance). `readingOptions` is
+ * the single list of every typography choice: its stored value, its label in
+ * Settings, and the CSS value it sets.
  */
-type ReadingOption<V extends string | number> = { value: V; label: string; css?: string };
+type ReadingOption<V extends string | number> = { value: V; label: string; css: string };
 
 const interStack = '"Inter Variable", system-ui, sans-serif';
 
 export const readingOptions = {
-  theme: [
-    { value: "system", label: "System" },
-    { value: "light", label: "Light" },
-    { value: "dark", label: "Dark" },
-  ],
   font: [
     { value: "inter", label: "Inter", css: interStack },
     { value: "atkinson", label: "Atkinson", css: `"Atkinson Hyperlegible", ${interStack}` },
@@ -28,7 +23,7 @@ export const readingOptions = {
   ],
   lineSpacing: [
     { value: "compact", label: "Compact", css: "1.5" },
-    { value: "relaxed", label: "Relaxed", css: "1.75" },
+    { value: "relaxed", label: "Relaxed", css: "1.7" },
     { value: "loose", label: "Loose", css: "2" },
   ],
   lineWidth: [
@@ -40,18 +35,16 @@ export const readingOptions = {
 
 export type ReadingKey = keyof typeof readingOptions;
 export type ReadingPrefs = { -readonly [K in ReadingKey]: (typeof readingOptions)[K][number]["value"] };
-export type ThemeChoice = ReadingPrefs["theme"];
 
 export const defaultReadingPrefs: ReadingPrefs = {
-  theme: "system",
   font: "inter",
   textSize: 16,
   lineSpacing: "relaxed",
   lineWidth: "medium",
 };
 
-/** The CSS custom property each choice sets. Theme is set as `data-theme` instead. */
-const cssVariables: Record<Exclude<ReadingKey, "theme">, string> = {
+/** The CSS custom property each choice sets. */
+const cssVariables: Record<ReadingKey, string> = {
   font: "--read-font",
   textSize: "--read-size",
   lineSpacing: "--read-leading",
@@ -89,21 +82,10 @@ export function saveReadingPrefs(prefs: ReadingPrefs): void {
   }
 }
 
-function resolveTheme(theme: ThemeChoice): "light" | "dark" {
-  if (theme === "light" || theme === "dark") return theme;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 export function applyReadingPrefs(prefs: ReadingPrefs): void {
   const root = document.documentElement;
-  const resolved = resolveTheme(prefs.theme);
-  root.dataset.theme = resolved;
-  for (const [key, variable] of Object.entries(cssVariables) as [keyof typeof cssVariables, string][]) {
+  for (const [key, variable] of Object.entries(cssVariables) as [ReadingKey, string][]) {
     const css = readingOption(key, prefs[key])?.css;
     if (css !== undefined) root.style.setProperty(variable, css);
   }
-  // The window chrome takes the page's own background, as the theme defines it.
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  const background = getComputedStyle(root).getPropertyValue("--bg").trim();
-  if (meta && background) meta.content = background;
 }

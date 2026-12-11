@@ -1,23 +1,10 @@
-/* ---------- responsive ---------- */
+/* ---------- responsive (Ledger phone & tablet) ---------- */
 @media (max-width: 960px) {
   .livepanel { width: 300px; padding: 16px; }
+  .side.spks { width: 340px; }
 }
 @media (max-width: 820px) {
-  .app { grid-template-columns: 236px minmax(0, 1fr); }
-  .meeting-content.live-split { flex-direction: column; }
-  /* Stacked under the transcript, the panel scrolls rather than squeeze it out. */
-  .livepanel {
-    width: 100%;
-    max-height: 45%;
-    border-left: 0;
-    border-top: 1px solid var(--line);
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .live-split .transcript-pane { min-height: 40%; }
-  .livepanel .lp-card { flex: 1 1 220px; }
-  /* A full row of its own, so it neither stretches beside the timer nor squeezes it. */
-  .livepanel .lp-card.consent { flex: 1 0 100%; }
+  .app { grid-template-columns: 248px minmax(0, 1fr); }
   .dialog.settings {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -25,42 +12,104 @@
   }
   .dnav {
     border-right: 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--ln);
     flex-direction: row;
     align-items: center;
     overflow-x: auto;
-    /* Clears the dialog's close button, which sits at the end of this row. */
     padding: 10px 56px 10px 12px;
   }
   .dnav h2 { display: none; }
   .dnav button { width: auto; white-space: nowrap; }
-  /* Tabs scrolled under the close button are masked on both sides, not shown around it. */
   .dialog.settings .dialog-close {
     top: 12px;
     right: 12px;
-    background: var(--bg);
-    box-shadow: -14px 0 10px -2px var(--bg), 16px 0 0 4px var(--bg);
+    background: var(--side);
+    box-shadow: -14px 0 10px -2px var(--side), 16px 0 0 4px var(--side);
   }
   .field { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
+
 /* Repeats the main column's recording controls only where that column is hidden. */
 @media (min-width: 641px) {
   .dock[data-redundant] { display: none; }
 }
-.mobile-back { display: none; }
+
 @media (max-width: 640px) {
-  /* The list and the main column take turns. The banners stay on screen with either. */
   .app { grid-template-columns: minmax(0, 1fr); }
   .app[data-view="list"] { grid-template-rows: auto minmax(0, 1fr); }
   .app[data-view="list"] .main-col { display: contents; }
   .app[data-view="list"] .main-col > :not(.banners) { display: none; }
   .app[data-view="list"] .banners { order: -1; }
   .app[data-view="main"] .library { display: none; }
-  .mobile-back { display: grid; }
-  .head { padding: 14px 16px 0; }
-  .transcript { padding: 14px 16px 36px; }
-  .speakers-view, .notes-tab-view .notes-body { padding: 18px 16px 32px; }
-  .line { margin: 2px -8px; padding: 10px 8px; }
+
+  .ptop { display: flex; }
+  .mh { padding: 14px 16px 10px; }
+  .mh-actions { display: none; }
+  .title { font-size: 24px; }
+  .proc { margin: 10px 16px 0; }
+  .findbar { padding: 10px 16px; }
+  .transcript { padding: 8px 16px 24px; }
+
+  /* Phone transcript line: single column, name + time above text, 3px left rule, 8px gap. */
+  .line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    margin: 8px 0;
+    padding: 4px 8px 4px 12px;
+    border-left: 3px solid var(--c);
+  }
+  .line.unk { border-left-style: dashed; }
+  .line[data-current] { box-shadow: none; }
+  .line[data-highlighted="true"] { outline-offset: 4px; }
+  .line-meta {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    text-align: left;
+    border-right: 0;
+    padding: 0;
+  }
+  .speaker-name { text-align: left; }
+
+  /* Full-width side panels on phone tabs */
+  .side.spks {
+    width: 100%;
+    border-left: 0;
+    flex: 1;
+  }
+  .spks .nh { display: none; }
+  .spks section { padding: 14px 16px 14px 13px; }
+  .spks .who-field, .spks .ask .btn { height: 44px; }
+  /* 44px touch targets for phone links without extra layout space */
+  .spks .link-btn {
+    display: inline-block;
+    padding: 12px 0;
+    margin: -12px 0;
+    line-height: 20px;
+  }
+  .spks .merge-link { margin: -6px 0 4px; }
+
+  .livepanel {
+    width: 100%;
+    border-left: 0;
+    padding: 16px;
+  }
+  .notes-tab-view .notes-body { padding: 16px 16px 28px; }
+
+  /* Scrolled-away button sits in its own strip above the player on phone so it never covers text. */
+  .back-to-line {
+    position: static;
+    padding: 8px 16px;
+    background: var(--bg2);
+    border-top: 1px solid var(--ln);
+    pointer-events: auto;
+  }
+  .back-to-line .btn {
+    width: 100%;
+    height: 44px;
+    box-shadow: none;
+  }
+
   .dbody { padding: 18px 16px; }
   .welcome-settings { display: grid; }
 }

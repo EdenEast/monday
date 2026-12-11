@@ -1,86 +1,119 @@
+/* Ledger design language tokens.
+   Default values are Paper (light) and Night (dark); `theme.ts` overrides the
+   colour tokens on `:root` when the user picks or edits a theme. */
 :root {
-  --bg: #f5f3ee;
-  --surface: #fffefb;
-  --sunken: #ebe8e1;
-  --raised: #fffefb;
-  --ink: #1d1c19;
-  --ink-2: #45433d;
-  --ink-3: #5f5c55;
-  --line: #e3dfd6;
-  --line-2: #d3cec3;
-  --accent: #2f5d4a;
-  --accent-soft: #e2ebe4;
-  --accent-ink: #1f4334;
-  --accent-line: #b8cfc0;
-  --rec: #c63f2a;
-  --rec-soft: #f9e7e1;
-  --rec-ink: #8e2b1c;
-  --hl: #f4e3a6;
-  --hl-ink: inherit;
-  --hl-strong: #e0a526;
-  --hl-strong-ink: #1d1c19;
-  --hl-row: color-mix(in srgb, #f4e3a6 45%, transparent);
-  --strong: #1d1c19;
-  --on-strong: #f5f3ee;
-  --strong-line: #1d1c19;
-  --kbd-on-strong: #d9d5ca;
-  --kbd-on-strong-line: #6b675f;
-  --warn: #8a5614;
-  --warn-soft: #f8eed9;
-  --s1: #2f5d4a; --s1-bg: #dce9e0;
-  --s2: #634596; --s2-bg: #e9e2f3;
-  --s3: #8f521a; --s3-bg: #f3e6d4;
-  --s4: #1f5575; --s4-bg: #dceaf4;
-  --s5: #7d3650; --s5-bg: #f5e1e8;
-  --s6: #4e5921; --s6-bg: #e9edcf;
-  --shadow: 0 1px 2px rgba(40, 34, 20, .06), 0 6px 20px -10px rgba(40, 34, 20, .14);
-  --r-card: 10px;
-  --r-ctl: 8px;
+  /* Ledger surfaces */
+  --bg2: #fdfcf9;
+  --desk: #ebe8e0;
+  --side: #f2f0ea;
+  --sunk: #ebe8e0;
+
+  /* Ledger text & chrome */
+  --t: #1b1a17;
+  --t2: #5b574e;
+  --ln: #c9c4b8;
+  --ctl: #8a857a;
+
+  /* Ledger accent & state */
+  --ac: #2b4c7e;
+  --aci: #ffffff;
+  --acs: #e3e8f0;
+  --rec: #b8321f;
+  --reci: #ffffff;
+  --ok: #2b6142;
+  --unk: #7a766c;
+
+  /* Ledger speaker colours (sp0 is always You) */
+  --sp0: #4f5e00;
+  --sp1: #8a4b12;
+  --sp2: #634596;
+  --sp3: #a3243f;
+  --sp4: #185e58;
+  --sp5: #2d6a3e;
+
+  /* Typography & geometry */
+  --rc: 4px;
   --serif: "Newsreader Variable", Georgia, serif;
   --sans: "Inter Variable", system-ui, -apple-system, sans-serif;
   --read-font: "Inter Variable", system-ui, -apple-system, sans-serif;
   --read-size: 16px;
-  --read-leading: 1.75;
+  --read-leading: 1.7;
   --read-measure: 64ch;
+
+  /* Search & warning highlights (derived from Ledger tokens) */
+  --hl: #f4e3a6;
+  --hl-ink: inherit;
+  --hl-strong: #e0a526;
+  --hl-strong-ink: #1b1a17;
+  --hl-row: color-mix(in srgb, #f4e3a6 45%, transparent);
+  --warn: #8a5614;
+  --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--bg2));
+
+  /* Aliases for components still migrating to Ledger token names */
+  --bg: var(--desk);
+  --surface: var(--bg2);
+  --sunken: var(--sunk);
+  --raised: var(--bg2);
+  --ink: var(--t);
+  --ink-2: var(--t2);
+  --ink-3: var(--t2);
+  --line: var(--ln);
+  --line-2: var(--ctl);
+  --accent: var(--ac);
+  --accent-soft: var(--acs);
+  --accent-ink: var(--ac);
+  --accent-line: var(--ac);
+  --rec-soft: color-mix(in srgb, var(--rec) 12%, var(--bg2));
+  --rec-ink: var(--rec);
+  --strong: var(--ac);
+  --on-strong: var(--aci);
+  --strong-line: var(--ac);
+  --kbd-on-strong: var(--aci);
+  --kbd-on-strong-line: color-mix(in srgb, var(--aci) 45%, transparent);
+  --s1: var(--sp0); --s1-bg: color-mix(in srgb, var(--sp0) 14%, var(--bg2));
+  --s2: var(--sp1); --s2-bg: color-mix(in srgb, var(--sp1) 14%, var(--bg2));
+  --s3: var(--sp2); --s3-bg: color-mix(in srgb, var(--sp2) 14%, var(--bg2));
+  --s4: var(--sp3); --s4-bg: color-mix(in srgb, var(--sp3) 14%, var(--bg2));
+  --s5: var(--sp4); --s5-bg: color-mix(in srgb, var(--sp4) 14%, var(--bg2));
+  --s6: var(--sp5); --s6-bg: color-mix(in srgb, var(--sp5) 14%, var(--bg2));
+  --shadow: 0 8px 24px -10px rgba(0, 0, 0, .24);
+  --r-card: 6px;
+  --r-ctl: var(--rc);
+
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #1a1915;
-  --surface: #22211c;
-  --sunken: #15140f;
-  --raised: #2c2a24;
-  --ink: #efece4;
-  --ink-2: #c9c5ba;
-  --ink-3: #aaa69a;
-  --line: #322f28;
-  --line-2: #403c33;
-  --accent: #8fc5a8;
-  --accent-soft: #263a30;
-  --accent-ink: #c3e6d2;
-  --accent-line: #3d5c4b;
+  --bg2: #1f1e1b;
+  --desk: #121110;
+  --side: #1a1917;
+  --sunk: #2c2a26;
+  --t: #ece8df;
+  --t2: #aaa69a;
+  --ln: #3d3a34;
+  --ctl: #77736a;
+  --ac: #9db7e0;
+  --aci: #181715;
+  --acs: #26303f;
   --rec: #f07d65;
-  --rec-soft: #3d241d;
-  --rec-ink: #f6b3a3;
+  --reci: #181715;
+  --ok: #8cc9a4;
+  --unk: #8f8a7e;
+  --sp0: #c5dc6c;
+  --sp1: #e5b47c;
+  --sp2: #c3a8ef;
+  --sp3: #e59ab4;
+  --sp4: #7fd1c8;
+  --sp5: #96d4a3;
+
   --hl: #5c4914;
   --hl-ink: #fff6dc;
   --hl-strong: #e8b439;
   --hl-strong-ink: #1d1910;
   --hl-row: #332c19;
-  --strong: #36332b;
-  --on-strong: #f5f3ee;
-  --strong-line: #6a6456;
-  --kbd-on-strong: #d8d4c8;
-  --kbd-on-strong-line: #6a6456;
   --warn: #e5b47c;
-  --warn-soft: #382c1a;
-  --s1: #8fc5a8; --s1-bg: #263a30;
-  --s2: #c4aaec; --s2-bg: #322a40;
-  --s3: #e5b47c; --s3-bg: #3d2f1f;
-  --s4: #8ec3e8; --s4-bg: #203240;
-  --s5: #e6a8bc; --s5-bg: #3d2630;
-  --s6: #bfd186; --s6-bg: #2d331d;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 6px 20px -10px rgba(0, 0, 0, .55);
+  --warn-soft: color-mix(in srgb, var(--warn) 14%, var(--bg2));
+  --shadow: 0 12px 32px -12px rgba(0, 0, 0, .55);
+
   color-scheme: dark;
 }
-

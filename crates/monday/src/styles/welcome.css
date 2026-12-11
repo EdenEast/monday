@@ -1,4 +1,4 @@
-/* ---------- welcome screen ---------- */
+/* ---------- home / welcome screen (Ledger) ---------- */
 .welcome-pane {
   position: relative;
   flex: 1;
@@ -6,7 +6,7 @@
   display: grid;
   place-items: center;
   padding: 28px;
-  background: var(--surface);
+  background: var(--bg2);
   overflow: auto;
 }
 /* Shown at phone width, where the list and its Settings button are hidden. */
@@ -17,82 +17,97 @@
   right: 12px;
 }
 .welcome-in {
-  width: min(520px, 100%);
-  text-align: center;
-}
-.orb {
-  position: relative;
-  width: 120px;
-  height: 120px;
-  margin: 0 auto 26px;
   display: grid;
-  place-items: center;
-  color: var(--accent);
+  gap: 20px;
+  justify-items: center;
+  text-align: center;
+  width: min(460px, 100%);
 }
-.orb::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle, var(--accent-soft) 0 45%, transparent 46%),
-    repeating-radial-gradient(circle, transparent 0 13px, color-mix(in srgb, var(--accent) 12%, transparent) 13px 14px);
-}
-.orb img { position: relative; }
 .welcome-in h1 {
-  font: 500 38px/1.15 var(--serif);
-  letter-spacing: -.015em;
-  color: var(--ink);
+  font: 600 34px/1.1 var(--serif);
+  letter-spacing: -.01em;
+  color: var(--t);
 }
 .welcome-in p {
-  color: var(--ink-2);
-  margin: 12px auto 26px;
-  max-width: 420px;
-  font-size: 15.5px;
-  line-height: 1.6;
+  color: var(--t2);
+  font-size: 15px;
+  margin: 0;
 }
 .welcome-acts {
   display: flex;
   gap: 10px;
   justify-content: center;
+  align-items: center;
   flex-wrap: wrap;
 }
-.welcome-acts .rec-btn {
-  width: auto;
-  padding: 0 18px;
-  height: 42px;
-}
-.welcome-acts .btn {
-  height: 42px;
-  padding: 0 18px;
-  font-size: 14.5px;
-}
-.checks {
-  margin: 32px auto 0;
-  display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-.check {
+.bigrec {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 15px;
-  border: 1px solid var(--line);
-  background: transparent;
-  font-size: 13px;
-  color: var(--ink-2);
+  justify-content: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: var(--rc);
+  background: var(--ac);
+  color: var(--aci);
+  font: 600 17px var(--sans);
+  white-space: nowrap;
 }
-button.check:hover { background: var(--bg); color: var(--ink); }
-.check.borderless { border-color: transparent; }
-.check-dot {
-  width: 7px;
-  height: 7px;
+.bigrec:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ac) 88%, var(--t));
+}
+.bigrec .r {
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--rec);
+  box-shadow: 0 0 0 2px var(--aci);
+  flex: none;
 }
-.check-dot.warn { background: var(--warn); }
-
+.welcome-acts .btn {
+  height: 52px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+.checks {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  border-top: 1px solid var(--ln);
+}
+.check {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--ln);
+  background: transparent;
+  text-align: left;
+  color: var(--t);
+}
+button.check:hover {
+  background: color-mix(in srgb, var(--side) 70%, transparent);
+}
+.check strong {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+}
+.check .d {
+  display: block;
+  color: var(--t2);
+  font-size: 13px;
+}
+.check .ok {
+  color: var(--ok);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.check .ok.warn {
+  color: var(--t2);
+}

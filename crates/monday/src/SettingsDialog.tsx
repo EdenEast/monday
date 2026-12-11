@@ -1,18 +1,20 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
-import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Palette, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { AppearancePage, ThemeEditorView } from "./Appearance";
 import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
 import { keyLabel, megabytes, percent } from "./text";
+import { allThemesOf, NIGHT_THEME, PAPER_THEME, type AppearancePrefs, type ThemeDefinition } from "./theme";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "models" | "dictation" | "words" | "notes" | "templates" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "models" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
 
 type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
 /** Where the person is going when they leave the template editor. */
@@ -25,17 +27,20 @@ const navItems: readonly NavItem[] = [
   { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" /> },
   { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
   { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" /> },
+  { id: "appearance", label: "Appearance", icon: <Palette size={16} aria-hidden="true" /> },
   { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" /> },
   { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} aria-hidden="true" />, desktopOnly: true },
   { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true },
 ];
 
-export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, updateReading, run }: {
+export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, run }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   tab: SettingsTab;
   setTab: (tab: SettingsTab) => void;
   overview: Overview;
+  appearance: AppearancePrefs;
+  updateAppearance: (next: AppearancePrefs) => void;
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   run: Run;
@@ -44,6 +49,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, 
   const [edited, setEdited] = useState<EditedTemplate>();
   const [dirty, setDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState<Leave>();
+  const [themeEditor, setThemeEditor] = useState<{ draft: ThemeDefinition; isNew: boolean }>();
 
   function edit(template: EditedTemplate) {
     setEditing(template);
@@ -53,6 +59,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, 
 
   function applyLeave(target: Leave) {
     setEditing(undefined);
+    setThemeEditor(undefined);
     setDirty(false);
     setPendingNav(undefined);
     if (target.kind === "dialog") {
@@ -68,47 +75,88 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, 
     else applyLeave(target);
   }
 
+  function saveCustomTheme(saved: ThemeDefinition) {
+    const exists = appearance.customThemes.some((t) => t.id === saved.id);
+    const customThemes = exists
+      ? appearance.customThemes.map((t) => (t.id === saved.id ? saved : t))
+      : [...appearance.customThemes, saved];
+    updateAppearance({
+      ...appearance,
+      customThemes,
+      lightTheme: saved.base === "light" ? saved.id : appearance.lightTheme,
+      darkTheme: saved.base === "dark" ? saved.id : appearance.darkTheme,
+    });
+    setThemeEditor(undefined);
+  }
+
+  function deleteCustomTheme(id: string) {
+    const customThemes = appearance.customThemes.filter((t) => t.id !== id);
+    updateAppearance({
+      ...appearance,
+      customThemes,
+      lightTheme: appearance.lightTheme === id ? PAPER_THEME.id : appearance.lightTheme,
+      darkTheme: appearance.darkTheme === id ? NIGHT_THEME.id : appearance.darkTheme,
+    });
+    setThemeEditor(undefined);
+  }
+
   const visibleNav = navItems.filter((item) => !(overview.settings.mobile && item.desktopOnly));
   const activeTab: SettingsTab = visibleNav.some((item) => item.id === tab) ? tab : "notes";
 
   return (
     <Dialog open={open} onOpenChange={(wanted) => wanted ? setOpen(true) : requestLeave({ kind: "dialog" })}>
       <DialogBackdrop className="backdrop" />
-      <DialogContent className="dialog settings" data-agent-hidden="">
-        <nav className="dnav" aria-label="Settings sections">
-          <DialogTitle>Settings</DialogTitle>
-          {visibleNav.map((item) => (
-            <button key={item.id} type="button"
-              aria-current={activeTab === item.id ? "page" : undefined}
-              onClick={() => requestLeave({ kind: "tab", tab: item.id })}>
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
-        </nav>
+      <DialogContent className={themeEditor ? "dialog settings ed" : "dialog settings"} data-agent-hidden="">
+        {themeEditor ? (
+          <ThemeEditorView
+            initial={themeEditor.draft}
+            isNew={themeEditor.isNew}
+            allThemes={allThemesOf(appearance)}
+            onSave={saveCustomTheme}
+            onDelete={themeEditor.isNew ? undefined : deleteCustomTheme}
+            onCancel={() => setThemeEditor(undefined)}
+          />
+        ) : (
+          <>
+            <nav className="dnav" aria-label="Settings sections">
+              <DialogTitle>Settings</DialogTitle>
+              {visibleNav.map((item) => (
+                <button key={item.id} type="button"
+                  aria-current={activeTab === item.id ? "page" : undefined}
+                  onClick={() => requestLeave({ kind: "tab", tab: item.id })}>
+                  {item.icon}
+                  {item.label}
+                </button>
+              ))}
+            </nav>
 
-        <div className="dbody">
-          {open && (
-            editing !== undefined && activeTab === "templates" ? (
-              <TemplateEditor template={editing} setDirty={setDirty}
-                close={() => applyLeave({ kind: "editor" })}
-                cancel={() => requestLeave({ kind: "editor" })} />
-            ) : (
-              <SettingsPage
-                tab={activeTab}
-                overview={overview}
-                reading={reading}
-                updateReading={updateReading}
-                run={run}
-                edit={edit}
-                edited={edited}
-                openTab={(to) => requestLeave({ kind: "tab", tab: to })}
-              />
-            )
-          )}
-        </div>
+            <div className="dbody">
+              {open && (
+                editing !== undefined && activeTab === "templates" ? (
+                  <TemplateEditor template={editing} setDirty={setDirty}
+                    close={() => applyLeave({ kind: "editor" })}
+                    cancel={() => requestLeave({ kind: "editor" })} />
+                ) : (
+                  <SettingsPage
+                    tab={activeTab}
+                    overview={overview}
+                    appearance={appearance}
+                    updateAppearance={updateAppearance}
+                    openThemeEditor={(draft, isNew) => setThemeEditor({ draft, isNew })}
+                    reading={reading}
+                    updateReading={updateReading}
+                    run={run}
+                    edit={edit}
+                    edited={edited}
+                    openTab={(to) => requestLeave({ kind: "tab", tab: to })}
+                  />
+                )
+              )}
+            </div>
 
-        <DialogClose className="icon-btn dialog-close" aria-label="Close"><X size={16} aria-hidden="true" /></DialogClose>
+            <DialogClose className="icon-btn dialog-close" aria-label="Close"><X size={16} aria-hidden="true" /></DialogClose>
+          </>
+        )}
 
         <Confirm open={pendingNav !== undefined} setOpen={(isOpen) => { if (!isOpen) setPendingNav(undefined); }}
           title="Discard your changes?" action="Discard changes"
@@ -120,9 +168,12 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, reading, 
   );
 }
 
-function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited, openTab }: {
+function SettingsPage({ tab, overview, appearance, updateAppearance, openThemeEditor, reading, updateReading, run, edit, edited, openTab }: {
   tab: SettingsTab;
   overview: Overview;
+  appearance: AppearancePrefs;
+  updateAppearance: (next: AppearancePrefs) => void;
+  openThemeEditor: (draft: ThemeDefinition, isNew: boolean) => void;
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   run: Run;
@@ -160,6 +211,16 @@ function SettingsPage({ tab, overview, reading, updateReading, run, edit, edited
         <TemplateList settings={settings.notes} edit={edit} focus={edited}
           choose={(template) => change({ kind: "notesTemplate", template })} />
       </>
+    );
+  }
+  if (tab === "appearance") {
+    return (
+      <AppearancePage
+        appearance={appearance}
+        updateAppearance={updateAppearance}
+        openReading={() => openTab("reading")}
+        openEditor={openThemeEditor}
+      />
     );
   }
   if (tab === "reading") {
@@ -970,7 +1031,6 @@ function OllamaModelPicker({ settings, mobile, change }: {
 
 /** The Reading page's fields, in order. Each is a row of buttons over `readingOptions`. */
 const readingFields: readonly { key: ReadingKey; title: string; hint: string }[] = [
-  { key: "theme", title: "Theme", hint: "Warm paper in light mode, low-glare charcoal in dark." },
   { key: "font", title: "Font", hint: "Used for transcripts and meeting notes." },
   { key: "textSize", title: "Text size", hint: "Applies to transcripts and notes." },
   { key: "lineSpacing", title: "Line spacing", hint: "Space between lines in a turn." },
@@ -999,7 +1059,7 @@ function ReadingPage({ reading, updateReading }: {
           </span>
         </div>
         <div className="rpreview-col">
-          <div className="rpreview-who">Priya <span>05:26</span></div>
+          <div className="rpreview-who">Priya <span>0:05:26</span></div>
           <p>
             Before we start: the sync engine work slipped by about two weeks. I want that on the table early so we plan around it, rather than discovering it in March.
           </p>

@@ -1,21 +1,22 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator } from "@ui-sdk/react/menu";
-import { ChevronDown, ChevronUp, Search } from "lucide-react";
+import { AlignLeft, ChevronDown, ChevronUp, FileText, Mic, Pause, Play, Search, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
 import type { Detail, Hit, Overview, Redo, Term } from "./bindings";
 import { MeetingHeader, type MeetingTab } from "./MeetingHeader";
 import { dividerWidth, NotesDock, NotesTabPanel } from "./NotesDock";
 import { PlayerBar, usePlayhead } from "./PlayerBar";
-import { LivePanel } from "./Recording";
+import { LivePanel, RecordingControls } from "./Recording";
 import type { SettingsTab } from "./SettingsDialog";
 import { SpeakersPanel } from "./SpeakersPanel";
-import { clock, voiceKey } from "./text";
+import { clock, displayName, percent, shortClock } from "./text";
 import { PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
 
 export type NotesLayout = { open?: boolean; width?: number };
 
 const minNotesWidth = 280;
-const minSplitWidth = 640;
+const minSplitWidth = 680;
+const exactly = (at: number) => at;
 
 type Props = {
   overview: Overview;
@@ -46,19 +47,28 @@ export function MeetingPane({
   const { meeting, speakers, rows } = detail;
   const isLive = overview.recording?.meeting === meeting.id;
   const lines = useMemo(() => rows.filter((row): row is Line => row.kind === "line"), [rows]);
-  const voices = useMemo(() => [...new Map(lines.map((line) => [voiceKey(line.voice), line])).values()], [lines]);
   const lineById = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
 
+  // Phone tab state (Transcript | Notes | Speakers | Sources).
   const [tab, setTab] = useState<MeetingTab>("transcript");
-  // Choosing lines to transcribe or detect speakers in again: the first chosen, then the last or the end.
+  // Desktop right-panel state: Notes or Speakers (when not live).
+  const [speakersOpen, setSpeakersOpen] = useState(false);
+  // Line ringed in speaker colour via "Show in transcript", plus the speaker to return to on phone.
+  const [highlighted, setHighlighted] = useState<{ segment: number; speakerId: number }>();
+
+  // Choosing lines to transcribe or detect speakers in again.
   const [picking, setPicking] = useState<Picking>();
-  // The line whose menu is open, and the one being edited.
   const [lineMenuFor, setLineMenuFor] = useState<number>();
   const [editing, setEditing] = useState<number>();
   const stopEditing = useCallback(() => setEditing(undefined), []);
-  useEffect(() => { setPicking(undefined); setEditing(undefined); }, [meeting.id]);
+  useEffect(() => {
+    setPicking(undefined);
+    setEditing(undefined);
+    setHighlighted(undefined);
+    setSpeakersOpen(false);
+  }, [meeting.id]);
+
   const busy = overview.redoing.some((r) => r.meeting === meeting.id);
-  // A line can be edited or done again once the meeting is ready and nothing else changes it.
   const lineActions = !isLive && meeting.state.kind === "ready" && !busy && !picking;
   const picked = useMemo(() => {
     if (picking?.first === undefined) return [];
@@ -69,7 +79,6 @@ export function MeetingPane({
     return lines.slice(Math.min(from, to), Math.max(from, to) + 1);
   }, [picking, lines]);
   const pickedIds = useMemo(() => new Set(picked.map((line) => line.id)), [picked]);
-  // A click starts the stretch, then ends it; with "To the end" each click moves its start.
   const pickLine = useCallback((segment: number) => setPicking((now) => {
     if (!now) return now;
     const { redo, first, last, toEnd } = now;
@@ -81,17 +90,15 @@ export function MeetingPane({
     if (picking && pickedFirst && pickedLast) run(api.redo(meeting.id, picking.redo, [pickedFirst.id, pickedLast.id]));
     setPicking(undefined);
   }
-  const showSpeakers = tab === "speakers" && !isLive && speakers.length > 0;
+
   const [moving, setMoving] = useState<number>();
   const hasSearchHits = query.trim().length > 0 && hits.length > 0;
   const notesOnly = query.trim().length > 0 && hits.length === 0 && noteMatches > 0;
-  // A search shows its lines in the transcript, or the notes if only they match.
   useEffect(() => { if (query) setTab(notesOnly ? "notes" : "transcript"); }, [query, notesOnly]);
 
   const writingNotes = overview.writingNotes.includes(meeting.id);
   const notesError = overview.notesFailure?.meeting === meeting.id ? overview.notesFailure.error : undefined;
 
-  // The lines that decisions and action items cite, tagged with the first that cites them.
   const lineCitations = useMemo(() => {
     const map = new Map<number, CiteKind>();
     for (const { kind, items } of detail.notes?.sections ?? []) {
@@ -103,16 +110,6 @@ export function MeetingPane({
     return map;
   }, [detail.notes]);
 
-  // Every cited time, pinned on the player's timeline when not searching.
-  const citedTimes = useMemo(() => (detail.notes?.sections ?? []).flatMap(({ items }) =>
-    items.flatMap(({ sources }) => sources.flatMap((source) => lineById.get(source)?.at ?? []))), [detail.notes, lineById]);
-
-  const playerActivity = useMemo(
-    () => lines.map((line) => ({ at: line.at, weight: Math.max(1, line.text.length / 40) })),
-    [lines],
-  );
-
-  // The notes dock runs the full height beside the header and transcript, so it shares the pane's width.
   const content = useRef<HTMLElement>(null);
   const [contentWidth, setContentWidth] = useState(0);
   useLayoutEffect(() => {
@@ -126,26 +123,32 @@ export function MeetingPane({
   }, []);
 
   const canWriteNotes = !isLive && meeting.state.kind === "ready" && lines.length > 0;
-  const hasNotesPanel = !isLive && (canWriteNotes || detail.notes !== null || writingNotes || notesError !== undefined || hasSearchHits || notesOnly);
+  const hasNotesPanel = !isLive && (
+    canWriteNotes || meeting.state.kind === "processing" || detail.notes !== null
+    || writingNotes || notesError !== undefined || hasSearchHits || notesOnly
+  );
   const measured = contentWidth > 0;
-  const compactNotes = measured && contentWidth < minSplitWidth;
-  // On narrow screens notes move into the tab bar instead of a side dock.
-  const showNotesTab = compactNotes && hasNotesPanel;
-  const dockedNotes = measured && !compactNotes && hasNotesPanel;
-  const notesOpen = dockedNotes && (notesLayout.open ?? true);
+  const compact = measured && contentWidth < minSplitWidth;
+  const dockedDesktop = measured && !compact;
+  const notesOpen = dockedDesktop && !speakersOpen && hasNotesPanel && (notesLayout.open ?? true);
+  const desktopSpeakersOpen = dockedDesktop && !isLive && speakersOpen && speakers.length > 0;
+  const desktopSide: "notes" | "speakers" | "none" = desktopSpeakersOpen ? "speakers" : notesOpen ? "notes" : "none";
+
   const notesMax = Math.max(0, contentWidth - dividerWidth);
   const notesMin = Math.min(minNotesWidth, notesMax);
   const clampNotesWidth = (width: number) => Math.min(notesMax, Math.max(notesMin, width));
-  const notesWidth = clampNotesWidth(notesLayout.width ?? 380);
+  const notesWidth = clampNotesWidth(notesLayout.width ?? 340);
   const transcriptCovered = notesOpen && notesWidth === notesMax;
 
-  const viewingNotesTab = showNotesTab && tab === "notes";
-  const behindTranscript = showSpeakers || viewingNotesTab;
-  useEffect(() => {
-    if (!showNotesTab && tab === "notes") setTab("transcript");
-  }, [showNotesTab, tab]);
+  const viewingNotesTab = compact && !isLive && tab === "notes";
+  const viewingSpeakersTab = compact && !isLive && tab === "speakers" && speakers.length > 0;
+  const viewingSourcesTab = compact && isLive && tab === "sources";
+  const behindTranscript = viewingNotesTab || viewingSpeakersTab || viewingSourcesTab;
 
-  // Closing the notes gives focus to the button that shows them, once it is back on screen.
+  useEffect(() => {
+    if (!compact && tab !== "transcript") setTab("transcript");
+  }, [compact, tab]);
+
   const notesToggle = useRef<HTMLButtonElement>(null);
   const refocusToggle = useRef(false);
   function closeNotes() {
@@ -163,7 +166,6 @@ export function MeetingPane({
   const following = useRef(true);
   const ownScroll = useRef(false);
 
-  // The transcript stays laid out behind the Speakers and Notes tabs, so scroll and jumps hold.
   useLayoutEffect(() => {
     const element = pane.current;
     if (!element) return;
@@ -185,10 +187,19 @@ export function MeetingPane({
   const playhead = overview.playhead?.meeting === meeting.id ? overview.playhead : null;
   const lineAt = useCallback((at: number) => lines.findLast((line) => line.at <= at)?.id, [lines]);
   const playedLine = usePlayhead(playhead, lineAt);
-  const currentId = playhead?.example?.clip.segment ?? playedLine;
+  // When an example plays, keep the reading band on the meeting's paused line if returnTo is set.
+  const meetingLineId = useMemo(() => {
+    if (!playhead) return undefined;
+    if (playhead.example) {
+      return playhead.example.returnTo !== null ? lineAt(playhead.example.returnTo) : undefined;
+    }
+    return playedLine;
+  }, [playhead, playedLine, lineAt]);
+  const currentId = meetingLineId;
   const current = currentId === undefined ? undefined : lineById.get(currentId);
   const reading = useRef(true);
   const [away, setAway] = useState(false);
+  const exampleAt = usePlayhead(playhead?.example ? playhead : null, exactly) ?? playhead?.at ?? 0;
 
   function currentInView() {
     const row = pane.current?.querySelector(".line[data-current]")?.getBoundingClientRect();
@@ -215,7 +226,7 @@ export function MeetingPane({
     setTab("transcript");
     ownScroll.current = true;
     setActive(segment);
-    pane.current?.querySelector(`[data-segment="${segment}"]`)?.scrollIntoView({ block: "nearest" });
+    pane.current?.querySelector(`[data-segment="${segment}"]`)?.scrollIntoView({ block: "center" });
   }
 
   function openSource(segment: number) {
@@ -229,23 +240,25 @@ export function MeetingPane({
     }
   }
 
-  function openExampleSource(segment: number) {
-    // Keep the example paused while reading context, and do not follow its
-    // playback position over the line the user explicitly asked to read.
-    if (playhead?.example && playhead.playing) run(api.pausePlayback());
+  // "Show in transcript" from Speakers: rings the line without moving playback.
+  function openExampleSource(segment: number, speakerId: number) {
     reading.current = false;
-    openSource(segment);
+    setHighlighted({ segment, speakerId });
+    if (compact) {
+      focusSource.current = true;
+      setTab("transcript");
+      setActive(segment);
+    } else {
+      ownScroll.current = true;
+      setActive(segment);
+      pane.current?.querySelector(`[data-segment="${segment}"]`)?.scrollIntoView({ block: "center" });
+    }
   }
 
   const seek = useCallback((at: number, playing: boolean) => {
     reading.current = true;
     return api.seek(meeting.id, at, playing);
   }, [meeting.id]);
-
-  const exampleSegment = playhead?.example?.clip.segment;
-  const seekPlayer = useCallback((at: number, playing: boolean) =>
-    exampleSegment === undefined ? seek(at, playing) : api.playExample(meeting.id, exampleSegment, at, playing),
-  [exampleSegment, meeting.id, seek]);
 
   const play = useCallback((line: Line, heard: Heard) => {
     reading.current = true;
@@ -259,9 +272,7 @@ export function MeetingPane({
   }
 
   const startMoving = useCallback((segment: number) => setMoving((now) => (now === segment ? undefined : segment)), []);
-  /** Which match the active line is, or -1 when it is not one. */
   const found = hits.findIndex(({ segment }) => segment === active);
-  const hitTimes = useMemo(() => hits.map((hit) => hit.at), [hits]);
 
   function step(by: number) {
     const next = found < 0 ? hits.at(by > 0 ? 0 : -1) : hits[(found + by + hits.length) % hits.length];
@@ -269,6 +280,7 @@ export function MeetingPane({
   }
 
   const lastLineId = lines.at(-1)?.id;
+  const proc = overview.processing.find((p) => p.meeting === meeting.id);
   const notesProps = {
     overview,
     detail,
@@ -290,6 +302,11 @@ export function MeetingPane({
     run,
   };
 
+  const showPlayer = playhead !== null && !isLive;
+  const highlightedSpeaker = highlighted ? speakers.find((s) => s.id === highlighted.speakerId) : undefined;
+  const phoneGoBack = compact && highlighted && highlightedSpeaker && tab === "transcript";
+  const exampleClip = highlighted && playhead?.example?.speaker === highlighted.speakerId ? playhead.example : null;
+
   return (
     <main ref={content} className="meeting-pane">
       <div className="meeting-main" inert={transcriptCovered}>
@@ -297,25 +314,42 @@ export function MeetingPane({
           overview={overview}
           detail={detail}
           lines={lines}
-          voices={voices}
           isLive={isLive}
-          tab={tab}
-          setTab={setTab}
-          showNotesTab={showNotesTab}
-          noteMatches={noteMatches}
-          canShowNotes={dockedNotes && !notesOpen}
+          desktopSide={desktopSide}
+          toggleSpeakers={() => setSpeakersOpen((open) => !open)}
+          toggleNotes={() => {
+            if (speakersOpen) {
+              setSpeakersOpen(false);
+              setNotesLayout((layout) => ({ ...layout, open: true }));
+            } else {
+              setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }));
+            }
+          }}
+          hasNotesPanel={hasNotesPanel}
           notesToggle={notesToggle}
-          openNotes={() => setNotesLayout((layout) => ({ ...layout, open: true }))}
           browse={browse}
           run={run}
           say={say}
         />
 
-        <div className={isLive ? "meeting-content live-split" : "meeting-content"}>
+        <div className={isLive && dockedDesktop ? "meeting-content live-split" : "meeting-content"}>
           <div className="transcript-pane">
             <div className="transcript-stack">
-              {/* Kept laid out behind the Speakers and Notes tabs, so its scroll and jumps hold. */}
               <div className="transcript-view" inert={behindTranscript} data-behind={behindTranscript || undefined}>
+                {meeting.state.kind === "processing" && (
+                  <div className="proc" role="status">
+                    <div className="proc-row">
+                      <strong>Finding who said what</strong>
+                      <span>
+                        {proc ? `${percent(proc.progress)} · ` : ""}You can read now.
+                      </span>
+                    </div>
+                    <div className="pbar">
+                      <i style={{ width: `${Math.round((proc?.progress ?? 0.15) * 100)}%` }} />
+                    </div>
+                  </div>
+                )}
+
                 {hasSearchHits && (
                   <div className="findbar" role="group" aria-label="Matching lines">
                     <Search size={15} aria-hidden="true" />
@@ -362,7 +396,7 @@ export function MeetingPane({
                     onKeyDown={() => { ownScroll.current = true; }}
                     onScroll={({ currentTarget: at }) => {
                       following.current = at.scrollHeight - at.scrollTop - at.clientHeight < 80;
-                      if (ownScroll.current && playhead) {
+                      if (ownScroll.current && playhead && !playhead.example) {
                         reading.current = currentInView();
                         setAway(!reading.current);
                       }
@@ -376,31 +410,32 @@ export function MeetingPane({
                         if (value === "from-here") setPicking({ redo: "transcript", first: lineMenuFor });
                         if (value === "speakers-from-here") setPicking({ redo: "speakers", first: lineMenuFor });
                       }}>
-                    {rows.map((row) => row.kind === "pause" ? (
-                      <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
-                    ) : (
-                      <TranscriptLine
-                        key={row.id}
-                        line={row}
-                        speakers={speakers}
-                        terms={terms}
-                        active={active === row.id}
-                        found={found >= 0 && active === row.id}
-                        heard={row.id !== currentId ? undefined : playhead?.playing ? "playing" : "paused"}
-                        citation={lineCitations.get(row.id)}
-                        canPlay={!isLive}
-                        liveTail={isLive && !overview.recording?.paused && row.id === lastLineId}
-                        moving={moving === row.id}
-                        pick={picking ? pickLine : undefined}
-                        picked={pickedIds.has(row.id)}
-                        hasMenu={lineActions}
-                        editing={editing === row.id}
-                        stopEditing={stopEditing}
-                        play={play}
-                        move={startMoving}
-                        run={run}
-                      />
-                    ))}
+                      {rows.map((row) => row.kind === "pause" ? (
+                        <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
+                      ) : (
+                        <TranscriptLine
+                          key={row.id}
+                          line={row}
+                          speakers={speakers}
+                          terms={terms}
+                          active={active === row.id}
+                          found={found >= 0 && active === row.id}
+                          highlighted={highlighted?.segment === row.id}
+                          heard={row.id !== currentId ? undefined : (!playhead?.example && playhead?.playing) ? "playing" : "paused"}
+                          citation={lineCitations.get(row.id)}
+                          canPlay={!isLive}
+                          liveTail={isLive && !overview.recording?.paused && row.id === lastLineId}
+                          moving={moving === row.id}
+                          pick={picking ? pickLine : undefined}
+                          picked={pickedIds.has(row.id)}
+                          hasMenu={lineActions}
+                          editing={editing === row.id}
+                          stopEditing={stopEditing}
+                          play={play}
+                          move={startMoving}
+                          run={run}
+                        />
+                      ))}
                       <MenuContent className="menu">
                         <MenuItem value="edit">Edit text</MenuItem>
                         <MenuSeparator />
@@ -425,40 +460,119 @@ export function MeetingPane({
                   </section>
                 </div>
 
-                {away && current && (
+                {away && current && !phoneGoBack && (
                   <div className="back-to-line">
-                    <button type="button" className="btn primary" onClick={showCurrent}>Back to current line</button>
+                    <button type="button" className="btn primary" onClick={showCurrent}>
+                      ↓ Back to playback · {displayName(current.name)}, {clock(current.at)}
+                    </button>
+                  </div>
+                )}
+
+                {phoneGoBack && (
+                  <div className="goback-strip">
+                    {exampleClip && (
+                      <>
+                        <button
+                          type="button"
+                          className="ex-play"
+                          aria-label={playhead?.playing ? "Pause example" : "Play example"}
+                          onClick={() => run(playhead?.playing ? api.pausePlayback() : api.resumePlayback())}
+                        >
+                          {playhead?.playing
+                            ? <Pause size={15} fill="currentColor" aria-hidden="true" />
+                            : <Play size={15} fill="currentColor" style={{ marginLeft: 1 }} aria-hidden="true" />}
+                        </button>
+                        <span className="muted goback-time">
+                          Example {shortClock(Math.max(0, exampleAt - exampleClip.clip.at))} of {shortClock(Math.max(1000, exampleClip.clip.end - exampleClip.clip.at))}
+                        </span>
+                      </>
+                    )}
+                    <button type="button" className="btn primary goback-btn" onClick={() => setTab("speakers")}>
+                      ← {highlightedSpeaker.name}
+                    </button>
                   </div>
                 )}
               </div>
 
               {viewingNotesTab && <NotesTabPanel {...notesProps} />}
-              {!isLive && speakers.length > 0 && <SpeakersPanel speakers={speakers} lineById={lineById}
-                meeting={meeting.id} playhead={playhead} hidden={!showSpeakers} openSource={openExampleSource} run={run} />}
+              {compact && !isLive && speakers.length > 0 && (
+                <SpeakersPanel
+                  speakers={speakers}
+                  lines={lines}
+                  end={detail.end}
+                  lineById={lineById}
+                  meeting={meeting.id}
+                  playhead={playhead}
+                  meetingPlayerVisible={showPlayer}
+                  hidden={!viewingSpeakersTab}
+                  openSource={openExampleSource}
+                  run={run}
+                />
+              )}
+              {viewingSourcesTab && overview.recording && (
+                <LivePanel
+                  overview={overview}
+                  recording={overview.recording}
+                  lines={lines}
+                  run={run}
+                  openNotesSettings={() => openSettings("notes")}
+                />
+              )}
             </div>
 
-            {playhead && !isLive && (
+            {showPlayer && (
               <PlayerBar
-                key={exampleSegment ?? "meeting"}
                 playhead={playhead}
-                exampleName={speakers.find(speaker => speaker.id === playhead.example?.speaker)?.name}
-                openSource={openExampleSource}
                 end={detail.end}
                 speed={overview.settings.playbackSpeed}
-                activity={playerActivity}
-                pinTimes={hasSearchHits ? hitTimes : citedTimes}
-                pinKind={hasSearchHits ? "match" : "citation"}
-                seek={seekPlayer}
+                seek={seek}
                 close={closePlayer}
                 run={run}
               />
             )}
+
+            {compact && isLive && overview.recording && (
+              <div className="rbar" role="group" aria-label="Recording controls">
+                <RecordingControls recording={overview.recording} run={run} iconSize={15} />
+              </div>
+            )}
+
+            {compact && (
+              <nav className="ptabs-bar" aria-label="Meeting sections">
+                <button type="button" className={tab === "transcript" ? "ptab on" : "ptab"} onClick={() => setTab("transcript")}>
+                  <AlignLeft size={18} aria-hidden="true" />
+                  <span>Transcript</span>
+                </button>
+                {isLive ? (
+                  <button type="button" className={tab === "sources" ? "ptab on" : "ptab"} onClick={() => setTab("sources")}>
+                    <Mic size={18} aria-hidden="true" />
+                    <span>Sources</span>
+                  </button>
+                ) : (
+                  <>
+                    {hasNotesPanel && (
+                      <button type="button" className={tab === "notes" ? "ptab on" : "ptab"} onClick={() => setTab("notes")}>
+                        <FileText size={18} aria-hidden="true" />
+                        <span>Notes</span>
+                      </button>
+                    )}
+                    {speakers.length > 0 && (
+                      <button type="button" className={tab === "speakers" ? "ptab on" : "ptab"} onClick={() => setTab("speakers")}>
+                        <Users size={18} aria-hidden="true" />
+                        <span>Speakers</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </nav>
+            )}
           </div>
 
-          {isLive && overview.recording && (
+          {isLive && dockedDesktop && overview.recording && (
             <LivePanel
               overview={overview}
               recording={overview.recording}
+              lines={lines}
               run={run}
               openNotesSettings={() => openSettings("notes")}
             />
@@ -466,7 +580,22 @@ export function MeetingPane({
         </div>
       </div>
 
-      {dockedNotes && (
+      {desktopSpeakersOpen && (
+        <SpeakersPanel
+          speakers={speakers}
+          lines={lines}
+          end={detail.end}
+          lineById={lineById}
+          meeting={meeting.id}
+          playhead={playhead}
+          meetingPlayerVisible={showPlayer}
+          hidden={false}
+          openSource={openExampleSource}
+          run={run}
+        />
+      )}
+
+      {dockedDesktop && hasNotesPanel && !desktopSpeakersOpen && (
         <NotesDock
           {...notesProps}
           open={notesOpen}

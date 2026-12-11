@@ -1,49 +1,40 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
-import { Check, ChevronLeft, Clock3, Copy, Ellipsis, Lock, PanelRight, Pause, Pencil, Share } from "lucide-react";
+import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, Pause, Pencil, Play } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "./api";
 import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
 import { LiveTimer } from "./Recording";
 import { Confirm } from "./Confirm";
 import { TagEditor } from "./Tags";
-import { clock, durationLabel, initials, meetingDateTime, speakerSummary, speechModel, stateLabel, tone, voiceKey } from "./text";
+import { clock, durationLabel, meetingDateTime, speechModel, time } from "./text";
 import type { Line } from "./TranscriptLine";
 
-export type MeetingTab = "transcript" | "notes" | "speakers";
+export type MeetingTab = "transcript" | "notes" | "speakers" | "sources";
 
 type Props = {
   overview: Overview;
   detail: Detail;
   lines: readonly Line[];
-  /** One line from each voice, in the order they first spoke. */
-  voices: readonly Line[];
   isLive: boolean;
-  tab: MeetingTab;
-  setTab: (tab: MeetingTab) => void;
-  /** On narrow widths notes move into the tab bar instead of a side dock. */
-  showNotesTab: boolean;
-  /** How many notes match the search. */
-  noteMatches: number;
-  /** The notes can open as a dock but are closed, so a button shows them. */
-  canShowNotes: boolean;
+  /** Desktop side panel state. */
+  desktopSide: "notes" | "speakers" | "none";
+  toggleSpeakers: () => void;
+  toggleNotes: () => void;
+  hasNotesPanel: boolean;
   notesToggle: RefObject<HTMLButtonElement | null>;
-  openNotes: () => void;
   browse: () => void;
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
 };
 
-/** The meeting's title, facts, actions and section tabs. */
+/** Ledger meeting header: title, factual source/time metadata, and actions. */
 export function MeetingHeader({
-  overview, detail, lines, voices, isLive, tab, setTab, showNotesTab, noteMatches, canShowNotes, notesToggle, openNotes, browse,
+  overview, detail, lines, isLive, desktopSide, toggleSpeakers, toggleNotes, hasNotesPanel, notesToggle, browse,
   run, say,
 }: Props) {
   const { meeting, speakers } = detail;
-  const state = stateLabel(meeting, overview.processing, overview.redoing);
   const busy = overview.redoing.some((r) => r.meeting === meeting.id);
   const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing" && !busy;
-  // Transcribing or detecting speakers again needs a ready meeting and the models.
   const canRedo = meeting.state.kind === "ready" && !busy && overview.models.ready;
   const [asking, setAsking] = useState<Redo>();
   const canExport = lines.length > 0;
@@ -69,120 +60,136 @@ export function MeetingHeader({
     if (path !== null) say(`Saved to ${path}.`);
   }
 
+  const recording = isLive ? overview.recording : null;
+  const paused = recording?.paused ?? false;
+  const hasMe = lines.some((l) => l.voice.kind === "me");
+  const remoteCount = speakers.length;
+
   return (
     <header className="head">
-      <div className="bar">
-        <button type="button" className="icon-btn mobile-back" aria-label="All meetings" onClick={browse}>
-          <ChevronLeft size={16} aria-hidden="true" />
+      {/* Phone-only top navigation bar */}
+      <div className={recording ? (paused ? "ptop paused" : "ptop rec") : "ptop"}>
+        <button type="button" className="ptop-back" aria-label="All meetings" onClick={browse}>
+          <ChevronLeft size={16} aria-hidden="true" /> Meetings
         </button>
+        <span className="sp" />
+        {recording ? (
+          <span className={paused ? "status-badge paused" : "status-badge"}>
+            {paused
+              ? <><Pause size={11} strokeWidth={2.5} aria-hidden="true" /> Paused · <LiveTimer recording={recording} /></>
+              : <><span className="dot" aria-hidden="true" /> Recording · <LiveTimer recording={recording} /></>}
+          </span>
+        ) : (
+          <MeetingMoreMenu
+            canExport={canExport}
+            canRedo={canRedo}
+            deletable={deletable}
+            mobile={overview.settings.mobile}
+            onCopy={(fmt) => run(copy(fmt))}
+            onSave={() => run(save())}
+            onRename={() => setRenaming(true)}
+            onRedo={(kind) => setAsking(kind)}
+            onDelete={() => setDeleting(true)}
+          />
+        )}
+      </div>
 
-        {isLive && overview.recording ? (
-          <>
-            {overview.recording.paused ? (
-              <>
-                <Pause size={14} aria-hidden="true" />
-                <span className="paused-lbl">Paused</span>
-              </>
+      <div className="mh">
+        <div className="mh-left">
+          <div className="title-row">
+            {renaming ? (
+              <TitleField title={detail.givenTitle ?? ""} placeholder={meeting.title} close={() => setRenaming(false)}
+                save={(text) => run(api.renameMeeting(meeting.id, text))} />
             ) : (
               <>
-                <span className="dot" aria-hidden="true" />
-                <span className="rec-lbl">Recording</span>
+                <h1 className="title">{meeting.title}</h1>
+                <button type="button" className="icon-btn title-edit-btn" aria-label="Rename meeting" title="Rename meeting"
+                  onClick={() => setRenaming(true)}>
+                  <Pencil size={15} aria-hidden="true" />
+                </button>
               </>
             )}
-            <span>· <LiveTimer recording={overview.recording} /> elapsed</span>
-            <span className="sp" />
-            <span className="ondevice"><Lock size={12} aria-hidden="true" /> Audio stays on this device</span>
-          </>
-        ) : (
-          <>
-            <span>{meetingDateTime(meeting.startedAt)}</span>
-            <span className="sp" />
-            {canExport && (
-              <button type="button" className="btn ghost copy-button" onClick={() => run(copy("text"))}>
-                {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-                {copied ? "Copied" : "Copy"}
-              </button>
-            )}
-            {canExport && (
-              <Menu onAction={(value) => {
-                if (value === "markdown") run(copy("markdown"));
-                if (value === "text") run(copy("text"));
-                if (value === "save") run(save());
-              }}>
-                <MenuTrigger className="btn ghost"><Share size={15} aria-hidden="true" /> Export</MenuTrigger>
-                <MenuContent className="menu">
-                  <MenuItem value="markdown">Copy as Markdown</MenuItem>
-                  <MenuItem value="text">Copy plain text</MenuItem>
-                  {!overview.settings.mobile && <MenuItem value="save">Save as…</MenuItem>}
-                </MenuContent>
-              </Menu>
-            )}
-            {canShowNotes && (
-              <button ref={notesToggle} type="button" className="btn ghost notes-toggle"
-                aria-controls="meeting-notes" aria-expanded="false" onClick={openNotes}>
-                <PanelRight size={15} aria-hidden="true" /> Show notes
-              </button>
-            )}
-            <Menu onAction={(value) => {
-              if (value === "rename") setRenaming(true);
-              if (value === "retranscribe") setAsking("transcript");
-              if (value === "speakers") setAsking("speakers");
-              if (value === "delete") setDeleting(true);
-            }}>
-              <MenuTrigger className="icon-btn" aria-label="Meeting actions" title="More actions">
-                <Ellipsis size={16} aria-hidden="true" />
-              </MenuTrigger>
-              <MenuContent className="menu">
-                <MenuItem value="rename">Rename meeting</MenuItem>
-                <MenuSeparator />
-                <MenuItem value="retranscribe" disabled={!canRedo}>Transcribe again…</MenuItem>
-                <MenuItem value="speakers" disabled={!canRedo}>Detect speakers again…</MenuItem>
-                <MenuSeparator />
-                <MenuItem value="delete" disabled={!deletable} destructive>Delete meeting…</MenuItem>
-              </MenuContent>
-            </Menu>
-          </>
-        )}
-      </div>
+          </div>
 
-      <div className="title-row">
-        {renaming ? (
-          <TitleField title={detail.givenTitle ?? ""} placeholder={meeting.title} close={() => setRenaming(false)}
-            save={(text) => run(api.renameMeeting(meeting.id, text))} />
-        ) : (
-          <>
-            <h1 className="title">{meeting.title}</h1>
-            <button type="button" className="icon-btn title-edit-btn" aria-label="Rename meeting" title="Rename meeting"
-              onClick={() => setRenaming(true)}>
-              <Pencil size={15} aria-hidden="true" />
-            </button>
-          </>
-        )}
-      </div>
-
-      <div className="facts">
-        {voices.length > 0 && (
-          <>
-            <span className="people" aria-hidden="true">
-              {voices.slice(0, 4).map(({ voice, name }) => (
-                <span key={voiceKey(voice)} className={`av ${tone(voice, speakers)}`}>{initials(name)}</span>
-              ))}
+          <div className="mh-sub">
+            <span>
+              {isLive
+                ? `Started at ${time(meeting.startedAt)}`
+                : (
+                  <>
+                    {meetingDateTime(meeting.startedAt)}
+                    {meeting.length !== null && ` · ${durationLabel(meeting.length)}`}
+                    {detail.paused > 0 && ` (${clock(detail.paused)} paused)`}
+                  </>
+                )}
             </span>
-            <span>{speakerSummary(voices.map((v) => v.name), isLive)}</span>
-          </>
-        )}
-        {!isLive && meeting.length !== null && (
-          <span>
-            <Clock3 size={15} aria-hidden="true" />
-            {durationLabel(meeting.length)}
-            {detail.paused > 0 && ` (${clock(detail.paused)} paused)`}
-          </span>
-        )}
-        {!isLive && <span className="ondevice"><Lock size={12} aria-hidden="true" /> Transcribed on this device</span>}
-        {state && !isLive && <span className="state-pill" data-state={meeting.state.kind}>{state}</span>}
-      </div>
 
-      <TagEditor meeting={meeting} tags={overview.tags} run={run} />
+            {(isLive || hasMe) && (
+              <span className="mh-src">
+                <Mic size={14} aria-hidden="true" /> You · mic
+              </span>
+            )}
+
+            {!overview.settings.mobile && (isLive || remoteCount > 0 || meeting.state.kind === "processing") && (
+              <span className="mh-src">
+                <Monitor size={14} aria-hidden="true" />
+                {isLive || meeting.state.kind === "processing"
+                  ? "Others · computer audio"
+                  : `${remoteCount} ${remoteCount === 1 ? "other" : "others"} · computer audio`}
+              </span>
+            )}
+          </div>
+
+          {!isLive && <TagEditor meeting={meeting} tags={overview.tags} run={run} />}
+        </div>
+
+        <div className="mh-actions">
+          {recording ? (
+            <>
+              <button type="button" className={paused ? "btn primary" : "btn"}
+                onClick={() => run(paused ? api.resumeRecording() : api.pauseRecording())}>
+                {paused
+                  ? <><Play size={14} fill="currentColor" aria-hidden="true" /> Resume</>
+                  : <><Pause size={14} aria-hidden="true" /> Pause</>}
+              </button>
+              <button type="button" className="btn" onClick={() => run(api.stopRecording())}>
+                <span className="stop-sq" aria-hidden="true" /> Stop
+              </button>
+            </>
+          ) : (
+            <>
+              {speakers.length > 0 && (
+                <button type="button" className="btn speakers-button" aria-pressed={desktopSide === "speakers"} onClick={toggleSpeakers}>
+                  {desktopSide === "speakers" ? "Hide speakers" : "Speakers"}
+                </button>
+              )}
+              {hasNotesPanel && (
+                <button ref={notesToggle} type="button" className="btn notes-toggle"
+                  aria-controls="meeting-notes" aria-expanded={desktopSide === "notes"} onClick={toggleNotes}>
+                  {desktopSide === "notes" ? "Hide notes" : "Notes"}
+                </button>
+              )}
+              {canExport && (
+                <button type="button" className="btn ghost copy-button" onClick={() => run(copy("text"))}>
+                  {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              )}
+              <MeetingMoreMenu
+                canExport={canExport}
+                canRedo={canRedo}
+                deletable={deletable}
+                mobile={overview.settings.mobile}
+                onCopy={(fmt) => run(copy(fmt))}
+                onSave={() => run(save())}
+                onRename={() => setRenaming(true)}
+                onRedo={(kind) => setAsking(kind)}
+                onDelete={() => setDeleting(true)}
+              />
+            </>
+          )}
+        </div>
+      </div>
 
       {meeting.state.kind === "interrupted" && (
         <p className="callout">
@@ -195,31 +202,6 @@ export function MeetingHeader({
           {meeting.state.error}
           <button type="button" className="btn" onClick={() => run(api.processMeeting(meeting.id))}>Retry processing</button>
         </p>
-      )}
-
-      {isLive ? (
-        // A live meeting has only its transcript, so this names it rather than offering a choice.
-        <div className="tabs">
-          <span className="tab static">Live transcript</span>
-        </div>
-      ) : (
-        <Tabs value={tab} onValueChange={(value) => { if (value) setTab(value); }}>
-          <TabsList className="tabs" aria-label="Meeting sections">
-            <TabsTab value="transcript" className="tab">
-              Transcript <span className="n">{lines.length}</span>
-            </TabsTab>
-            {showNotesTab && (
-              <TabsTab value="notes" className="tab notes-tab">
-                Notes {noteMatches > 0 && <span className="n">{noteMatches}</span>}
-              </TabsTab>
-            )}
-            {speakers.length > 0 && (
-              <TabsTab value="speakers" className="tab speakers-button">
-                Speakers <span className="n">{speakers.length}</span>
-              </TabsTab>
-            )}
-          </TabsList>
-        </Tabs>
       )}
 
       <Confirm open={asking === "transcript"} setOpen={(open) => setAsking(open ? "transcript" : undefined)}
@@ -242,6 +224,52 @@ export function MeetingHeader({
         Its transcript and audio are removed from this device. This cannot be undone.
       </Confirm>
     </header>
+  );
+}
+
+function MeetingMoreMenu({
+  canExport, canRedo, deletable, mobile, onCopy, onSave, onRename, onRedo, onDelete,
+}: {
+  canExport: boolean;
+  canRedo: boolean;
+  deletable: boolean;
+  mobile: boolean;
+  onCopy: (format: ExportFormat) => void;
+  onSave: () => void;
+  onRename: () => void;
+  onRedo: (kind: Redo) => void;
+  onDelete: () => void;
+}) {
+  return (
+    <Menu onAction={(value) => {
+      if (value === "rename") onRename();
+      if (value === "copy-markdown") onCopy("markdown");
+      if (value === "copy-text") onCopy("text");
+      if (value === "save") onSave();
+      if (value === "retranscribe") onRedo("transcript");
+      if (value === "speakers") onRedo("speakers");
+      if (value === "delete") onDelete();
+    }}>
+      <MenuTrigger className="icon-btn" aria-label="Meeting actions" title="More actions">
+        <Ellipsis size={16} aria-hidden="true" />
+      </MenuTrigger>
+      <MenuContent className="menu">
+        <MenuItem value="rename">Rename meeting</MenuItem>
+        {canExport && (
+          <>
+            <MenuSeparator />
+            <MenuItem value="copy-markdown">Copy as Markdown</MenuItem>
+            <MenuItem value="copy-text">Copy plain text</MenuItem>
+            {!mobile && <MenuItem value="save">Save as…</MenuItem>}
+          </>
+        )}
+        <MenuSeparator />
+        <MenuItem value="retranscribe" disabled={!canRedo}>Transcribe again…</MenuItem>
+        <MenuItem value="speakers" disabled={!canRedo}>Detect speakers again…</MenuItem>
+        <MenuSeparator />
+        <MenuItem value="delete" disabled={!deletable} destructive>Delete meeting…</MenuItem>
+      </MenuContent>
+    </Menu>
   );
 }
 

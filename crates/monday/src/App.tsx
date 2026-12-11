@@ -1,4 +1,4 @@
-import { AudioLines, ChevronDown, Download, Mic, Settings as SettingsIcon, Volume2 } from "lucide-react";
+import { Download, Keyboard, Mic, Monitor, Pause, Settings as SettingsIcon } from "lucide-react";
 import appIcon from "../src-tauri/icons/icon.svg";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
@@ -10,7 +10,8 @@ import { ImportStrip, isImportRunning } from "./Import";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
-import { RecordingStrip } from "./Recording";
+import { applyTheme, loadAppearancePrefs, resolveActiveTheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
+import { LiveTimer, RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { megabytes, percent, shortKeys, speechModel } from "./text";
 
@@ -38,6 +39,7 @@ function loadArea(): Area {
 export function App() {
   const overview = useOverview();
   const [reading, setReading] = useState<ReadingPrefs>(loadReadingPrefs);
+  const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearancePrefs);
   const [query, setQuery] = useState("");
   // The tag the list is kept to, like a folder.
   const [tag, setTag] = useState<string | null>(null);
@@ -75,12 +77,17 @@ export function App() {
   useEffect(() => {
     saveReadingPrefs(reading);
     applyReadingPrefs(reading);
-    if (reading.theme !== "system") return;
+  }, [reading]);
+
+  useEffect(() => {
+    saveAppearancePrefs(appearance);
+    applyTheme(resolveActiveTheme(appearance));
+    if (appearance.mode !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const sync = () => applyReadingPrefs(reading);
+    const sync = () => applyTheme(resolveActiveTheme(appearance));
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
-  }, [reading]);
+  }, [appearance]);
 
   // The tray can ask for Settings while they are open. They then stay on the
   // page the person is on, so an unsaved template is not lost.
@@ -248,11 +255,23 @@ export function App() {
     openMeeting: openImportedMeeting,
   } : null;
 
+  const isRecording = overview.recording !== null;
+  const isPaused = overview.recording?.paused === true;
+  const isHome = showing === "meetings" && shown === null && !isRecording;
+  const shellClass = isRecording ? (isPaused ? "shell paused" : "shell recording") : "shell";
+
   return (
-    <div className="shell">
+    <div className={shellClass}>
       {desktop && (
-        <TopBar area={showing} setArea={setArea} recording={overview.recording !== null}
-          openSettings={() => openSettings("notes")} />
+        <TopBar
+          area={showing}
+          setArea={setArea}
+          overview={overview}
+          hideRecord={isHome}
+          startRecording={() => { setArea("meetings"); setActive(undefined); run(api.startRecording()); }}
+          openLive={() => { setArea("meetings"); openLive(); }}
+          openSettings={() => openSettings("notes")}
+        />
       )}
       {showing === "dictation" && overview.recording && (
         <RecordingStrip overview={overview} recording={overview.recording} run={run}
@@ -342,6 +361,8 @@ export function App() {
         tab={settingsTab}
         setTab={setSettingsTab}
         overview={overview}
+        appearance={appearance}
+        updateAppearance={setAppearance}
         reading={reading}
         updateReading={updateReading}
         run={run}
@@ -363,18 +384,25 @@ export function App() {
   );
 }
 
-/** The desktop app's top bar: Meetings and Dictation, and Settings, which belongs to both. */
-function TopBar({ area, setArea, recording, openSettings }: {
+/** The desktop app's top bar: Meetings and Dictation, recording status or idle Record, and Settings. */
+function TopBar({ area, setArea, overview, hideRecord, startRecording, openLive, openSettings }: {
   area: Area;
   setArea: (area: Area) => void;
-  recording: boolean;
+  overview: Overview;
+  hideRecord: boolean;
+  startRecording: () => void;
+  openLive: () => void;
   openSettings: () => void;
 }) {
+  const { recording, settings, models, starting } = overview;
   const tab = (id: Area, label: string, extra?: ReactNode) => (
     <button type="button" className="tab" role="tab" aria-selected={area === id} onClick={() => setArea(id)}>
       {label}{extra}
     </button>
   );
+  const shortcut = settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null
+    ? shortKeys(settings.record.keys)
+    : null;
   return (
     <header className="topbar">
       <span className="top-brand">
@@ -382,12 +410,26 @@ function TopBar({ area, setArea, recording, openSettings }: {
         Monday
       </span>
       <nav className="tabs" role="tablist" aria-label="Areas">
-        {tab("meetings", "Meetings", recording && <span className="tab-dot" title="A meeting is recording" />)}
+        {tab("meetings", "Meetings", recording && area !== "meetings" && <span className="tab-dot" title="A meeting is recording" />)}
         {tab("dictation", "Dictation")}
       </nav>
       <span className="sp" />
-      <button type="button" className="btn ghost" onClick={openSettings}>
-        <SettingsIcon size={16} aria-hidden="true" /> Settings
+      {recording ? (
+        <button type="button" className={recording.paused ? "status-badge paused" : "status-badge"}
+          onClick={openLive} title="Open the active recording">
+          {recording.paused
+            ? <><Pause size={12} strokeWidth={2.5} aria-hidden="true" /> Paused · <LiveTimer recording={recording} /></>
+            : <><span className="dot" aria-hidden="true" /> Recording · <LiveTimer recording={recording} /></>}
+        </button>
+      ) : !hideRecord && (
+        <button type="button" className="btn idle" disabled={!models.ready || starting} onClick={startRecording}>
+          <span className="rdot" aria-hidden="true" />
+          Record
+          {shortcut && <kbd>{shortcut}</kbd>}
+        </button>
+      )}
+      <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={openSettings}>
+        <SettingsIcon size={17} aria-hidden="true" />
       </button>
     </header>
   );
@@ -406,26 +448,23 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
   const { ready } = models;
   const inUse = speechModel(models);
   const downloading = models.download?.pack === models.inUse ? models.download : null;
+  const recordKeys = settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null
+    ? shortKeys(settings.record.keys)
+    : null;
+  const dictateKeys = settings.shortcuts !== "external" && settings.dictate.keys !== "" && settings.dictate.error === null
+    ? shortKeys(settings.dictate.keys)
+    : null;
   return (
     <>
       <button type="button" className="icon-btn welcome-settings" aria-label="Settings" title="Settings" onClick={openSettings}>
         <SettingsIcon size={16} aria-hidden="true" />
       </button>
       <div className="welcome-in">
-        <div className="orb" aria-hidden="true">
-          <img src={appIcon} width={64} height={64} alt="" />
-        </div>
-        <h1>Ready when you are</h1>
-        <p>
-          Start recording and the transcript appears here as people talk. Everything is transcribed on this device.
-        </p>
+        <h1>Ready to record</h1>
         <div className="welcome-acts">
-          <button type="button" className="rec-btn" disabled={!ready || overview.starting} onClick={startRecording}>
+          <button type="button" className="bigrec" disabled={!ready || overview.starting} onClick={startRecording}>
             <span className="r" aria-hidden="true" />
             Start recording
-            {settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null && (
-              <span className="kbd">{shortKeys(settings.record.keys)}</span>
-            )}
           </button>
           {!settings.mobile && (
             <button type="button" className="btn" disabled={!ready || isImportRunning(overview.import)} onClick={importFile}>
@@ -433,34 +472,42 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
             </button>
           )}
         </div>
+        {recordKeys && <p><kbd>{recordKeys}</kbd> from anywhere</p>}
         <div className="checks">
           <button type="button" className="check" onClick={openRecordingSettings} title="Choose microphone">
-            <Mic size={14} aria-hidden="true" />
-            <span>{settings.mic ?? "Default microphone"}</span>
-            <ChevronDown size={13} aria-hidden="true" />
+            <Mic size={16} aria-hidden="true" />
+            <div>
+              <strong>Microphone</strong>
+              <span className="d">{settings.mic ?? "Default microphone"}</span>
+            </div>
+            <span className={ready ? "ok" : "ok warn"}>
+              {ready
+                ? "✓ Ready"
+                : downloading
+                  ? `${percent(downloading.done / Math.max(1, downloading.total))}`
+                  : `${inUse.name} needed`}
+            </span>
           </button>
           {!settings.mobile && (
-            <button type="button" className="check" onClick={openRecordingSettings} title="Choose system audio output">
-              <Volume2 size={14} aria-hidden="true" />
-              <span>{settings.output ?? "System audio on"}</span>
-              <ChevronDown size={13} aria-hidden="true" />
+            <button type="button" className="check" onClick={openRecordingSettings} title="Choose computer audio">
+              <Monitor size={16} aria-hidden="true" />
+              <div>
+                <strong>Computer audio</strong>
+                <span className="d">{settings.output ?? "Default output"}</span>
+              </div>
+              <span className="ok">✓ Ready</span>
             </button>
           )}
-          <span className="check borderless">
-            <span className={ready ? "check-dot" : "check-dot warn"} aria-hidden="true" />
-            {ready
-              ? `${inUse.name} ready`
-              : downloading
-                ? `Downloading ${inUse.name} (${percent(downloading.done / Math.max(1, downloading.total))})`
-                : "Speech model needed"}
-          </span>
           {openDictation && (
             <button type="button" className="check" onClick={openDictation}>
-              <AudioLines size={14} aria-hidden="true" />
-              <span>Dictate in any app</span>
-              {settings.shortcuts !== "external" && settings.dictate.keys !== "" && (
-                <span className="kbd">{shortKeys(settings.dictate.keys)}</span>
-              )}
+              <Keyboard size={16} aria-hidden="true" />
+              <div>
+                <strong>Dictate into any app</strong>
+                <span className="d">
+                  {dictateKeys ? <>Hold <kbd>{dictateKeys}</kbd> and talk</> : "Set a shortcut in Settings"}
+                </span>
+              </div>
+              <span className="ok">✓ On</span>
             </button>
           )}
         </div>
