@@ -1,6 +1,6 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator } from "@ui-sdk/react/menu";
 import { AlignLeft, ChevronDown, ChevronUp, FileText, Mic, Pause, Play, Search, Users } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { api } from "./api";
 import type { Detail, Hit, Overview, Redo, Term } from "./bindings";
 import { MeetingHeader, type MeetingTab } from "./MeetingHeader";
@@ -38,11 +38,12 @@ type Props = {
   browse: () => void;
   notesLayout: NotesLayout;
   setNotesLayout: Dispatch<SetStateAction<NotesLayout>>;
+  sideToggleRef: RefObject<HTMLButtonElement | null>;
 };
 
 export function MeetingPane({
   overview, detail, query, terms, hits, noteMatches, otherMatchCount, active, setActive,
-  run, say, openSettings, browse, notesLayout, setNotesLayout,
+  run, say, openSettings, browse, notesLayout, setNotesLayout, sideToggleRef,
 }: Props) {
   const { meeting, speakers, rows } = detail;
   const isLive = overview.recording?.meeting === meeting.id;
@@ -161,7 +162,6 @@ export function MeetingPane({
     if (!compact && tab !== "transcript") setTab("transcript");
   }, [compact, tab]);
 
-  const sideToggleRef = useRef<HTMLButtonElement>(null);
   const refocusToggle = useRef(false);
   function closeSide() {
     refocusToggle.current = true;
@@ -171,7 +171,7 @@ export function MeetingPane({
     if (sideOpen || !refocusToggle.current) return;
     refocusToggle.current = false;
     sideToggleRef.current?.focus();
-  }, [sideOpen]);
+  }, [sideOpen, sideToggleRef]);
 
   const pane = useRef<HTMLElement>(null);
   const focusSource = useRef(false);
@@ -327,9 +327,6 @@ export function MeetingPane({
           detail={detail}
           lines={lines}
           isLive={isLive}
-          hasSidePanel={dockedDesktop && hasSidePanel}
-          sideOpen={sideOpen}
-          toggleSide={() => setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }))}
           openSpeakers={() => {
             if (compact) {
               setTab("speakers");
@@ -338,7 +335,6 @@ export function MeetingPane({
               setNotesLayout((layout) => ({ ...layout, open: true }));
             }
           }}
-          sideToggleRef={sideToggleRef}
           browse={browse}
           run={run}
           say={say}

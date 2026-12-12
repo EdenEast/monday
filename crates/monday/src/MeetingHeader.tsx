@@ -1,6 +1,6 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, PanelRight, Pause, Pencil, Play } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, Pause, Pencil, Play } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
 import { LiveTimer } from "./Recording";
@@ -16,13 +16,7 @@ type Props = {
   detail: Detail;
   lines: readonly Line[];
   isLive: boolean;
-  /** Whether the desktop right panel can be shown for this meeting. */
-  hasSidePanel: boolean;
-  /** Whether the desktop right panel is currently open. */
-  sideOpen: boolean;
-  toggleSide: () => void;
   openSpeakers: () => void;
-  sideToggleRef: RefObject<HTMLButtonElement | null>;
   browse: () => void;
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
@@ -30,7 +24,7 @@ type Props = {
 
 /** Ledger meeting header: title, time/participants metadata, and quiet actions. */
 export function MeetingHeader({
-  overview, detail, lines, isLive, hasSidePanel, sideOpen, toggleSide, openSpeakers, sideToggleRef, browse,
+  overview, detail, lines, isLive, openSpeakers, browse,
   run, say,
 }: Props) {
   const { meeting, speakers } = detail;
@@ -212,20 +206,6 @@ export function MeetingHeader({
                 onRedo={(kind) => setAsking(kind)}
                 onDelete={() => setDeleting(true)}
               />
-              {hasSidePanel && (
-                <button
-                  ref={sideToggleRef}
-                  type="button"
-                  className={sideOpen ? "icon-btn panel-toggle on" : "icon-btn panel-toggle"}
-                  aria-label={sideOpen ? "Hide right panel" : "Show right panel"}
-                  aria-controls="meeting-side-panel"
-                  aria-expanded={sideOpen}
-                  title={sideOpen ? "Hide right panel" : "Show right panel"}
-                  onClick={toggleSide}
-                >
-                  <PanelRight size={17} aria-hidden="true" />
-                </button>
-              )}
             </>
           )}
         </div>

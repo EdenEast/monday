@@ -1,6 +1,6 @@
-import { Download, Keyboard, Mic, Monitor, Pause, Settings as SettingsIcon } from "lucide-react";
+import { Download, Keyboard, Mic, Monitor, PanelRight, Pause, Settings as SettingsIcon } from "lucide-react";
 import appIcon from "../src-tauri/icons/icon.svg";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
 import type { Detail, Found, Hit, Models, Overview, SpeechModel } from "./bindings";
@@ -50,6 +50,7 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("notes");
   const [area, setArea] = useState<Area>(loadArea);
   const [notesLayout, setNotesLayout] = useState<NotesLayout>({});
+  const sideToggleRef = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
   // At phone width the list and a meeting take turns on screen.
   const [browsing, setBrowsing] = useState(false);
@@ -259,6 +260,8 @@ export function App() {
   const isPaused = overview.recording?.paused === true;
   const isHome = showing === "meetings" && shown === null && !isRecording;
   const shellClass = isRecording ? (isPaused ? "shell paused" : "shell recording") : "shell";
+  const hasSidePanel = showing === "meetings" && detail !== undefined && detail.meeting.id === shown && !isViewingLive;
+  const sideOpen = hasSidePanel && (notesLayout.open ?? true);
 
   return (
     <div className={shellClass}>
@@ -268,6 +271,10 @@ export function App() {
           setArea={setArea}
           overview={overview}
           hideRecord={isHome}
+          hasSidePanel={hasSidePanel}
+          sideOpen={sideOpen}
+          toggleSide={() => setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }))}
+          sideToggleRef={sideToggleRef}
           startRecording={() => { setArea("meetings"); setActive(undefined); run(api.startRecording()); }}
           openLive={() => { setArea("meetings"); openLive(); }}
           openSettings={() => openSettings("notes")}
@@ -325,6 +332,7 @@ export function App() {
                 browse={() => setBrowsing(true)}
                 notesLayout={notesLayout}
                 setNotesLayout={setNotesLayout}
+                sideToggleRef={sideToggleRef}
               />
             ) : (
               <main className="welcome-pane">
@@ -384,12 +392,16 @@ export function App() {
   );
 }
 
-/** The desktop app's top bar: Meetings and Dictation, recording status or idle Record, and Settings. */
-function TopBar({ area, setArea, overview, hideRecord, startRecording, openLive, openSettings }: {
+/** The desktop app's top bar: Meetings and Dictation, recording status or idle Record, side panel toggle, and Settings. */
+function TopBar({ area, setArea, overview, hideRecord, hasSidePanel, sideOpen, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
   area: Area;
   setArea: (area: Area) => void;
   overview: Overview;
   hideRecord: boolean;
+  hasSidePanel: boolean;
+  sideOpen: boolean;
+  toggleSide: () => void;
+  sideToggleRef: RefObject<HTMLButtonElement | null>;
   startRecording: () => void;
   openLive: () => void;
   openSettings: () => void;
@@ -426,6 +438,20 @@ function TopBar({ area, setArea, overview, hideRecord, startRecording, openLive,
           <span className="rdot" aria-hidden="true" />
           Record
           {shortcut && <kbd>{shortcut}</kbd>}
+        </button>
+      )}
+      {hasSidePanel && (
+        <button
+          ref={sideToggleRef}
+          type="button"
+          className={sideOpen ? "icon-btn panel-toggle on" : "icon-btn panel-toggle"}
+          aria-label={sideOpen ? "Hide right panel" : "Show right panel"}
+          aria-controls="meeting-side-panel"
+          aria-expanded={sideOpen}
+          title={sideOpen ? "Hide right panel" : "Show right panel"}
+          onClick={toggleSide}
+        >
+          <PanelRight size={17} aria-hidden="true" />
         </button>
       )}
       <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={openSettings}>
