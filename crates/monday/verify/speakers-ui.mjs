@@ -80,8 +80,11 @@ try {
   const speakers = page.locator("aside.side.spks");
   const lastCall = () => page.evaluate(() => window.speakerTest.calls.at(-1));
 
-  // Open the Ledger Speakers side panel on desktop beside the transcript and player.
-  await page.getByRole("button", { name: "Speakers", exact: true }).click();
+  // Participant names appear in the meeting header.
+  await page.locator(".mh-people").getByText("Speaker 1").waitFor();
+
+  // Open the Speakers tab inside the unified desktop right panel.
+  await page.locator(".side-tabs").getByRole("tab", { name: /^Speakers/ }).click();
   await speakers.waitFor();
 
   // Unnamed speakers open on paper with their name field and up to 3 examples visible.

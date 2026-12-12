@@ -32,7 +32,7 @@ type JustNamed = { id: number; label: string; name: string };
  * unnamed speakers open on paper first, named speakers collapsed below.
  */
 export function SpeakersPanel({
-  speakers, lines, end, lineById, meeting, playhead, meetingPlayerVisible, hidden, openSource, run,
+  speakers, lines, end, lineById, meeting, playhead, meetingPlayerVisible, hidden, embedded, openSource, run,
 }: {
   speakers: readonly Speaker[];
   lines: readonly Line[];
@@ -43,6 +43,8 @@ export function SpeakersPanel({
   /** True when the meeting player is on screen; example play buttons stay outlined so only one control is filled. */
   meetingPlayerVisible: boolean;
   hidden: boolean;
+  /** True when rendered inside the unified desktop right-panel dock (which supplies its own border, width, and tab bar). */
+  embedded?: boolean;
   openSource: (segment: number, speakerId: number) => void;
   run: (request: Promise<unknown>) => void;
 }) {
@@ -66,10 +68,17 @@ export function SpeakersPanel({
 
   const totalPeople = speakers.length + (lines.some((l) => l.voice.kind === "me") ? 1 : 0);
 
+  const cls = [
+    "side",
+    "spks",
+    meetingPlayerVisible ? "with-player" : "",
+    embedded ? "embedded" : "",
+  ].filter(Boolean).join(" ");
+
   return (
-    <aside className={meetingPlayerVisible ? "side spks with-player" : "side spks"} aria-label="Speakers" hidden={hidden}>
-      <div className="nh">
-        <h2>Speakers</h2>
+    <aside className={cls} aria-label="Speakers" hidden={hidden}>
+      <div className={embedded ? "nh compact" : "nh"}>
+        {!embedded && <h2>Speakers</h2>}
         <span className="muted">
           {totalPeople} {totalPeople === 1 ? "person" : "people"}
           {unnamedCount > 0 && ` · ${unnamedCount} to name`}

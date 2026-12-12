@@ -1,12 +1,12 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, Pause, Pencil, Play } from "lucide-react";
+import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, PanelRight, Pause, Pencil, Play } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "./api";
 import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
 import { LiveTimer } from "./Recording";
 import { Confirm } from "./Confirm";
 import { TagEditor } from "./Tags";
-import { clock, durationLabel, meetingDateTime, speechModel, time } from "./text";
+import { clock, durationLabel, meetingDateTime, speakerColorById, speechModel, time } from "./text";
 import type { Line } from "./TranscriptLine";
 
 export type MeetingTab = "transcript" | "notes" | "speakers" | "sources";
@@ -16,20 +16,21 @@ type Props = {
   detail: Detail;
   lines: readonly Line[];
   isLive: boolean;
-  /** Desktop side panel state. */
-  desktopSide: "notes" | "speakers" | "none";
-  toggleSpeakers: () => void;
-  toggleNotes: () => void;
-  hasNotesPanel: boolean;
-  notesToggle: RefObject<HTMLButtonElement | null>;
+  /** Whether the desktop right panel can be shown for this meeting. */
+  hasSidePanel: boolean;
+  /** Whether the desktop right panel is currently open. */
+  sideOpen: boolean;
+  toggleSide: () => void;
+  openSpeakers: () => void;
+  sideToggleRef: RefObject<HTMLButtonElement | null>;
   browse: () => void;
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
 };
 
-/** Ledger meeting header: title, factual source/time metadata, and actions. */
+/** Ledger meeting header: title, time/participants metadata, and quiet actions. */
 export function MeetingHeader({
-  overview, detail, lines, isLive, desktopSide, toggleSpeakers, toggleNotes, hasNotesPanel, notesToggle, browse,
+  overview, detail, lines, isLive, hasSidePanel, sideOpen, toggleSide, openSpeakers, sideToggleRef, browse,
   run, say,
 }: Props) {
   const { meeting, speakers } = detail;
@@ -63,7 +64,18 @@ export function MeetingHeader({
   const recording = isLive ? overview.recording : null;
   const paused = recording?.paused ?? false;
   const hasMe = lines.some((l) => l.voice.kind === "me");
-  const remoteCount = speakers.length;
+  const showSources = isLive || meeting.state.kind === "processing";
+
+  // Build ordered participant list: You (if present) followed by remote speakers in first-spoken order.
+  const participants: { key: string; name: string; color: string }[] = [];
+  if (!showSources) {
+    if (hasMe) participants.push({ key: "me", name: "You", color: "var(--sp0)" });
+    for (const s of speakers) {
+      participants.push({ key: `sp-${s.id}`, name: s.name, color: speakerColorById(s.id, speakers) });
+    }
+  }
+  const visibleParticipants = participants.slice(0, 6);
+  const extraParticipants = participants.length - visibleParticipants.length;
 
   return (
     <header className="head">
@@ -124,21 +136,46 @@ export function MeetingHeader({
                 )}
             </span>
 
-            {(isLive || hasMe) && (
-              <span className="mh-src">
-                <Mic size={14} aria-hidden="true" /> You · mic
-              </span>
-            )}
-
-            {!overview.settings.mobile && (isLive || remoteCount > 0 || meeting.state.kind === "processing") && (
-              <span className="mh-src">
-                <Monitor size={14} aria-hidden="true" />
-                {isLive || meeting.state.kind === "processing"
-                  ? "Others · computer audio"
-                  : `${remoteCount} ${remoteCount === 1 ? "other" : "others"} · computer audio`}
-              </span>
+            {showSources && (
+              <>
+                {(isLive || hasMe) && (
+                  <span className="mh-src">
+                    <Mic size={14} aria-hidden="true" /> You · mic
+                  </span>
+                )}
+                {!overview.settings.mobile && (
+                  <span className="mh-src">
+                    <Monitor size={14} aria-hidden="true" /> Others · computer audio
+                  </span>
+                )}
+              </>
             )}
           </div>
+
+          {participants.length > 0 && (
+            <div className="mh-people" aria-label="Participants">
+              {speakers.length > 0 ? (
+                <button type="button" className="mh-people-btn" onClick={openSpeakers} title="View and name speakers">
+                  {visibleParticipants.map((p, idx) => (
+                    <span key={p.key}>
+                      {idx > 0 && <span className="mh-sep">, </span>}
+                      <span className="mh-person" style={{ color: p.color }}>{p.name}</span>
+                    </span>
+                  ))}
+                  {extraParticipants > 0 && <span className="mh-sep"> +{extraParticipants} more</span>}
+                </button>
+              ) : (
+                <span className="mh-people-static">
+                  {visibleParticipants.map((p, idx) => (
+                    <span key={p.key}>
+                      {idx > 0 && <span className="mh-sep">, </span>}
+                      <span className="mh-person" style={{ color: p.color }}>{p.name}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
+            </div>
+          )}
 
           {!isLive && <TagEditor meeting={meeting} tags={overview.tags} run={run} />}
         </div>
@@ -158,17 +195,6 @@ export function MeetingHeader({
             </>
           ) : (
             <>
-              {speakers.length > 0 && (
-                <button type="button" className="btn speakers-button" aria-pressed={desktopSide === "speakers"} onClick={toggleSpeakers}>
-                  {desktopSide === "speakers" ? "Hide speakers" : "Speakers"}
-                </button>
-              )}
-              {hasNotesPanel && (
-                <button ref={notesToggle} type="button" className="btn notes-toggle"
-                  aria-controls="meeting-notes" aria-expanded={desktopSide === "notes"} onClick={toggleNotes}>
-                  {desktopSide === "notes" ? "Hide notes" : "Notes"}
-                </button>
-              )}
               {canExport && (
                 <button type="button" className="btn ghost copy-button" onClick={() => run(copy("text"))}>
                   {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
@@ -186,6 +212,20 @@ export function MeetingHeader({
                 onRedo={(kind) => setAsking(kind)}
                 onDelete={() => setDeleting(true)}
               />
+              {hasSidePanel && (
+                <button
+                  ref={sideToggleRef}
+                  type="button"
+                  className={sideOpen ? "icon-btn panel-toggle on" : "icon-btn panel-toggle"}
+                  aria-label={sideOpen ? "Hide right panel" : "Show right panel"}
+                  aria-controls="meeting-side-panel"
+                  aria-expanded={sideOpen}
+                  title={sideOpen ? "Hide right panel" : "Show right panel"}
+                  onClick={toggleSide}
+                >
+                  <PanelRight size={17} aria-hidden="true" />
+                </button>
+              )}
             </>
           )}
         </div>

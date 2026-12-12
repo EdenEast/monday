@@ -6,6 +6,45 @@
   background: var(--side);
 }
 .notes-dock[hidden] { display: none; }
+.side-dock-inner {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+}
+.side-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ln);
+}
+.side-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: var(--rc);
+  font: 500 14px var(--sans);
+  color: var(--t2);
+  white-space: nowrap;
+}
+.side-tab:hover { color: var(--t); }
+.side-tab[aria-selected="true"] {
+  color: var(--t);
+  background: var(--bg2);
+  box-shadow: 0 0 0 1px var(--ln);
+}
+.side-tab .n {
+  font-size: 12px;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
 .notes-resizer {
   flex: none;
   cursor: col-resize;

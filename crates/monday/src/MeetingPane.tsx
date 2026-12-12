@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { api } from "./api";
 import type { Detail, Hit, Overview, Redo, Term } from "./bindings";
 import { MeetingHeader, type MeetingTab } from "./MeetingHeader";
-import { dividerWidth, NotesDock, NotesTabPanel } from "./NotesDock";
+import { dividerWidth, Matches, NotesResizeHandle, NotesTabPanel } from "./NotesDock";
 import { PlayerBar, usePlayhead } from "./PlayerBar";
 import { LivePanel, RecordingControls } from "./Recording";
 import type { SettingsTab } from "./SettingsDialog";
@@ -51,8 +51,8 @@ export function MeetingPane({
 
   // Phone tab state (Transcript | Notes | Speakers | Sources).
   const [tab, setTab] = useState<MeetingTab>("transcript");
-  // Desktop right-panel state: Notes or Speakers (when not live).
-  const [speakersOpen, setSpeakersOpen] = useState(false);
+  // Desktop right-panel active tab: Matches (when searching), Notes, or Speakers.
+  const [sideTab, setSideTab] = useState<"matches" | "notes" | "speakers">("notes");
   // Line ringed in speaker colour via "Show in transcript", plus the speaker to return to on phone.
   const [highlighted, setHighlighted] = useState<{ segment: number; speakerId: number }>();
 
@@ -65,7 +65,6 @@ export function MeetingPane({
     setPicking(undefined);
     setEditing(undefined);
     setHighlighted(undefined);
-    setSpeakersOpen(false);
   }, [meeting.id]);
 
   const busy = overview.redoing.some((r) => r.meeting === meeting.id);
@@ -94,7 +93,13 @@ export function MeetingPane({
   const [moving, setMoving] = useState<number>();
   const hasSearchHits = query.trim().length > 0 && hits.length > 0;
   const notesOnly = query.trim().length > 0 && hits.length === 0 && noteMatches > 0;
-  useEffect(() => { if (query) setTab(notesOnly ? "notes" : "transcript"); }, [query, notesOnly]);
+  useEffect(() => {
+    if (query) {
+      setTab(notesOnly ? "notes" : "transcript");
+      if (hasSearchHits) setSideTab("matches");
+      else if (notesOnly) setSideTab("notes");
+    }
+  }, [query, hasSearchHits, notesOnly]);
 
   const writingNotes = overview.writingNotes.includes(meeting.id);
   const notesError = overview.notesFailure?.meeting === meeting.id ? overview.notesFailure.error : undefined;
@@ -127,18 +132,25 @@ export function MeetingPane({
     canWriteNotes || meeting.state.kind === "processing" || detail.notes !== null
     || writingNotes || notesError !== undefined || hasSearchHits || notesOnly
   );
+  const hasSpeakersPanel = !isLive && speakers.length > 0;
+  const hasSidePanel = hasNotesPanel || hasSpeakersPanel;
   const measured = contentWidth > 0;
   const compact = measured && contentWidth < minSplitWidth;
   const dockedDesktop = measured && !compact;
-  const notesOpen = dockedDesktop && !speakersOpen && hasNotesPanel && (notesLayout.open ?? true);
-  const desktopSpeakersOpen = dockedDesktop && !isLive && speakersOpen && speakers.length > 0;
-  const desktopSide: "notes" | "speakers" | "none" = desktopSpeakersOpen ? "speakers" : notesOpen ? "notes" : "none";
+  const sideOpen = dockedDesktop && hasSidePanel && (notesLayout.open ?? true);
+
+  // Resolve the active right-panel tab to one that exists for this meeting.
+  const activeSideTab: "matches" | "notes" | "speakers" =
+    sideTab === "matches" && hasSearchHits ? "matches"
+      : sideTab === "speakers" && hasSpeakersPanel ? "speakers"
+        : hasNotesPanel ? "notes" : "speakers";
 
   const notesMax = Math.max(0, contentWidth - dividerWidth);
   const notesMin = Math.min(minNotesWidth, notesMax);
   const clampNotesWidth = (width: number) => Math.min(notesMax, Math.max(notesMin, width));
-  const notesWidth = clampNotesWidth(notesLayout.width ?? 340);
-  const transcriptCovered = notesOpen && notesWidth === notesMax;
+  const defaultSideWidth = activeSideTab === "speakers" ? 400 : 360;
+  const sideWidth = clampNotesWidth(notesLayout.width ?? defaultSideWidth);
+  const transcriptCovered = sideOpen && sideWidth === notesMax;
 
   const viewingNotesTab = compact && !isLive && tab === "notes";
   const viewingSpeakersTab = compact && !isLive && tab === "speakers" && speakers.length > 0;
@@ -149,17 +161,17 @@ export function MeetingPane({
     if (!compact && tab !== "transcript") setTab("transcript");
   }, [compact, tab]);
 
-  const notesToggle = useRef<HTMLButtonElement>(null);
+  const sideToggleRef = useRef<HTMLButtonElement>(null);
   const refocusToggle = useRef(false);
-  function closeNotes() {
+  function closeSide() {
     refocusToggle.current = true;
     setNotesLayout((layout) => ({ ...layout, open: false }));
   }
   useLayoutEffect(() => {
-    if (notesOpen || !refocusToggle.current) return;
+    if (sideOpen || !refocusToggle.current) return;
     refocusToggle.current = false;
-    notesToggle.current?.focus();
-  }, [notesOpen]);
+    sideToggleRef.current?.focus();
+  }, [sideOpen]);
 
   const pane = useRef<HTMLElement>(null);
   const focusSource = useRef(false);
@@ -315,18 +327,18 @@ export function MeetingPane({
           detail={detail}
           lines={lines}
           isLive={isLive}
-          desktopSide={desktopSide}
-          toggleSpeakers={() => setSpeakersOpen((open) => !open)}
-          toggleNotes={() => {
-            if (speakersOpen) {
-              setSpeakersOpen(false);
-              setNotesLayout((layout) => ({ ...layout, open: true }));
+          hasSidePanel={dockedDesktop && hasSidePanel}
+          sideOpen={sideOpen}
+          toggleSide={() => setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }))}
+          openSpeakers={() => {
+            if (compact) {
+              setTab("speakers");
             } else {
-              setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }));
+              setSideTab("speakers");
+              setNotesLayout((layout) => ({ ...layout, open: true }));
             }
           }}
-          hasNotesPanel={hasNotesPanel}
-          notesToggle={notesToggle}
+          sideToggleRef={sideToggleRef}
           browse={browse}
           run={run}
           say={say}
@@ -580,31 +592,87 @@ export function MeetingPane({
         </div>
       </div>
 
-      {desktopSpeakersOpen && (
-        <SpeakersPanel
-          speakers={speakers}
-          lines={lines}
-          end={detail.end}
-          lineById={lineById}
-          meeting={meeting.id}
-          playhead={playhead}
-          meetingPlayerVisible={showPlayer}
-          hidden={false}
-          openSource={openExampleSource}
-          run={run}
-        />
-      )}
+      {dockedDesktop && hasSidePanel && (
+        <div
+          id="meeting-side-panel"
+          className="notes-dock side-dock"
+          hidden={!sideOpen}
+          style={{ width: sideWidth + dividerWidth }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.defaultPrevented) {
+              event.stopPropagation();
+              closeSide();
+            }
+          }}
+        >
+          <NotesResizeHandle
+            width={sideWidth}
+            min={notesMin}
+            max={notesMax}
+            resize={(width) => setNotesLayout((layout) => ({ ...layout, width: clampNotesWidth(width) }))}
+          />
+          <div className="side-dock-inner">
+            <div className="side-tabs" role="tablist" aria-label="Right panel">
+              {hasSearchHits && (
+                <button
+                  type="button"
+                  role="tab"
+                  className="side-tab"
+                  aria-selected={activeSideTab === "matches"}
+                  onClick={() => setSideTab("matches")}
+                >
+                  Matches <span className="n">{hits.length}</span>
+                </button>
+              )}
+              {hasNotesPanel && (
+                <button
+                  type="button"
+                  role="tab"
+                  className="side-tab"
+                  aria-selected={activeSideTab === "notes"}
+                  onClick={() => setSideTab("notes")}
+                >
+                  Notes {noteMatches > 0 && <span className="n">{noteMatches}</span>}
+                </button>
+              )}
+              {hasSpeakersPanel && (
+                <button
+                  type="button"
+                  role="tab"
+                  className="side-tab"
+                  aria-selected={activeSideTab === "speakers"}
+                  onClick={() => setSideTab("speakers")}
+                >
+                  Speakers <span className="n">{speakers.length}</span>
+                </button>
+              )}
+            </div>
 
-      {dockedDesktop && hasNotesPanel && !desktopSpeakersOpen && (
-        <NotesDock
-          {...notesProps}
-          open={notesOpen}
-          width={notesWidth}
-          min={notesMin}
-          max={notesMax}
-          resize={(width) => setNotesLayout((layout) => ({ ...layout, width: clampNotesWidth(width) }))}
-          close={closeNotes}
-        />
+            {activeSideTab === "matches" && hasSearchHits && (
+              <div className="notes-body">
+                <Matches hits={hits} lineById={lineById} active={active} otherMatchCount={otherMatchCount} openSource={openSource} />
+              </div>
+            )}
+            {activeSideTab === "notes" && hasNotesPanel && (
+              <NotesTabPanel {...notesProps} hideHeader />
+            )}
+            {hasSpeakersPanel && (
+              <SpeakersPanel
+                speakers={speakers}
+                lines={lines}
+                end={detail.end}
+                lineById={lineById}
+                meeting={meeting.id}
+                playhead={playhead}
+                meetingPlayerVisible={showPlayer}
+                hidden={activeSideTab !== "speakers"}
+                embedded
+                openSource={openExampleSource}
+                run={run}
+              />
+            )}
+          </div>
+        </div>
       )}
     </main>
   );

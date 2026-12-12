@@ -82,6 +82,7 @@
     border-left: 0;
     flex: 1;
   }
+  .side-dock { display: none; }
   .spks .nh { display: none; }
   .spks section { padding: 14px 16px 14px 13px; }
   .spks .who-field, .spks .ask .btn { height: 44px; }

@@ -70,16 +70,17 @@ export function NotesDock({ open, width, min, max, resize, close, ...content }: 
   );
 }
 
-/** The same notes and matches shown as a full-width tab on narrow screens. */
-export function NotesTabPanel(props: ContentProps) {
+/** The same notes and matches shown as a full-width tab on narrow screens or inside the unified right panel. */
+export function NotesTabPanel(props: ContentProps & { hideHeader?: boolean }) {
   return <NotesSurface {...props}>{(panel) => panel}</NotesSurface>;
 }
 
 function NotesSurface({
   overview, detail, lineById, query, terms, hits, hasSearchHits, noteMatches, otherMatchCount, active, currentId, playing,
-  canWriteNotes, writing, error, openSource, openSettings, run, close, children,
+  canWriteNotes, writing, error, openSource, openSettings, run, close, hideHeader, children,
 }: ContentProps & {
   close?: () => void;
+  hideHeader?: boolean;
   children: (panel: ReactNode) => ReactNode;
 }) {
   const { meeting, notes } = detail;
@@ -106,17 +107,17 @@ function NotesSurface({
       <PanelRight size={16} aria-hidden="true" />
     </button>
   );
-  const showMatches = hasSearchHits && rightTab === "matches";
-  const showHead = docked && !hasSearchHits;
+  const showMatches = !hideHeader && hasSearchHits && rightTab === "matches";
+  const showHead = !hideHeader && docked && !hasSearchHits;
   const inlineTemplatePicker = !showHead;
 
   const panel = (
-    <aside id="meeting-notes" className={docked ? "notes-panel" : "notes-panel notes-tab-view"}
+    <aside id={hideHeader ? undefined : "meeting-notes"} className={docked ? "notes-panel" : "notes-panel notes-tab-view"}
       {...(showHead
         ? { "aria-labelledby": "meeting-notes-title" }
         : { "aria-label": hasSearchHits ? "Matches and meeting notes" : "Meeting notes" })}>
       <div className="notes-body">
-        {hasSearchHits ? (
+        {!hideHeader && hasSearchHits ? (
           <Tabs className="ptabs-row" value={rightTab} onValueChange={(value) => { if (value) setRightTab(value); }}>
             <TabsList className="ptabs" aria-label="Side panel view">
               <TabsTab value="matches">Matches <b>{hits.length}</b></TabsTab>
@@ -200,7 +201,7 @@ function NotesSurface({
   );
 }
 
-function Matches({ hits, lineById, active, otherMatchCount, openSource }: {
+export function Matches({ hits, lineById, active, otherMatchCount, openSource }: {
   hits: readonly Hit[];
   lineById: ReadonlyMap<number, Line>;
   active: number | undefined;
@@ -232,7 +233,7 @@ function Matches({ hits, lineById, active, otherMatchCount, openSource }: {
   );
 }
 
-function NotesResizeHandle({ width, min, max, resize }: {
+export function NotesResizeHandle({ width, min, max, resize }: {
   width: number; min: number; max: number; resize: (width: number) => void;
 }) {
   const drag = useRef<{ x: number; width: number }>(null);
