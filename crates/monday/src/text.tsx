@@ -1,11 +1,19 @@
 import type { LineVoice, MeetingItem, MeetingState, Models, Processing, Redoing, Speaker, Term } from "./bindings";
 
-/** `mm:ss`, or `h:mm:ss` past an hour. */
+/** Durations always read `h:mm:ss` (e.g. `0:15:03`), so they never look like a clock time. */
 export function clock(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
-  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
+  return `${h}:${two(m)}:${two(s)}`;
+}
+
+/** Short duration for brief clips like speaker examples ("0:02 of 0:04"). */
+export function shortClock(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
 /** Human-friendly duration like "48 min" or "1 hr 12 min". */
@@ -126,6 +134,23 @@ export function speechModel(models: Models) {
 /** Same key, same voice. */
 export function voiceKey(voice: LineVoice) {
   return voice.kind === "me" ? "me" : `speaker-${voice.speaker ?? "unknown"}`;
+}
+
+/** CSS colour token for a speaker in Ledger: `--sp0` is You, `--sp1`..`--sp5` for remote speakers, `--unk` for Others. */
+export function speakerColor(voice: LineVoice, speakers: readonly Speaker[]) {
+  if (voice.kind === "me") return "var(--sp0)";
+  if (voice.speaker === null) return "var(--unk)";
+  const index = speakers.findIndex(({ id }) => id === voice.speaker);
+  if (index < 0) return "var(--unk)";
+  // Remote speakers start at sp1 and wrap through sp1..sp5, sp0 if more than 6 total speakers.
+  const slot = (index + 1) % 6;
+  return `var(--sp${slot})`;
+}
+
+export function speakerColorById(speakerId: number, speakers: readonly Speaker[]) {
+  const index = speakers.findIndex(({ id }) => id === speakerId);
+  if (index < 0) return "var(--unk)";
+  return `var(--sp${(index + 1) % 6})`;
 }
 
 const tones = ["lilac", "sand", "sky", "rose", "olive"];

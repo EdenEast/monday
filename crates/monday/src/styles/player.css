@@ -1,171 +1,118 @@
-/* ---------- docked player ---------- */
-.player-shell { flex: none; }
-.example-player { background: var(--bg); border-top: 1px solid var(--line); }
-.example-player .player-bar { border-top: 0; }
-.example-player-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px 0 clamp(20px, 3vw, 40px); font-size: 13px; }
-.example-player-heading strong { margin-right: auto; }
-.example-player-heading small { flex-basis: 100%; color: var(--ink-3); font-size: 12px; }
-.player-bar {
+/* ---------- Ledger player bar ---------- */
+.player-shell {
   flex: none;
+  background: var(--bg2);
+  border-top: 1px solid var(--ln);
+}
+.player-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 20px 10px clamp(20px, 3vw, 40px);
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+  gap: 14px;
+  padding: 12px 32px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--t);
 }
 .player-toggle {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 0;
-  background: var(--accent);
-  color: var(--bg);
+  background: var(--ac);
+  color: var(--aci);
   display: grid;
   place-items: center;
   flex: none;
 }
-.player-toggle:hover { background: color-mix(in srgb, var(--accent) 90%, #fff); }
-.player-skip {
-  width: auto;
-  height: 32px;
-  padding: 0 6px;
-  gap: 3px;
-  display: inline-flex;
-  align-items: center;
-  border: 0;
-  border-radius: var(--r-ctl);
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 11.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.player-toggle:hover {
+  background: color-mix(in srgb, var(--ac) 88%, var(--t));
 }
-.player-skip:hover { background: var(--sunken); color: var(--ink); }
 .player-time {
-  font-size: 12.5px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
-  font-weight: 500;
+  color: var(--t);
+  white-space: nowrap;
   flex: none;
 }
-.track {
+.scrub {
   flex: 1;
-  min-width: 0;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg2);
+  box-shadow: 0 0 0 1px var(--ctl);
   position: relative;
-  height: 38px;
-  display: flex;
-  align-items: center;
-  padding-top: 8px;
 }
-.track input[type="range"] {
+.scrub .pos {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--ac);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.scrub .knob {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--ac);
+  box-shadow: 0 0 0 3px var(--bg2);
+  pointer-events: none;
+}
+.scrub input[type="range"] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -19px;
+  bottom: -19px;
   width: 100%;
-  height: 100%;
+  height: 44px;
   margin: 0;
   opacity: 0;
   cursor: pointer;
-  z-index: 4;
-}
-.track:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-/* An SVG stretched to the track, so its bars never need more room than there is. */
-.wave {
-  flex: 1;
-  min-width: 0;
-  display: block;
-  height: 22px;
-}
-.wave rect {
-  fill: var(--ink-3);
-  opacity: .35;
-}
-.wave rect.p {
-  fill: var(--accent);
-  opacity: 1;
-}
-.playhead {
-  position: absolute;
-  top: 9px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-  transform: translateX(-50%);
   z-index: 2;
-  pointer-events: none;
 }
-.pin {
-  position: absolute;
-  top: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  border: 1.5px solid var(--bg);
-  transform: translateX(-50%);
-  z-index: 3;
-  pointer-events: none;
+.scrub:has(input:focus-visible) {
+  outline: 2px solid var(--ac);
+  outline-offset: 4px;
 }
-.pin.match { background: var(--hl-strong); }
-.pin.cluster {
-  top: -3px;
-  width: auto;
-  min-width: 17px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  font: 700 10.5px/13px var(--sans);
-  font-variant-numeric: tabular-nums;
-  color: var(--bg);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.pin.match.cluster { color: var(--hl-strong-ink); }
-.pin-span {
-  position: absolute;
-  bottom: 0;
-  min-width: 8px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--accent);
-  z-index: 2;
-  pointer-events: none;
-}
-.pin-span::before, .pin-span::after {
-  content: "";
-  position: absolute;
-  top: -2px;
-  width: 1.5px;
-  height: 5px;
-  border-radius: 1px;
-  background: inherit;
-}
-.pin-span::before { left: 0; }
-.pin-span::after { right: 0; }
-.pin-span.match { background: var(--hl-strong); }
 .player-speed {
-  font-size: 12.5px;
-  font-weight: 600;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: var(--sunken);
-  color: var(--ink-2);
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--ctl);
+  border-radius: var(--rc);
+  background: var(--bg2);
+  color: var(--t);
+  font: 500 13px var(--sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.player-speed:hover { border-color: var(--line-2); color: var(--ink); }
+.player-speed:hover {
+  background: var(--side);
+}
 
-
-/* Sized by the transcript column, not the window, so a split view tightens it too. */
+/* Sized by the transcript column, not the window. */
 .transcript-pane { container: transcript / inline-size; }
-@container transcript (max-width: 620px) {
-  .player-bar { padding: 8px 12px; gap: 6px; }
-  .player-skip { display: none; }
+@container transcript (max-width: 560px) {
+  .player-bar {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto auto;
+    padding: 0 16px 12px;
+    gap: 0 10px;
+    align-items: center;
+  }
+  /* Seek bar gets its own full-width row with 44px touch target so it never covers buttons. */
+  .player-bar .scrub {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    margin: 19px 0;
+  }
+  .player-speed {
+    height: 44px;
+    min-width: 44px;
+  }
 }

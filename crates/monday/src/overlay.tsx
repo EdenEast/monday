@@ -90,7 +90,7 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
       );
     }
     case "transcribing":
-      return <Shell icon={<><AudioLines size={16} aria-hidden="true" /><span className="busy" /></>} label="Transcribing…" end={stop} />;
+      return <Shell icon={<><AudioLines size={16} aria-hidden="true" /><span className="busy" /></>} label="Writing it down…" end={stop} />;
     case "cleaning":
       return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>} label="Tidying up…" end={stop} />;
     case "rewriting":
@@ -210,7 +210,12 @@ function Timer({ since }: { since: number }) {
     return () => window.clearInterval(tick);
   }, []);
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
-  return <span className="tm" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return (
+    <span className="tm" aria-hidden="true">
+      {Math.floor(seconds / 3600)}:{two(Math.floor(seconds / 60) % 60)}:{two(seconds % 60)}
+    </span>
+  );
 }
 
 const root = document.getElementById("root");

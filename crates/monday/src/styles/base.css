@@ -2,8 +2,8 @@
 html, body, #root { margin: 0; height: 100%; }
 body {
   font: 14px/1.5 var(--sans);
-  color: var(--ink);
-  background: var(--bg);
+  color: var(--t);
+  background: var(--bg2);
   min-width: 320px;
   font-feature-settings: "cv11";
   -webkit-font-smoothing: antialiased;
@@ -13,23 +13,24 @@ button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
 button svg { flex: none; }
 h1, h2, h3, p { margin: 0; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding: 0 2px; }
 
 /* ---------- app shell ---------- */
 .app {
   height: 100dvh;
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: 280px minmax(0, 1fr);
   min-height: 0;
-  background: var(--bg);
+  background: var(--bg2);
 }
 .main-col {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--surface);
+  background: var(--bg2);
 }
 
 /* ---------- shared controls ---------- */
@@ -37,152 +38,180 @@ mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding:
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--line-2);
-  background: var(--surface);
-  font-size: 13.5px;
-  font-weight: 540;
-  color: var(--ink);
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--rc);
+  border: 1px solid var(--ctl);
+  background: var(--bg2);
+  font: 500 14px var(--sans);
+  color: var(--t);
   white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 .btn:hover:not(:disabled) {
-  background: var(--sunken);
+  background: var(--side);
 }
 .btn.ghost {
   border-color: transparent;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--t2);
 }
 .btn.ghost:hover:not(:disabled) {
-  background: var(--sunken);
-  color: var(--ink);
+  background: var(--sunk);
+  color: var(--t);
 }
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
-  font-weight: 580;
+  background: var(--ac);
+  border-color: var(--ac);
+  color: var(--aci);
 }
-/* Each filled button sets its own hover color, or the plain .btn hover turns it dark. */
 .btn.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 90%, #fff);
-  border-color: color-mix(in srgb, var(--accent) 90%, #fff);
+  background: color-mix(in srgb, var(--ac) 88%, var(--t));
+  border-color: color-mix(in srgb, var(--ac) 88%, var(--t));
 }
 .btn.danger {
   background: var(--rec);
   border-color: var(--rec);
-  color: #fff;
-  font-weight: 580;
-}
-:root[data-theme="dark"] .btn.danger {
-  color: #2a120c;
+  color: var(--reci);
 }
 .btn.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--rec) 90%, #fff);
-  border-color: color-mix(in srgb, var(--rec) 90%, #fff);
+  background: color-mix(in srgb, var(--rec) 88%, var(--t));
+  border-color: color-mix(in srgb, var(--rec) 88%, var(--t));
 }
 .btn.stop-outline {
-  color: var(--rec-ink);
-  border-color: var(--line-2);
-  background: var(--surface);
+  color: var(--t);
+  border-color: var(--ctl);
+  background: var(--bg2);
 }
 .btn.stop-outline:hover:not(:disabled) {
-  background: var(--rec-soft);
-  border-color: color-mix(in srgb, var(--rec) 40%, var(--line-2));
+  background: var(--side);
+}
+.btn.idle .rdot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rec);
+  flex: none;
 }
 .stop-sq {
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 1.5px;
   background: currentColor;
   flex: none;
 }
 .icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: var(--r-ctl);
+  border-radius: var(--rc);
   background: transparent;
-  color: var(--ink-2);
+  color: var(--t2);
   flex: none;
 }
 .icon-btn:hover:not(:disabled) {
-  background: var(--sunken);
-  color: var(--ink);
+  background: var(--sunk);
+  color: var(--t);
 }
 .kbd, kbd {
-  font: 500 11.5px/1 var(--sans);
-  color: var(--ink-3);
-  padding: 3px 6px;
-  border: 1px solid var(--line-2);
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  background: var(--surface);
+  font: 500 12px/1.4 var(--sans);
+  color: var(--t2);
+  padding: 0 5px;
+  border: 1px solid var(--ctl);
+  border-radius: 4px;
+  background: transparent;
   white-space: nowrap;
 }
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: var(--rec);
+  background: currentColor;
   flex: none;
-  box-shadow: 0 0 0 3px var(--rec-soft);
 }
+
+/* Recording status pill: filled red only while recording; outlined while paused. */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--rec);
+  color: var(--reci);
+  font: 600 13.5px var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.status-badge.paused {
+  background: none;
+  color: var(--t);
+  border: 1.5px solid var(--t2);
+}
+
+.link-btn {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ac);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+.link-btn:hover:not(:disabled) {
+  color: var(--t);
+}
+
 .ondevice {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 24px;
-  padding: 0 9px 0 7px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  padding: 0 9px;
+  border-radius: var(--rc);
+  background: var(--acs);
+  color: var(--ac);
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 500;
   white-space: nowrap;
 }
 .rec-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--strong-line);
-  border-radius: var(--r-ctl);
-  background: var(--strong);
-  color: var(--on-strong);
-  font-weight: 580;
-  font-size: 13.5px;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--ac);
+  border-radius: var(--rc);
+  background: var(--ac);
+  color: var(--aci);
+  font: 600 15px var(--sans);
   white-space: nowrap;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
   transition: background-color 120ms ease;
 }
-:root[data-theme="dark"] .rec-btn {
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .08);
+.rec-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ac) 88%, var(--t));
 }
-.rec-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--strong) 88%, #fff); }
 .rec-btn .r {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--rec);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rec) 28%, transparent);
+  box-shadow: 0 0 0 2px var(--aci);
   flex: none;
 }
 .rec-btn .kbd {
-  background: transparent;
-  color: var(--kbd-on-strong);
-  opacity: 1;
-  border-color: var(--kbd-on-strong-line);
+  color: var(--aci);
+  border-color: color-mix(in srgb, var(--aci) 50%, transparent);
   margin-left: 2px;
 }
 
@@ -194,18 +223,25 @@ mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding:
   justify-content: space-between;
   gap: 14px;
   padding: 9px 24px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-bottom: 1px solid var(--accent-line);
+  background: var(--acs);
+  color: var(--t);
+  border-bottom: 1px solid var(--ln);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 .banner.problem {
-  background: var(--rec-soft);
-  color: var(--rec-ink);
-  border-bottom-color: color-mix(in srgb, var(--rec) 28%, var(--line));
+  background: color-mix(in srgb, var(--rec) 12%, var(--bg2));
+  color: var(--t);
+  border-bottom-color: var(--rec);
 }
-.banner small { color: var(--ink-2); }
-.banner progress { flex: none; width: 170px; accent-color: var(--accent); }
-.banner .btn { flex: none; height: 28px; font-size: 12.5px; }
+.banner small { color: var(--t2); }
+.banner progress { flex: none; width: 170px; accent-color: var(--ac); }
+.banner .btn { flex: none; height: 30px; font-size: 13px; }
 
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

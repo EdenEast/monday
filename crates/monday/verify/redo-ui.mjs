@@ -6,10 +6,9 @@
 // data.
 // npm run test:redo (requires Edge, or: npx playwright install chromium)
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright";
 import { createServer } from "vite";
+import { launchBrowser } from "./browser.mjs";
 
 const mockApi = `
 const listeners = new Map();
@@ -60,8 +59,7 @@ const server = await createServer({ root, configFile: false, server: { host: "12
 let browser;
 try {
   await server.listen();
-  const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-  browser = await chromium.launch({ headless: true, ...(existsSync(edge) ? { executablePath: edge } : {}) });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -89,37 +87,37 @@ try {
   };
 
   // One line, straight from its menu.
-  await (await lineMenu("00:17")).getByRole("menuitem", { name: "Transcribe this line again" }).click();
+  await (await lineMenu("0:00:17")).getByRole("menuitem", { name: "Transcribe this line again" }).click();
   assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [13, 13]]);
 
   // A stretch: from a line's menu, then the last line, in either order.
-  await (await lineMenu("00:24")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
+  await (await lineMenu("0:00:24")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
   const bar = page.getByRole("group", { name: "Choose lines to transcribe again" });
   await bar.getByText("on its own").waitFor();
   // Choosing replaces playing and the line menus, so a click only chooses.
   assert.equal(await page.getByRole("button", { name: /^Play from/ }).count(), 0);
   assert.equal(await page.getByRole("button", { name: /^Actions for the line/ }).count(), 0);
-  await page.getByRole("button", { name: "Choose the line at 00:07" }).click();
+  await page.getByRole("button", { name: "Choose the line at 0:00:07" }).click();
   await bar.getByText("3 lines").waitFor();
   assert.equal(await page.locator(".line[data-picked]").count(), 3);
-  assert.equal(await page.getByRole("button", { name: "Choose the line at 00:00" }).getAttribute("aria-pressed"), "false");
+  assert.equal(await page.getByRole("button", { name: "Choose the line at 0:00:00" }).getAttribute("aria-pressed"), "false");
   await bar.getByRole("button", { name: "Transcribe again" }).click();
   assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [12, 14]]);
   await bar.waitFor({ state: "detached" });
   assert.equal((await calls()).some(([name]) => name === "seek"), false);
 
   // To the end: the last line is chosen for you, and a click moves the start.
-  await (await lineMenu("00:17")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
+  await (await lineMenu("0:00:17")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
   await bar.getByRole("checkbox", { name: "To the end" }).check();
   await bar.getByText("2 lines").waitFor();
-  assert.match(await bar.innerText(), /from 00:17 to the end/);
-  await page.getByRole("button", { name: "Choose the line at 00:07" }).click();
+  assert.match(await bar.innerText(), /from 0:00:17 to the end/);
+  await page.getByRole("button", { name: "Choose the line at 0:00:07" }).click();
   await bar.getByText("3 lines").waitFor();
   await bar.getByRole("button", { name: "Transcribe again" }).click();
   assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [12, 14]]);
 
   // Detecting speakers from a line works the same way.
-  await (await lineMenu("00:07")).getByRole("menuitem", { name: "Detect speakers from here…" }).click();
+  await (await lineMenu("0:00:07")).getByRole("menuitem", { name: "Detect speakers from here…" }).click();
   const speakersBar = page.getByRole("group", { name: "Choose lines to detect speakers in" });
   await speakersBar.getByText("detect speakers in the line at").waitFor();
   await speakersBar.getByRole("checkbox", { name: "To the end" }).check();
@@ -133,15 +131,15 @@ try {
 
   // Cancelling sends nothing.
   let sent = (await calls()).length;
-  await (await lineMenu("00:17")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
+  await (await lineMenu("0:00:17")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
   await bar.getByRole("button", { name: "Cancel" }).click();
   await bar.waitFor({ state: "detached" });
   assert.equal((await calls()).length, sent);
-  await page.getByRole("button", { name: "Play from 00:17" }).waitFor();
+  await page.getByRole("button", { name: "Play from 0:00:17" }).waitFor();
 
   // Correcting a line by hand: Enter saves, Escape and blank text do not.
-  await (await lineMenu("00:00")).getByRole("menuitem", { name: "Edit text" }).click();
-  const box = page.getByRole("textbox", { name: "Text of the line at 00:00" });
+  await (await lineMenu("0:00:00")).getByRole("menuitem", { name: "Edit text" }).click();
+  const box = page.getByRole("textbox", { name: "Text of the line at 0:00:00" });
   assert.equal(await box.inputValue(), "Good morning everyone.");
   await box.fill(" ");
   assert.equal(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
@@ -150,7 +148,7 @@ try {
   assert.deepEqual((await calls()).at(-1), ["editSegment", 11, "Good morning, everyone!"]);
   await box.waitFor({ state: "detached" });
   sent = (await calls()).length;
-  await (await lineMenu("00:00")).getByRole("menuitem", { name: "Edit text" }).click();
+  await (await lineMenu("0:00:00")).getByRole("menuitem", { name: "Edit text" }).click();
   await box.fill("Not this.");
   await box.press("Escape");
   await box.waitFor({ state: "detached" });

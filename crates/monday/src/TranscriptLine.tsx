@@ -1,9 +1,9 @@
 import { MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, Ellipsis, Flag, Pause, Play } from "lucide-react";
-import { memo, useState } from "react";
+import { Check, Ellipsis, Flag, Pause } from "lucide-react";
+import { memo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { LineVoice, NoteKind, Speaker, Term, TranscriptRow } from "./bindings";
-import { clock, displayName, Highlight, initials, tone } from "./text";
+import { clock, displayName, Highlight, speakerColor } from "./text";
 
 export type Line = Extract<TranscriptRow, { kind: "line" }>;
 /** The note kinds a transcript line is tagged with when a note cites it. */
@@ -32,6 +32,8 @@ type LineProps = {
   terms: readonly Term[];
   active: boolean;
   found: boolean;
+  /** Ringed in the speaker's colour when opened via "Show in transcript". */
+  highlighted?: boolean;
   heard: Heard;
   citation: CiteKind | undefined;
   canPlay: boolean;
@@ -56,27 +58,40 @@ const speakerOf = (voice: LineVoice) => (voice.kind === "remote" ? voice.speaker
 
 export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
   const {
-    line, speakers, terms, active, found, heard, citation, liveTail, moving, pick, picked, hasMenu, editing, stopEditing, play, move, run,
+    line, speakers, terms, active, found, highlighted, heard, citation, liveTail, moving,
+    pick, picked, hasMenu, editing, stopEditing, play, move, run,
   } = props;
   const canPlay = props.canPlay && !pick;
   const playing = heard === "playing";
   const current = speakerOf(line.voice);
+  const unknownRemote = line.voice.kind === "remote" && current === null;
   const others = speakers.filter(({ id }) => id !== current);
-  const movable = !pick && line.voice.kind === "remote" && others.length > 0;
-  const name = displayName(line.name);
+  const movable = !pick && line.voice.kind === "remote" && current !== null && others.length > 0;
+  const name = unknownRemote ? "Others" : displayName(line.name);
+  const colorVar = speakerColor(line.voice, speakers);
+  const paragraphs = line.text.split(/\n\n+/);
 
   return (
-    <article className="line" tabIndex={-1} data-segment={line.id} data-active={active}
-      data-found={found} data-current={heard} data-picked={picked || undefined} aria-current={heard !== undefined || undefined}>
+    <article
+      className={unknownRemote ? "line unk" : liveTail ? "line part" : "line"}
+      style={{ "--c": colorVar } as CSSProperties}
+      tabIndex={-1}
+      data-segment={line.id}
+      data-active={active}
+      data-found={found}
+      data-highlighted={highlighted || undefined}
+      data-current={heard}
+      data-picked={picked || undefined}
+      aria-current={heard !== undefined || undefined}
+    >
       {pick && (
         // Covers the row, so a click anywhere on it chooses the line.
         <button type="button" className="pick-row" aria-pressed={picked}
           aria-label={`Choose the line at ${clock(line.at)}`} onClick={() => pick(line.id)} />
       )}
-      <span className={`av ${tone(line.voice, speakers)}`} aria-hidden="true">{initials(line.name)}</span>
 
-      <div className="line-head">
-        <span className="who">
+      <div className="line-meta">
+        <span className="line-nm">
           {movable ? (
             <button type="button" className="speaker-name" title="Move this line to another speaker"
               aria-expanded={moving} onClick={() => move(line.id)}>
@@ -86,65 +101,55 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
         </span>
 
         {canPlay ? (
-          <button type="button" className="ts play" data-playing={playing} onClick={() => play(line, heard)}
+          <button type="button" className="line-tm play" data-playing={playing} onClick={() => play(line, heard)}
             aria-label={playing ? "Pause" : heard === "paused" ? "Resume" : `Play from ${clock(line.at)}`}>
-            {playing
-              ? <Pause size={10} strokeWidth={3} aria-hidden="true" />
-              : <Play size={10} fill="currentColor" aria-hidden="true" />}
             {clock(line.at)}
           </button>
         ) : (
-          <span className="ts static">{clock(line.at)}</span>
-        )}
-
-        {heard !== undefined && (
-          <span className="now">
-            {playing && (
-              <span className="eq" aria-hidden="true">
-                <i style={{ height: "60%" }} />
-                <i style={{ height: "100%" }} />
-                <i style={{ height: "40%" }} />
-              </span>
-            )}
-            {playing ? "Playing" : "Paused"}
-          </span>
-        )}
-
-        {hasMenu && !editing && (
-          <MenuTrigger payload={line.id} className="icon-btn line-menu" aria-label={`Actions for the line at ${clock(line.at)}`}
-            title="Edit or transcribe again">
-            <Ellipsis size={16} aria-hidden="true" />
-          </MenuTrigger>
+          <span className="line-tm">{clock(line.at)}</span>
         )}
       </div>
-
-      {citation && (
-        <div className="line-cites">
-          <span className="tag">
-            {citation === "decision"
-              ? <><Flag size={11} strokeWidth={2.2} aria-hidden="true" /> Decision</>
-              : <><Check size={11} strokeWidth={2.4} aria-hidden="true" /> Action</>}
-          </span>
-        </div>
-      )}
 
       <div className="line-body">
         {editing ? (
           <LineEditor line={line} close={stopEditing} save={(text) => run(api.editSegment(line.id, text))} />
         ) : (
-          <p>
-            <Highlight text={line.text} terms={terms} />
-            {liveTail && <span className="caret" aria-hidden="true" />}
-          </p>
+          <div className="line-txt">
+            {paragraphs.map((para, idx) => (
+              <p key={idx}>
+                <Highlight text={para} terms={terms} />
+                {liveTail && idx === paragraphs.length - 1 && <>…<span className="caret" aria-hidden="true" /></>}
+              </p>
+            ))}
+          </div>
         )}
+
+        {(citation || (hasMenu && !editing)) && (
+          <div className="line-tools">
+            {citation && (
+              <span className="tag">
+                {citation === "decision"
+                  ? <><Flag size={11} strokeWidth={2.2} aria-hidden="true" /> Decision</>
+                  : <><Check size={11} strokeWidth={2.4} aria-hidden="true" /> Action</>}
+              </span>
+            )}
+            {hasMenu && !editing && (
+              <MenuTrigger payload={line.id} className="icon-btn line-menu" aria-label={`Actions for the line at ${clock(line.at)}`}
+                title="Edit or transcribe again">
+                <Ellipsis size={16} aria-hidden="true" />
+              </MenuTrigger>
+            )}
+          </div>
+        )}
+
         {moving && (
           <div className="move-to" role="group" aria-label="Move this line to">
             <span>Move to</span>
-            {others.map(({ id, name }) => (
+            {others.map(({ id, name: otherName }) => (
               <button key={id} type="button" className="btn" onClick={() => {
                 run(api.moveSegment(line.id, id));
                 move(line.id);
-              }}>{name}</button>
+              }}>{otherName}</button>
             ))}
             <button type="button" className="btn ghost" onClick={() => move(line.id)}>Cancel</button>
           </div>

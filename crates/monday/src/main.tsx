@@ -11,8 +11,10 @@ import "@fontsource/opendyslexic/700.css";
 import "./styles/index.css";
 import { App } from "./App";
 import { applyReadingPrefs, loadReadingPrefs } from "./reading";
+import { applyTheme, loadAppearancePrefs, resolveActiveTheme } from "./theme";
 
-// Apply theme and reading typography before the first paint.
+// Apply Ledger colour theme and reading typography before the first paint.
+applyTheme(resolveActiveTheme(loadAppearancePrefs()));
 applyReadingPrefs(loadReadingPrefs());
 
 const root = document.getElementById("root");

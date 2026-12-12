@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monday prototype: Ledger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+<style>
+/* Prototype viewer for Monday's Ledger design language.
+   The bench (controls) is neutral grey so the app's own colours are the only colour.
+   Open one screen directly with ?s=<screen>&m=light|dark. */
+:root{color-scheme:light dark;--bg:light-dark(#e9e9e7,#0c0c0c);--ink:light-dark(#141414,#efefef);--ink2:light-dark(#555,#aaa);--chip:light-dark(#fff,#1d1d1d);--chipl:light-dark(#cfcfcb,#333)}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+.bench{padding:20px max(3vw,16px) 40px;max-width:1400px;margin:0 auto}
+.bh{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 28px;margin-bottom:14px}
+.bh h1{font-size:28px;line-height:1.1;letter-spacing:-.02em;margin:0}
+.ctl{display:flex;flex-direction:column;gap:4px}
+.ctl span{font-size:13px;color:var(--ink2)}
+.seg{display:flex;flex-wrap:wrap;background:var(--chip);border:1px solid var(--chipl);border-radius:8px;padding:3px;gap:2px}
+.seg button{font:500 14px Inter,sans-serif;border:0;background:none;color:var(--ink);padding:8px 12px;border-radius:6px;cursor:pointer;min-height:36px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.why{margin:0 0 14px;font-size:15px;color:var(--ink2);max-width:90ch}
+.why b{color:var(--ink)}
+#stage{position:relative;width:100%}
+#frame{position:absolute;left:0;top:0;transform-origin:0 0;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px -20px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.12)}
+.states{display:flex;flex-wrap:wrap;gap:24px;margin-top:20px;align-items:center}
+.states figure{margin:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.states figcaption{font-size:13px;color:var(--ink2)}
+
+/* ============ TOKENS ============ */
+.P{--f-title:Newsreader,Georgia,serif;--f-ui:Inter,sans-serif;--f-read:Inter,sans-serif;--rc:4px;font-family:var(--f-ui);background:var(--bg2);color:var(--t);width:100%;height:100%;font-size:14px;line-height:1.5}
+/* Colour tokens live in THEMES in the script, so every screen, the bench and the theme editor share one source.
+   sp0 is You, sp1 to sp5 are the other speakers in first-spoken order. --unk is a remote voice not yet identified. */
+
+/* ============ SHELL ============ */
+.P .app{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%}
+.P .top{background:var(--desk);display:flex;align-items:center;gap:16px;padding:0 16px;height:52px;border-bottom:1px solid var(--ln)}
+.P .app.recording .top{box-shadow:inset 0 4px 0 var(--rec)}
+.P .app.paused .top{background:repeating-linear-gradient(90deg,var(--t2) 0 12px,transparent 12px 20px) top/100% 4px no-repeat,var(--desk)}
+.P .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px}
+.P .brand svg{width:24px;height:24px}
+.P .tabs{display:flex;gap:4px}
+.P .tabs b{font-weight:500;padding:6px 12px;border-radius:var(--rc);color:var(--t2)}
+.P .tabs b.on{color:var(--t);background:var(--bg2);box-shadow:0 0 0 1px var(--ln)}
+.P .sp{flex:1}
+.P .btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--rc);border:1px solid var(--ctl);background:var(--bg2);color:var(--t);font:500 14px var(--f-ui);white-space:nowrap}
+.P .btn.pri{background:var(--ac);color:var(--aci);border-color:var(--ac)}
+.P .btn.rec{background:var(--rec);color:var(--reci);border-color:var(--rec)}
+.P .btn.rec kbd{color:inherit;border-color:currentColor}
+.P .btn.idle .rdot{width:9px;height:9px;border-radius:50%;background:var(--rec)}
+.P .ib{width:36px;height:36px;display:grid;place-items:center;border-radius:var(--rc);color:var(--t2)}
+.P kbd{font:500 12px var(--f-ui);border:1px solid var(--ctl);border-radius:4px;padding:0 5px;color:var(--t2)}
+.P .ico{width:14px;height:14px;flex:none;vertical-align:-2px}
+/* recording status: filled, always with a word */
+.P .st{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;background:var(--rec);color:var(--reci);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.P .st .dot{width:9px;height:9px;border-radius:50%;background:currentColor}
+.P .st.paused{background:none;color:var(--t);border:1.5px solid var(--t2)}
+.P .body{display:grid;grid-template-columns:280px minmax(0,1fr) 340px;min-height:0}
+.P .body.nonotes{grid-template-columns:280px minmax(0,1fr)}
+/* library */
+.P .lib{background:var(--desk);border-right:1px solid var(--ln);display:flex;flex-direction:column;min-height:0}
+.P .search{background:var(--bg2);margin:14px 14px 8px;height:38px;border:1px solid var(--ctl);border-radius:var(--rc);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--t2)}
+.P .tagrow{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+.P .tagrow span{font-size:12px;padding:2px 8px;border-radius:var(--rc);border:1px solid var(--ln);color:var(--t2)}
+.P .grp{font-size:12px;font-weight:600;color:var(--t2);padding:14px 16px 4px}
+.P .row{padding:10px 16px;border-left:3px solid transparent;display:grid;gap:2px}
+.P .row .rt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.P .row .rm{font-size:12px;color:var(--t2);font-variant-numeric:tabular-nums}
+.P .row.sel{border-left-color:var(--ac);background:var(--bg2)}
+.P .row.live .rt{display:flex;align-items:center;gap:8px}
+.P .row.live .st{height:22px;padding:0 8px;font-size:12px}
+/* meeting pane */
+.P .pane{background:var(--bg2);display:flex;flex-direction:column;min-height:0;position:relative}
+.P .back{position:absolute;left:0;right:0;bottom:84px;display:flex;justify-content:center;pointer-events:none}
+.P .back{z-index:1}
+.txw{position:relative;display:grid;min-height:0}
+.txw .tx{min-height:0}
+.txw{grid-template-rows:minmax(0,1fr) auto}
+.txw .back{position:static;padding:8px 16px;background:var(--bg2);pointer-events:auto}
+.back .btn{height:40px;box-shadow:0 4px 14px -6px rgba(0,0,0,.35)}
+.P .mh{padding:22px 32px 16px;display:flex;gap:12px;align-items:flex-start}
+.P .mh h1{font:600 28px/1.15 var(--f-title);margin:0 0 6px;letter-spacing:-.01em}
+.P .sub{font-size:13px;color:var(--t2);display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.P .src{display:inline-flex;align-items:center;gap:6px}
+.P .tx{flex:1;overflow:auto;padding:14px 32px 24px;border-top:1px solid var(--ln);scrollbar-width:thin}
+/* transcript line: margin (name, time) | text */
+.P .ln{display:grid;grid-template-columns:132px minmax(0,1fr);gap:0 18px;padding:12px 0;border-radius:2px}
+.P .meta{font-size:12px;color:var(--t2);padding-right:12px;border-right:3px solid var(--c);font-variant-numeric:tabular-nums;line-height:1.5;text-align:right}
+.P .meta .nm{display:flex;justify-content:flex-end;align-items:center;gap:6px;font:600 13px var(--f-ui);color:var(--c)}
+.P .ln.unk .nm{color:var(--t2);font-weight:500}
+.P .ln.unk .meta{border-right-style:dashed}
+.P .txt{font:16px/1.7 var(--f-read);max-width:64ch}
+.P .txt p{margin:0}
+.P .txt p+p{margin-top:.7em}
+.P .ln.part .txt{color:var(--t2)}
+/* current line: a reading band; the text edge never moves */
+.P .ln.now{background:var(--acs);box-shadow:0 0 0 6px var(--acs)}
+.P .caret{display:inline-block;width:2px;height:1.1em;background:var(--t);vertical-align:-3px;margin-left:2px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.P .proc{margin:12px 32px 16px;padding:12px 14px;border:1px solid var(--ln);border-radius:4px;display:grid;gap:8px}
+.P .proc strong{font-weight:600;margin-right:8px}
+.P .proc span{color:var(--t2);font-size:13px}
+.P .pbar{height:4px;background:var(--sunk);border-radius:2px;overflow:hidden}
+.P .pbar i{display:block;height:100%;background:var(--ac)}
+/* player: plain progress bar */
+.P .player{display:flex;align-items:center;gap:14px;padding:12px 32px;border-top:1px solid var(--ln);font-variant-numeric:tabular-nums;font-size:13px}
+.P .pbtn{width:44px;height:44px;border-radius:50%;background:var(--ac);color:var(--aci);display:grid;place-items:center;flex:none}
+.P .scrub{flex:1;height:6px;border-radius:3px;background:var(--bg2);box-shadow:0 0 0 1px var(--ctl);position:relative}
+.P .scrub .pos{position:absolute;left:0;top:0;bottom:0;background:var(--ac);border-radius:3px}
+.P .scrub .knob{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--ac);box-shadow:0 0 0 3px var(--bg2)}
+/* right column: notes, recording sources, speakers */
+.P .side{background:var(--side);border-left:1px solid var(--ln);padding:20px 22px;overflow:hidden;display:flex;flex-direction:column;gap:18px}
+.P .nh{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.P .nh h2{font:600 18px var(--f-title);margin:0}
+.P .ns h3{font:600 17px var(--f-title);margin:0 0 6px}
+.P .ns p{margin:0;font:15px/1.65 var(--f-read)}
+.P .ns ul{margin:0;padding-left:18px;font:15px/1.6 var(--f-read)}
+.P .act{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;font:15px/1.5 var(--f-read);padding:4px 0}
+.P .cb{width:18px;height:18px;border:1.5px solid var(--t2);border-radius:4px;margin-top:2px}
+.P .own{font-weight:600;display:inline-flex;align-items:center;gap:5px}
+.P .muted{color:var(--t2);font-size:12px}
+.P .srow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--ln)}
+.P .srow small{grid-column:2/4;color:var(--t2);font-size:12px}
+.P .heard{font-size:12px;color:var(--t2);font-variant-numeric:tabular-nums}
+.P .heard.fresh{color:var(--ok);font-weight:600}
+.P .priv{font-size:13px;color:var(--t2);display:flex;gap:8px;margin:0}
+.P .spk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--ln)}
+.P .spk .name{font-weight:600;color:var(--c)}
+.P .spk .naming{display:grid;gap:4px}
+.P .spk .acts{display:flex;gap:6px;align-self:end}
+.P .spk .field{height:36px;border:1.5px solid var(--ac);border-radius:4px;padding:0 10px;display:flex;align-items:center;font-weight:500;box-shadow:0 0 0 3px var(--acs)}
+.P .spk .field .caret{height:1em;vertical-align:0}
+.P .spk .share{grid-column:1/3;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--t2);font-variant-numeric:tabular-nums}
+.P .spk .bar{flex:1;height:4px;background:var(--sunk);border-radius:2px;overflow:hidden}
+.P .spk .bar i{display:block;height:100%;background:var(--c)}
+.P .play{width:44px;height:36px;display:grid;place-items:center;border:1px solid var(--ctl);border-radius:4px;color:var(--t)}
+/* home */
+.P .home{display:grid;place-items:center;height:100%}
+.P .hin{display:grid;gap:22px;justify-items:center;text-align:center;max-width:460px}
+.P .hin h1{font:600 34px/1.1 var(--f-title);margin:0;letter-spacing:-.01em}
+.P .hin p{margin:0;color:var(--t2);font-size:15px}
+.P .bigrec{display:inline-flex;align-items:center;gap:12px;height:52px;padding:0 24px;border-radius:var(--rc);background:var(--ac);color:var(--aci);font:600 17px var(--f-ui)}
+.P .bigrec .r{width:14px;height:14px;border-radius:50%;background:var(--rec);box-shadow:0 0 0 2px var(--aci)}
+.P .checks{display:grid;width:100%;text-align:left;border-top:1px solid var(--ln)}
+.P .check{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--ln)}
+.P .check .d{color:var(--t2);font-size:13px}
+.P .ok{color:var(--ok);font-weight:600;font-size:13px}
+.P .body.wide{grid-template-columns:280px minmax(0,1fr) 400px}
+/* Speakers panel: one section per speaker, a 3px rule in their colour, examples inside. */
+.P .side.spks{padding:20px 0 0;gap:0;overflow:auto;scrollbar-width:thin}
+.P .spks .nh{padding:0 22px 14px;border-bottom:1px solid var(--ln)}
+.P .spks section{border-bottom:1px solid var(--ln);border-left:3px solid var(--c);padding:14px 22px 14px 19px}
+.P .spks .who{background:var(--bg2);padding-bottom:16px}
+.P .spks .whd,.P .spks .skh{display:flex;align-items:baseline;gap:10px}
+.P .spks .whd strong,.P .spks .skh strong{color:var(--c);font-weight:600;flex:1}
+.P .spks .chev{width:44px;height:32px;display:grid;place-items:center;margin:-8px -12px -8px 0;color:var(--t)}
+.P .spks .chev .ico{width:16px;height:16px}
+.P .spks .skh{cursor:pointer}
+.P .exf{display:flex;justify-content:space-between;gap:12px}
+.P .exbar{display:block;height:2px;background:var(--ln);margin-top:6px}
+.P .exbar b{display:block;height:100%;background:var(--ac)}
+.P .spks .nmd{font-size:13px;color:var(--t2);margin-top:4px}
+.P .nmd .more{margin-top:0!important}
+.P .spks .named{background:var(--bg2)}
+.P .goback{gap:10px;align-items:center;padding:8px 16px}
+.P .goback{border-top:1px solid var(--ln)}
+.P .goback .play{height:44px}
+.P.phone .back .btn{height:44px}
+.P.phone .ln.hit{box-shadow:none;outline-offset:4px}
+.P .spks .merge{margin:0 0 14px}
+.P .spks .ask{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:6px 0 10px}
+.P .spks .field{height:40px;border:1.5px solid var(--ac);border-radius:4px;padding:0 10px;display:flex;align-items:center;font-weight:500;box-shadow:0 0 0 3px var(--acs);background:var(--bg2)}
+.P .spks .ask .btn{height:40px}
+.P .spks .exh{font-size:13px;font-weight:600;color:var(--t2);margin-bottom:2px}
+.P .ex{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;padding:10px 0}
+.P .ex+.ex{border-top:1px solid var(--ln)}
+.P .ex .play{height:44px}
+.P .ex.on .play{background:var(--ac);border-color:var(--ac);color:var(--aci)}
+/* Where the meeting player is on screen, it is the only filled playback control. */
+.P .wide .ex.on .play{background:none;border:2px solid var(--ac);color:var(--ac)}
+.P .ex .q{font:15px/1.55 var(--f-read)}
+.P .ex .exm{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:4px;font-size:13px;font-variant-numeric:tabular-nums}
+.P .ex .pl{color:var(--t);font-weight:500;flex-basis:100%}
+.P .go,.P .more{color:var(--ac);text-decoration:underline;text-underline-offset:3px}
+.P .more{display:inline-block;font-size:13px;margin-top:8px}
+.P .sk.open .ex{margin-top:6px}
+/* A line opened from Speakers: ringed in the speaker's colour; the playing line keeps its band. */
+.P .ln.hit{outline:2px solid var(--c);outline-offset:6px}
+.P.phone .side.spks{border:0;border-top:1px solid var(--ln);padding:0;background:var(--side);scrollbar-width:none}
+/* 44px touch targets on the phone */
+.P.phone .spks .field,.P.phone .spks .ask .btn{height:44px}
+/* 44px tap area without extra layout space */
+.P.phone .go,.P.phone .more{display:inline-block;padding:12px 0;margin:-12px 0;line-height:20px}
+.P.phone .ex{padding:8px 0 10px}
+.P.phone .ex .exm{margin-top:6px}
+.P.phone .spks .more:not(.merge){margin-top:0}
+.P.phone .spks .merge{margin:-6px 0 -4px}
+.P.phone .spks section{padding:14px 16px 14px 13px}
+/* phone, 360px wide */
+.P.phone .ptop{height:54px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--ln)}
+.P.phone .ph{padding:16px 16px 6px}
+.P.phone .ph h1{font:600 24px/1.15 var(--f-title);margin:0 0 4px}
+.P.phone .tx{padding:8px 16px 20px;scrollbar-width:none}
+.P.phone .ln{grid-template-columns:minmax(0,1fr);gap:2px;margin:8px 0;padding:4px 8px 4px 12px;border-left:3px solid var(--c)}
+.P.phone .ln.now{box-shadow:none}
+.P.phone .ln.unk{border-left-style:dashed}
+.P.phone .meta{text-align:left;border-right:0;padding:0;display:flex;gap:8px;align-items:baseline}
+.P.phone .meta .nm{flex-direction:row-reverse;justify-content:flex-end}
+.P.phone .player{display:grid;grid-template-columns:auto 1fr auto auto;padding:0 16px 12px;gap:0 12px}
+/* The seek bar's 44px touch area is its own row, so it never covers the buttons. */
+.P.phone .player .scrub{grid-column:1/-1;grid-row:1;margin:19px 0}
+.P .scrub::before{content:"";position:absolute;left:0;right:0;top:-19px;bottom:-19px}
+.P.phone .rbar{display:flex;gap:10px;padding:12px 16px;border-top:1px solid var(--ln)}
+.P.phone .player .btn,.P.phone .ptop .ib{height:44px;min-width:44px;justify-content:center}
+.P.phone .rbar .btn{flex:1;justify-content:center;height:44px}
+.P.phone .ptop .st{height:26px;font-size:13px}
+.P.phone .ptop.rec{border-bottom:4px solid var(--rec)}
+.P.phone .ptop.paused{border-bottom:0;background:repeating-linear-gradient(90deg,var(--t2) 0 12px,transparent 12px 20px) bottom/100% 4px no-repeat,var(--bg2);padding-bottom:4px}
+.P.phone .ptabs{display:flex;justify-content:space-around;border-top:1px solid var(--ln);height:62px;align-items:flex-start;font-size:12px;color:var(--t2)}
+.P.phone .ptabs b{display:grid;justify-items:center;gap:4px;font-weight:500;min-width:72px;padding:8px 0;border-top:2px solid transparent}
+.P.phone .ptabs .ico{width:18px;height:18px}
+.P.phone .ptabs b.on{color:var(--t);border-top-color:var(--ac)}
+/* dictation pill on a desktop */
+.desk{width:100%;height:100%;background:linear-gradient(160deg,#5b6b78,#2f3a44);position:relative;font-family:"Segoe UI",system-ui,sans-serif}
+.desk .doc{position:absolute;left:180px;top:70px;width:920px;height:560px;background:#fff;color:#222;border-radius:8px;box-shadow:0 30px 60px -20px rgba(0,0,0,.5)}
+.desk .doc .tb{height:40px;border-bottom:1px solid #e5e5e5;display:flex;align-items:center;padding:0 14px;font-size:13px;color:#555}
+.desk .doc .bd{padding:30px 40px;font-size:15px;line-height:1.7}
+.desk .task{position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(20,24,28,.85)}
+.desk .pillat{position:absolute;left:50%;bottom:76px;transform:translateX(-50%)}
+.pill{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 18px 0 14px;font:600 14px Inter,sans-serif;white-space:nowrap;background:#1b1a17;color:#ece8df;border-radius:4px;border:1px solid #5b574e;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.pill .pd{width:10px;height:10px;border-radius:50%;background:#f07d65}
+.pill .pt{font-variant-numeric:tabular-nums;color:#aaa69a;font-weight:500}
+/* Settings dialog over the app */
+.P .dwrap{position:relative;height:100%}
+.P .scrim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.P .dlg{position:absolute;left:80px;top:40px;width:1120px;height:720px;background:var(--bg2);border:1px solid var(--ln);border-radius:8px;box-shadow:0 30px 80px -20px rgba(0,0,0,.6);display:grid;grid-template-columns:220px minmax(0,1fr);overflow:hidden}
+.P .dnav{background:var(--side);border-right:1px solid var(--ln);padding:20px 12px;display:flex;flex-direction:column;gap:2px}
+.P .dnav h2{font:600 20px var(--f-title);margin:0 10px 12px}
+.P .dnav b{font-weight:500;padding:8px 10px;border-radius:var(--rc);color:var(--t2)}
+.P .dnav b.on{background:var(--bg2);color:var(--t);box-shadow:0 0 0 1px var(--ln)}
+.P .dbody{padding:26px 36px 30px;overflow:auto;position:relative;scrollbar-width:thin}
+.P .dclose{position:absolute;top:12px;right:12px}
+.P .dh h2{font:600 26px/1.2 var(--f-title);margin:0 0 4px}
+.P .dh p{margin:0;color:var(--t2)}
+.P .fld{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:18px 0;border-bottom:1px solid var(--ln)}
+.P .fld small,.P .pfld small{display:block;color:var(--t2);font-size:13px;max-width:52ch}
+.P .pseg{display:flex;background:var(--sunk);border-radius:var(--rc);padding:3px;gap:2px;flex:none}
+.P .pseg b{font-weight:500;padding:6px 14px;border-radius:3px;color:var(--t2);white-space:nowrap}
+.P .pseg b.on{background:var(--bg2);color:var(--t);box-shadow:0 0 0 1px var(--ctl)}
+.P .tgh{margin:22px 0 10px;display:flex;justify-content:space-between;align-items:baseline}
+.P .tgh h3,.P .edc h3{font:600 18px var(--f-title);margin:0}
+.P .tgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.P .tcard{border:1px solid var(--ln);border-radius:6px;overflow:hidden;background:var(--bg2)}
+.P .tcard.on{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac)}
+.P .tfoot{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px}
+.P .tfoot strong,.P .trow strong{display:block;font-weight:600}
+.P .tfoot small,.P .trow small{display:block;color:var(--t2);font-size:12px}
+.P .tfoot .go{font-size:13px}
+.P .radio{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--ctl);flex:none}
+.P .on>.tfoot .radio,.P .trow.on .radio{border:5px solid var(--ac)}
+.P .tools{display:flex;gap:16px;align-items:baseline;margin-top:22px;font-size:14px}
+/* A theme in miniature: desk bar, three turns with one playing, the player. */
+.P .tmini{height:112px;background:var(--bg2);display:grid;grid-template-rows:14px minmax(0,1fr) 20px;border-bottom:1px solid var(--ln)}
+.P .tm-top{background:var(--desk);border-bottom:1px solid var(--ln)}
+.P .tm-body{padding:8px 10px 0;display:grid;gap:5px;align-content:start}
+.P .tm-ln{border-left:3px solid var(--c);padding:3px 0 3px 7px;display:grid;gap:4px}
+.P .tm-ln.now{background:var(--acs)}
+.P .tm-ln b{width:36px;height:4px;border-radius:2px;background:var(--c)}
+.P .tm-ln span{height:4px;border-radius:2px;background:var(--t);opacity:.8}
+.P .tm-pl{display:flex;align-items:center;gap:6px;padding:0 10px;border-top:1px solid var(--ln)}
+.P .tm-pl i{width:10px;height:10px;border-radius:50%;background:var(--ac)}
+.P .tm-pl span{flex:1;height:3px;border-radius:2px;background:var(--sunk)}
+.P .tm-pl span b{display:block;width:40%;height:100%;background:var(--ac)}
+.P .tmini.sm{height:52px;width:72px;border:1px solid var(--ln);border-radius:4px;overflow:hidden;grid-template-rows:6px minmax(0,1fr) 10px}
+.P .tmini.sm .tm-body{padding:4px 5px 0;gap:3px}
+.P .tmini.sm .tm-ln{padding:1px 0 1px 4px;gap:2px;border-left-width:2px}
+.P .tmini.sm .tm-ln b{width:16px;height:2px}
+.P .tmini.sm .tm-ln span{height:2px}
+.P .tmini.sm .tm-pl{padding:0 5px;gap:3px}
+.P .tmini.sm .tm-pl i{width:5px;height:5px}
+/* Theme editor: controls on the left, the theme applied to a real screen on the right */
+.P .dlg.ed{grid-template-columns:420px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.P .edh{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:12px 16px 12px 24px;border-bottom:1px solid var(--ln)}
+.P .edh h2{font:600 22px var(--f-title);margin:0}
+.P .edh .go{font-size:14px;margin-right:8px}
+.P .edc{overflow:auto;padding:18px 24px 28px;border-right:1px solid var(--ln);scrollbar-width:thin}
+.P .edc label{display:block;font-weight:600;margin-bottom:6px}
+.P .edc .field{height:40px;border:1px solid var(--ctl);border-radius:4px;padding:0 10px;display:flex;align-items:center;font-weight:500;background:var(--bg2)}
+.P .edc .basis{font-size:13px;color:var(--t2);margin-top:6px}
+.P .edc h3{margin:22px 0 4px}
+.P .chk{border:1.5px solid var(--t2);border-radius:6px;padding:12px 14px;display:grid;gap:10px;margin-top:18px}
+.P .chk.good{border-color:var(--ln)}
+.P .chk .ci{display:grid;gap:2px;font-size:14px}
+.P .chk .go{font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.P .chk small{color:var(--t2);font-size:12px}
+.P .crow{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:7px 0}
+.P .crow small{display:block;color:var(--t2);font-size:12px}
+.P .crow code{font:500 13px var(--f-ui);font-variant-numeric:tabular-nums;color:var(--t2)}
+.P .crow .warn{grid-column:2/4;font-size:13px;font-weight:500}
+.P .sw{width:36px;height:36px;border-radius:4px;box-shadow:inset 0 0 0 1px rgba(128,128,128,.55)}
+.P .sw.sm{width:14px;height:14px;border-radius:3px;display:inline-block}
+.P .crow.open .sw{outline:2px solid var(--ac);outline-offset:2px}
+.P .picker{grid-column:1/-1;display:grid;gap:12px;padding:12px;border:1px solid var(--ln);border-radius:6px;background:var(--side);margin:6px 0 4px}
+.P .sv{height:128px;border-radius:4px;position:relative;background:linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,hsl(var(--h) 100% 50%))}
+.P .hue{height:12px;border-radius:6px;position:relative;background:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.P .sv i,.P .hue i{position:absolute;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
+.P .hue i{top:50%}
+.P .pkr{display:flex;align-items:center;gap:12px;font-size:13px}
+.P .pkr .field{width:110px;border:1.5px solid var(--ac);box-shadow:0 0 0 3px var(--acs);font-variant-numeric:tabular-nums}
+.P .derived{font-size:13px;color:var(--t2);margin:18px 0 0;padding-top:14px;border-top:1px solid var(--ln)}
+.P .edp{background:var(--side);padding:16px 20px 20px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.P .edp .muted{font-size:13px}
+.P .prevf{flex:1;position:relative;border:1px solid var(--ln);border-radius:6px;overflow:hidden}
+.P .prevf>.P{position:absolute;inset:0}
+.P .pv .player{padding:10px 24px}
+.P .pv .tx{padding:10px 24px 16px}
+.P .pv .mh{padding:16px 24px 12px}
+/* phone settings */
+.P.phone .pscroll{overflow:auto;scrollbar-width:none;padding-bottom:20px}
+.P.phone .pfld{padding:4px 16px 14px;display:grid;gap:8px;border-bottom:1px solid var(--ln)}
+.P.phone .pseg b{flex:1;text-align:center;height:38px;display:grid;place-items:center;padding:0 6px}
+.P.phone .pgh{font:600 17px var(--f-title);margin:0;padding:18px 16px 6px}
+.P .trow{display:grid;grid-template-columns:72px minmax(0,1fr) 18px;gap:14px;align-items:center;padding:10px 16px;min-height:72px;border-bottom:1px solid var(--ln)}
+.P .trow.on{background:var(--side)}
+.P.phone .plinks{display:flex;flex-direction:column;padding:8px 16px}
+.P.phone .plinks .go{padding:12px 0;margin:0}
+@media (max-width:420px){.bench{padding-left:0;padding-right:0}.bh,.why,.states{padding:0 16px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+
+<div class="bench">
+  <div class="bh">
+    <h1>Monday: Ledger</h1>
+    <div class="ctl"><span>Screen</span><div class="seg" id="screens"></div></div>
+    <div class="ctl"><span>Theme</span><div class="seg" id="modes"></div></div>
+  </div>
+  <p class="why" id="why"></p>
+  <div id="stage"><div id="frame"></div></div>
+  <div class="states" id="states" hidden></div>
+</div>
+
+<script>
+{
+const ICON='<svg viewBox="0 0 128 128" aria-hidden="true"><rect x="2" y="2" width="124" height="124" rx="28" fill="#2B4B3F"/><path d="M24 100 V28 H43 L60 55 V83 L43 58 V100 Z" fill="#E6F992"/><path d="M104 100 V28 H85 L68 55 V83 L85 58 V100 Z" fill="#93CBBB"/></svg>';
+// Source marks are neutral icons, never a speaker's colour or shape.
+const MIC='<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"/><path d="M3 8a5 5 0 0 0 10 0M8 13v2"/></svg>';
+const KEY='<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4 7h1M7 7h1M10 7h2M5 9.5h6"/></svg>';
+const SPK='<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5M8 11v3.5"/></svg>';
+const WHY={
+ meeting:'Reading a finished meeting while it plays. Each speaker has a colour on their name and margin rule. The playing line gets a reading band.',
+ away:'The reader scrolled back while it plays. Playback goes on; one button returns to the playing line without moving playback.',
+ live:'Recording. A filled status with a word, a 4px rule on the window, and when each source last produced words, since Monday has no live levels. Other voices show as Others: speakers are found after the recording ends.',
+ paused:'Paused. The rule turns dashed and grey, the status says Paused, and Resume is the main action. Nothing red, because nothing is being recorded.',
+ processing:'Just after recording. The transcript is readable at once. Your lines are known from the mic; other voices stay Others with a dashed rule until speakers are found.',
+ speakers:'Naming speakers. Each speaker has several short examples from across the meeting. An example plays on its own; “Show in transcript” rings that line for context without moving playback.',
+ named:'After Done: Speaker 6 becomes Lena Ito everywhere and can be undone. She stays on top until the panel is next opened, then takes her place in first-spoken order.',
+ phonego:'After “Show in transcript” on a phone: the line is ringed among its neighbours, and one button returns to the same speaker with the typed name kept.',
+ phonespk:'Speakers on a phone. The same examples; “Show in transcript” switches to the Transcript tab at that line. Coming back lands here, with the same speaker open and the typed name kept.',
+ home:'Idle. No recording is running, so nothing says Recording. ',
+ phoneaway:'The phone reader scrolled back while it plays. The return button sits above the player, clear of the seek bar.',
+ phone:'Phone at 360px, full size text. Names sit above each turn so the text edge never moves. The seek bar gets its own full-width row.',
+ phonerec:'Recording on a phone. The status stays in the top bar; Pause and Stop are full-width 44px buttons.',
+ phonepause:'Paused on a phone. Resume is the main action.',
+ appearance:'Settings › Appearance. Pick one light and one dark theme; Match system switches between them with the system. Picking applies at once, like Reading. Paper and Night are built in and cannot be changed, only duplicated; your own themes, like Evening, have Edit.',
+ themeedit:'Making a theme, here a copy of Night. You set the main colours; borders and text on buttons are worked out. Checks run as you edit: they warn when text would be hard to read, or a speaker looks like the accent or the recording red, and offer a fix. Warnings never block saving.',
+ phoneappear:'Appearance on a phone. The same themes as a list, with 44px rows and mode buttons.',
+ pill:'Dictation over another app. Dark slip with a border and shadow so it holds on dark windows too.'};
+const SCREENS=[['meeting','Meeting'],['away','Scrolled away'],['live','Recording'],['paused','Paused'],['processing','Processing'],['speakers','Speakers'],['named','Speaker named'],['home','Home'],['phone','Phone'],['phoneaway','Phone scrolled away'],['phonespk','Phone speakers'],['phonego','Phone example in transcript'],['phonerec','Phone recording'],['phonepause','Phone paused'],['pill','Dictation'],['appearance','Appearance'],['themeedit','Theme editor'],['phoneappear','Phone appearance']];
+const SP=['You','Priya Shah','Tom Ellis','Dana Ruiz','Sam Okafor','Lena Ito'];
+const LINES=[[0,'14:12',"Okay, let's start with the Android beta. Where are we?"],[1,'14:19',"Recording and transcription work on the emulator. We haven't run it on a real phone yet."],[2,'14:31',"The blocker is speaker labels. On a phone they take about four minutes for an hour of audio."],[4,'14:40',"Is that measured on the emulator or on a device?"],[2,'14:44',"The emulator. A real phone could be slower."],[0,'14:49',"Is that acceptable for a beta?"],[3,'14:54',"For a beta, yes, if we tell people it's still working and let them read the transcript meanwhile."],[1,'15:03',"Then I'd move the beta to the first week of March and ship labels first."],[2,'15:12',"I'll own the labels work. I can have a build by the twentieth."],[5,'15:19',"I can lend you my mid-range phone for testing."],[0,'15:24',"Good. Dana, can you write the note people see while it's processing?"],[3,'15:30',"Yes. Here's what I'd say.\n\nIt should say how long is left and that the transcript is ready to read. Nothing about models, because people only want to know when it's done."]];
+const NOW=7, DUR=2468, POS=903; // playing 15:03 of 41:08
+const LIVE=[[1,'11:31',"The new library rows are much easier to scan."],[0,'11:38',"Agreed. Can the dates sit on the right instead?"],[2,'11:44',"They can, but on a phone they wrap. I'd keep them under the title."],[3,'11:52',"What if the title wraps onto two lines on phones?"],[0,'11:58',"Let's try it. Tom, can you mock both?"],[2,'12:03',"Sure, I'll have them by"]];
+// Themes. A theme is a full set of colour tokens; screens read only these.
+const THEMES={
+ paper:{name:'Paper',base:'light',t:{'bg2':'#fdfcf9','desk':'#ebe8e0','side':'#f2f0ea','sunk':'#ebe8e0','t':'#1b1a17','t2':'#5b574e','ln':'#c9c4b8','ctl':'#8a857a','ac':'#2b4c7e','aci':'#ffffff','acs':'#e3e8f0','rec':'#b8321f','reci':'#ffffff','ok':'#2b6142','unk':'#7a766c','sp0':'#4f5e00','sp1':'#8a4b12','sp2':'#634596','sp3':'#a3243f','sp4':'#185e58','sp5':'#2d6a3e'}},
+ night:{name:'Night',base:'dark',t:{'bg2':'#1f1e1b','desk':'#121110','side':'#1a1917','sunk':'#2c2a26','t':'#ece8df','t2':'#aaa69a','ln':'#3d3a34','ctl':'#77736a','ac':'#9db7e0','aci':'#181715','acs':'#26303f','rec':'#f07d65','reci':'#181715','ok':'#8cc9a4','unk':'#8f8a7e','sp0':'#c5dc6c','sp1':'#e5b47c','sp2':'#c3a8ef','sp3':'#e59ab4','sp4':'#7fd1c8','sp5':'#96d4a3'}},
+ evening:{name:'Evening',base:'dark',own:true,from:'Night',t:{'bg2':'#1b2027','desk':'#12161b','side':'#171b21','sunk':'#262c35','t':'#e6e9ee','t2':'#a5adb9','ln':'#353c47','ctl':'#6f7886','ac':'#e8b04f','aci':'#1b2027','acs':'#2c2b27','rec':'#ff7d68','reci':'#12161b','ok':'#8cc9a4','unk':'#8d95a1','sp0':'#c5dc6c','sp1':'#9fc3f0','sp2':'#c3a8ef','sp3':'#e59ab4','sp4':'#7fd1c8','sp5':'#96d4a3'}}};
+const tv=t=>Object.entries(t).map(([k,v])=>`--${k}:${v}`).join(';');
+// WCAG contrast and OKLab distance, so the editor's checks are real numbers.
+const lin=h=>h.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+const lum=h=>{const [r,g,b]=lin(h);return .2126*r+.7152*g+.0722*b};
+const cr=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+const lab=h=>{const [r,g,b]=lin(h),l=Math.cbrt(.4122*r+.5363*g+.0514*b),m=Math.cbrt(.2119*r+.6807*g+.1074*b),s=Math.cbrt(.0883*r+.2817*g+.63*b);return [.2105*l+.7936*m-.0041*s,1.978*l-2.4286*m+.4506*s,.0259*l+.7828*m-.8087*s]};
+// Names are told apart mostly by hue, so lightness counts for less in this distance.
+const dE=(a,b)=>{const x=lab(a),y=lab(b);return Math.hypot((x[0]-y[0])*.3,x[1]-y[1],x[2]-y[2])};
+const mix=(a,b,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.substr(i,2),16)*(1-k)+parseInt(b.substr(i,2),16)*k).toString(16).padStart(2,'0')).join('');
+const TOK={bg2:'Paper',desk:'Desk',side:'Side',acs:'Reading band',t:'Text',t2:'Secondary text',ln:'Lines',ac:'Accent',rec:'Recording',sp0:'You',sp1:'Speaker 2',sp2:'Speaker 3',sp3:'Speaker 4',sp4:'Speaker 5',sp5:'Speaker 6'};
+const GROUPS=[['Surfaces',[['bg2','Where you read'],['desk','Top bar and meeting list'],['side','Notes and Speakers panels'],['acs','The line that is playing']]],['Text',[['t','Transcript and labels'],['t2','Times and hints'],['ln','Dividers']]],['Actions',[['ac','Buttons, links and the player'],['rec','Only while recording']]],['Speakers',[['sp0','Your microphone'],['sp1','In first-spoken order'],['sp2',''],['sp3',''],['sp4',''],['sp5','']]]];
+const SURF=['bg2','side','desk','acs'],SPS=['sp0','sp1','sp2','sp3','sp4','sp5'],ALIKE=.045;
+// Problems in a theme. Text is checked on every surface it can sit on; speaker colours must not look like the accent, the recording red or each other.
+function checks(t){const u={...t},out=[],low=c=>Math.min(...SURF.map(s=>cr(c,t[s]))),worst=c=>SURF.reduce((a,s)=>cr(c,t[s])<cr(c,t[a])?s:a),nm=k=>TOK[k];
+ const pool=[...new Set(Object.values(THEMES).flatMap(x=>[...SPS.map(k=>x.t[k]),x.t.ac]))];
+ const fits=(c,k)=>low(c)>=4.5&&dE(c,t.ac)>=ALIKE+.01&&dE(c,t.rec)>=ALIKE+.01&&SPS.every(o=>o===k||dE(c,t[o])>=ALIKE+.01);
+ // u holds the readable fixes, so a suggestion never clashes with another fix.
+ // The suggestion is the pooled colour that stands furthest from the accent, the red and the other speakers.
+ const far=(c,k)=>Math.min(dE(c,t.ac),dE(c,t.rec),...SPS.filter(o=>o!==k).map(o=>dE(c,u[o]))),swap=k=>pool.filter(c=>fits(c,k)).sort((a,b)=>far(b,k)-far(a,k))[0];
+ for(const k of ['t','t2','ac',...SPS]){const r=low(t[k]);if(r<4.5){let f=t[k],i=0;while(low(f)<4.6&&i++<40)f=mix(t[k],t.t,i*.025);
+  u[k]=f;out.push({k,short:`Hard to read on ${nm(worst(t[k])).toLowerCase()}: ${r.toFixed(1)}:1`,text:`${nm(k)} is hard to read on the ${nm(worst(t[k])).toLowerCase()} (${r.toFixed(1)}:1). Text needs 4.5:1.`,fix:f})}}
+ SPS.forEach((k,i)=>{if(dE(t[k],t.ac)<ALIKE)out.push({k,short:'Looks like the accent',text:`${nm(k)} looks like the accent, so names could be mistaken for links.`,fix:swap(k)});
+  if(dE(t[k],t.rec)<ALIKE)out.push({k,short:'Looks like the recording red',text:`${nm(k)} looks like the recording red. Red should only mean recording.`,fix:swap(k)});
+  SPS.slice(i+1).forEach(o=>{if(dE(t[k],t[o])<ALIKE)out.push({k:o,short:`Looks like ${nm(k)}`,text:`${nm(k)} and ${nm(o)} look alike.`,fix:swap(o)})})});
+ return out}
+// The theme being made in the editor: a copy of Night with a new paper, an amber accent and a darker Speaker 4.
+const EDIT={...THEMES.night.t,bg2:'#1b2027',desk:'#12161b',side:'#171b21',sunk:'#262c35',t:'#e6e9ee',t2:'#a5adb9',ln:'#353c47',ctl:'#6f7886',ac:'#e8b04f',aci:'#1b2027',acs:'#2c2b27',reci:'#12161b',sp3:'#b8577a'};
+const hsv=h=>{const [r,g,b]=h.slice(1).match(/../g).map(x=>parseInt(x,16)/255),mx=Math.max(r,g,b),d=mx-Math.min(r,g,b);let H=d?mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4:0;return [(H*60+360)%360,mx?d/mx:0,mx]};
+const NAV=['Recording','Models','Dictation','Words','Meeting notes','Templates','Appearance','Reading','Shortcuts','Storage'];
+function mini(t,sm){return `<div class="tmini${sm?' sm':''}" style="${tv(t)}" aria-hidden="true"><i class="tm-top"></i><div class="tm-body">${[[0,.9],[1,.7],[2,.8]].map(([s,w],i)=>`<div class="tm-ln${i===1?' now':''}" style="--c:var(--sp${s})"><b></b><span style="width:${w*100}%"></span></div>`).join('')}</div><div class="tm-pl"><i></i><span><b></b></span></div></div>`}
+function card(id,on){const th=THEMES[id];return `<div class="tcard${on?' on':''}">${mini(th.t)}<div class="tfoot"><span class="radio"></span><div><strong>${th.name}</strong><small>${th.own?'Yours, from '+th.from:'Built in'}</small></div><span class="go">${th.own?'Edit':'Duplicate'}</span></div></div>`}
+const dialog=body=>`<div class="dwrap">${home()}<div class="scrim"></div>${body}</div>`;
+function appearance(){const grp=(title,ids,sel,base)=>`<div class="tgh"><h3>${title}</h3><span class="go" title="Starts as a copy of ${THEMES[sel].name}">+ New ${base} theme</span></div><div class="tgrid">${ids.map(id=>card(id,id===sel)).join('')}</div>`;
+ return dialog(`<div class="dlg"><nav class="dnav"><h2>Settings</h2>${NAV.map(n=>`<b${n==='Appearance'?' class="on"':''}>${n}</b>`).join('')}</nav><div class="dbody"><span class="ib dclose">✕</span><div class="dh"><h2>Appearance</h2><p>Choose Monday's colours. Text size and font are under <span class="go">Reading</span>.</p></div><div class="fld"><div><strong>Mode</strong><small>Match system uses your light theme by day and your dark theme when the system turns dark.</small></div><div class="pseg"><b class="on">Match system</b><b>Light</b><b>Dark</b></div></div>${grp('Light theme',['paper'],'paper','light')}${grp('Dark theme',['night','evening'],'evening','dark')}<div class="tools"><span class="go">Import a theme file</span><span class="muted" style="font-size:13px">A theme is a small file. Export one from its editor to share it.</span></div></div></div>`)}
+function preview(t){const ls=[0,1,2,3,6,9].map(i=>LINES[i]),names={1:'Speaker 2',2:'Speaker 3',3:'Speaker 4',4:'Speaker 5',5:'Speaker 6'};
+ return `<div class="P pv" data-m="dark" style="${tv(t)}"><div class="app recording">${top('rec')}<main class="pane"><div class="mh"><div style="flex:1"><h1>Roadmap sync</h1><div class="sub"><span>Today, 10:00 · 41 min</span><span class="go">Show in transcript</span></div></div><span class="btn">Speakers</span></div><div class="tx">${ls.map((x,i)=>line(x,{now:i===2,names})).join('')}</div>${player()}</main></div></div>`}
+function themeEdit(){const t=EDIT,cs=checks(t),by={};cs.forEach(c=>(by[c.k]=by[c.k]||[]).push(c));
+ const [H,S,V]=hsv(t.ac);
+ const pick=`<div class="picker"><div class="sv" style="--h:${H.toFixed(0)}"><i style="left:${(S*100).toFixed(1)}%;top:${((1-V)*100).toFixed(1)}%"></i></div><div class="hue"><i style="left:${(H/3.6).toFixed(1)}%"></i></div><div class="pkr"><span class="field">${t.ac.toUpperCase()}</span><span>Links on paper: ${cr(t.ac,t.bg2).toFixed(1)}:1 ✓</span></div></div>`;
+ const row=([k,d])=>`<div class="crow${k==='ac'?' open':''}"><span class="sw" style="background:${t[k]}"></span><div><strong>${TOK[k]}</strong>${d?`<small>${d}</small>`:''}</div><code>${t[k].toUpperCase()}</code>${(by[k]||[]).map(c=>`<div class="warn">⚠ ${c.short}</div>`).join('')}${k==='ac'?pick:''}</div>`;
+ const sum=cs.length?`<div class="chk"><strong>${cs.length} ${cs.length>1?'colours need':'colour needs'} a look</strong>${cs.map(c=>`<div class="ci"><span>${c.text}</span>${c.fix?`<span class="go">Use <i class="sw sm" style="background:${c.fix}"></i>${c.fix.toUpperCase()}</span>`:''}</div>`).join('')}<small>These are warnings. You can still save.</small></div>`:`<div class="chk good"><span class="ok">✓ All text is readable and every speaker colour is distinct.</span></div>`;
+ return dialog(`<div class="dlg ed"><div class="edh"><span class="go">‹ Appearance</span><h2>New theme</h2><span class="sp"></span><span class="go">Export file</span><span class="btn">Cancel</span><span class="btn pri">Save theme</span></div><div class="edc"><label>Name</label><div class="field">Evening</div><div class="basis">Dark theme · copy of Night</div>${sum}${GROUPS.map(([g,rows])=>`<h3>${g}</h3>${rows.map(row).join('')}`).join('')}<p class="derived">Control borders, text on buttons and the colour for unknown voices are worked out from these.</p></div><div class="edp"><div><strong>Preview</strong> <span class="muted">· every colour in use, while a recording runs</span></div><div class="prevf">${preview(t)}</div></div></div>`)}
+function phoneAppear(){const row=(id,on)=>{const th=THEMES[id];return `<div class="trow${on?' on':''}">${mini(th.t,true)}<div><strong>${th.name}</strong><small>${th.own?'Yours · <span class="go">Edit</span>':'Built in'}</small></div><span class="radio"></span></div>`};
+ return `<div class="app"><div class="ptop"><span>‹ Settings</span></div><div class="pscroll"><div class="ph"><h1>Appearance</h1></div><div class="pfld"><strong>Mode</strong><div class="pseg"><b class="on">Match system</b><b>Light</b><b>Dark</b></div><small>Light theme by day, dark theme when the phone turns dark.</small></div><h3 class="pgh">Light theme</h3>${['paper'].map(id=>row(id,id==='paper')).join('')}<h3 class="pgh">Dark theme</h3>${['night','evening'].map(id=>row(id,id==='evening')).join('')}<div class="plinks"><span class="go">+ New theme</span><span class="go">Import a theme file</span></div></div></div>`}
+
+const LIB=[['Today',[['Roadmap sync','10:00 · 41 min · 6 people',[0,1,2,3,4,5],'#android'],['Design crit','09:15 · 25 min · 3 people',[0,2,3],'#design']]],['Yesterday',[['Customer call: Northwind','16:30 · 52 min · 2 people',[0,1],'#northwind'],['Standup','09:30 · 12 min · 4 people',[0,1,2,3]]]],['Monday 8 December',[['Hiring panel','14:00 · 45 min · 2 people',[0,3]],['1:1 with Sam','11:00 · 30 min · 2 people',[0,4]]]]];
+let st={s:'meeting',m:'paper'};
+try{const v=JSON.parse(localStorage.getItem('monday-ledger')||'null');if(v&&v.s)st=v}catch(e){}
+const q=new URLSearchParams(location.search);if(q.get('s'))st.s=q.get('s');if(q.get('m'))st.m=q.get('m');st.m={light:'paper',dark:'night'}[st.m]||st.m;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const secs=t=>{const [m,s]=t.split(':').map(Number);return m*60+s};
+// Durations read h:mm:ss everywhere, so they never look like a clock time.
+const clock=s=>`${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+const pct=(a,d)=>(a/d*100).toFixed(2)+'%';
+// Speech segments [speaker,start,end]: the given lines at their true times, plausible speech elsewhere.
+function segs(who,dur,sd,lines){seed=sd;const out=[],a=lines?secs(lines[0][1])-3:dur+1,b=lines?secs(lines.at(-1)[1])+8:dur+1;let t=6;
+ while(t<dur){if(t>=a&&t<b){t=b;continue}const e=Math.min(dur,t+12+Math.round(rnd()*60),t<a?a:dur);out.push([who[Math.floor(rnd()*who.length)],t,e]);t=e+1+Math.round(rnd()*4)}
+ (lines||[]).forEach((l,j)=>out.push([l[0],secs(l[1]),j+1<lines.length?secs(lines[j+1][1])-1:Math.min(dur,secs(l[1])+7)]));return out}
+function lib(sel,live,fresh){let i=0;return `<aside class="lib"><div class="search">⌕ <span>Search meetings</span><span class="sp"></span><kbd>Ctrl K</kbd></div><div class="tagrow"><span>#android 4</span><span>#design 3</span><span>#northwind 2</span></div><div style="overflow-y:auto;flex:1;scrollbar-width:thin">${live?`<div class="grp">Now</div><div class="row live${sel===live[0]?' sel':''}"><div class="rt"><span class="st${live[1]?' paused':''}">${live[1]?'❚❚ Paused':'<span class="dot"></span>Recording'}</span></div><div class="rt">${esc(live[0])}</div><div class="rm">Started at 11:20 · 0:12:04 so far</div></div>`:''}${LIB.map(([g,rows])=>`<div class="grp">${g}</div>`+(fresh&&g==='Today'?`<div class="row sel"><div class="rt">Weekly design crit</div><div class="rm">11:20 · 12 min · finding speakers</div></div>`:'')+rows.map(r=>`<div class="row${r[0]===sel?' sel':''}"><div class="rt">${esc(r[0])}</div><div class="rm">${esc(r[1])}${r[3]?' · '+r[3]:''}</div></div>`).join('')).join('')}</div></aside>`}
+function top(state){const r=state==='rec'?`<span class="st"><span class="dot"></span>Recording · 0:12:04</span>`:state==='paused'?`<span class="st paused">❚❚ Paused · 0:12:04</span>`:state==='home'?'':`<span class="btn idle"><span class="rdot"></span>Record <kbd>Ctrl Alt R</kbd></span>`;return `<header class="top"><span class="brand">${ICON}Monday</span><nav class="tabs"><b class="on">Meetings</b><b>Dictation</b></nav><span class="sp"></span>${r}<span class="ib">⚙</span></header>`}
+function line(l,o={}){const [s,t,x]=l,u=o.unk&&s!==0,name=o.names&&o.names[s]||SP[s];return `<div class="ln${s===0?' you':''}${o.now?' now':''}${o.part?' part':''}${o.hit?' hit':''}${u?' unk':''}" style="--c:var(--${u?'unk':'sp'+s})"><div class="meta"><span class="nm">${u?'Others':esc(name)}</span><span class="tm">0:${t}</span></div><div class="txt">${x.split('\n\n').map(esc).map((t,i,a)=>a.length>1?`<p>${t}</p>`:t).join('')}${o.part?'…<span class="caret"></span>':''}</div></div>`}
+const SUMMARY="The Android beta moves to the first week of March. Speaker labels must ship first, because they take about four minutes per hour of audio on the emulator. Speed on a real phone is still unknown.";
+function notes(){return `<aside class="side"><div class="nh"><h2>Notes</h2><span class="btn">Standard notes ▾</span></div><div class="ns"><h3>Summary</h3><p>${SUMMARY}</p></div><div class="ns"><h3>Decisions</h3><ul><li>Beta moves to the first week of March.</li><li>Test on a mid-range phone as well as a flagship.</li></ul></div><div class="ns"><h3>Actions</h3>${[[2,'Build with speaker labels','by 20 February'],[3,'Write the processing message',''],[5,'Lend Tom a mid-range phone','']].map(([s,a,d])=>`<div class="act"><span class="cb"></span><div><span class="own" style="color:var(--sp${s})">${SP[s].split(' ')[0]}</span> ${a}${d?` <span class="muted" style="white-space:nowrap">${d}</span>`:''}</div></div>`).join('')}</div></aside>`}
+function player(speed=true,paused=false){const p=pct(POS,DUR);return `<div class="player"><span class="pbtn">${paused?'▶':'❚❚'}</span><span>${paused?'Paused at ':''}${clock(POS)}</span><div class="scrub"><i class="pos" style="width:${p}"></i><i class="knob" style="left:${p}"></i></div><span>${clock(DUR)}</span>${speed?'<span class="btn">1.25×</span>':''}</div>`}
+const BACK='<div class="back"><span class="btn pri">↓ Back to playback · Priya Shah, 0:15:03</span></div>';
+const MSEG=()=>segs([0,1,2,3,4,5],DUR,11,LINES);
+const sub=`<div class="sub"><span>Today, 10:00 · 41 min</span><span class="src">${MIC}You · mic</span><span class="src">${SPK}5 others · computer audio</span><span>#android</span></div>`;
+function meeting(away){return `<div class="app">${top()}<div class="body">${lib('Roadmap sync')}<main class="pane"><div class="mh"><div style="flex:1"><h1>Roadmap sync</h1>${sub}</div><span class="btn">Speakers</span><span class="btn">Hide notes</span><span class="ib">⋯</span></div><div class="tx${away?' away':''}">${(away?LINES.slice(0,NOW):LINES).map((x,i)=>line(x,{now:i===NOW})).join('')}</div>${away?BACK:''}${player()}</main>${notes()}</div></div>`}
+function live(paused){const sg=segs([0,1,2,3],724,5,LIVE);
+ const srcs=paused?`<div class="srow">${MIC}<strong>Microphone</strong><span class="heard">Paused</span><small>Headset microphone (Jabra Evolve2)</small></div><div class="srow">${SPK}<strong>Computer audio</strong><span class="heard">Paused</span><small>Speakers (Realtek Audio)</small></div>`
+  :`<div class="srow">${MIC}<strong>Microphone</strong><span class="heard">words 6s ago</span><small>Headset microphone (Jabra Evolve2)</small></div><div class="srow">${SPK}<strong>Computer audio</strong><span class="heard fresh">words now</span><small>Speakers (Realtek Audio)</small></div>`;
+ return `<div class="app ${paused?'paused':'recording'}">${top(paused?'paused':'rec')}<div class="body">${lib('Weekly design crit',['Weekly design crit',paused])}<main class="pane"><div class="mh"><div style="flex:1"><h1>Weekly design crit</h1><div class="sub"><span>Started at 11:20</span><span class="src">${MIC}You · mic</span><span class="src">${SPK}Others · computer audio</span></div></div>${paused?'<span class="btn pri">▶ Resume</span>':'<span class="btn">❚❚ Pause</span>'}<span class="btn">■ Stop</span></div><div class="tx">${LIVE.map((x,i)=>line(paused&&i===LIVE.length-1?[x[0],x[1],x[2]+' Friday.']:x,{unk:true,part:!paused&&i===LIVE.length-1})).join('')}</div></main><aside class="side"><div class="nh"><h2>${paused?'Paused':'Recording'}</h2></div><div>${srcs}</div><div class="ns"><h3>Notes</h3><p style="color:var(--t2)">Notes are written after speakers are found.</p></div></aside></div></div>`}
+function processing(){const done=[...LIVE.slice(0,5),[2,'12:03',"Sure, I'll have them by Friday."]],sg=segs([0,1,2,3],724,5,done);
+ return `<div class="app">${top()}<div class="body">${lib('Weekly design crit',null,true)}<main class="pane"><div class="mh"><div style="flex:1"><h1>Weekly design crit</h1><div class="sub"><span>Today, 11:20 · 12 min</span><span class="src">${MIC}You · mic</span><span class="src">${SPK}Others · computer audio</span></div></div><span class="ib">⋯</span></div><div class="proc"><div><strong>Finding who said what</strong><span>62% · about a minute left. You can read now.</span></div><div class="pbar"><i style="width:62%"></i></div></div><div class="tx">${done.map(x=>line(x,{unk:true})).join('')}</div></main><aside class="side"><div class="nh"><h2>Notes</h2></div><div class="ns"><p style="color:var(--t2)">Notes are written after speakers are found.</p></div></aside></div></div>`}
+function home(){const chk=(i,t,d,ok)=>`<div class="check">${i}<div><strong>${t}</strong><br><span class="d">${d}</span></div><span class="ok">${ok}</span></div>`;
+ return `<div class="app">${top('home')}<div class="body nonotes">${lib('')}<main class="pane"><div class="home"><div class="hin"><h1>Ready to record</h1><span class="bigrec"><span class="r"></span>Start recording</span><p><kbd>Ctrl Alt R</kbd> from anywhere</p><div class="checks">${chk(MIC,'Microphone','Headset microphone (Jabra Evolve2)','✓ Ready')}${chk(SPK,'Computer audio','Speakers (Realtek Audio)','✓ Ready')}${chk(KEY,'Dictate into any app','Hold <kbd>Ctrl Alt D</kbd> and talk','✓ On')}</div></div></div></main></div></div>`}
+const TABS=`<nav class="ptabs"><b class="on">${'<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>'}Transcript</b><b>${'<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="1.5" width="10" height="13" rx="1.5"/><path d="M5.5 5h5M5.5 8h5M5.5 11h3"/></svg>'}Notes</b><b>${'<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 14c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4"/><path d="M11 3.5a2.2 2.2 0 0 1 0 4.2M12.5 10.5c1.3.6 2 1.8 2 3.5"/></svg>'}Speakers</b></nav>`;
+// While recording, speakers are not known yet, so the phone shows Transcript and Sources.
+const RTABS=`<nav class="ptabs"><b class="on">${'<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>'}Transcript</b><b>${MIC.replace('class="ico"','class="ico" style="width:18px;height:18px"')}Sources</b></nav>`;
+// Examples per speaker: short clips spread across the meeting, each linked to its place in the transcript.
+const EX={1:[['14:19',"Recording and transcription work on the emulator."],['15:03',"Then I'd move the beta to the first week of March."],['27:40',"Let's check the crash numbers before we decide."]],
+ 5:[['15:19',"I can lend you my mid-range phone for testing."],['22:41',"Honestly, I'd ship the notes before the beta."],['31:05',"Can we move Thursday's review to the afternoon?"]]};
+function examples(s,playing){return (EX[s]||[]).map(([t,q],i)=>`<div class="ex${i===playing?' on':''}"><span class="play" title="${i===playing?'Pause':'Play'} this example">${i===playing?'❚❚':'▶'}</span><div><div class="q">“${esc(q)}”</div>${i===playing?'<i class="exbar"><b style="width:50%"></b></i>':''}<div class="exm">${i===playing?'<span class="pl">Playing 0:02 of 0:04</span>':''}<span class="go">0:${t} · Show in transcript</span></div></div></div>`).join('')}
+const CHEV=d=>`<span class="chev" title="${d?'Hide':'Show'} examples"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${d?'M4 10l4-4 4 4':'M4 6l4 4 4-4'}"/></svg></span>`;
+function spkList(tot,done){
+ const min=s=>Math.round(tot[s]/60)+' min';
+ // The speaker Monday could not name comes first and opens with its examples. After Done it joins the named list, with Undo.
+ const who=done?`<section class="sk named" style="--c:var(--sp5)"><div class="skh"><strong>${SP[5]}</strong><span class="muted">${min(5)}</span>${CHEV(0)}</div><div class="nmd">Speaker 6 is now ${SP[5]}. <span class="more">Undo</span></div></section>`
+  :`<section class="who" style="--c:var(--sp5)"><div class="whd"><strong>Speaker 6</strong><span class="muted">${min(5)}</span></div><label class="muted" style="font-size:13px">Who is this?</label><div class="ask"><span class="field">Lena Ito<span class="caret"></span></span><span class="btn pri">Done</span></div><span class="more merge">Same person as…</span><div class="exh">Examples</div>${examples(5,0)}<span class="more">Show 3 more examples</span></section>`;
+ const open=`<section class="sk open" style="--c:var(--sp1)"><div class="skh"><strong>${SP[1]}</strong><span class="muted">${min(1)}</span>${CHEV(1)}</div>${examples(1,-1)}<div class="exf"><span class="more">Show 3 more examples</span><span class="more">Rename</span></div></section>`;
+ const row=s=>s===1?open:`<section class="sk" style="--c:var(--sp${s})"><div class="skh"><strong>${SP[s]}</strong><span class="muted">${min(s)}</span>${CHEV(0)}</div></section>`;
+ // One fixed order: the speaker to name first, then by first time speaking. Opening a speaker never moves it.
+ return who+[0,1,2,3,4].map(row).join('')}
+const TOT=()=>{const t=[0,0,0,0,0,0];MSEG().forEach(([s,a,b])=>t[s]+=b-a);return t};
+function speakers(done){const names=done?{}:{5:'Speaker 6'},tot=TOT();
+ // An example plays on its own, so the meeting player pauses. "Show in transcript" rings the line without moving playback.
+ return `<div class="app">${top()}<div class="body wide">${lib('Roadmap sync')}<main class="pane"><div class="mh"><div style="flex:1"><h1>Roadmap sync</h1>${sub}</div><span class="btn">Notes</span><span class="btn">Hide speakers</span><span class="ib">⋯</span></div><div class="tx">${LINES.map((x,i)=>line(x,{names,now:i===NOW,hit:i===9})).join('')}</div>${player(true,true)}</main><aside class="side spks"><div class="nh"><h2>Speakers</h2><span class="muted">${done?'6 people':'6 people · 1 to name'}</span></div>${spkList(tot,done)}</aside></div></div>`}
+function phoneSpk(){const tot=TOT();
+ const tabs=TABS.replace('<b class="on">','<b>').replace(/<b>(<svg(?:(?!<b>)[\s\S])*?<\/svg>)Speakers/,'<b class="on">$1Speakers');
+ return `<div class="app" style="grid-template-rows:auto auto minmax(0,1fr) auto"><div class="ptop"><span>‹ Meetings</span><span class="sp"></span><span class="ib">⋯</span></div><div class="ph"><h1>Roadmap sync</h1><div class="muted" style="font-size:13px">6 people · 1 to name</div></div><div class="side spks">${spkList(tot,false)}</div>${tabs}</div>`}
+function phoneGo(){const ls=LINES.slice(5,12);const tabs=TABS;
+ // Opened from an example: the line is ringed; one button returns to the same speaker, keeping the typed name.
+ return `<div class="app" style="grid-template-rows:auto auto minmax(0,1fr) auto auto"><div class="ptop"><span>‹ Meetings</span><span class="sp"></span><span class="ib">⋯</span></div><div class="ph"><h1>Roadmap sync</h1><div class="muted" style="font-size:13px">Today, 10:00 · 41 min · 6 people</div></div><div class="txw"><div class="tx">${ls.map((x,i)=>line(x,{names:{5:'Speaker 6'},now:i===2,hit:i===4})).join('')}</div><div class="back goback"><span class="play" title="Pause example">❚❚</span><span class="muted" style="white-space:nowrap;font-size:13px">Example 0:02 of 0:04</span><span class="btn pri" style="flex:1;justify-content:center">← Speaker 6</span></div></div>${player(true,true)}${tabs}</div>`}
+function phone(away){const ls=away?LINES.slice(1,7):LINES.slice(5,11);return `<div class="app" style="grid-template-rows:auto auto minmax(0,1fr) auto auto"><div class="ptop"><span>‹ Meetings</span><span class="sp"></span><span class="ib">⋯</span></div><div class="ph"><h1>Roadmap sync</h1><div class="muted" style="font-size:13px">Today, 10:00 · 41 min · 6 people</div></div>${away?`<div class="txw"><div class="tx away">${ls.map(x=>line(x)).join('')}</div>${BACK}</div>`:`<div class="tx">${ls.map((x,i)=>line(x,{now:i===2})).join('')}</div>`}${player()}${TABS}</div>`}
+function phoneRec(paused){return `<div class="app" style="grid-template-rows:auto auto minmax(0,1fr) auto auto"><div class="ptop ${paused?'paused':'rec'}"><span>‹ Meetings</span><span class="sp"></span>${paused?'<span class="st paused">❚❚ Paused · 0:12:04</span>':'<span class="st"><span class="dot"></span>Recording · 0:12:04</span>'}</div><div class="ph"><h1>Weekly design crit</h1><div class="muted" style="font-size:13px">Started at 11:20</div><div class="heard" style="display:flex;gap:6px 14px;flex-wrap:wrap;margin-top:6px">${paused?'<span>Mic paused</span><span>Computer audio paused</span>':'<span>Mic: words 6s ago</span><span class="fresh">Computer audio: words now</span>'}</div></div><div class="tx">${LIVE.slice(2).map((x,i,a)=>line(paused&&i===a.length-1?[x[0],x[1],x[2]+' Friday.']:x,{unk:true,part:!paused&&i===a.length-1})).join('')}</div><div class="rbar">${paused?'<span class="btn pri">▶ Resume</span>':'<span class="btn">❚❚ Pause</span>'}<span class="btn">■ Stop</span></div>${RTABS}</div>`}
+const PILLS=['<span class="pd"></span>Listening<span class="pt">0:00:04</span>','<span class="pd" style="background:#aaa69a"></span>Writing it down…','✓ Pasted into Mail'];
+function pill(){return `<div class="desk"><div class="doc"><div class="tb">✉ New message, Mail</div><div class="bd"><p style="margin:0 0 8px;color:#666">To: Priya Shah</p><p style="margin:0 0 8px;color:#666">Subject: Android beta</p><p style="margin:16px 0 0">Hi Priya,<br>Thanks for the update this morning. I think moving the beta to March is the right call<span style="display:inline-block;width:2px;height:18px;background:#222;vertical-align:-3px;margin-left:1px"></span></p></div></div><div class="pillat"><span class="pill">${PILLS[0]}</span></div><div class="task"></div></div>`}
+const VIEWS={meeting:()=>meeting(false),away:()=>meeting(true),live:()=>live(false),paused:()=>live(true),processing,speakers:()=>speakers(false),named:()=>speakers(true),home,phone:()=>phone(false),phoneaway:()=>phone(true),phonespk:phoneSpk,phonego:phoneGo,phonerec:()=>phoneRec(false),phonepause:()=>phoneRec(true),appearance,themeedit:themeEdit,phoneappear:phoneAppear};
+const frame=document.getElementById('frame'),stage=document.getElementById('stage');
+let W=1280,H=800;
+function fit(){const s=Math.min(1,stage.clientWidth/W);frame.style.transform=`scale(${s})`;stage.style.height=(H*s)+'px';frame.style.left=W<1280?Math.max(0,(stage.clientWidth-W*s)/2)+'px':'0'}
+function seg(id,items,cur){document.getElementById(id).innerHTML=items.map(([v,n])=>`<button type="button" data-v="${v}" aria-pressed="${cur===v}">${n}</button>`).join('')}
+function render(){if(!WHY[st.s])st.s='meeting';
+ seg('screens',SCREENS,st.s);if(!THEMES[st.m])st.m='paper';seg('modes',Object.entries(THEMES).map(([k,x])=>[k,x.name]),st.m);
+ document.getElementById('why').innerHTML=WHY[st.s];
+ const ph=st.s.startsWith('phone');W=ph?360:1280;H=ph?780:800;
+ frame.style.width=W+'px';frame.style.height=H+'px';frame.style.borderRadius=ph?'32px':'12px';
+ frame.innerHTML=st.s==='pill'?pill():`<div class="P${ph?' phone':''}" data-m="${THEMES[st.m].base}" style="${tv(THEMES[st.m].t)}">${VIEWS[st.s]()}</div>`;
+ const sb=document.getElementById('states');sb.hidden=st.s!=='pill';
+ if(st.s==='pill')sb.innerHTML=['Listening','Writing it down','Pasted'].map((n,i)=>`<figure><span class="pill">${PILLS[i]}</span><figcaption>${n}</figcaption></figure>`).join('');
+ // Bring the playing line into view, as the real app follows playback; a line shown from Speakers wins.
+ frame.querySelectorAll('.tx:not(.away)').forEach(t=>{const n=t.querySelector('.ln.hit')||t.querySelector('.ln.now'),a=n&&(n.previousElementSibling?.previousElementSibling||n);if(a)t.scrollTop=a.offsetTop-t.offsetTop-(parseFloat(getComputedStyle(a).marginTop)||12)});
+ fit();try{localStorage.setItem('monday-ledger',JSON.stringify(st))}catch(e){}}
+document.querySelector('.bh').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.parentElement.id==='screens')st.s=b.dataset.v;else st.m=b.dataset.v;render()});
+const ro=new ResizeObserver(fit);ro.observe(stage);
+render();
+}
+</script>
+</body>
+</html>

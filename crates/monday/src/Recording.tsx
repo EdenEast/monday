@@ -1,9 +1,10 @@
-import { Check, Lock, Megaphone, Mic, Pause, Play, Volume2, X } from "lucide-react";
+import { Megaphone, Mic, Monitor, Pause, Play, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Overview, Recording } from "./bindings";
-import { canAutoWriteNotes, providerName } from "./notes";
-import { clock, percent, shortKeys } from "./text";
+import { canAutoWriteNotes } from "./notes";
+import { clock, percent } from "./text";
+import type { Line } from "./TranscriptLine";
 
 type Run = (request: Promise<unknown>) => void;
 
@@ -21,8 +22,8 @@ export function LiveTimer({ recording, className }: { recording: Recording; clas
   return <span className={className} aria-label="Elapsed time">{clock(recording.recorded + elapsed)}</span>;
 }
 
-/** Pause or Resume, then Stop. */
-function RecordingControls({ recording, run, iconSize }: { recording: Recording; run: Run; iconSize: number }) {
+/** Pause or Resume, then Stop. In Ledger, Stop is outlined (filled red is only for "recording now"). */
+export function RecordingControls({ recording, run, iconSize }: { recording: Recording; run: Run; iconSize: number }) {
   const { paused } = recording;
   return (
     <>
@@ -33,7 +34,7 @@ function RecordingControls({ recording, run, iconSize }: { recording: Recording;
           : <Pause size={iconSize} aria-hidden="true" />}
         {paused ? "Resume" : "Pause"}
       </button>
-      <button type="button" className={paused ? "btn stop-outline" : "btn danger"} onClick={() => run(api.stopRecording())}>
+      <button type="button" className="btn" onClick={() => run(api.stopRecording())}>
         <span className="stop-sq" aria-hidden="true" /> Stop
       </button>
     </>
@@ -111,13 +112,9 @@ export function SidebarDock({ overview, run, started, redundant }: {
         onClick={() => { started(); run(api.startRecording()); }}>
         <span className="r" aria-hidden="true" />
         Start recording
-        {settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null && (
-          <span className="kbd">{shortKeys(settings.record.keys)}</span>
-        )}
       </button>
       {hintText !== null && (
         <div className="hint">
-          <Lock size={13} aria-hidden="true" />
           <span>{hintText}</span>
         </div>
       )}
@@ -125,12 +122,25 @@ export function SidebarDock({ overview, run, started, redundant }: {
   );
 }
 
-/** One source being recorded. It says what is captured, not how loud it is: Monday has no live level to show. */
-function Source({ icon, name, device, paused }: { icon: ReactNode; name: string; device: string; paused: boolean }) {
+/** Formats how recently a source produced words, factually (no audio level meters). */
+function sourceFreshness(paused: boolean, lastAtMs: number | undefined, recordedMs: number): { label: string; fresh: boolean } {
+  if (paused) return { label: "Paused", fresh: false };
+  if (lastAtMs === undefined) return { label: "Listening", fresh: false };
+  const agoSec = Math.max(0, Math.round((recordedMs - lastAtMs) / 1000));
+  if (agoSec <= 3) return { label: "words now", fresh: true };
+  if (agoSec < 60) return { label: `words ${agoSec}s ago`, fresh: false };
+  return { label: `words ${Math.round(agoSec / 60)}m ago`, fresh: false };
+}
+
+/** One source being recorded. It says what is captured and when words last arrived. */
+function Source({ icon, name, device, status }: {
+  icon: ReactNode; name: string; device: string; status: { label: string; fresh: boolean };
+}) {
   return (
-    <div className="track-row">
-      <strong>{icon} {name}</strong>
-      <span className={paused ? "capture paused" : "capture"}>{paused ? "Paused" : "On"}</span>
+    <div className="srow">
+      {icon}
+      <strong>{name}</strong>
+      <span className={status.fresh ? "heard fresh" : "heard"}>{status.label}</span>
       <small title={device}>{device}</small>
     </div>
   );
@@ -152,79 +162,63 @@ function ConsentReminder({ run }: { run: Run }) {
   );
 }
 
-/** Right-hand control panel shown while viewing the live or paused meeting. */
-export function LivePanel({ overview, recording, run, openNotesSettings }: {
+/** Ledger right-hand panel shown while viewing a live or paused meeting (also Sources tab on phone). */
+export function LivePanel({ overview, recording, lines = [], run, openNotesSettings }: {
   overview: Overview;
   recording: Recording;
+  lines?: readonly Line[];
   run: Run;
   openNotesSettings: () => void;
 }) {
   const { settings } = overview;
   const { notes } = settings;
   const paused = recording.paused;
-  const templateName = notes.templates.find((t) => t.id === notes.template)?.name ?? "General";
+  const lastMic = lines.findLast((l) => l.voice.kind === "me")?.at;
+  const lastRemote = lines.findLast((l) => l.voice.kind === "remote")?.at;
+  const micStatus = sourceFreshness(paused, lastMic, recording.recorded);
+  const remoteStatus = sourceFreshness(paused, lastRemote, recording.recorded);
 
   return (
-    <aside className="livepanel" aria-label="Recording controls">
-      {recording.remind && <ConsentReminder run={run} />}
-      <div className="lp-card">
-        <div className={paused ? "lp-state paused" : "lp-state"} aria-live="polite">
-          {paused ? <Pause size={15} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}
-          <span>{paused ? "Paused · nothing is being recorded" : "Recording"}</span>
-        </div>
-        <div className="lp-time"><LiveTimer recording={recording} /></div>
-        <div className="lp-actions">
-          <RecordingControls recording={recording} run={run} iconSize={14} />
-        </div>
+    <aside className="livepanel" aria-label="Recording sources">
+      <div className="nh">
+        <h2>{paused ? "Paused" : "Recording"}</h2>
       </div>
 
-      <div className="lp-card">
-        <div className="lp-label">{paused ? "Not recording while paused" : "Recording from"}</div>
-        <Source icon={<Mic size={15} aria-hidden="true" />} name="Your microphone"
-          device={settings.mic ?? "System default"} paused={paused} />
+      {recording.remind && <ConsentReminder run={run} />}
+
+      <div className="lp-sources">
+        <Source
+          icon={<Mic size={15} aria-hidden="true" />}
+          name="Microphone"
+          device={settings.mic ?? "Default microphone"}
+          status={micStatus}
+        />
         {!settings.mobile && (
-          <Source icon={<Volume2 size={15} aria-hidden="true" />} name="System audio"
-            device={settings.output ?? "Calls, media, alerts"} paused={paused} />
+          <Source
+            icon={<Monitor size={15} aria-hidden="true" />}
+            name="Computer audio"
+            device={settings.output ?? "Default output"}
+            status={remoteStatus}
+          />
         )}
         <CaptureNotice notice={overview.notice} className="capture-notice" />
       </div>
 
-      <div className="lp-card">
-        <div className="lp-label">When you stop</div>
-        <div className="row-check">
-          <span className="status-check" aria-hidden="true"><Check size={13} strokeWidth={2.6} /></span>
-          <span>
-            Speakers are separated
-            <small>Always, on this device</small>
-          </span>
-        </div>
-        <div className="row-check">
-          {canAutoWriteNotes(notes) ? (
-            <>
-              <button type="button" className="toggle" role="switch" aria-checked={notes.autoNotes}
-                aria-label="Write notes with Ollama automatically"
-                onClick={() => run(api.changeSetting({ kind: "autoNotes", on: !notes.autoNotes }))} />
-              <span>
-                Write notes with Ollama
-                <small>{templateName} template · stays on this device</small>
-              </span>
-            </>
-          ) : (
-            <span>
-              {notes.choice === "claude" || notes.choice === "codex" ? `Notes with ${providerName(notes.choice)}` : "Meeting notes"}
-              <small>
-                {notes.recipient !== null ? (
-                  `Asks before sending to ${notes.recipient}`
-                ) : (
-                  <>
-                    Not set up yet ·{" "}
-                    <button type="button" className="link-btn" onClick={openNotesSettings}>Configure</button>
-                  </>
-                )}
-              </small>
-            </span>
-          )}
-        </div>
+      <div className="lp-notes">
+        <h3>Notes</h3>
+        <p className="lp-muted">Notes are written after speakers are found.</p>
+        {canAutoWriteNotes(notes) ? (
+          <div className="row-check">
+            <button type="button" className="toggle" role="switch" aria-checked={notes.autoNotes}
+              aria-label="Write notes with Ollama automatically"
+              onClick={() => run(api.changeSetting({ kind: "autoNotes", on: !notes.autoNotes }))} />
+            <span>Write notes automatically with Ollama</span>
+          </div>
+        ) : notes.choice === "off" && (
+          <p className="lp-muted">
+            <button type="button" className="link-btn" onClick={openNotesSettings}>Set up notes</button>
+          </p>
+        )}
       </div>
     </aside>
   );

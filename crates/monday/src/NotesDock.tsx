@@ -7,7 +7,7 @@ import { notesConfigured, providerName } from "./notes";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
-import { clock, displayName, Highlight, Snippet } from "./text";
+import { clock, displayName, Highlight, Snippet, speakerColor } from "./text";
 import type { Line } from "./TranscriptLine";
 
 type SideTab = "matches" | "notes";
@@ -70,16 +70,17 @@ export function NotesDock({ open, width, min, max, resize, close, ...content }: 
   );
 }
 
-/** The same notes and matches shown as a full-width tab on narrow screens. */
-export function NotesTabPanel(props: ContentProps) {
+/** The same notes and matches shown as a full-width tab on narrow screens or inside the unified right panel. */
+export function NotesTabPanel(props: ContentProps & { hideHeader?: boolean }) {
   return <NotesSurface {...props}>{(panel) => panel}</NotesSurface>;
 }
 
 function NotesSurface({
   overview, detail, lineById, query, terms, hits, hasSearchHits, noteMatches, otherMatchCount, active, currentId, playing,
-  canWriteNotes, writing, error, openSource, openSettings, run, close, children,
+  canWriteNotes, writing, error, openSource, openSettings, run, close, hideHeader, children,
 }: ContentProps & {
   close?: () => void;
+  hideHeader?: boolean;
   children: (panel: ReactNode) => ReactNode;
 }) {
   const { meeting, notes } = detail;
@@ -106,17 +107,17 @@ function NotesSurface({
       <PanelRight size={16} aria-hidden="true" />
     </button>
   );
-  const showMatches = hasSearchHits && rightTab === "matches";
-  const showHead = docked && !hasSearchHits;
+  const showMatches = !hideHeader && hasSearchHits && rightTab === "matches";
+  const showHead = !hideHeader && docked && !hasSearchHits;
   const inlineTemplatePicker = !showHead;
 
   const panel = (
-    <aside id="meeting-notes" className={docked ? "notes-panel" : "notes-panel notes-tab-view"}
+    <aside id={hideHeader ? undefined : "meeting-notes"} className={docked ? "notes-panel" : "notes-panel notes-tab-view"}
       {...(showHead
         ? { "aria-labelledby": "meeting-notes-title" }
         : { "aria-label": hasSearchHits ? "Matches and meeting notes" : "Meeting notes" })}>
       <div className="notes-body">
-        {hasSearchHits ? (
+        {!hideHeader && hasSearchHits ? (
           <Tabs className="ptabs-row" value={rightTab} onValueChange={(value) => { if (value) setRightTab(value); }}>
             <TabsList className="ptabs" aria-label="Side panel view">
               <TabsTab value="matches">Matches <b>{hits.length}</b></TabsTab>
@@ -126,7 +127,7 @@ function NotesSurface({
           </Tabs>
         ) : showHead && (
           <div className="notes-head">
-            <h2 id="meeting-notes-title">Meeting notes</h2>
+            <h2 id="meeting-notes-title">Notes</h2>
             <span className="sp" />
             {canWriteNotes && configured && templatePicker}
             {closeButton}
@@ -172,9 +173,13 @@ function NotesSurface({
             </div>
 
             {notes ? (
-              <NotesContent notes={notes} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
+              <NotesContent notes={notes} speakers={detail.speakers} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
             ) : (
-              <p className="notes-src notes-empty">No meeting notes yet.</p>
+              <p className="notes-src notes-empty">
+                {meeting.state.kind === "processing"
+                  ? "Notes are written after speakers are found."
+                  : "No meeting notes yet."}
+              </p>
             )}
           </>
         )}
@@ -196,7 +201,7 @@ function NotesSurface({
   );
 }
 
-function Matches({ hits, lineById, active, otherMatchCount, openSource }: {
+export function Matches({ hits, lineById, active, otherMatchCount, openSource }: {
   hits: readonly Hit[];
   lineById: ReadonlyMap<number, Line>;
   active: number | undefined;
@@ -228,7 +233,7 @@ function Matches({ hits, lineById, active, otherMatchCount, openSource }: {
   );
 }
 
-function NotesResizeHandle({ width, min, max, resize }: {
+export function NotesResizeHandle({ width, min, max, resize }: {
   width: number; min: number; max: number; resize: (width: number) => void;
 }) {
   const drag = useRef<{ x: number; width: number }>(null);
@@ -261,8 +266,9 @@ function NotesResizeHandle({ width, min, max, resize }: {
   );
 }
 
-function NotesContent({ notes, terms, lineById, currentId, playing, openSource }: {
+function NotesContent({ notes, speakers, terms, lineById, currentId, playing, openSource }: {
   notes: MeetingNotes;
+  speakers: Detail["speakers"];
   terms: readonly Term[];
   lineById: ReadonlyMap<number, Line>;
   currentId: number | undefined;
@@ -294,7 +300,7 @@ function NotesContent({ notes, terms, lineById, currentId, playing, openSource }
                           {cited.length === 0 ? (
                             <span>No transcript reference</span>
                           ) : (
-                            cited.map(({ id, at, name }) => {
+                            cited.map(({ id, at, name, voice }) => {
                               const isCurrent = id === currentId;
                               return (
                                 <span key={id} className="note-cite">
@@ -306,7 +312,9 @@ function NotesContent({ notes, terms, lineById, currentId, playing, openSource }
                                       : <Play size={9} fill="currentColor" aria-hidden="true" />}
                                     {clock(at)}
                                   </button>
-                                  <span>{displayName(name)}</span>
+                                  <span className="note-owner" style={{ color: speakerColor(voice, speakers) }}>
+                                    {displayName(name)}
+                                  </span>
                                 </span>
                               );
                             })

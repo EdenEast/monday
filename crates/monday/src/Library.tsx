@@ -13,7 +13,7 @@ import type { Hit, MeetingItem, Overview } from "./bindings";
 import { isImportRunning } from "./Import";
 import { LiveTimer, SidebarDock } from "./Recording";
 import { hasTag, NewTagDialog } from "./Tags";
-import { dateGroup, durationLabel, listWhen, relativeDay, Snippet, stateLabel, type DateBucket } from "./text";
+import { dateGroup, durationLabel, listWhen, relativeDay, Snippet, stateLabel, time, type DateBucket } from "./text";
 
 /** A meeting in the list, with its matching lines in time order and snippets of its matching notes. */
 export type Result = { meeting: MeetingItem; hits: readonly Hit[]; notes: readonly string[] };
@@ -133,15 +133,16 @@ export function Library({
             <div className="group">Now</div>
             <button type="button" className="live-link" aria-current={isLive ? "true" : undefined} onClick={openLive}>
               <div className="t">
-                {overview.recording.paused
-                  ? <Pause size={13} strokeWidth={2.4} aria-hidden="true" />
-                  : <span className="dot" aria-hidden="true" />}
-                <span>{liveMeeting?.title ?? "Untitled meeting"}</span>
+                <span className={overview.recording.paused ? "status-badge paused" : "status-badge"}>
+                  {overview.recording.paused
+                    ? <><Pause size={11} strokeWidth={2.5} aria-hidden="true" /> Paused</>
+                    : <><span className="dot" aria-hidden="true" /> Recording</>}
+                </span>
               </div>
+              <div className="t"><span>{liveMeeting?.title ?? "Untitled meeting"}</span></div>
               <div className="m">
-                <span>{overview.recording.paused ? "Paused" : "Recording"}</span>
-                <span>·</span>
-                <LiveTimer recording={overview.recording} />
+                {liveMeeting && <><span>Started at {time(liveMeeting.startedAt)}</span><span>·</span></>}
+                <LiveTimer recording={overview.recording} /> so far
               </div>
             </button>
           </>
@@ -216,7 +217,7 @@ export function Library({
         {trimmed && <BestMatch query={trimmed} />}
       </div>
 
-      <SidebarDock overview={overview} run={run} started={started} redundant={dockRedundant} />
+      {!topBar && <SidebarDock overview={overview} run={run} started={started} redundant={dockRedundant} />}
     </aside>
   );
 }
@@ -245,10 +246,8 @@ function MeetingRow({ entry: { meeting, hits, notes }, overview, searching, sele
             ? <><span>·</span><span>{matches} {matches === 1 ? "match" : "matches"}</span></>
             : meeting.length !== null && <><span>·</span><span>{durationLabel(meeting.length)}</span></>}
           {state && <><span>·</span><em data-state={meeting.state.kind}>{state}</em></>}
+          {meeting.tags.map((name) => <span key={name}>· #{name}</span>)}
         </div>
-        {meeting.tags.length > 0 && (
-          <div className="row-tags">{meeting.tags.map((name) => <span key={name}>#{name}</span>)}</div>
-        )}
         {snippet !== undefined && <div className="snippet"><Snippet text={snippet} /></div>}
       </MenuContextTrigger>
     </ListboxItem>
