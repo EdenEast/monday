@@ -21,7 +21,8 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview, Pack,
+    Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicTestStarted, OverlayView,
+    Overview, Pack,
     Placeholder, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 };
 
@@ -436,15 +437,16 @@ pub fn devices(shell: State<'_, Shell>) -> Answer<Devices> {
     Ok(devices.into())
 }
 
-/// Starts the microphone test. Returns the microphone's name.
+/// Starts the microphone test. Returns its number and the microphone's name.
 #[tauri::command(async)]
-pub fn start_mic_test(shell: State<'_, Shell>) -> Answer<String> {
+pub fn start_mic_test(shell: State<'_, Shell>) -> Answer<MicTestStarted> {
     shell.start_mic_test()
 }
 
+/// Stops the test numbered `id`; a newer one keeps running.
 #[tauri::command(async)]
-pub fn stop_mic_test(shell: State<'_, Shell>) {
-    shell.stop_mic_test();
+pub fn stop_mic_test(shell: State<'_, Shell>, id: u32) {
+    shell.stop_mic_test(Some(id));
 }
 
 /// Stops the test and plays what it heard last.

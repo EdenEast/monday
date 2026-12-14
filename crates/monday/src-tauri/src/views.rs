@@ -751,6 +751,15 @@ pub struct Devices {
     pub outputs: Vec<String>,
 }
 
+/// A microphone test that has started.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct MicTestStarted {
+    /// Stops this test and no newer one (see `stop_mic_test`).
+    pub id: u32,
+    pub device: String,
+}
+
 /// What the microphone test heard in the last moment.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -248,30 +248,36 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
   const [canPlay, setCanPlay] = useState(false);
   const live = test.kind === "on" || test.kind === "opening";
   // Counts starts and stops, so only the latest start is shown. A start
-  // that answers after a stop (or after Settings closed) closes the mic
-  // again. After a newer start it does nothing: that start owns the mic.
+  // that answers late closes its own test, which the app ignores if a newer
+  // one (from here or a reopened Settings) has replaced it.
   const attempt = useRef(0);
-  const wanted = useRef(false);
+  const owned = useRef<number | undefined>(undefined);
+  const release = () => {
+    attempt.current++;
+    if (owned.current !== undefined) void api.stopMicTest(owned.current);
+    owned.current = undefined;
+  };
 
   const start = () => {
     const mine = ++attempt.current;
-    wanted.current = true;
     setCanPlay(false);
     setTest({ kind: "opening" });
     api.startMicTest().then(
-      (device) => {
-        if (attempt.current === mine) setTest({ kind: "on", device });
-        else if (!wanted.current) void api.stopMicTest();
+      ({ id, device }) => {
+        if (attempt.current !== mine) return void api.stopMicTest(id);
+        owned.current = id;
+        setTest({ kind: "on", device });
       },
       (problem: unknown) => {
         if (attempt.current === mine) setTest({ kind: "failed", problem: String(problem) });
       },
     );
   };
-  const stop = () => { attempt.current++; wanted.current = false; setTest({ kind: "off" }); void api.stopMicTest(); };
+  const stop = () => { release(); setTest({ kind: "off" }); };
   const play = () => {
+    // The app stops the test itself before playing.
     attempt.current++;
-    wanted.current = false;
+    owned.current = undefined;
     setTest({ kind: "off" });
     api.playMicTest().then(
       () => setCanPlay(false),
@@ -284,7 +290,7 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
       if (reading.heard > 0) setCanPlay(true);
       setTest((test) => (test.kind === "on" ? { ...test, reading } : test));
     });
-    return () => { attempt.current++; wanted.current = false; listening.stop(); void api.stopMicTest(); };
+    return () => { release(); listening.stop(); };
   }, []);
   // Starting a recording ends the test (the app closes it); a new
   // microphone moves the test to it.

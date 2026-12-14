@@ -196,6 +196,15 @@ heard: number,
 problem: string | null, };
 
 /**
+ * A microphone test that has started.
+ */
+export type MicTestStarted = { 
+/**
+ * Stops this test and no newer one (see `stop_mic_test`).
+ */
+id: number, device: string, };
+
+/**
  * In bytes.
  */
 export type ModelDownload = { pack: Pack, done: number, total: number, };
