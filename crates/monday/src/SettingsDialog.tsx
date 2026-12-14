@@ -282,9 +282,12 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
     // The app stops the test itself before playing.
     wanted.current = undefined;
     setTest({ kind: "off" });
+    // A test started meanwhile owns the display.
     api.playMicTest(id).then(
-      () => setCanPlay(false),
-      (problem: unknown) => setTest({ kind: "failed", problem: String(problem) }),
+      () => { if (wanted.current === undefined) setCanPlay(false); },
+      (problem: unknown) => {
+        if (wanted.current === undefined) setTest({ kind: "failed", problem: String(problem) });
+      },
     );
   };
 
