@@ -242,8 +242,9 @@ pub enum Command {
     },
     /// Deletes the meeting's transcript and audio.
     DeleteMeeting(MeetingId),
-    /// Captures from these devices from the next recording on. A recording
-    /// in progress keeps its devices.
+    /// Captures from these devices from now on. A recording in progress
+    /// moves to them at once, with a moment of silence while they open; a
+    /// paused one moves when it resumes.
     UseDevices(CpalSource),
     /// Runs speech and diarization here from the next recording or
     /// processing on. A recording in progress, and processing already
@@ -570,8 +571,8 @@ impl Engine {
 /// The threads of one recording, finished by the processor.
 struct Session {
     meeting: MeetingId,
-    /// Where audio comes from, fixed at start: a recording keeps its
-    /// devices, also across a pause.
+    /// Where audio comes from. Changes when the user picks other devices
+    /// (see `Engine::switch_devices`).
     source: Arc<dyn CaptureSource>,
     /// `None` while paused. Dropping it stops capture and releases the
     /// devices; whether the recording is paused is the clock's to say.
@@ -860,7 +861,7 @@ impl EngineThread {
             Command::DeleteMeeting(meeting) => self.delete(meeting),
             Command::UseDevices(devices) => {
                 self.config.capture = Arc::new(devices);
-                Ok(())
+                self.switch_devices()
             }
             Command::UseCompute(compute) => {
                 self.config.compute = compute;
@@ -1227,6 +1228,47 @@ impl EngineThread {
             paused_for,
         });
         Ok(())
+    }
+
+    /// Moves the recording, if any, to the configured devices. Capture
+    /// restarts on the same meeting clock, so no pause is recorded; the
+    /// tracks get silence while the new devices open. If they cannot open,
+    /// the old ones come back.
+    fn switch_devices(&mut self) -> Result<(), EngineError> {
+        let Some(session) = self.recording.as_mut() else {
+            return Ok(());
+        };
+        let old = std::mem::replace(&mut session.source, self.config.capture.clone());
+        // While paused there is no capture; resuming opens the new devices.
+        let Some(origin) = session.clock.origin() else {
+            return Ok(());
+        };
+        // One capture at a time, so the old one releases the devices and
+        // queues its last buffer before the new one starts.
+        session.capture = None;
+        let from = session.clock.now();
+        let error = match session.source.start(origin, from, session.sinks.clone()) {
+            Ok(capture) => {
+                session.capture = Some(capture);
+                log::info!("meeting {} moved to new devices", session.meeting);
+                return Ok(());
+            }
+            Err(error) => EngineError::Audio(format!(
+                "could not switch devices ({error}); kept the old ones"
+            )),
+        };
+        log::warn!("{error}");
+        session.source = old;
+        let from = session.clock.now();
+        match session.source.start(origin, from, session.sinks.clone()) {
+            Ok(capture) => session.capture = Some(capture),
+            // Nothing to record from: pause rather than record silence.
+            Err(again) => {
+                log::error!("the old devices failed too: {again}");
+                self.pause()?;
+            }
+        }
+        Err(error)
     }
 
     /// Records how long the open pause lasted. A failure only loses the

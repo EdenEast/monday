@@ -37,6 +37,7 @@ use crate::state::{AppState, Playhead, Start};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use monday_core::audio::mix::Mix;
 use monday_core::audio::playback;
+use monday_core::capture::mic_test::MicTest;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::dictation::DictationEvent;
@@ -74,6 +75,8 @@ pub struct Shell {
     bridge: Mutex<Option<JoinHandle<()>>>,
     ui: Mutex<Ui>,
     player: Mutex<Player<playback::Playback>>,
+    /// The microphone test in settings, while it runs.
+    mic_test: Mutex<Option<MicTest>>,
     #[cfg(desktop)]
     tray: Tray,
     #[cfg(target_os = "linux")]
@@ -185,6 +188,7 @@ impl Shell {
                 escape: false,
             }),
             player: Mutex::new(Player::new()),
+            mic_test: Mutex::new(None),
             #[cfg(desktop)]
             tray: Tray::new(app)?,
             #[cfg(target_os = "linux")]
@@ -244,6 +248,7 @@ impl Shell {
     fn start_capture(&self) {
         // A meeting playing would be recorded as the computer's audio.
         self.stop_playback();
+        self.stop_mic_test();
         self.send_now(Command::StartRecording);
     }
 
@@ -860,6 +865,58 @@ impl Shell {
         if self.read(|state| state.playhead.is_some()) {
             self.change(|state| state.playhead = None);
         }
+    }
+
+    /// Opens the chosen microphone and sends the window a `mic-test`
+    /// reading many times a second until [`Self::stop_mic_test`]. Returns
+    /// the device's name.
+    pub fn start_mic_test(&self) -> Result<String, String> {
+        if self.replaying {
+            return Err("Monday is replaying audio files, so no microphone is open.".into());
+        }
+        let devices = self.read(|state| state.settings.devices());
+        let mut test = locked(&self.mic_test);
+        // Closes the old test first, in case it holds the device.
+        *test = None;
+        let name = monday_core::capture::cpal::input_name(devices.mic.as_deref())
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| match &devices.mic {
+                Some(name) => format!("The microphone \"{name}\" is not connected."),
+                None => "There is no microphone.".to_owned(),
+            })?;
+        let app = self.app.clone();
+        let started = MicTest::start(&devices, move |reading| {
+            if let Err(error) = app.emit("mic-test", views::MicReading::from(reading)) {
+                log::warn!("sending a mic reading: {error}");
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        log::info!("mic test on {name}");
+        *test = Some(started);
+        Ok(name)
+    }
+
+    pub fn stop_mic_test(&self) {
+        locked(&self.mic_test).take();
+    }
+
+    /// Plays the last seconds of the mic test on the chosen output, so the
+    /// user hears what Monday hears.
+    pub fn play_mic_test(&self) -> Result<(), String> {
+        let clip = locked(&self.mic_test)
+            .as_ref()
+            .map(MicTest::clip)
+            .filter(|clip| !clip.samples.is_empty())
+            .ok_or("Nothing has been heard yet.")?;
+        // Playing while testing would feed the speakers back into the mic.
+        self.stop_mic_test();
+        let output = self.read(|state| state.settings.output.clone());
+        let mut player = locked(&self.player);
+        let request = player.begin();
+        player.start(request, || {
+            playback::play(&clip.samples, clip.sample_rate_hz, 1, output.as_deref())
+                .map_err(|e| e.to_string())
+        })
     }
 
     /// Reads and plays the meeting on its own thread.

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use monday_core::asr::{Transcriber, Transcript};
 use monday_core::audio::opus_file;
+use monday_core::capture::cpal::CpalSource;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
 use monday_core::cleanup::{Cleaner, Style, Styling};
@@ -1373,6 +1374,47 @@ fn a_pause_captures_nothing_and_takes_no_meeting_time() {
         ended_at.duration_since(found.started_at).unwrap(),
         4.0
     ));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn new_devices_take_over_a_recording_without_a_pause() {
+    let setup = setup();
+    let room = room();
+    let config = config(&setup, FakeModels::default()).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartRecording).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    let epoch = *room.epoch.get().unwrap();
+
+    sleep_until(epoch, 1.0);
+    // Devices that do not exist, so no real one opens: their tracks get
+    // silence while capture keeps looking for them.
+    engine
+        .send(Command::UseDevices(CpalSource {
+            mic: Some("monday test: no such mic".into()),
+            system: Some("monday test: no such output".into()),
+        }))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while room.running.load(Ordering::SeqCst) > 0 {
+        assert!(Instant::now() < deadline, "the old devices were not released");
+        thread::sleep(Duration::from_millis(10));
+    }
+    sleep_until(epoch, 2.0);
+    engine.send(Command::StopRecording).unwrap();
+    until(&events, ready(meeting));
+
+    assert!(engine.store().pauses(meeting).unwrap().is_empty());
+    // The tracks run the whole meeting: the room, then the new devices'
+    // silence.
+    for track in engine.store().tracks(meeting).unwrap() {
+        let length = opus_file::duration(&track.audio_path).unwrap();
+        assert!(near(length, 2.0), "{:?} track is {length:?}", track.source);
+    }
     engine.shutdown().unwrap();
 }
 

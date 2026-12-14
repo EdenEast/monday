@@ -69,6 +69,15 @@ impl MeetingClock {
         }
     }
 
+    /// The clock's zero, if it is running. Capture started with it now
+    /// stamps buffers on this clock.
+    pub fn origin(&self) -> Option<Instant> {
+        match self.state() {
+            State::Running { origin } => Some(origin),
+            State::Paused { .. } => None,
+        }
+    }
+
     /// Where the clock stopped, if it is paused.
     pub fn paused_at(&self) -> Option<Duration> {
         match self.state() {

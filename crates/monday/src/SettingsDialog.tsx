@@ -1,10 +1,10 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
-import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Palette, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Palette, Play, Square, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, on } from "./api";
 import { AppearancePage, ThemeEditorView } from "./Appearance";
-import type { CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
+import type { CleanupStyle, Devices, MicReading, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
@@ -232,6 +232,105 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, openThemeEd
   return <StoragePage settings={settings} change={change} run={run} />;
 }
 
+type MicTestState =
+  | { kind: "off" }
+  | { kind: "opening" }
+  | { kind: "on"; device: string; reading?: MicReading }
+  | { kind: "failed"; problem: string };
+
+/**
+ * Opens the chosen microphone and shows what Monday receives from it. On
+ * desktop it runs beside a recording, to check a mic before switching to it.
+ * Android may silence one of two captures, so there it waits for the recording.
+ */
+function MicTest({ mic, recording, mobile }: { mic: string | null; recording: boolean; mobile: boolean }) {
+  const [test, setTest] = useState<MicTestState>({ kind: "off" });
+  const [canPlay, setCanPlay] = useState(false);
+  const live = test.kind === "on" || test.kind === "opening";
+
+  const start = () => {
+    setCanPlay(false);
+    setTest({ kind: "opening" });
+    api.startMicTest().then(
+      (device) => setTest({ kind: "on", device }),
+      (problem: unknown) => setTest({ kind: "failed", problem: String(problem) }),
+    );
+  };
+  const stop = () => { setTest({ kind: "off" }); void api.stopMicTest(); };
+  const play = () => {
+    setTest({ kind: "off" });
+    api.playMicTest().then(
+      () => setCanPlay(false),
+      (problem: unknown) => setTest({ kind: "failed", problem: String(problem) }),
+    );
+  };
+
+  useEffect(() => {
+    const listening = on("mic-test", (reading) => {
+      if (reading.heard > 0) setCanPlay(true);
+      setTest((test) => (test.kind === "on" ? { ...test, reading } : test));
+    });
+    return () => { listening.stop(); void api.stopMicTest(); };
+  }, []);
+  // Starting a recording ends the test (the app closes it); a new
+  // microphone moves the test to it.
+  useEffect(() => { if (live) stop(); }, [recording]);
+  useEffect(() => { if (live) start(); }, [mic]);
+  const blocked = recording && mobile;
+
+  const reading = test.kind === "on" ? test.reading : undefined;
+  const silent = reading !== undefined && reading.heard > 1 && reading.peak === 0;
+  return (
+    <div className="field mic-test-field">
+      <div>
+        <strong>Test microphone</strong>
+        <small>
+          {test.kind === "on" ? <>Listening to <b>{test.device}</b>. Speak, then play it back.</>
+            : test.kind === "opening" ? "Opening the microphone…"
+            : blocked ? "Stop the recording to test the microphone."
+            : "Check that Monday hears the right microphone."}
+        </small>
+        {live && (
+          <div className="mic-meter" role="meter" aria-label="Microphone level"
+            aria-valuemin={0} aria-valuemax={1} aria-valuenow={reading?.level ?? 0}>
+            <div className="mic-meter-fill" data-clipped={reading?.clipped || undefined}
+              style={{ width: `${Math.round((reading?.level ?? 0) * 100)}%` }} />
+          </div>
+        )}
+        {reading?.sampleRateHz != null && (
+          <small className="mic-test-format">
+            {(reading.sampleRateHz / 1000).toLocaleString()} kHz · {reading.channels === 1 ? "mono" : `${reading.channels} channels`}
+            {" · "}{Math.floor(reading.heard)} s received
+            {reading.clipped && " · too loud, clipping"}
+          </small>
+        )}
+        {test.kind === "on" && reading === undefined && <small className="mic-test-format">Waiting for audio…</small>}
+        {silent && <p className="setting-problem">The microphone sends only silence. It may be muted, or blocked by privacy settings.</p>}
+        {reading?.problem && <p className="setting-problem">No audio: {reading.problem}</p>}
+        {test.kind === "failed" && <p className="setting-problem">{test.problem}</p>}
+      </div>
+      <div className="field-ctl">
+        {live ? (
+          <>
+            {/* Played back during a recording, the clip would be recorded as system audio. */}
+            <button type="button" className="btn" onClick={play} disabled={!canPlay || recording}
+              title={recording ? "Not while recording" : undefined}>
+              <Play size={14} aria-hidden="true" /> Play back
+            </button>
+            <button type="button" className="btn" onClick={stop}>
+              <Square size={14} aria-hidden="true" /> Stop
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn" onClick={start} disabled={blocked}>
+            <Mic size={14} aria-hidden="true" /> Test
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function RecordingPage({ settings, recording, change, run }: {
   settings: Overview["settings"];
   recording: boolean;
@@ -265,6 +364,8 @@ function RecordingPage({ settings, recording, change, run }: {
           choose={(device) => change({ kind: "mic", device })} />
       </div>
 
+      <MicTest mic={settings.mic} recording={recording} mobile={settings.mobile} />
+
       {!settings.mobile && (
         <div className="field">
           <div>
@@ -279,7 +380,7 @@ function RecordingPage({ settings, recording, change, run }: {
       <div className="field">
         <div>
           <strong>Connected devices</strong>
-          <small>{recording ? "Device changes apply to the next recording." : "Reload if you plugged in a headset or mic."}</small>
+          <small>{recording ? "Device changes apply right away, even to this recording." : "Reload if you plugged in a headset or mic."}</small>
         </div>
         <button type="button" className="btn" onClick={refresh}>
           <RefreshCw size={14} aria-hidden="true" /> Refresh devices
