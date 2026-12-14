@@ -646,7 +646,7 @@ impl Level {
 
 /// An RMS level as a 0–1 loudness: −50 dBFS and below is 0, −10 dBFS and
 /// above is 1, so quiet speech still moves it.
-fn loudness(rms: f32) -> f32 {
+pub(crate) fn loudness(rms: f32) -> f32 {
     const FLOOR_DB: f32 = -50.0;
     const CEILING_DB: f32 = -10.0;
     let db = 20.0 * rms.max(1e-6).log10();

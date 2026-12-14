@@ -173,6 +173,17 @@ pub fn find(host: &cpal::Host, output: bool, name: &str) -> Result<Option<cpal::
     Ok(index.map(|i| devices.swap_remove(i)))
 }
 
+/// The name of the input `filter` picks (see [`find`]), or of the default
+/// input when there is no filter. `None` if there is no such device.
+pub fn input_name(filter: Option<&str>) -> Result<Option<String>, BoxError> {
+    let host = cpal::default_host();
+    let device = match filter {
+        Some(name) => find(&host, false, name)?,
+        None => host.default_input_device(),
+    };
+    Ok(device.map(|d| d.to_string()))
+}
+
 enum Control {
     Stop,
     StreamError {

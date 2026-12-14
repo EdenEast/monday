@@ -143,6 +143,18 @@
 .field small { display: block; font-size: 13px; color: var(--ink-3); margin-top: 2px; }
 .field select { height: 34px; min-width: 210px; }
 .field-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mic-test-field small b { font-weight: 560; color: var(--ink-2); }
+.mic-test-format { font-variant-numeric: tabular-nums; }
+.mic-meter {
+  height: 8px;
+  margin-top: 8px;
+  max-width: 320px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.mic-meter-fill { height: 100%; background: var(--accent); transition: width 50ms linear; }
+.mic-meter-fill[data-clipped] { background: var(--rec); }
 .setting-problem { margin-top: 8px; font-size: 13px; color: var(--rec-ink); }
 .setting-value { font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
 

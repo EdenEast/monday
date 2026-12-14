@@ -14,7 +14,7 @@ use crate::settings::{
 };
 use crate::state::AppState;
 use monday_core::audio::opus_file;
-use monday_core::capture::cpal;
+use monday_core::capture::{cpal, mic_test};
 use monday_core::cleanup;
 use monday_core::meeting::{self, Voice};
 use monday_core::models;
@@ -749,6 +749,39 @@ pub struct Hit {
 pub struct Devices {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+}
+
+/// What the microphone test heard in the last moment.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct MicReading {
+    /// Loudness from 0 (silence) to 1, as the dictation pill shows it.
+    pub level: f32,
+    /// The loudest sample, from 0 to 1.
+    pub peak: f32,
+    pub clipped: bool,
+    /// `null` until audio arrives.
+    pub sample_rate_hz: Option<u32>,
+    pub channels: Option<u16>,
+    /// Seconds of audio received.
+    pub heard: f64,
+    /// Why there is no audio, if capture said so.
+    pub problem: Option<String>,
+}
+
+impl From<mic_test::Reading> for MicReading {
+    fn from(reading: mic_test::Reading) -> Self {
+        Self {
+            level: reading.level,
+            peak: reading.peak,
+            clipped: reading.clipped,
+            sample_rate_hz: reading.sample_rate_hz,
+            channels: reading.channels,
+            heard: reading.heard.as_secs_f64(),
+            problem: reading.problem,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, TS)]

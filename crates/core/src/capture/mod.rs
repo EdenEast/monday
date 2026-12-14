@@ -3,10 +3,11 @@
 //!
 //! [`cpal`] is the real implementation: the mic as an input device, and the
 //! system output opened as an input, which turns on WASAPI loopback.
-//! [`replay`] plays WAV files instead, so the whole pipeline can run
-//! headless.
+//! [`mic_test`] checks the mic from settings. [`replay`] plays WAV files
+//! instead, so the whole pipeline can run headless.
 
 pub mod cpal;
+pub mod mic_test;
 pub mod replay;
 
 use std::fmt;

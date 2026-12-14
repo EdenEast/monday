@@ -436,6 +436,25 @@ pub fn devices(shell: State<'_, Shell>) -> Answer<Devices> {
     Ok(devices.into())
 }
 
+/// Starts microphone test `id`, a number that rises with each start.
+/// Returns the microphone's name.
+#[tauri::command(async)]
+pub fn start_mic_test(shell: State<'_, Shell>, id: u32) -> Answer<String> {
+    shell.start_mic_test(id)
+}
+
+/// Stops the test numbered `id`; a newer one keeps running.
+#[tauri::command(async)]
+pub fn stop_mic_test(shell: State<'_, Shell>, id: u32) {
+    shell.stop_mic_test(Some(id));
+}
+
+/// Stops test `id` and plays what it heard last.
+#[tauri::command(async)]
+pub fn play_mic_test(shell: State<'_, Shell>, id: u32) -> Answer<()> {
+    shell.play_mic_test(id)
+}
+
 #[tauri::command(async)]
 pub fn ollama_models(shell: State<'_, Shell>) -> Answer<Vec<String>> {
     let Some(url) = shell.read(|state| state.settings.ollama_url().map(str::to_owned)) else {

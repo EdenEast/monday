@@ -242,8 +242,9 @@ pub enum Command {
     },
     /// Deletes the meeting's transcript and audio.
     DeleteMeeting(MeetingId),
-    /// Captures from these devices from the next recording on. A recording
-    /// in progress keeps its devices.
+    /// Captures from these devices from now on. A recording in progress
+    /// moves to them at once, with a moment of silence while they open; a
+    /// paused one moves when it resumes.
     UseDevices(CpalSource),
     /// Runs speech and diarization here from the next recording or
     /// processing on. A recording in progress, and processing already
@@ -570,8 +571,8 @@ impl Engine {
 /// The threads of one recording, finished by the processor.
 struct Session {
     meeting: MeetingId,
-    /// Where audio comes from, fixed at start: a recording keeps its
-    /// devices, also across a pause.
+    /// Where audio comes from. Changes when the user picks other devices
+    /// (see `Engine::switch_devices`).
     source: Arc<dyn CaptureSource>,
     /// `None` while paused. Dropping it stops capture and releases the
     /// devices; whether the recording is paused is the clock's to say.
@@ -860,7 +861,7 @@ impl EngineThread {
             Command::DeleteMeeting(meeting) => self.delete(meeting),
             Command::UseDevices(devices) => {
                 self.config.capture = Arc::new(devices);
-                Ok(())
+                self.switch_devices()
             }
             Command::UseCompute(compute) => {
                 self.config.compute = compute;
@@ -1227,6 +1228,39 @@ impl EngineThread {
             paused_for,
         });
         Ok(())
+    }
+
+    /// Moves the recording, if any, to the configured devices. Capture
+    /// restarts on the same meeting clock, so no pause is recorded; the
+    /// tracks get silence while the new devices open. A missing device is
+    /// retried as at the start of a recording (D15). If capture cannot
+    /// start at all, the recording pauses, as when a resume fails.
+    fn switch_devices(&mut self) -> Result<(), EngineError> {
+        let Some(session) = self.recording.as_mut() else {
+            return Ok(());
+        };
+        session.source = self.config.capture.clone();
+        // While paused there is no capture; resuming opens the new devices.
+        let Some(origin) = session.clock.origin() else {
+            return Ok(());
+        };
+        // One capture at a time, so the old one releases the devices and
+        // queues its last buffer before the new one starts.
+        session.capture = None;
+        let from = session.clock.now();
+        match session.source.start(origin, from, session.sinks.clone()) {
+            Ok(capture) => {
+                session.capture = Some(capture);
+                log::info!("meeting {} moved to new devices", session.meeting);
+                Ok(())
+            }
+            Err(error) => {
+                // Pausing marks the point and settles the tracks; resuming
+                // tries the devices again.
+                self.pause()?;
+                Err(EngineError::Capture(error.to_string()))
+            }
+        }
     }
 
     /// Records how long the open pause lasted. A failure only loses the

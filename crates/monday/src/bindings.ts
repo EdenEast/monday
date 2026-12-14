@@ -171,6 +171,31 @@ template: string | null, edited: boolean, sections: Array<NotesSection>, };
 export type MeetingState = { "kind": "recording" } | { "kind": "interrupted" } | { "kind": "processing" } | { "kind": "ready" } | { "kind": "failed", error: string, };
 
 /**
+ * What the microphone test heard in the last moment.
+ */
+export type MicReading = { 
+/**
+ * Loudness from 0 (silence) to 1, as the dictation pill shows it.
+ */
+level: number, 
+/**
+ * The loudest sample, from 0 to 1.
+ */
+peak: number, clipped: boolean, 
+/**
+ * `null` until audio arrives.
+ */
+sampleRateHz: number | null, channels: number | null, 
+/**
+ * Seconds of audio received.
+ */
+heard: number, 
+/**
+ * Why there is no audio, if capture said so.
+ */
+problem: string | null, };
+
+/**
  * In bytes.
  */
 export type ModelDownload = { pack: Pack, done: number, total: number, };
