@@ -910,13 +910,37 @@ impl Shell {
             .ok_or("Nothing has been heard yet.")?;
         // Playing while testing would feed the speakers back into the mic.
         self.stop_mic_test();
+        // Also clears a meeting's playhead, which the clip replaces.
+        self.stop_playback();
         let output = self.read(|state| state.settings.output.clone());
         let mut player = locked(&self.player);
         let request = player.begin();
         player.start(request, || {
             playback::play(&clip.samples, clip.sample_rate_hz, 1, output.as_deref())
                 .map_err(|e| e.to_string())
-        })
+        })?;
+        // Closes the output once the clip ends, unless something replaced it.
+        let app = self.app.clone();
+        let closing = thread::Builder::new()
+            .name("mic-test-playback".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(PLAY_POLL);
+                    let shell = app.state::<Self>();
+                    let mut player = locked(&shell.player);
+                    if !player.is_latest(request) {
+                        return;
+                    }
+                    if player.stream().is_none_or(playback::Playback::is_finished) {
+                        player.finish(request);
+                        return;
+                    }
+                }
+            });
+        if let Err(error) = closing {
+            log::warn!("watching the mic test playback: {error}");
+        }
+        Ok(())
     }
 
     /// Reads and plays the meeting on its own thread.

@@ -1232,13 +1232,14 @@ impl EngineThread {
 
     /// Moves the recording, if any, to the configured devices. Capture
     /// restarts on the same meeting clock, so no pause is recorded; the
-    /// tracks get silence while the new devices open. If they cannot open,
-    /// the old ones come back.
+    /// tracks get silence while the new devices open. A missing device is
+    /// retried as at the start of a recording (D15). If capture cannot
+    /// start at all, the recording pauses, as when a resume fails.
     fn switch_devices(&mut self) -> Result<(), EngineError> {
         let Some(session) = self.recording.as_mut() else {
             return Ok(());
         };
-        let old = std::mem::replace(&mut session.source, self.config.capture.clone());
+        session.source = self.config.capture.clone();
         // While paused there is no capture; resuming opens the new devices.
         let Some(origin) = session.clock.origin() else {
             return Ok(());
@@ -1247,28 +1248,19 @@ impl EngineThread {
         // queues its last buffer before the new one starts.
         session.capture = None;
         let from = session.clock.now();
-        let error = match session.source.start(origin, from, session.sinks.clone()) {
+        match session.source.start(origin, from, session.sinks.clone()) {
             Ok(capture) => {
                 session.capture = Some(capture);
                 log::info!("meeting {} moved to new devices", session.meeting);
-                return Ok(());
+                Ok(())
             }
-            Err(error) => EngineError::Audio(format!(
-                "could not switch devices ({error}); kept the old ones"
-            )),
-        };
-        log::warn!("{error}");
-        session.source = old;
-        let from = session.clock.now();
-        match session.source.start(origin, from, session.sinks.clone()) {
-            Ok(capture) => session.capture = Some(capture),
-            // Nothing to record from: pause rather than record silence.
-            Err(again) => {
-                log::error!("the old devices failed too: {again}");
+            Err(error) => {
+                // Pausing marks the point and settles the tracks; resuming
+                // tries the devices again.
                 self.pause()?;
+                Err(EngineError::Capture(error.to_string()))
             }
         }
-        Err(error)
     }
 
     /// Records how long the open pause lasted. A failure only loses the

@@ -247,17 +247,27 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
   const [test, setTest] = useState<MicTestState>({ kind: "off" });
   const [canPlay, setCanPlay] = useState(false);
   const live = test.kind === "on" || test.kind === "opening";
+  // Counts starts and stops, so a start that answers after a stop (or after
+  // Settings closed) closes the mic again instead of showing it.
+  const attempt = useRef(0);
 
   const start = () => {
+    const mine = ++attempt.current;
     setCanPlay(false);
     setTest({ kind: "opening" });
     api.startMicTest().then(
-      (device) => setTest({ kind: "on", device }),
-      (problem: unknown) => setTest({ kind: "failed", problem: String(problem) }),
+      (device) => {
+        if (attempt.current === mine) setTest({ kind: "on", device });
+        else void api.stopMicTest();
+      },
+      (problem: unknown) => {
+        if (attempt.current === mine) setTest({ kind: "failed", problem: String(problem) });
+      },
     );
   };
-  const stop = () => { setTest({ kind: "off" }); void api.stopMicTest(); };
+  const stop = () => { attempt.current++; setTest({ kind: "off" }); void api.stopMicTest(); };
   const play = () => {
+    attempt.current++;
     setTest({ kind: "off" });
     api.playMicTest().then(
       () => setCanPlay(false),
@@ -270,7 +280,7 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
       if (reading.heard > 0) setCanPlay(true);
       setTest((test) => (test.kind === "on" ? { ...test, reading } : test));
     });
-    return () => { listening.stop(); void api.stopMicTest(); };
+    return () => { attempt.current++; listening.stop(); void api.stopMicTest(); };
   }, []);
   // Starting a recording ends the test (the app closes it); a new
   // microphone moves the test to it.
