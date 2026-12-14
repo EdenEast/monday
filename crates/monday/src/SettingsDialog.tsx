@@ -247,27 +247,31 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
   const [test, setTest] = useState<MicTestState>({ kind: "off" });
   const [canPlay, setCanPlay] = useState(false);
   const live = test.kind === "on" || test.kind === "opening";
-  // Counts starts and stops, so a start that answers after a stop (or after
-  // Settings closed) closes the mic again instead of showing it.
+  // Counts starts and stops, so only the latest start is shown. A start
+  // that answers after a stop (or after Settings closed) closes the mic
+  // again. After a newer start it does nothing: that start owns the mic.
   const attempt = useRef(0);
+  const wanted = useRef(false);
 
   const start = () => {
     const mine = ++attempt.current;
+    wanted.current = true;
     setCanPlay(false);
     setTest({ kind: "opening" });
     api.startMicTest().then(
       (device) => {
         if (attempt.current === mine) setTest({ kind: "on", device });
-        else void api.stopMicTest();
+        else if (!wanted.current) void api.stopMicTest();
       },
       (problem: unknown) => {
         if (attempt.current === mine) setTest({ kind: "failed", problem: String(problem) });
       },
     );
   };
-  const stop = () => { attempt.current++; setTest({ kind: "off" }); void api.stopMicTest(); };
+  const stop = () => { attempt.current++; wanted.current = false; setTest({ kind: "off" }); void api.stopMicTest(); };
   const play = () => {
     attempt.current++;
+    wanted.current = false;
     setTest({ kind: "off" });
     api.playMicTest().then(
       () => setCanPlay(false),
@@ -280,7 +284,7 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
       if (reading.heard > 0) setCanPlay(true);
       setTest((test) => (test.kind === "on" ? { ...test, reading } : test));
     });
-    return () => { attempt.current++; listening.stop(); void api.stopMicTest(); };
+    return () => { attempt.current++; wanted.current = false; listening.stop(); void api.stopMicTest(); };
   }, []);
   // Starting a recording ends the test (the app closes it); a new
   // microphone moves the test to it.
@@ -289,7 +293,6 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
   const blocked = recording && mobile;
 
   const reading = test.kind === "on" ? test.reading : undefined;
-  const silent = reading !== undefined && reading.heard > 1 && reading.peak === 0;
   return (
     <div className="field mic-test-field">
       <div>
@@ -315,7 +318,6 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
           </small>
         )}
         {test.kind === "on" && reading === undefined && <small className="mic-test-format">Waiting for audio…</small>}
-        {silent && <p className="setting-problem">The microphone sends only silence. It may be muted, or blocked by privacy settings.</p>}
         {reading?.problem && <p className="setting-problem">No audio: {reading.problem}</p>}
         {test.kind === "failed" && <p className="setting-problem">{test.problem}</p>}
       </div>
