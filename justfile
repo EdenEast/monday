@@ -68,7 +68,7 @@ android-push abi="x86_64": (android-cli abi)
 android-run *args:
     {{ android }} adb shell "cd {{ android_dir }} && LD_LIBRARY_PATH=. ./monday-cli --data-dir data {{ args }}"
 
-# Build the Android app as a debug APK: abi is arm64-v8a (phone) or x86_64 (emulator)
+# Build the Android app as a debug APK, "Monday Debug" (app.monday.debug), which installs beside the release app: abi is arm64-v8a (phone) or x86_64 (emulator)
 [unix]
 android-apk abi="arm64-v8a": android-ort
     #!/usr/bin/env bash
@@ -107,14 +107,19 @@ android-apk abi="arm64-v8a": android-ort
 android-install abi="arm64-v8a":
     {{ android }} adb install -r target/android-apk/monday-{{ abi }}-debug.apk
 
-# Create a local Android release signing keystore outside the repo (idempotent)
+# Create a local Android signing keystore outside the repo (idempotent): kind is release or debug
 [unix]
-android-keystore:
+android-keystore kind="release":
     #!/usr/bin/env bash
     set -euo pipefail
     dir="${XDG_CONFIG_HOME:-$HOME/.config}/monday"
-    keystore="$dir/android-release.jks"
-    props="$dir/android-keystore.properties"
+    case "{{ kind }}" in
+        release) name=android-release.jks; props="$dir/android-keystore.properties" ;;
+        # Optional: shared so debug builds from any machine update each other.
+        debug) name=android-debug.jks; props="$dir/android-debug-keystore.properties" ;;
+        *) echo "unknown kind: {{ kind }}" >&2; exit 1 ;;
+    esac
+    keystore="$dir/$name"
     if [ -e "$keystore" ] || [ -e "$props" ]; then
         echo "Keystore already exists:"
         [ -e "$keystore" ] && echo "  $keystore"
@@ -135,10 +140,10 @@ android-keystore:
         -storepass "$password" \
         -keypass "$password" \
         -dname "CN=Monday, O=Monday"
-    printf 'storeFile=android-release.jks\nstorePassword=%s\nkeyAlias=monday\nkeyPassword=%s\n' \
-        "$password" "$password" > "$props"
+    printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=monday\nkeyPassword=%s\n' \
+        "$name" "$password" "$password" > "$props"
     chmod 600 "$keystore" "$props"
-    echo "Created release keystore at $keystore"
+    echo "Created {{ kind }} keystore at $keystore"
     echo "Signing properties saved to $props (back both up outside the repo)."
 
 # Build the Android app as a release-signed APK: abi is arm64-v8a (phone) or x86_64 (emulator)

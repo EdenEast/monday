@@ -128,9 +128,12 @@ just android-apk                   # debug APK for a phone (arm64-v8a), in targe
 just android-apk x86_64            # the same for the emulator
 just android-install x86_64        # adb install it (the default is arm64-v8a)
 just android-keystore              # create a local release keystore in ~/.config/monday/
+just android-keystore debug        # optional: a shared debug keystore there too
 just android-release               # release-signed APK for a phone (arm64-v8a)
 just android-install-release       # adb install the release-signed APK
 ```
+
+The debug APK installs as a separate app, "Monday Debug" (`app.monday.debug`), next to the release app. It keeps its own meetings, settings and models. It is signed with the shared debug keystore when `~/.config/monday/android-debug-keystore.properties` exists (or `MONDAY_DEBUG_KEYSTORE_PROPERTIES` points to one), so debug builds from any machine can update each other. Without it, Gradle's per-machine debug key signs it.
 
 On first launch the app asks for the microphone and notifications, then downloads the models (about 1 GB). A notification shows while it records or processes, so Android keeps it running in the background. Import, **Save as…**, the export folder and the Claude and Codex notes providers are desktop-only for now.
 

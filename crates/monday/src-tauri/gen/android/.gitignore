@@ -15,6 +15,9 @@ build
 local.properties
 key.properties
 keystore.properties
+debug-keystore.properties
 
 /.tauri
 /tauri.settings.gradle
+# The debug build's name and icon (the root .gitignore drops every debug folder).
+!/app/src/debug/
