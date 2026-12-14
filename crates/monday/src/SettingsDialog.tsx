@@ -232,6 +232,10 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, openThemeEd
   return <StoragePage settings={settings} change={change} run={run} />;
 }
 
+/** Numbers mic test starts across every opening of Settings, so the app
+ * can refuse an old start that arrives after a newer one. */
+let micTestStarts = 0;
+
 type MicTestState =
   | { kind: "off" }
   | { kind: "opening" }
@@ -247,39 +251,38 @@ function MicTest({ mic, recording, mobile }: { mic: string | null; recording: bo
   const [test, setTest] = useState<MicTestState>({ kind: "off" });
   const [canPlay, setCanPlay] = useState(false);
   const live = test.kind === "on" || test.kind === "opening";
-  // Counts starts and stops, so only the latest start is shown. A start
-  // that answers late closes its own test, which the app ignores if a newer
-  // one (from here or a reopened Settings) has replaced it.
-  const attempt = useRef(0);
-  const owned = useRef<number | undefined>(undefined);
+  // The start this window wants, if any. A start that answers after a
+  // stop closes its own test, which the app ignores if a newer one (from
+  // here or a reopened Settings) has replaced it.
+  const wanted = useRef<number | undefined>(undefined);
   const release = () => {
-    attempt.current++;
-    if (owned.current !== undefined) void api.stopMicTest(owned.current);
-    owned.current = undefined;
+    if (wanted.current !== undefined) void api.stopMicTest(wanted.current);
+    wanted.current = undefined;
   };
 
   const start = () => {
-    const mine = ++attempt.current;
+    const id = ++micTestStarts;
+    wanted.current = id;
     setCanPlay(false);
     setTest({ kind: "opening" });
-    api.startMicTest().then(
-      ({ id, device }) => {
-        if (attempt.current !== mine) return void api.stopMicTest(id);
-        owned.current = id;
+    api.startMicTest(id).then(
+      (device) => {
+        if (wanted.current !== id) return void api.stopMicTest(id);
         setTest({ kind: "on", device });
       },
       (problem: unknown) => {
-        if (attempt.current === mine) setTest({ kind: "failed", problem: String(problem) });
+        if (wanted.current === id) setTest({ kind: "failed", problem: String(problem) });
       },
     );
   };
   const stop = () => { release(); setTest({ kind: "off" }); };
   const play = () => {
+    const id = wanted.current;
+    if (id === undefined) return;
     // The app stops the test itself before playing.
-    attempt.current++;
-    owned.current = undefined;
+    wanted.current = undefined;
     setTest({ kind: "off" });
-    api.playMicTest().then(
+    api.playMicTest(id).then(
       () => setCanPlay(false),
       (problem: unknown) => setTest({ kind: "failed", problem: String(problem) }),
     );

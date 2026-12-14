@@ -75,8 +75,9 @@ pub struct Shell {
     bridge: Mutex<Option<JoinHandle<()>>>,
     ui: Mutex<Ui>,
     player: Mutex<Player<playback::Playback>>,
-    /// The microphone test in settings, while it runs, and the number of
-    /// the latest one, so a window only stops the test it started.
+    /// The microphone test in settings, while it runs, and the number the
+    /// window gave the latest start, so an older request never touches a
+    /// newer test.
     mic_test: Mutex<(u32, Option<MicTest>)>,
     #[cfg(desktop)]
     tray: Tray,
@@ -869,14 +870,19 @@ impl Shell {
     }
 
     /// Opens the chosen microphone and sends the window a `mic-test`
-    /// reading many times a second until [`Self::stop_mic_test`]. Returns
-    /// the test's number and the device's name.
-    pub fn start_mic_test(&self) -> Result<views::MicTestStarted, String> {
+    /// reading many times a second until [`Self::stop_mic_test`]. `id` is
+    /// the window's number for this start, rising with each one; a start
+    /// older than the latest is refused. Returns the device's name.
+    pub fn start_mic_test(&self, id: u32) -> Result<String, String> {
         if self.replaying {
             return Err("Monday is replaying audio files, so no microphone is open.".into());
         }
         let devices = self.read(|state| state.settings.devices());
         let mut test = locked(&self.mic_test);
+        if id < test.0 {
+            return Err("a newer microphone test has started".into());
+        }
+        test.0 = id;
         // Closes the old test first, in case it holds the device.
         test.1 = None;
         let name = monday_core::capture::cpal::input_name(devices.mic.as_deref())
@@ -893,12 +899,8 @@ impl Shell {
         })
         .map_err(|e| e.to_string())?;
         log::info!("mic test on {name}");
-        test.0 += 1;
         test.1 = Some(started);
-        Ok(views::MicTestStarted {
-            id: test.0,
-            device: name,
-        })
+        Ok(name)
     }
 
     /// Stops test `id`, or any test when `None`. A newer test keeps running.
@@ -910,16 +912,18 @@ impl Shell {
     }
 
     /// Plays the last seconds of the mic test on the chosen output, so the
-    /// user hears what Monday hears.
-    pub fn play_mic_test(&self) -> Result<(), String> {
-        let clip = locked(&self.mic_test)
-            .1
-            .as_ref()
-            .map(MicTest::clip)
-            .filter(|clip| !clip.samples.is_empty())
-            .ok_or("Nothing has been heard yet.")?;
-        // Playing while testing would feed the speakers back into the mic.
-        self.stop_mic_test(None);
+    /// user hears what Monday hears. Stops test `id` first, since playing
+    /// while testing would feed the speakers back into the mic.
+    pub fn play_mic_test(&self, id: u32) -> Result<(), String> {
+        let clip = {
+            let mut test = locked(&self.mic_test);
+            if id != test.0 {
+                return Err("a newer microphone test has started".into());
+            }
+            test.1.take().map(|test| test.clip())
+        }
+        .filter(|clip| !clip.samples.is_empty())
+        .ok_or("Nothing has been heard yet.")?;
         // Also clears a meeting's playhead, which the clip replaces.
         self.stop_playback();
         let output = self.read(|state| state.settings.output.clone());

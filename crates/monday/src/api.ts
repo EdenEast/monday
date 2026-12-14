@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, MicTestStarted, NotesChoice, Overview, Pack, Redo, SettingChange,
+  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, Redo, SettingChange,
   ShortcutName, TemplateText, WordKind, WordRule,
 } from "./bindings";
 
@@ -86,12 +86,15 @@ export const api = {
   refixMeeting: (meeting: number) => invoke<void>("refix_meeting", { meeting }),
 
   devices: () => invoke<Devices>("devices"),
-  /** Opens the chosen microphone and sends `mic-test` readings. */
-  startMicTest: () => invoke<MicTestStarted>("start_mic_test"),
+  /**
+   * Opens the chosen microphone and sends `mic-test` readings. `id` must
+   * rise with each start. Resolves to the microphone's name.
+   */
+  startMicTest: (id: number) => invoke<string>("start_mic_test", { id }),
   /** Stops the test numbered `id`; a newer one keeps running. */
   stopMicTest: (id: number) => invoke<void>("stop_mic_test", { id }),
-  /** Stops the test and plays the last few seconds it heard. */
-  playMicTest: () => invoke<void>("play_mic_test"),
+  /** Stops test `id` and plays the last few seconds it heard. */
+  playMicTest: (id: number) => invoke<void>("play_mic_test", { id }),
   ollamaModels: () => invoke<string[]>("ollama_models"),
   gpuProblem: () => invoke<string | null>("gpu_problem"),
   changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
