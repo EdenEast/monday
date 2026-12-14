@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Orange, so "Monday Debug" stands apart from the release app's green. -->
+    <color name="ic_launcher_debug_background">#E8833A</color>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <!-- Debug builds install beside the release app (app.monday.debug). -->
+    <string name="app_name">"Monday Debug"</string>
+    <string name="main_activity_title">"Monday Debug"</string>
+</resources>

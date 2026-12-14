@@ -184,6 +184,16 @@ pub fn input_name(filter: Option<&str>) -> Result<Option<String>, BoxError> {
     Ok(device.map(|d| d.to_string()))
 }
 
+/// The host's own id for the input (or output) device named `name` (see
+/// [`find`]). On Android it is the device's `AudioDeviceInfo` id.
+pub fn device_id(output: bool, name: &str) -> Result<Option<String>, BoxError> {
+    let host = cpal::default_host();
+    let Some(device) = find(&host, output, name)? else {
+        return Ok(None);
+    };
+    Ok(Some(device.id()?.id().to_owned()))
+}
+
 enum Control {
     Stop,
     StreamError {

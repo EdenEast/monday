@@ -4,7 +4,7 @@ A privacy-first meeting recorder and transcriber that runs fully on your device.
 
 It records your microphone and your computer's audio as two tracks. It transcribes them live with a local model, then separates the remote speakers so the transcript shows who said what. It can also import a recording made elsewhere, such as on a phone, and write meeting notes: a summary, decisions and action items. Notes come from a local model through Ollama, or from your own Claude or Codex subscription when you ask. Nothing leaves the machine by default; the only network call is the one-time model download.
 
-Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android is in progress: the app builds as a debug APK and records, transcribes and processes on an x86_64 emulator. It has not yet run on a phone.
+Status: recording, live transcription and speaker separation work end to end on Windows, from the tray app or `monday-cli`. Linux (Wayland with PipeWire) records and transcribes both tracks, including speaker separation. Synthetic speech has been tested through a virtual microphone and system loopback on an AVX2 CPU under KDE Plasma; physical microphone speech was subsequently confirmed by the user. niri/DankMaterialShell remain untested. Android is in progress: the app records, transcribes and processes on an x86_64 emulator and on a phone, including through a Bluetooth headset's mic.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and its decisions.
 
@@ -128,9 +128,12 @@ just android-apk                   # debug APK for a phone (arm64-v8a), in targe
 just android-apk x86_64            # the same for the emulator
 just android-install x86_64        # adb install it (the default is arm64-v8a)
 just android-keystore              # create a local release keystore in ~/.config/monday/
+just android-keystore debug        # optional: a shared debug keystore there too
 just android-release               # release-signed APK for a phone (arm64-v8a)
 just android-install-release       # adb install the release-signed APK
 ```
+
+The debug APK installs as a separate app, "Monday Debug" (`app.monday.debug`), next to the release app. It keeps its own meetings, settings and models. It is signed with the shared debug keystore when `~/.config/monday/android-debug-keystore.properties` exists (or `MONDAY_DEBUG_KEYSTORE_PROPERTIES` points to one), so debug builds from any machine can update each other. Without it, Gradle's per-machine debug key signs it.
 
 On first launch the app asks for the microphone and notifications, then downloads the models (about 1 GB). A notification shows while it records or processes, so Android keeps it running in the background. Import, **Save as…**, the export folder and the Claude and Codex notes providers are desktop-only for now.
 

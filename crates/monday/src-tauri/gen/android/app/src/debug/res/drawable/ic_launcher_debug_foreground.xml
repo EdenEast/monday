@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monday's "M" (src-tauri/icons/icon.svg), centred in the adaptive icon's
+     safe zone. The paths are the SVG's, in its 128-unit grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:translateX="18.8"
+        android:translateY="18.8">
+        <path
+            android:fillColor="#2B4B3F"
+            android:pathData="M24,100 V28 H43 L60,55 V83 L43,58 V100 Z" />
+        <path
+            android:fillColor="#FFF4D6"
+            android:pathData="M104,100 V28 H85 L68,55 V83 L85,58 V100 Z" />
+    </group>
+</vector>

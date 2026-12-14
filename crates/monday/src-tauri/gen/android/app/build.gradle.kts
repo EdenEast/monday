@@ -15,34 +15,47 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing stays out of the repo (#54): MONDAY_KEYSTORE_PROPERTIES, then
-// a local gen/android/keystore.properties, then ~/.config/monday/android-keystore.properties.
-val keystorePropertiesFile: File? = sequenceOf(
-    System.getenv("MONDAY_KEYSTORE_PROPERTIES")?.takeIf { it.isNotBlank() }?.let { File(it) },
-    rootProject.file("keystore.properties"),
-    File(
-        System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }
-            ?: "${System.getProperty("user.home")}/.config",
-        "monday/android-keystore.properties",
-    ),
-).filterNotNull().firstOrNull { it.exists() }
+/** A keystore and its passwords, read from a Gradle signing properties file. */
+class Signing(val storeFile: File, val storePassword: String, val keyAlias: String, val keyPassword: String)
 
-val keystoreProperties = Properties().apply {
-    keystorePropertiesFile?.inputStream()?.use { load(it) }
+/**
+ * Signing stays out of the repo (#54). The properties come from the
+ * environment variable `env`, then a local gen/android/`local`, then
+ * ~/.config/monday/`name`. Null if none is complete.
+ */
+fun signing(env: String, local: String, name: String): Signing? {
+    val file = sequenceOf(
+        System.getenv(env)?.takeIf { it.isNotBlank() }?.let { File(it) },
+        rootProject.file(local),
+        File(
+            System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }
+                ?: "${System.getProperty("user.home")}/.config",
+            "monday/$name",
+        ),
+    ).filterNotNull().firstOrNull { it.exists() } ?: return null
+    val properties = Properties().apply { file.inputStream().use { load(it) } }
+    fun value(key: String) = properties.getProperty(key)?.takeIf { it.isNotBlank() }
+    val store = value("storeFile")
+        ?.let { File(it).takeIf(File::isAbsolute) ?: File(file.parentFile, it) }
+        ?.takeIf { it.exists() }
+        ?: return null
+    return Signing(
+        store,
+        value("storePassword") ?: return null,
+        value("keyAlias") ?: return null,
+        value("keyPassword") ?: return null,
+    )
 }
 
-val releaseStoreFile: File? = keystoreProperties.getProperty("storeFile")
-    ?.takeIf { it.isNotBlank() }
-    ?.let { raw ->
-        val candidate = File(raw)
-        if (candidate.isAbsolute) candidate else File(keystorePropertiesFile!!.parentFile, raw)
-    }
-
-val hasReleaseSigning = releaseStoreFile != null
-    && releaseStoreFile.exists()
-    && !keystoreProperties.getProperty("storePassword").isNullOrBlank()
-    && !keystoreProperties.getProperty("keyAlias").isNullOrBlank()
-    && !keystoreProperties.getProperty("keyPassword").isNullOrBlank()
+val releaseSigning = signing("MONDAY_KEYSTORE_PROPERTIES", "keystore.properties", "android-keystore.properties")
+val hasReleaseSigning = releaseSigning != null
+// Optional: a shared debug key lets debug builds from any machine update each
+// other. Without one, Gradle's own per-machine debug key signs them.
+val debugSigning = signing(
+    "MONDAY_DEBUG_KEYSTORE_PROPERTIES",
+    "debug-keystore.properties",
+    "android-debug-keystore.properties",
+)
 
 android {
     compileSdk = 36
@@ -56,17 +69,25 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = releaseStoreFile
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
+        for ((name, keys) in listOf("release" to releaseSigning, "sharedDebug" to debugSigning)) {
+            if (keys == null) continue
+            create(name) {
+                storeFile = keys.storeFile
+                storePassword = keys.storePassword
+                keyAlias = keys.keyAlias
+                keyPassword = keys.keyPassword
             }
         }
     }
     buildTypes {
         getByName("debug") {
+            applicationIdSuffix = ".debug"
+            // The Tauri CLI writes applicationIdSuffix here from
+            // tauri.android.conf.json, so a debug build installs beside the
+            // release app (app.monday.debug). Its name is in src/debug.
+            if (debugSigning != null) {
+                signingConfig = signingConfigs.getByName("sharedDebug")
+            }
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
