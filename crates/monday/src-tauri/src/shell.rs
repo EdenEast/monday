@@ -251,14 +251,14 @@ impl Shell {
     }
 
     fn start_capture(&self) {
+        // A meeting playing would be recorded as the computer's audio.
+        self.stop_playback();
+        self.stop_mic_test(None);
         #[cfg(mobile)]
         if !self.replaying {
             let mic = self.read(|state| state.settings.mic.clone());
             self.app.state::<Recorder>().use_mic(mic.as_deref());
         }
-        // A meeting playing would be recorded as the computer's audio.
-        self.stop_playback();
-        self.stop_mic_test(None);
         self.send_now(Command::StartRecording);
     }
 
@@ -760,15 +760,40 @@ impl Shell {
             });
             for command in commands {
                 // Files stay the source of audio while replaying.
-                if !(shell.replaying && matches!(command, Command::UseDevices(_))) {
-                    shell.send(command);
+                if shell.replaying && matches!(command, Command::UseDevices(_)) {
+                    continue;
                 }
+                #[cfg(mobile)]
+                if let Command::UseDevices(devices) = &command
+                    && shell.read(AppState::is_recording)
+                {
+                    shell.switch_mic(devices.mic.clone(), command);
+                    continue;
+                }
+                shell.send(command);
             }
             // A stream keeps its speed, so carry on with a new one.
             if speed_changed && shell.read(|state| state.playhead.is_some_and(|p| p.playing)) {
                 shell.resume_playback();
             }
         });
+    }
+
+    /// Moves a recording to another mic on Android: the new mic's
+    /// Bluetooth link goes on (or the old one off) before the engine opens
+    /// it. That waits for the headset, so not on the main thread.
+    #[cfg(mobile)]
+    fn switch_mic(&self, mic: Option<String>, command: Command) {
+        let app = self.app.clone();
+        let spawned = thread::Builder::new()
+            .name("switch-mic".into())
+            .spawn(move || {
+                app.state::<Recorder>().use_mic(mic.as_deref());
+                app.state::<Self>().send(command);
+            });
+        if let Err(error) = spawned {
+            log::warn!("could not start the mic switch's thread: {error}");
+        }
     }
 
     pub fn data_dir(&self) -> &DataDir {
@@ -901,6 +926,9 @@ impl Shell {
         test.0 = id;
         // Closes the old test first, in case it holds the device.
         test.1 = None;
+        // A Bluetooth mic hears nothing until its link is on.
+        #[cfg(mobile)]
+        self.app.state::<Recorder>().use_mic(devices.mic.as_deref());
         let name = monday_core::capture::cpal::input_name(devices.mic.as_deref())
             .map_err(|e| e.to_string())?
             .ok_or_else(|| match &devices.mic {
@@ -920,10 +948,25 @@ impl Shell {
     }
 
     /// Stops test `id`, or any test when `None`. A newer test keeps running.
+    /// The window's own stop (`Some`) also releases a Bluetooth mic's link;
+    /// a recording that stops the test (`None`) keeps the link on.
     pub fn stop_mic_test(&self, id: Option<u32>) {
         let mut test = locked(&self.mic_test);
         if id.is_none_or(|id| id == test.0) {
             test.1 = None;
+            #[cfg(mobile)]
+            if id.is_some() {
+                self.release_test_mic();
+            }
+        }
+    }
+
+    /// Releases the Bluetooth link a mic test turned on, unless a recording
+    /// is using the mic.
+    #[cfg(mobile)]
+    fn release_test_mic(&self) {
+        if self.read(|state| !state.is_recording() && !state.starting) {
+            self.app.state::<Recorder>().release_mic();
         }
     }
 
@@ -937,9 +980,13 @@ impl Shell {
                 return Err("a newer microphone test has started".into());
             }
             test.1.take().map(|test| test.clip())
-        }
-        .filter(|clip| !clip.samples.is_empty())
-        .ok_or("Nothing has been heard yet.")?;
+        };
+        // The clip plays in full quality once the headset's link is off.
+        #[cfg(mobile)]
+        self.release_test_mic();
+        let clip = clip
+            .filter(|clip| !clip.samples.is_empty())
+            .ok_or("Nothing has been heard yet.")?;
         // Also clears a meeting's playhead, which the clip replaces.
         self.stop_playback();
         let output = self.read(|state| state.settings.output.clone());

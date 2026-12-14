@@ -63,13 +63,16 @@ pub fn init() -> TauriPlugin<Wry> {
                             Call::Show(look, text) => show(&plugin, look, &text),
                             Call::UseMic(id, done) => {
                                 let id = id.unwrap_or(-1);
-                                if let Err(error) = plugin.run_mobile_plugin::<()>("useMic", Mic { id }) {
+                                if let Err(error) =
+                                    plugin.run_mobile_plugin::<()>("useMic", Mic { id })
+                                {
                                     log::error!("could not turn on the Bluetooth mic: {error}");
                                 }
                                 let _ = done.send(());
                             }
                             Call::ReleaseMic => {
-                                if let Err(error) = plugin.run_mobile_plugin::<()>("releaseMic", ()) {
+                                if let Err(error) = plugin.run_mobile_plugin::<()>("releaseMic", ())
+                                {
                                     log::error!("could not release the Bluetooth mic: {error}");
                                 }
                             }
