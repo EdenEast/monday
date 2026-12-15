@@ -29,7 +29,7 @@ pub fn duplicates(transcript: &[Segment]) -> Vec<SegmentId> {
         .collect();
     transcript
         .iter()
-        .filter(|s| s.voice == Voice::Me)
+        .filter(|s| s.voice == Voice::Me && !s.dictation)
         .filter(|mic| is_echo(mic, &system))
         .map(|mic| mic.id)
         .collect()

@@ -181,6 +181,9 @@ pub struct Segment {
     pub span: Span,
     pub text: String,
     pub voice: Voice,
+    /// Spoken while dictating during a recording (#64). Always `false` for
+    /// remote speakers. Skipped by notes and exports.
+    pub dictation: bool,
 }
 
 /// Who spoke a segment. Mic segments are "Me" and never get a speaker id.

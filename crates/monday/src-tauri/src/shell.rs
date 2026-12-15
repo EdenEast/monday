@@ -144,7 +144,8 @@ impl Shell {
             .with_notes(settings.notes_setup())
             .with_keep_speech_model(settings.keep_speech_model())
             .with_speech(settings.speech_model())
-            .with_cleanup(settings.cleanup());
+            .with_cleanup(settings.cleanup())
+            .with_record_dictation_in_meeting(settings.record_dictation_in_meeting);
         let config = match replay {
             Some(files) => {
                 log::info!("replaying files instead of recording: {files:?}");
@@ -628,10 +629,10 @@ impl Shell {
         let Some(command) = self.change(|state| state.dictate(f)) else {
             return;
         };
-        // The chime plays as the microphone opens. Parakeet makes no words
-        // of a tone, so it does not end up in the text.
+        // The chime plays as the microphone opens, except while a meeting
+        // records so it does not play into the meeting's system audio.
         let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
-        if opens_mic && self.read(|state| state.settings.chimes) {
+        if opens_mic && self.read(|state| state.settings.chimes && !state.is_recording()) {
             self.play_chime(Chime::Start);
         }
         self.send_now(command);

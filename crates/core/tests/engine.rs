@@ -2479,36 +2479,95 @@ fn a_cancelled_dictation_keeps_nothing() {
 }
 
 #[test]
-fn dictation_waits_for_a_recording_and_needs_the_models() {
+fn dictation_during_recording_reuses_model_and_respects_toggle() {
     let setup = setup();
+    // Long real-time mic & system tracks so we can dictate during the recording.
+    wav(&setup.mic, 16_000, 1, &[(20.0, 0.3)]);
+    wav(&setup.system, 16_000, 1, &[(20.0, 0.0)]);
     let models = FakeModels::default();
     let transcribers = models.transcribers.clone();
-    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
-    engine.send(Command::StartDictation).unwrap();
-    dictation(&events);
+    let cfg = config(&setup, models).with_capture(ReplaySource {
+        mic: setup.mic.clone(),
+        system: setup.system.clone(),
+        pace: Pace::RealTime,
+    });
+    let (engine, events) = Engine::start(cfg).unwrap();
 
+    // Start recording with record_dictation_in_meeting = false (default).
     engine.send(Command::StartRecording).unwrap();
     let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
     let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
         unreachable!()
     };
+
+    let collect_dictation = || -> (Vec<DictationEvent>, Vec<monday_core::meeting::Segment>) {
+        let mut dict = Vec::new();
+        let mut segs = Vec::new();
+        for event in until(&events, |e| {
+            matches!(
+                e,
+                Event::Dictation(
+                    DictationEvent::Done { .. }
+                        | DictationEvent::Cancelled
+                        | DictationEvent::Failed(_)
+                )
+            )
+        }) {
+            match event {
+                Event::Dictation(DictationEvent::Level(_)) => {}
+                Event::Dictation(d) => dict.push(d),
+                Event::Segment(s) => segs.push(s),
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+        (dict, segs)
+    };
+
+    // Dictate while recording (toggle OFF): dictation works without loading a
+    // second speech model, and the meeting's mic track is muted during dictation.
     engine.send(Command::StartDictation).unwrap();
-    assert_eq!(
-        dictation(&events),
-        [DictationEvent::Failed(DictationError::MeetingRecording)]
+    thread::sleep(Duration::from_millis(900));
+    engine.send(Command::StopDictation).unwrap();
+    let (seen, off_segments) = collect_dictation();
+    assert_eq!(seen[0], DictationEvent::Listening { loading: false });
+    assert!(
+        matches!(seen.last(), Some(DictationEvent::Done { text }) if !text.is_empty()),
+        "{seen:?}"
     );
+    assert!(
+        off_segments.iter().all(|s| !s.dictation),
+        "toggle OFF must not produce dictation segments: {off_segments:?}"
+    );
+    // Only the recording's single speech model was loaded.
+    assert_eq!(transcribers.lock().unwrap().len(), 1);
+
+    // Flip toggle ON and dictate again: dictation lines are recorded in the
+    // meeting and labeled with `dictation == true`.
+    engine.send(Command::RecordDictationInMeeting(true)).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    thread::sleep(Duration::from_millis(900));
+    engine.send(Command::StopDictation).unwrap();
+    let (seen, _on_segments) = collect_dictation();
+    assert_eq!(seen[0], DictationEvent::Listening { loading: false });
+    assert!(
+        matches!(seen.last(), Some(DictationEvent::Done { text }) if !text.is_empty()),
+        "{seen:?}"
+    );
+
     engine.send(Command::StopRecording).unwrap();
     until(&events, ready(meeting));
 
-    // The recording unloaded dictation's model, so it loads again.
-    engine.send(Command::StartDictation).unwrap();
-    assert_eq!(
-        dictation(&events)[0],
-        DictationEvent::Listening { loading: true }
+    let transcript = engine.store().transcript(meeting).unwrap();
+    assert!(
+        transcript.iter().any(|s| s.dictation),
+        "expected at least one dictation-labeled segment: {transcript:?}"
     );
-    engine.shutdown().unwrap();
-    assert_eq!(transcribers.lock().unwrap().len(), 3);
 
+    // Still only 1 transcriber loaded across the recording + both dictations.
+    assert_eq!(transcribers.lock().unwrap().len(), 1);
+    engine.shutdown().unwrap();
+
+    // Without models, dictation still fails with ModelsMissing.
     let models = FakeModels {
         missing: true,
         ..FakeModels::default()

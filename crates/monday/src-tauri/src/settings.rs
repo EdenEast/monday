@@ -220,6 +220,7 @@ pub enum SettingsChange {
     SpeechModel(SpeechModel),
     Cleanup(bool),
     CleanupStyle(Style),
+    RecordDictationInMeeting(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,6 +306,9 @@ pub struct Settings {
     /// one does not know, is the default.
     #[serde(deserialize_with = "or_default")]
     pub cleanup_style: Style,
+    /// Records dictation into the meeting's mic track (labeled as dictation)
+    /// while a meeting records; `false` mutes the meeting's mic during dictation (#64).
+    pub record_dictation_in_meeting: bool,
 }
 
 /// `T`, or its default if the value is not one this version knows.
@@ -353,6 +357,7 @@ impl Default for Settings {
             speech_model: SpeechModel::default().id().to_owned(),
             cleanup: false,
             cleanup_style: Style::default(),
+            record_dictation_in_meeting: false,
         }
     }
 }
@@ -779,6 +784,7 @@ mod tests {
                 styling: Styling::Casual,
                 ..Style::default()
             },
+            record_dictation_in_meeting: true,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));

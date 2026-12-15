@@ -169,6 +169,9 @@ pub struct NewLine {
     /// The speaker of a system line; `None` if not known. Mic lines are
     /// always "Me" and ignore it.
     pub speaker: Option<SpeakerId>,
+    /// A mic line spoken while dictating during the recording (#64).
+    /// Ignored for system lines.
+    pub dictation: bool,
     pub segment: NewSegment,
 }
 
@@ -328,7 +331,7 @@ impl Store {
             for line in import.segments {
                 let NewSegment { span, text, words } = line;
                 let heard = Heard { text, words };
-                insert_segment(&tx, &list, meeting, Source::System, *span, heard, None)?;
+                insert_segment(&tx, &list, meeting, Source::System, *span, heard, None, false)?;
             }
             Ok(())
         })();
@@ -430,10 +433,34 @@ impl Store {
         text: &str,
         words: &[Word],
     ) -> Result<Segment> {
+        self.insert_segment_inner(meeting, source, span, text, words, false)
+    }
+
+    /// Commits one mic segment spoken while dictating during a meeting (#64).
+    pub fn insert_dictation_segment(
+        &self,
+        meeting: MeetingId,
+        span: Span,
+        text: &str,
+        words: &[Word],
+    ) -> Result<Segment> {
+        self.insert_segment_inner(meeting, Source::Mic, span, text, words, true)
+    }
+
+    fn insert_segment_inner(
+        &self,
+        meeting: MeetingId,
+        source: Source,
+        span: Span,
+        text: &str,
+        words: &[Word],
+        dictation: bool,
+    ) -> Result<Segment> {
+        let dictation = dictation && source == Source::Mic;
         let tx = self.conn.unchecked_transaction()?;
         let list = word_list(&tx)?;
         let heard = Heard { text, words };
-        let (id, text) = insert_segment(&tx, &list, meeting, source, span, heard, None)?;
+        let (id, text) = insert_segment(&tx, &list, meeting, source, span, heard, None, dictation)?;
         tx.commit()?;
         Ok(Segment {
             id,
@@ -444,6 +471,7 @@ impl Store {
                 Source::Mic => Voice::Me,
                 Source::System => Voice::Remote(None),
             },
+            dictation,
         })
     }
 
@@ -538,7 +566,17 @@ impl Store {
             };
             let NewSegment { span, text, words } = &line.segment;
             let heard = Heard { text, words };
-            insert_segment(&tx, &list, meeting, line.source, *span, heard, speaker)?;
+            let dictation = line.dictation && line.source == Source::Mic;
+            insert_segment(
+                &tx,
+                &list,
+                meeting,
+                line.source,
+                *span,
+                heard,
+                speaker,
+                dictation,
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -1145,12 +1183,13 @@ impl Store {
     /// The meeting's transcript, both tracks interleaved by start time.
     pub fn transcript(&self, meeting: MeetingId) -> Result<Vec<Segment>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, source, start_ms, end_ms, text, speaker_id
+            "SELECT id, source, start_ms, end_ms, text, speaker_id, dictation
              FROM segments WHERE meeting_id = ?1 ORDER BY start_ms, id",
         )?;
         let rows = stmt.query_map(params![meeting], |row| {
             let source = source_column(row, 1)?;
             let speaker: Option<SpeakerId> = row.get(5)?;
+            let dictation: bool = row.get(6)?;
             Ok(Segment {
                 id: row.get(0)?,
                 meeting,
@@ -1160,6 +1199,7 @@ impl Store {
                     Source::Mic => Voice::Me,
                     Source::System => Voice::Remote(speaker),
                 },
+                dictation: dictation && source == Source::Mic,
             })
         })?;
         collect(rows)
@@ -1249,7 +1289,7 @@ fn apply_relabels(
                     let text = join_words(words);
                     let heard = Heard { text: &text, words };
                     let speaker = speaker_id(*speaker)?;
-                    insert_segment(tx, fixes, meeting, Source::System, span, heard, speaker)?;
+                    insert_segment(tx, fixes, meeting, Source::System, span, heard, speaker, false)?;
                 }
             }
         }
@@ -1307,6 +1347,7 @@ struct Heard<'a> {
 }
 
 /// Stores a line with `list` applied to its text. Returns its id and text.
+#[expect(clippy::too_many_arguments, reason = "one row's fields")]
 fn insert_segment(
     conn: &Connection,
     list: &WordList,
@@ -1315,12 +1356,14 @@ fn insert_segment(
     span: Span,
     heard: Heard<'_>,
     speaker: Option<SpeakerId>,
+    dictation: bool,
 ) -> Result<(SegmentId, String)> {
     let Heard { text: heard, words } = heard;
     let text = list.apply(heard, Use::Meeting);
+    let dictation = dictation && source == Source::Mic;
     conn.execute(
-        "INSERT INTO segments (meeting_id, source, start_ms, end_ms, text, speaker_id, heard)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO segments (meeting_id, source, start_ms, end_ms, text, speaker_id, heard, dictation)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             meeting,
             source.name(),
@@ -1329,6 +1372,7 @@ fn insert_segment(
             text,
             speaker,
             (text != heard).then_some(heard),
+            dictation,
         ],
     )?;
     let id = SegmentId::new(id_from_rowid(conn.last_insert_rowid()));

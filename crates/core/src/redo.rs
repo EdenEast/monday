@@ -428,9 +428,17 @@ fn label(
     let mut lines = Vec::with_capacity(heard.len());
     for (source, segment) in heard {
         if source == Source::Mic {
+            let dictation_overlap: Duration = transcript
+                .iter()
+                .filter(|s| s.dictation)
+                .map(|s| s.span.overlap(segment.span))
+                .sum();
+            let dictation =
+                !segment.span.len.is_zero() && dictation_overlap * 2 >= segment.span.len;
             lines.push(NewLine {
                 source,
                 speaker: None,
+                dictation,
                 segment,
             });
             continue;
@@ -440,6 +448,7 @@ fn label(
             lines.push(NewLine {
                 source,
                 speaker: speaker(*number),
+                dictation: false,
                 segment,
             });
             continue;
@@ -451,6 +460,7 @@ fn label(
             lines.push(NewLine {
                 source,
                 speaker: speaker(number),
+                dictation: false,
                 segment: NewSegment {
                     span: Span::between(first.span.start, last.span.end()),
                     text: store::join_words(&words),
@@ -485,6 +495,7 @@ fn without_echoes(
             Source::Mic => Voice::Me,
             Source::System => Voice::Remote(line.speaker),
         },
+        dictation: line.dictation && line.source == Source::Mic,
     });
     let all: Vec<Segment> = kept.chain(new).collect();
     let echoes = dedupe::duplicates(&all);
@@ -510,6 +521,7 @@ mod tests {
                 Source::Mic => Voice::Me,
                 Source::System => Voice::Remote(None),
             },
+            dictation: false,
         }
     }
 

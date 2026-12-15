@@ -80,6 +80,7 @@ mod tests {
             },
             text: "Spoken words".into(),
             voice,
+            dictation: false,
         }
     }
 

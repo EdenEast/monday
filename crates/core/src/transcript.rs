@@ -167,7 +167,11 @@ impl Transcript<'_> {
             facts.push(clock(length));
         }
         let mut names = vec![];
-        if self.segments.iter().any(|s| s.voice == Voice::Me) {
+        if self
+            .segments
+            .iter()
+            .any(|s| s.voice == Voice::Me && !s.dictation)
+        {
             names.push("Me".to_owned());
         }
         names.extend(self.speakers.iter().map(speaker_name));
@@ -193,6 +197,7 @@ impl Transcript<'_> {
         }
         for row in rows(self.segments, self.pauses) {
             let line = match row {
+                Row::Line(segment) if segment.dictation => continue,
                 Row::Line(segment) => {
                     let at = clock(segment.span.start);
                     let who = voice_name(self.speakers, segment.voice);
@@ -335,6 +340,7 @@ mod tests {
             span: Span::between(secs(start), secs(start + 1)),
             text: text.into(),
             voice,
+            dictation: false,
         }
     }
 
@@ -549,6 +555,18 @@ mod tests {
         assert_eq!(Format::for_path(Path::new("a.TXT")), Format::Text);
         assert_eq!(Format::for_path(Path::new("a.md")), Format::Markdown);
         assert_eq!(Format::for_path(Path::new("a")), Format::Markdown);
+    }
+
+    #[test]
+    fn dictation_lines_are_skipped_in_exports() {
+        let mut fixture = Fixture::new(Some("Standup"));
+        fixture.segments[0].dictation = true;
+        let markdown = fixture.transcript().render(Format::Markdown);
+        assert!(!markdown.contains("Shall we start?"), "{markdown}");
+        assert!(!markdown.contains("Me, Ada"), "{markdown}");
+        assert!(markdown.contains("2:05 · Ada"), "{markdown}");
+        let text = fixture.transcript().render(Format::Text);
+        assert!(!text.contains("Shall we start?"), "{text}");
     }
 
     #[test]

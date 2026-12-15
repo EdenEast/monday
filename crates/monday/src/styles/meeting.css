@@ -353,6 +353,12 @@
 .line[data-picked="true"] {
   background: var(--acs);
 }
+.line[data-dictation="true"] .line-meta {
+  border-right-style: dashed;
+}
+.line[data-dictation="true"] .line-txt {
+  color: var(--t2);
+}
 
 .line-meta {
   display: flex;

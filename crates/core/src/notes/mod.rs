@@ -322,7 +322,7 @@ pub fn expand(template: &str, transcript: &Transcript<'_>) -> String {
 /// Everyone who spoke, in the order they first spoke, such as "Me, Ada".
 fn speaker_names(transcript: &Transcript<'_>) -> String {
     let mut names: Vec<String> = Vec::new();
-    for segment in transcript.segments {
+    for segment in transcript.segments.iter().filter(|s| !s.dictation) {
         let name = voice_name(transcript.speakers, segment.voice);
         if !names.contains(&name) {
             names.push(name);
@@ -331,11 +331,11 @@ fn speaker_names(transcript: &Transcript<'_>) -> String {
     names.join(", ")
 }
 
-/// One line per segment, such as `[42] 1:05 Ada: Budget is fine.` Pauses are
-/// left out; they say nothing about the meeting.
+/// One line per segment, such as `[42] 1:05 Ada: Budget is fine.` Pauses
+/// and dictation lines are left out; they are not part of the meeting.
 fn transcript_lines(transcript: &Transcript<'_>) -> String {
     let mut out = String::new();
-    for segment in transcript.segments {
+    for segment in transcript.segments.iter().filter(|s| !s.dictation) {
         let _ = writeln!(
             out,
             "[{}] {} {}: {}",
@@ -488,7 +488,7 @@ pub fn write(
     if !matches!(loaded.meeting.state, MeetingState::Ready { .. }) {
         return Err(NotesError::NotReady);
     }
-    if loaded.segments.is_empty() {
+    if !loaded.segments.iter().any(|s| !s.dictation) {
         return Err(NotesError::NoTranscript);
     }
     let request = expand(prompt, &loaded.transcript());
@@ -503,7 +503,12 @@ pub fn write(
         stop,
     )?;
 
-    let known: Vec<SegmentId> = loaded.segments.iter().map(|s| s.id).collect();
+    let known: Vec<SegmentId> = loaded
+        .segments
+        .iter()
+        .filter(|s| !s.dictation)
+        .map(|s| s.id)
+        .collect();
     let notes = parse_reply(&reply.text, &known)?;
     if stop.load(Ordering::Relaxed) {
         return Err(NotesError::Cancelled);
@@ -576,8 +581,12 @@ mod tests {
             span: Span::between(Duration::from_secs(at), Duration::from_secs(at + 1)),
             text: text.into(),
             voice,
+            dictation: false,
         };
+        let mut dictated = line(40, 1, Voice::Me, "Private Slack message.");
+        dictated.dictation = true;
         let segments = [
+            dictated,
             line(41, 3, Voice::Me, " Shall we start? "),
             line(42, 65, Voice::Remote(Some(ada)), "Budget is fine."),
         ];

@@ -204,6 +204,31 @@ export function LivePanel({ overview, recording, lines = [], run, openNotesSetti
         <CaptureNotice notice={overview.notice} className="capture-notice" />
       </div>
 
+      {!settings.mobile && (
+        <div className="lp-dictation">
+          <h3>Dictation</h3>
+          <div className="row-check">
+            <button
+              type="button"
+              className="toggle"
+              role="switch"
+              aria-checked={settings.dictation.recordInMeeting}
+              aria-label="Record dictation in meeting"
+              onClick={() => run(api.changeSetting({
+                kind: "recordDictationInMeeting",
+                on: !settings.dictation.recordInMeeting,
+              }))}
+            />
+            <span>Record dictation in meeting</span>
+          </div>
+          <p className="lp-muted">
+            {settings.dictation.recordInMeeting
+              ? "Dictation is recorded and labeled so you can filter it out. Notes and exports skip it."
+              : "Your mic is muted in the meeting while you dictate."}
+          </p>
+        </div>
+      )}
+
       <div className="lp-notes">
         <h3>Notes</h3>
         <p className="lp-muted">Notes are written after speakers are found.</p>

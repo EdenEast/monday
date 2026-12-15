@@ -475,6 +475,9 @@ pub struct DictationSettings {
     pub command_provider: NotesChoice,
     /// Who receives the selected text, when it leaves the device.
     pub command_recipient: Option<String>,
+    /// Records dictation into the meeting's mic track (labeled as dictation)
+    /// while a meeting records (#64).
+    pub record_in_meeting: bool,
 }
 
 /// How S1-mini tidies a dictation. Mirrors `monday_core::cleanup::Style`,
@@ -709,6 +712,8 @@ pub enum TranscriptRow {
         /// "Me", the speaker's name, or "Remote" (Android: "Room") before speakers
         /// are known.
         name: String,
+        /// Spoken while dictating during the recording (#64).
+        dictation: bool,
     },
     Pause {
         #[ts(type = "number")]
@@ -876,6 +881,9 @@ pub enum SettingChange {
     CleanupStyle {
         style: CleanupStyle,
     },
+    RecordDictationInMeeting {
+        on: bool,
+    },
 }
 
 /// Keys held with a key press.
@@ -942,6 +950,9 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::SpeechModel { speech } => Self::SpeechModel(speech.into()),
             SettingChange::Cleanup { on } => Self::Cleanup(on),
             SettingChange::CleanupStyle { style } => Self::CleanupStyle(style.into()),
+            SettingChange::RecordDictationInMeeting { on } => {
+                Self::RecordDictationInMeeting(on)
+            }
         }
     }
 }
@@ -1155,6 +1166,7 @@ impl Settings {
                 cleanup_style: settings.cleanup_style.into(),
                 command_provider: settings.command_provider,
                 command_recipient: settings.recipient(settings.command_provider),
+                record_in_meeting: settings.record_dictation_in_meeting,
             },
 
             notes: NotesSettings {
@@ -1252,6 +1264,7 @@ impl Detail {
                             },
                         },
                         name: detail.voice_name(line.voice),
+                        dictation: line.dictation,
                     },
                     Row::Pause(pause) => TranscriptRow::Pause {
                         at: ms(pause.at),

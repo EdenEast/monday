@@ -12,6 +12,7 @@ fn line(id: u64, voice: Voice, a: f64, b: f64, text: &str) -> Segment {
         span: Span::between(Duration::from_secs_f64(a), Duration::from_secs_f64(b)),
         text: text.into(),
         voice,
+        dictation: false,
     }
 }
 

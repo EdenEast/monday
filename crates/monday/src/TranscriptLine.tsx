@@ -1,5 +1,5 @@
 import { MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, Ellipsis, Flag, Pause } from "lucide-react";
+import { Check, Ellipsis, Flag, Mic, Pause } from "lucide-react";
 import { memo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { LineVoice, NoteKind, Speaker, Term, TranscriptRow } from "./bindings";
@@ -82,6 +82,7 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
       data-highlighted={highlighted || undefined}
       data-current={heard}
       data-picked={picked || undefined}
+      data-dictation={line.dictation || undefined}
       aria-current={heard !== undefined || undefined}
     >
       {pick && (
@@ -124,8 +125,13 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
           </div>
         )}
 
-        {(citation || (hasMenu && !editing)) && (
+        {(line.dictation || citation || (hasMenu && !editing)) && (
           <div className="line-tools">
+            {line.dictation && (
+              <span className="tag dictation-tag">
+                <Mic size={11} strokeWidth={2.2} aria-hidden="true" /> Dictation
+              </span>
+            )}
             {citation && (
               <span className="tag">
                 {citation === "decision"
