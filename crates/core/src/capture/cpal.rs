@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 
+use super::app::{self, AppStream};
 use super::{Buffer, Capture, CaptureSource, Feed, Format, Notice, Sinks};
 use crate::BoxError;
 use crate::meeting::Source;
@@ -45,11 +46,15 @@ const FALLBACK: Format = Format {
 };
 
 /// The devices to capture from. `None` follows the system default; a name
-/// picks that device (see [`find`]).
+/// picks that device (see [`find`]). When `app` is set, the system track
+/// captures only that application (and its child processes), falling back to
+/// `system` (all system audio) with a [`Notice::AppFallback`] if the app
+/// exits or per-app capture fails (#17).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CpalSource {
     pub mic: Option<String>,
     pub system: Option<String>,
+    pub app: Option<String>,
 }
 
 impl CaptureSource for CpalSource {
@@ -201,6 +206,14 @@ enum Control {
         kind: ErrorKind,
         message: String,
     },
+    AppLost {
+        reason: String,
+    },
+}
+
+enum ActiveStream {
+    Cpal(Stream),
+    App { _stream: AppStream },
 }
 
 struct Running {
@@ -249,8 +262,11 @@ struct Track {
     /// `None` when this platform records nothing on the track.
     endpoint: Option<Endpoint>,
     filter: Option<String>,
+    /// Target application for per-app system capture (#17). Cleared once
+    /// capture falls back to all system audio.
+    app: Option<String>,
     sink: SyncSender<Feed>,
-    stream: Option<Stream>,
+    stream: Option<ActiveStream>,
     rebuild_at: Option<Instant>,
     /// Whether the "no device" notice went out for the current outage.
     reported_missing: bool,
@@ -267,45 +283,29 @@ fn run(
     errors: &Sender<Control>,
 ) {
     let host = cpal::default_host();
-    let mut tracks = [Source::Mic, Source::System].map(|source| Track {
-        source,
-        endpoint: endpoint(source).filter(|&e| !start.mic_only || e == Endpoint::Mic),
-        filter: match endpoint(source) {
-            Some(Endpoint::Mic) => filters.mic.clone(),
-            Some(Endpoint::Loopback) => filters.system.clone(),
-            None => None,
-        },
-        sink: sinks.track(source).clone(),
-        stream: None,
-        rebuild_at: None,
-        reported_missing: false,
-        dropped: Arc::default(),
-        reported_dropped: 0,
+    let mut tracks = [Source::Mic, Source::System].map(|source| {
+        let ep = endpoint(source).filter(|&e| !start.mic_only || e == Endpoint::Mic);
+        Track {
+            source,
+            endpoint: ep,
+            filter: match ep {
+                Some(Endpoint::Mic) => filters.mic.clone(),
+                Some(Endpoint::Loopback) => filters.system.clone(),
+                None => None,
+            },
+            app: match ep {
+                Some(Endpoint::Loopback) => filters.app.clone(),
+                _ => None,
+            },
+            sink: sinks.track(source).clone(),
+            stream: None,
+            rebuild_at: None,
+            reported_missing: false,
+            dropped: Arc::default(),
+            reported_dropped: 0,
+        }
     });
-    let mut formats = [FALLBACK; 2];
-    for (track, format) in tracks.iter_mut().zip(&mut formats) {
-        if track.endpoint.is_none() {
-            continue;
-        }
-        match open(&host, track, start, errors) {
-            Ok((stream, found, name)) => {
-                log::info!("{} capture on {name}, {found:?}", track.source.name());
-                *format = found;
-                track.stream = Some(stream);
-            }
-            Err(reason) => missing(track, reason, &sinks.notices),
-        }
-    }
-    // Starting both streams only after both are built keeps their first
-    // buffers close together; the meeting clock was fixed at `origin`.
-    for track in &mut tracks {
-        if let Some(stream) = &track.stream
-            && let Err(error) = stream.play()
-        {
-            track.stream = None;
-            missing(track, error.to_string(), &sinks.notices);
-        }
-    }
+    let formats = start_tracks(&host, &mut tracks, start, errors, &sinks.notices);
     if ready.send(formats).is_err() {
         return;
     }
@@ -319,6 +319,9 @@ fn run(
                 message,
             }) => {
                 let track = &mut tracks[index(source)];
+                if track.app.is_some() {
+                    continue;
+                }
                 match kind {
                     ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable => {
                         log::info!("{} stream lost ({message}); rebuilding", source.name());
@@ -329,6 +332,20 @@ fn run(
                     }
                     ErrorKind::Xrun | ErrorKind::DeviceChanged => {}
                     _ => log::warn!("{} stream error: {message}", source.name()),
+                }
+            }
+            Ok(Control::AppLost { reason }) => {
+                let track = &mut tracks[index(Source::System)];
+                if let Some(app_name) = track.app.take() {
+                    log::warn!(
+                        "per-app capture for {app_name} stopped ({reason}); falling back to all system audio"
+                    );
+                    track.stream = None;
+                    let _ = sinks.notices.send(Notice::AppFallback {
+                        app: app_name,
+                        reason,
+                    });
+                    fallback_to_system(&host, track, start, errors, &sinks.notices);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -384,6 +401,108 @@ fn missing(track: &mut Track, reason: String, notices: &Sender<Notice>) {
     }
 }
 
+fn start_tracks(
+    host: &cpal::Host,
+    tracks: &mut [Track; 2],
+    start: Start,
+    errors: &Sender<Control>,
+    notices: &Sender<Notice>,
+) -> [Format; 2] {
+    let mut formats = [FALLBACK; 2];
+    for (track, format) in tracks.iter_mut().zip(&mut formats) {
+        if track.endpoint.is_none() {
+            continue;
+        }
+        if let Some(app_name) = track.app.clone() {
+            match open_app(track, &app_name, start, errors) {
+                Ok((stream, found, matched)) => {
+                    log::info!(
+                        "{} capture on app {matched}, {found:?}",
+                        track.source.name()
+                    );
+                    *format = found;
+                    track.stream = Some(ActiveStream::App { _stream: stream });
+                    continue;
+                }
+                Err(reason) => {
+                    log::warn!(
+                        "per-app capture for {app_name} failed ({reason}); falling back to all system audio"
+                    );
+                    track.app = None;
+                    let _ = notices.send(Notice::AppFallback {
+                        app: app_name,
+                        reason,
+                    });
+                }
+            }
+        }
+        match open(host, track, start, errors) {
+            Ok((stream, found, name)) => {
+                log::info!("{} capture on {name}, {found:?}", track.source.name());
+                *format = found;
+                track.stream = Some(ActiveStream::Cpal(stream));
+            }
+            Err(reason) => missing(track, reason, notices),
+        }
+    }
+    // Starting both streams only after both are built keeps their first
+    // buffers close together; the meeting clock was fixed at `origin`.
+    for track in tracks {
+        if let Some(ActiveStream::Cpal(stream)) = &track.stream
+            && let Err(error) = stream.play()
+        {
+            track.stream = None;
+            missing(track, error.to_string(), notices);
+        }
+    }
+    formats
+}
+
+fn open_app(
+    track: &Track,
+    app_name: &str,
+    start: Start,
+    errors: &Sender<Control>,
+) -> Result<(AppStream, Format, String), String> {
+    let errors = errors.clone();
+    let on_lost = Box::new(move |reason| {
+        let _ = errors.send(Control::AppLost { reason });
+    });
+    app::start(
+        app_name,
+        start.origin,
+        start.from,
+        track.sink.clone(),
+        track.dropped.clone(),
+        on_lost,
+    )
+}
+
+/// Switches the system track to all-system-audio loopback immediately after
+/// per-app capture stops, without overwriting the [`Notice::AppFallback`].
+fn fallback_to_system(
+    host: &cpal::Host,
+    track: &mut Track,
+    start: Start,
+    errors: &Sender<Control>,
+    notices: &Sender<Notice>,
+) {
+    match open(host, track, start, errors).and_then(|(stream, format, name)| {
+        stream
+            .play()
+            .map(|()| (stream, format, name))
+            .map_err(|e| e.to_string())
+    }) {
+        Ok((stream, format, name)) => {
+            log::info!("{} fallback capture on {name}, {format:?}", track.source.name());
+            track.stream = Some(ActiveStream::Cpal(stream));
+            track.rebuild_at = None;
+            track.reported_missing = false;
+        }
+        Err(reason) => missing(track, reason, notices),
+    }
+}
+
 fn rebuild(
     host: &cpal::Host,
     track: &mut Track,
@@ -399,7 +518,7 @@ fn rebuild(
     }) {
         Ok((stream, format, name)) => {
             log::info!("{} capture now on {name}, {format:?}", track.source.name());
-            track.stream = Some(stream);
+            track.stream = Some(ActiveStream::Cpal(stream));
             track.rebuild_at = None;
             track.reported_missing = false;
             let _ = notices.send(Notice::Switched {
@@ -537,4 +656,40 @@ where
         - i128::try_from(start.from.as_nanos()).unwrap_or(0);
     let _ = zero.set(now - since_start);
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_app_emits_fallback_notice() {
+        let (mic_tx, _mic_rx) = mpsc::sync_channel(8);
+        let (sys_tx, _sys_rx) = mpsc::sync_channel(8);
+        let (notice_tx, notice_rx) = mpsc::channel();
+        let source = CpalSource {
+            mic: Some("monday test: no such mic".into()),
+            system: Some("monday test: no such output".into()),
+            app: Some("monday-test-nonexistent-app".into()),
+        };
+        let _capture = source
+            .start(
+                Instant::now(),
+                Duration::ZERO,
+                Sinks {
+                    mic: mic_tx,
+                    system: sys_tx,
+                    notices: notice_tx,
+                },
+            )
+            .expect("capture starts even when app and fallback devices are missing");
+        let notices: Vec<Notice> = notice_rx.try_iter().collect();
+        assert!(
+            notices.iter().any(|n| matches!(
+                n,
+                Notice::AppFallback { app, .. } if app == "monday-test-nonexistent-app"
+            )),
+            "expected AppFallback notice, got {notices:?}"
+        );
+    }
 }

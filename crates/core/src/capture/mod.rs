@@ -6,6 +6,7 @@
 //! [`mic_test`] checks the mic from settings. [`replay`] plays WAV files
 //! instead, so the whole pipeline can run headless.
 
+pub mod app;
 pub mod cpal;
 pub mod mic_test;
 pub mod replay;
@@ -61,6 +62,9 @@ pub enum Notice {
     NoDevice { source: Source, reason: String },
     /// The pipeline fell behind and buffers were dropped. Should not happen.
     Dropped { source: Source, buffers: u64 },
+    /// Per-app capture could not start or the app exited; capture fell back
+    /// to all system audio (#17).
+    AppFallback { app: String, reason: String },
 }
 
 impl fmt::Display for Notice {
@@ -78,6 +82,9 @@ impl fmt::Display for Notice {
             }
             Self::Dropped { source, buffers } => {
                 write!(f, "{}: {buffers} audio buffers dropped", track(source))
+            }
+            Self::AppFallback { app, reason } => {
+                write!(f, "recording all system audio instead of {app} ({reason})")
             }
         }
     }

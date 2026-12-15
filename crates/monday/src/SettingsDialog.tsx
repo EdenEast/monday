@@ -4,7 +4,7 @@ import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardD
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import { AppearancePage, ThemeEditorView } from "./Appearance";
-import type { CleanupStyle, Devices, MicReading, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
+import type { AudioApp, CleanupStyle, Devices, MicReading, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
@@ -418,11 +418,33 @@ function RecordingPage({ settings, recording, change, run }: {
 
       <MicTest mic={settings.mic} recording={recording} mobile={settings.mobile} />
 
+      {!settings.mobile && settings.appAudioSupported && (
+        <div className="field">
+          <div>
+            <strong>System audio</strong>
+            <small>
+              {settings.systemApp === null
+                ? "Record everything playing on your output, or pick one app such as Teams or Zoom."
+                : "Only this app and its child processes are recorded. Falls back to all system audio if it closes."}
+            </small>
+          </div>
+          <AppAudioSelect
+            chosen={settings.systemApp}
+            apps={devices?.apps ?? []}
+            choose={(app) => change({ kind: "systemApp", app })}
+          />
+        </div>
+      )}
+
       {!settings.mobile && (
         <div className="field">
           <div>
             <strong>System audio output</strong>
-            <small>Monday records what plays here, and plays meeting audio here.</small>
+            <small>
+              {settings.systemApp === null
+                ? "Monday records what plays here, and plays meeting audio here."
+                : "Plays meeting audio here, and acts as fallback if the chosen app stops."}
+            </small>
           </div>
           <DeviceSelect label="Output" chosen={settings.output} names={devices?.outputs ?? []}
             choose={(device) => change({ kind: "output", device })} />
@@ -432,7 +454,7 @@ function RecordingPage({ settings, recording, change, run }: {
       <div className="field">
         <div>
           <strong>Connected devices</strong>
-          <small>{recording ? "Device changes apply right away, even to this recording." : "Reload if you plugged in a headset or mic."}</small>
+          <small>{recording ? "Device changes apply right away, even to this recording." : "Reload if you plugged in a headset or started a meeting app."}</small>
         </div>
         <button type="button" className="btn" onClick={refresh}>
           <RefreshCw size={14} aria-hidden="true" /> Refresh devices
@@ -1452,6 +1474,22 @@ function DeviceSelect({ label, chosen, names, choose }: {
       <option value="">System default</option>
       {names.map((name) => <option key={name} value={name}>{name}</option>)}
       {chosen !== null && !names.includes(chosen) && <option value={chosen}>{chosen} (not connected)</option>}
+    </select>
+  );
+}
+
+/** Picks all system audio or one application playing audio (#17). */
+function AppAudioSelect({ chosen, apps, choose }: {
+  chosen: string | null;
+  apps: readonly AudioApp[];
+  choose: (app: string | null) => void;
+}) {
+  const present = chosen !== null && apps.some((app) => app.id === chosen);
+  return (
+    <select aria-label="System audio" value={chosen ?? ""} onChange={({ currentTarget }) => choose(currentTarget.value || null)}>
+      <option value="">All system audio</option>
+      {apps.map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
+      {chosen !== null && !present && <option value={chosen}>{chosen} (not playing)</option>}
     </select>
   );
 }

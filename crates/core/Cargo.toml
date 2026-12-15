@@ -38,12 +38,24 @@ cleanup = ["dep:llama-cpp-2", "dep:tracing-core"]
 # `onnx.rs` registers itself to pick the fastest GPU.
 [target.'cfg(windows)'.dependencies]
 parakeet-rs = { version = "=0.4.4", features = ["sortformer", "directml"] }
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+windows-core = "=0.62.2"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 # PipeWire captures system audio by opening an input stream on an output
-# (sink), like WASAPI loopback. cpal falls back to ALSA, which cannot.
+# (sink), like WASAPI loopback, and captures one app's audio by linking to
+# its PipeWire playback nodes (#17). cpal falls back to ALSA, which cannot.
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "=0.18.2", features = ["pipewire"] }
+pipewire = "=0.10.1"
 
 [dev-dependencies]
 tempfile = "=3.23.0"

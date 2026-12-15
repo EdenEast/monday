@@ -380,7 +380,10 @@ impl AppState {
             // Already stored; the window reads it from there.
             Event::Segment(_) => {}
             Event::Notice(notice) => {
-                if matches!(notice, Notice::NoDevice { .. } | Notice::Dropped { .. }) {
+                if matches!(
+                    notice,
+                    Notice::NoDevice { .. } | Notice::Dropped { .. } | Notice::AppFallback { .. }
+                ) {
                     self.problem(notice.to_string());
                     reaction.show_window = true;
                 }
@@ -779,6 +782,13 @@ impl AppState {
         match change {
             SettingsChange::Mic(mic) => new.mic = mic,
             SettingsChange::Output(output) => new.output = output,
+            SettingsChange::SystemApp(app) => {
+                new.system_app = app
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned);
+            }
             SettingsChange::Hotkey(which, keys) => {
                 let (result, registered) = match shortcuts {
                     Some(shortcuts) => {
@@ -834,7 +844,12 @@ impl AppState {
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
-            log::info!("devices: mic {:?}, output {:?}", new.mic, new.output);
+            log::info!(
+                "devices: mic {:?}, output {:?}, app {:?}",
+                new.mic,
+                new.output,
+                new.system_app
+            );
             commands.push(Command::UseDevices(new.devices()));
         }
         if new.gpu != old.gpu {
@@ -1227,6 +1242,13 @@ mod tests {
         };
         assert!(state.apply(&Event::Notice(lost)).show_window);
         assert_eq!(state.problems.len(), 1);
+        let fallback = Notice::AppFallback {
+            app: "Firefox".into(),
+            reason: "Firefox exited".into(),
+        };
+        assert!(state.apply(&Event::Notice(fallback)).show_window);
+        assert_eq!(state.problems.len(), 2);
+        assert!(state.problems[0].contains("Firefox"));
     }
 
     #[test]

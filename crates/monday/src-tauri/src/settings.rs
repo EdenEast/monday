@@ -190,6 +190,7 @@ pub enum OverlayAt {
 pub enum SettingsChange {
     Mic(Option<String>),
     Output(Option<String>),
+    SystemApp(Option<String>),
     Hotkey(Shortcut, String),
     Compute(Compute),
     ExportFolder(Option<PathBuf>),
@@ -235,6 +236,9 @@ pub struct Settings {
     /// The output by name: captured through loopback and used to play
     /// meeting audio. `None` follows the system default.
     pub output: Option<String>,
+    /// Capture only this application's audio (and its child processes) on the
+    /// system track (#17). `None` captures all system audio.
+    pub system_app: Option<String>,
     /// The global shortcut that starts and stops recording, such as
     /// "Ctrl+Alt+R". See [`parse_hotkey`].
     pub hotkey: String,
@@ -326,6 +330,7 @@ impl Default for Settings {
         Self {
             mic: None,
             output: None,
+            system_app: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
             pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_owned(),
             dictate_hotkey: DEFAULT_DICTATE_HOTKEY.to_owned(),
@@ -368,6 +373,7 @@ impl Settings {
         CpalSource {
             mic: self.mic.clone(),
             system: self.output.clone(),
+            app: self.system_app.clone(),
         }
     }
 
@@ -742,6 +748,7 @@ mod tests {
         let settings = Settings {
             mic: Some("Microphone (USB \"Pro\")".to_owned()),
             output: Some("Speakers".to_owned()),
+            system_app: Some("Firefox".to_owned()),
             hotkey: "Ctrl+Shift+F9".to_owned(),
             pause_hotkey: "Alt+Super+P".to_owned(),
             dictate_hotkey: "Ctrl+Super+D".to_owned(),
@@ -794,6 +801,7 @@ mod tests {
             CpalSource {
                 mic: Some("Microphone (USB \"Pro\")".to_owned()),
                 system: Some("Speakers".to_owned()),
+                app: Some("Firefox".to_owned()),
             }
         );
         let dark = Settings {

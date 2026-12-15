@@ -1397,6 +1397,7 @@ fn new_devices_take_over_a_recording_without_a_pause() {
         .send(Command::UseDevices(CpalSource {
             mic: Some("monday test: no such mic".into()),
             system: Some("monday test: no such output".into()),
+            app: None,
         }))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);

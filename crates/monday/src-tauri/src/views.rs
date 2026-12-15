@@ -14,7 +14,7 @@ use crate::settings::{
 };
 use crate::state::AppState;
 use monday_core::audio::opus_file;
-use monday_core::capture::{cpal, mic_test};
+use monday_core::capture::{app, cpal, mic_test};
 use monday_core::cleanup;
 use monday_core::meeting::{self, Voice};
 use monday_core::models;
@@ -421,6 +421,11 @@ pub struct ModelFailure {
 pub struct Settings {
     pub mic: Option<String>,
     pub output: Option<String>,
+    /// Application whose audio alone is captured on the system track (#17);
+    /// `null` captures all system audio.
+    pub system_app: Option<String>,
+    /// Whether this platform can capture a single application's audio.
+    pub app_audio_supported: bool,
     pub gpu: bool,
     pub gpu_supported: bool,
     pub export_folder: Option<String>,
@@ -749,11 +754,29 @@ pub struct Hit {
     pub snippet: String,
 }
 
+/// An application currently playing audio that can be captured on its own (#17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct AudioApp {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<app::AudioApp> for AudioApp {
+    fn from(app: app::AudioApp) -> Self {
+        Self {
+            id: app.id,
+            name: app.name,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings.ts")]
 pub struct Devices {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+    pub apps: Vec<AudioApp>,
 }
 
 /// What the microphone test heard in the last moment.
@@ -811,6 +834,9 @@ pub enum SettingChange {
     },
     Output {
         device: Option<String>,
+    },
+    SystemApp {
+        app: Option<String>,
     },
     Gpu {
         on: bool,
@@ -922,6 +948,7 @@ impl From<SettingChange> for SettingsChange {
         match change {
             SettingChange::Mic { device } => Self::Mic(device),
             SettingChange::Output { device } => Self::Output(device),
+            SettingChange::SystemApp { app } => Self::SystemApp(app),
             SettingChange::Gpu { on } => {
                 Self::Compute(if on { Compute::Gpu } else { Compute::Cpu })
             }
@@ -977,11 +1004,12 @@ impl From<ExportFormat> for transcript::Format {
     }
 }
 
-impl From<cpal::Devices> for Devices {
-    fn from(devices: cpal::Devices) -> Self {
+impl Devices {
+    pub fn new(devices: cpal::Devices, apps: Vec<app::AudioApp>) -> Self {
         Self {
             inputs: devices.inputs,
             outputs: devices.outputs,
+            apps: apps.into_iter().map(AudioApp::from).collect(),
         }
     }
 }
@@ -1138,6 +1166,8 @@ impl Settings {
         Self {
             mic: settings.mic.clone(),
             output: settings.output.clone(),
+            system_app: settings.system_app.clone(),
+            app_audio_supported: app::SUPPORTED,
             gpu: settings.gpu,
             gpu_supported: GPU_SUPPORTED,
             export_folder: settings

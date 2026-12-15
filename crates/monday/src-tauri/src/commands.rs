@@ -433,7 +433,18 @@ pub fn devices(shell: State<'_, Shell>) -> Answer<Devices> {
         return Ok(Devices::default());
     }
     let devices = monday_core::capture::cpal::devices().map_err(text)?;
-    Ok(devices.into())
+    let apps = if monday_core::capture::app::SUPPORTED {
+        match monday_core::capture::app::list_apps() {
+            Ok(apps) => apps,
+            Err(error) => {
+                log::warn!("could not list apps playing audio: {error}");
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    Ok(Devices::new(devices, apps))
 }
 
 /// Starts microphone test `id`, a number that rises with each start.

@@ -2900,6 +2900,7 @@ dependencies = [
  "ogg",
  "opus",
  "parakeet-rs",
+ "pipewire",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2907,6 +2908,8 @@ dependencies = [
  "symphonia",
  "tracing-core",
  "ureq",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

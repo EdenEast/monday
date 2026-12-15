@@ -16,6 +16,7 @@ use monday_core::Compute;
 use monday_core::asr::{Parakeet, Transcriber};
 use monday_core::audio::wav::Wav;
 use monday_core::audio::{opus_file, playback};
+use monday_core::capture::app;
 use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::cleanup::Style;
@@ -47,6 +48,7 @@ Commands:
       --seconds N         Stop after N seconds
       --mic NAME          Use the input device named NAME (or containing it)
       --system NAME       Capture this output device instead of the default
+      --app NAME          Capture only this app's audio (and child processes)
       --replay MIC SYSTEM Replay two WAV files instead of capturing
       --fast              With --replay: as fast as possible, not real time
   import FILE             Import an audio file (WAV, MP3, M4A/AAC, FLAC, Ogg
@@ -280,6 +282,7 @@ fn parse_record(args: &[&str]) -> Result<RecordOptions> {
             "--seconds" => options.seconds = Some(value()?.parse()?),
             "--mic" => devices.mic = Some(value()?.to_owned()),
             "--system" => devices.system = Some(value()?.to_owned()),
+            "--app" => devices.app = Some(value()?.to_owned()),
             "--replay" => {
                 let mic = PathBuf::from(value()?);
                 replay = Some((mic, PathBuf::from(value()?)));
@@ -978,6 +981,15 @@ fn devices() -> Result {
     }
     for device in devices.outputs {
         println!("output (loopback): {device}");
+    }
+    if app::SUPPORTED {
+        for app in app::list_apps()? {
+            if app.id == app.name {
+                println!("app: {}", app.name);
+            } else {
+                println!("app: {} ({})", app.name, app.id);
+            }
+        }
     }
     Ok(())
 }
