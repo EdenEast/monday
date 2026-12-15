@@ -154,6 +154,7 @@
   .field select { height: 42px; }
   .field > .btn { justify-self: start; }
   .tag-remove, .tag-add { min-height: 32px; }
+  .welcome-back { display: inline-flex; }
   .welcome-settings { display: grid; }
 }
 @media (max-width: 520px) {

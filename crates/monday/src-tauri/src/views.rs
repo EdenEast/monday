@@ -1442,8 +1442,14 @@ mod tests {
         let new = store.create_meeting(UNIX_EPOCH + at(60)).unwrap();
         state.library.reload().unwrap();
         assert_eq!(shown(&state), Some(new.get()));
-        state.library.selected = Some(old);
+        state.library.selection = library::Selection::Meeting(old);
         assert_eq!(shown(&state), Some(old.get()));
+
+        // Closing the current meeting shows none selected, even when meetings exist.
+        state.library.selection = library::Selection::None;
+        assert_eq!(shown(&state), None);
+        state.library.reload().unwrap();
+        assert_eq!(shown(&state), None);
 
         // A recording comes to the front, and stays there once it stops.
         let live = store.create_meeting(UNIX_EPOCH + at(30)).unwrap();
@@ -1548,7 +1554,7 @@ mod tests {
             playing: true,
             example: None,
         };
-        state.library.selected = Some(opened);
+        state.library.selection = library::Selection::Meeting(opened);
         // A request on its way when its meeting was left.
         assert!(!state.place_player(playhead(left)));
         assert_eq!(state.playhead, None);

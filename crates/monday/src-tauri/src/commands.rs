@@ -19,6 +19,7 @@ use monday_core::word_list::{NewRule, RuleId};
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
+use crate::library::Selection;
 use crate::shell::Shell;
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview, Pack,
@@ -64,11 +65,14 @@ pub fn search(shell: State<'_, Shell>, query: &str, tag: Option<String>) -> Answ
     })
 }
 
-/// Shows a meeting. `null` goes back to the live one.
+/// Shows a meeting, or closes the current one when `null` so none is selected.
 #[tauri::command(async)]
 pub fn select(shell: State<'_, Shell>, meeting: Option<u64>) {
     // In this order, so nothing starts the meeting being left again.
-    shell.change(|state| state.library.selected = meeting.map(MeetingId::new));
+    shell.change(|state| {
+        state.library.selection =
+            meeting.map_or(Selection::None, |id| Selection::Meeting(MeetingId::new(id)));
+    });
     shell.stop_playback();
 }
 

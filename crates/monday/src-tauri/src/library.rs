@@ -29,20 +29,32 @@ impl Detail {
     }
 }
 
+/// Which meeting the library is showing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Selection {
+    /// Follow the default: the live recording, the last recorded meeting, or the newest.
+    #[default]
+    Auto,
+    /// A specific meeting chosen by the user.
+    Meeting(MeetingId),
+    /// Explicitly closed; no meeting is selected so the default home view is shown.
+    None,
+}
+
 pub struct Library {
     store: Store,
     pub meetings: Vec<Meeting>,
     /// Every tag in use, sorted without case, with how many meetings have it.
     pub tags: Vec<(String, usize)>,
-    /// The meeting the user chose to show.
-    pub selected: Option<MeetingId>,
+    /// Which meeting the user has open, if any.
+    pub selection: Selection,
 }
 
 impl std::fmt::Debug for Library {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Library")
             .field("meetings", &self.meetings.len())
-            .field("selected", &self.selected)
+            .field("selection", &self.selection)
             .finish_non_exhaustive()
     }
 }
@@ -53,17 +65,21 @@ impl Library {
             store: Store::open(data_dir)?,
             meetings: Vec::new(),
             tags: Vec::new(),
-            selected: None,
+            selection: Selection::Auto,
         };
         library.reload()?;
         Ok(library)
     }
 
-    /// Re-reads the list. A selected meeting that was deleted is deselected.
+    /// Re-reads the list. A selected meeting that was deleted returns to auto selection.
     pub fn reload(&mut self) -> Result<(), StoreError> {
         self.meetings = self.store.meetings()?;
         self.tags = self.store.tags()?;
-        self.selected = self.selected.filter(|&id| self.contains(id));
+        if let Selection::Meeting(id) = self.selection
+            && !self.contains(id)
+        {
+            self.selection = Selection::Auto;
+        }
         Ok(())
     }
 
@@ -152,7 +168,7 @@ mod tests {
 
         library.reload().unwrap();
         assert_eq!(library.meetings.len(), 1);
-        library.selected = Some(id);
+        library.selection = Selection::Meeting(id);
         let detail = library.load(id).unwrap().unwrap();
         let names: Vec<_> = detail
             .segments
@@ -172,13 +188,13 @@ mod tests {
             .rename_speaker(detail.speakers[0].id, Some("Ada"))
             .unwrap();
         library.reload().unwrap();
-        assert_eq!(library.selected, Some(id));
+        assert_eq!(library.selection, Selection::Meeting(id));
         let detail = library.load(id).unwrap().unwrap();
         assert_eq!(detail.voice_name(detail.segments[1].voice), "Ada");
 
         writer.delete_meeting(id).unwrap();
         library.reload().unwrap();
-        assert_eq!(library.selected, None);
+        assert_eq!(library.selection, Selection::Auto);
         assert!(library.load(id).unwrap().is_none());
     }
 }

@@ -163,6 +163,13 @@ try {
   await page.getByText("62% · You can read now.", { exact: true }).waitFor();
   await page.getByText("Notes are written after speakers are found.", { exact: true }).waitFor();
 
+  // 5b. Closing the current meeting shows the default WelcomeView with none selected.
+  await page.getByRole("button", { name: "Close meeting", exact: true }).click();
+  await page.getByRole("heading", { name: "Ready to record", exact: true }).waitFor();
+  assert.equal(await page.getByRole("option", { selected: true }).count(), 0);
+  await page.getByRole("option", { name: "Weekly design crit" }).click();
+  await page.getByRole("heading", { name: "Weekly design crit", exact: true }).waitFor();
+
   // 6. Phone layout (360px): no horizontal overflow, and Settings navigation stays clear of Close.
   await page.getByRole("button", { name: /right panel/ }).waitFor();
   await page.setViewportSize({ width: 680, height: 740 });
@@ -191,6 +198,14 @@ try {
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Settings");
+
+  // 7. Phone layout: closing a meeting via the actions menu shows WelcomeView with a back button to the list.
+  await page.locator(".ptop").getByRole("button", { name: "Meeting actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Close meeting", exact: true }).click();
+  await page.getByRole("heading", { name: "Ready to record", exact: true }).waitFor();
+  await page.locator(".welcome-back").click();
+  await page.getByRole("option", { name: "Roadmap sync" }).waitFor();
+
   assert.deepEqual(errors, []);
   console.log("Ledger UI passed: Paper/Night themes, Appearance & Theme Editor checks/fixes, Recording/Paused/Processing states, and phone layout.");
 } finally {

@@ -37,6 +37,7 @@ type Props = {
   say: (message: string) => void;
   openSettings: (tab?: SettingsTab) => void;
   browse: () => void;
+  close: () => void;
   notesLayout: NotesLayout;
   setNotesLayout: Dispatch<SetStateAction<NotesLayout>>;
   sideToggleRef: RefObject<HTMLButtonElement | null>;
@@ -44,7 +45,7 @@ type Props = {
 
 export function MeetingPane({
   overview, detail, query, terms, hits, noteMatches, otherMatchCount, active, setActive,
-  run, say, openSettings, browse, notesLayout, setNotesLayout, sideToggleRef,
+  run, say, openSettings, browse, close, notesLayout, setNotesLayout, sideToggleRef,
 }: Props) {
   const { meeting, speakers, rows } = detail;
   const isLive = overview.recording?.meeting === meeting.id;
@@ -352,6 +353,7 @@ export function MeetingPane({
             }
           }}
           browse={browse}
+          close={close}
           run={run}
           say={say}
         />

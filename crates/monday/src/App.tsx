@@ -1,5 +1,5 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { Download, Keyboard, Mic, Monitor, PanelRight, Pause, Settings as SettingsIcon } from "lucide-react";
+import { ChevronLeft, Download, Keyboard, Mic, Monitor, PanelRight, Pause, Settings as SettingsIcon } from "lucide-react";
 import appIcon from "../src-tauri/icons/icon.svg";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, on } from "./api";
@@ -193,12 +193,11 @@ export function App() {
   }, [found.query, hits]);
 
   const isViewingLive = overview !== undefined && overview.recording !== null && shown === overview.recording.meeting;
-  // `shown` is null only while the library is empty. Welcome then has its own
-  // Start recording button, as the live meeting has its own panel.
+  // Welcome has its own Start recording button, as the live meeting has its own panel.
   const mainHasControls = isViewingLive || shown === null;
   // At phone width the main column, with the banners, or the list is on screen.
   const view = !browsing && (detail !== undefined || shown === null) ? "main" : "list";
-  const canReturnToList = view === "main" && shown !== null;
+  const canReturnToList = view === "main" && (shown !== null || (overview?.meetings.length ?? 0) > 0);
 
   // Keeps Android's back gesture (#52) reading live view state without re-binding.
   const canReturnRef = useRef(canReturnToList);
@@ -247,7 +246,17 @@ export function App() {
     </div>
   );
 
-  const openLive = () => { setActive(undefined); setBrowsing(false); run(api.select(null)); };
+  const openLive = () => {
+    if (!overview.recording) return;
+    setActive(undefined);
+    setBrowsing(false);
+    run(api.select(overview.recording.meeting));
+  };
+  const closeMeeting = () => {
+    setActive(undefined);
+    setBrowsing(false);
+    run(api.select(null));
+  };
   const importActions = overview.import ? {
     task: overview.import,
     cancel: () => setConfirmCancelImport(true),
@@ -304,6 +313,7 @@ export function App() {
             say={say}
             openSettings={openSettings}
             browse={() => setBrowsing(true)}
+            close={closeMeeting}
             notesLayout={notesLayout}
             setNotesLayout={setNotesLayout}
             sideToggleRef={sideToggleRef}
@@ -314,7 +324,9 @@ export function App() {
               <WelcomeView
                 overview={overview}
                 startRecording={() => { setActive(undefined); run(api.startRecording()); }}
+                openLive={openLive}
                 importFile={() => run(api.chooseImport())}
+                browse={overview.meetings.length > 0 ? () => setBrowsing(true) : undefined}
                 openRecordingSettings={() => openSettings("recording")}
                 openSettings={() => openSettings("notes")}
                 openDictation={desktop ? () => setArea("dictation") : undefined}
@@ -474,16 +486,19 @@ function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide
   );
 }
 
-function WelcomeView({ overview, startRecording, importFile, openRecordingSettings, openSettings, openDictation }: {
+function WelcomeView({ overview, startRecording, openLive, importFile, browse, openRecordingSettings, openSettings, openDictation }: {
   overview: Overview;
   startRecording: () => void;
+  openLive: () => void;
   importFile: () => void;
+  /** Returns to the meeting list at phone width when meetings exist. */
+  browse: (() => void) | undefined;
   openRecordingSettings: () => void;
   openSettings: () => void;
   /** Opens the Dictation area. Only the desktop app has one. */
   openDictation: (() => void) | undefined;
 }) {
-  const { models, settings } = overview;
+  const { models, settings, recording } = overview;
   const { ready } = models;
   const inUse = speechModel(models);
   const downloading = models.download?.pack === models.inUse ? models.download : null;
@@ -495,16 +510,28 @@ function WelcomeView({ overview, startRecording, importFile, openRecordingSettin
     : null;
   return (
     <>
+      {browse && (
+        <button type="button" className="ptop-back welcome-back" aria-label="All meetings" onClick={browse}>
+          <ChevronLeft size={16} aria-hidden="true" /> Meetings
+        </button>
+      )}
       <button type="button" className="icon-btn welcome-settings" aria-label="Settings" title="Settings" onClick={openSettings}>
         <SettingsIcon size={16} aria-hidden="true" />
       </button>
       <div className="welcome-in">
-        <h1>Ready to record</h1>
+        <h1>{recording ? "Recording in progress" : "Ready to record"}</h1>
         <div className="welcome-acts">
-          <button type="button" className="bigrec" disabled={!ready || overview.starting} onClick={startRecording}>
-            <span className="r" aria-hidden="true" />
-            Start recording
-          </button>
+          {recording ? (
+            <button type="button" className="bigrec" onClick={openLive}>
+              <span className="r" aria-hidden="true" />
+              Open recording
+            </button>
+          ) : (
+            <button type="button" className="bigrec" disabled={!ready || overview.starting} onClick={startRecording}>
+              <span className="r" aria-hidden="true" />
+              Start recording
+            </button>
+          )}
           {!settings.mobile && (
             <button type="button" className="btn" disabled={!ready || isImportRunning(overview.import)} onClick={importFile}>
               <Download size={16} aria-hidden="true" /> Import audio

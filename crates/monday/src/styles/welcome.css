@@ -10,6 +10,12 @@
   overflow: auto;
 }
 /* Shown at phone width, where the list and its Settings button are hidden. */
+.welcome-back {
+  display: none;
+  position: absolute;
+  top: 8px;
+  left: 8px;
+}
 .welcome-settings {
   display: none;
   position: absolute;

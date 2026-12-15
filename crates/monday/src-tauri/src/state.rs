@@ -16,7 +16,7 @@ use crate::chime::Chime;
 use crate::dictation::{Dictation, Next};
 
 use crate::hotkeys::{PortalState, PortalTriggers, Shortcuts, ShortcutsMode};
-use crate::library::Library;
+use crate::library::{Library, Selection};
 use crate::look::Look;
 use crate::settings::{PerShortcut, Settings, SettingsChange, Shortcut};
 
@@ -273,19 +273,21 @@ impl AppState {
         }
     }
 
-    /// The meeting on screen: the one selected, or else the live one, the last
-    /// one recorded, or the newest.
+    /// The meeting on screen: none when explicitly closed, otherwise the one
+    /// selected, or else the live one, the last one recorded, or the newest.
     pub fn shown(&self) -> Option<MeetingId> {
-        // The last recording may have been deleted since.
-        [
-            self.library.selected,
-            self.recording.as_ref().map(|live| live.meeting),
-            self.last,
-        ]
-        .into_iter()
-        .flatten()
-        .find(|&id| self.library.contains(id))
-        .or_else(|| Some(self.library.meetings.first()?.id))
+        match self.library.selection {
+            Selection::None => None,
+            Selection::Meeting(id) if self.library.contains(id) => Some(id),
+            Selection::Meeting(_) | Selection::Auto => [
+                self.recording.as_ref().map(|live| live.meeting),
+                self.last,
+            ]
+            .into_iter()
+            .flatten()
+            .find(|&id| self.library.contains(id))
+            .or_else(|| Some(self.library.meetings.first()?.id)),
+        }
     }
 
     /// Puts the player at a point in a meeting. False, and nothing changes,
@@ -374,7 +376,7 @@ impl AppState {
                 self.recording = Some(Live::new(*meeting));
                 self.notice = None;
                 // Show the live transcript.
-                self.library.selected = None;
+                self.library.selection = Selection::Auto;
                 reaction.reload = true;
             }
             // Already stored; the window reads it from there.
@@ -450,8 +452,11 @@ impl AppState {
                 // read. The bottom bar offers to open the completed meeting.
                 let just_recorded = self.last == Some(*meeting);
                 self.end_import(*meeting, ImportOutcome::Ready(*meeting));
-                if just_recorded && self.library.selected.is_none() && !self.is_recording() {
-                    self.library.selected = Some(*meeting);
+                if just_recorded
+                    && self.library.selection == Selection::Auto
+                    && !self.is_recording()
+                {
+                    self.library.selection = Selection::Meeting(*meeting);
                 }
             }
             Event::MeetingFailed { meeting, error } => {
@@ -480,10 +485,11 @@ impl AppState {
                 if let Some(import) = &mut self.import {
                     import.progress = *progress;
                 } else {
-                    // Preserve the current meeting even if the library's
-                    // fallback would become the newly imported meeting.
-                    if !self.is_recording() && self.library.selected.is_none() {
-                        self.library.selected = self.shown();
+                    // Preserve the current meeting (or home view) even if the
+                    // library's fallback would become the newly imported meeting.
+                    if !self.is_recording() && self.library.selection == Selection::Auto {
+                        self.library.selection =
+                            self.shown().map_or(Selection::None, Selection::Meeting);
                     }
                     self.import_result = None;
                     self.import = Some(Import {

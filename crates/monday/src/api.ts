@@ -12,7 +12,7 @@ export const api = {
   detail: (meeting: number) => invoke<Detail | null>("detail", { meeting }),
   /** `query` may hold filters such as `tag:` and `from:`. `tag` keeps meetings with that tag too. */
   search: (query: string, tag: string | null) => invoke<Found>("search", { query, tag }),
-  /** `null` goes back to the live meeting. */
+  /** Shows a meeting, or closes the current one when `null` so none is selected. */
   select: (meeting: number | null) => invoke<void>("select", { meeting }),
 
   startRecording: () => invoke<void>("start_recording"),

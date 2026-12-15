@@ -1,5 +1,5 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, Pause, Pencil, Play } from "lucide-react";
+import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, Pause, Pencil, Play, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
@@ -18,13 +18,14 @@ type Props = {
   isLive: boolean;
   openSpeakers: () => void;
   browse: () => void;
+  close: () => void;
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
 };
 
 /** Ledger meeting header: title, time/participants metadata, and quiet actions. */
 export function MeetingHeader({
-  overview, detail, lines, isLive, openSpeakers, browse,
+  overview, detail, lines, isLive, openSpeakers, browse, close,
   run, say,
 }: Props) {
   const { meeting, speakers } = detail;
@@ -95,6 +96,7 @@ export function MeetingHeader({
             onSave={() => run(save())}
             onRename={() => setRenaming(true)}
             onRedo={(kind) => setAsking(kind)}
+            onClose={close}
             onDelete={() => setDeleting(true)}
           />
         )}
@@ -204,8 +206,12 @@ export function MeetingHeader({
                 onSave={() => run(save())}
                 onRename={() => setRenaming(true)}
                 onRedo={(kind) => setAsking(kind)}
+                onClose={close}
                 onDelete={() => setDeleting(true)}
               />
+              <button type="button" className="icon-btn" aria-label="Close meeting" title="Close meeting" onClick={close}>
+                <X size={16} aria-hidden="true" />
+              </button>
             </>
           )}
         </div>
@@ -248,7 +254,7 @@ export function MeetingHeader({
 }
 
 function MeetingMoreMenu({
-  canExport, canRedo, deletable, mobile, onCopy, onSave, onRename, onRedo, onDelete,
+  canExport, canRedo, deletable, mobile, onCopy, onSave, onRename, onRedo, onClose, onDelete,
 }: {
   canExport: boolean;
   canRedo: boolean;
@@ -258,6 +264,7 @@ function MeetingMoreMenu({
   onSave: () => void;
   onRename: () => void;
   onRedo: (kind: Redo) => void;
+  onClose: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -268,6 +275,7 @@ function MeetingMoreMenu({
       if (value === "save") onSave();
       if (value === "retranscribe") onRedo("transcript");
       if (value === "speakers") onRedo("speakers");
+      if (value === "close") onClose();
       if (value === "delete") onDelete();
     }}>
       <MenuTrigger className="icon-btn" aria-label="Meeting actions" title="More actions">
@@ -275,6 +283,7 @@ function MeetingMoreMenu({
       </MenuTrigger>
       <MenuContent className="menu">
         <MenuItem value="rename">Rename meeting</MenuItem>
+        <MenuItem value="close">Close meeting</MenuItem>
         {canExport && (
           <>
             <MenuSeparator />
