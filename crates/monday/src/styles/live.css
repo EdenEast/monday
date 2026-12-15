@@ -51,10 +51,13 @@
   font-weight: 600;
 }
 
-.lp-notes h3 {
+.lp-notes h3, .lp-dictation h3 {
   font: 600 17px var(--serif);
   color: var(--t);
   margin-bottom: 6px;
+}
+.lp-dictation .lp-muted {
+  margin-top: 8px;
 }
 .lp-muted {
   font-size: 14px;

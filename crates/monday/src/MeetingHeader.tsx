@@ -32,7 +32,7 @@ export function MeetingHeader({
   const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing" && !busy;
   const canRedo = meeting.state.kind === "ready" && !busy && overview.models.ready;
   const [asking, setAsking] = useState<Redo>();
-  const canExport = lines.length > 0;
+  const canExport = lines.some((l) => !l.dictation);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -57,7 +57,7 @@ export function MeetingHeader({
 
   const recording = isLive ? overview.recording : null;
   const paused = recording?.paused ?? false;
-  const hasMe = lines.some((l) => l.voice.kind === "me");
+  const hasMe = lines.some((l) => l.voice.kind === "me" && !l.dictation);
   const showSources = isLive || meeting.state.kind === "processing";
 
   // Build ordered participant list: You (if present) followed by remote speakers in first-spoken order.

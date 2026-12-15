@@ -61,12 +61,27 @@ export function MeetingPane({
   const [picking, setPicking] = useState<Picking>();
   const [lineMenuFor, setLineMenuFor] = useState<number>();
   const [editing, setEditing] = useState<number>();
+  const [showDictation, setShowDictation] = useState(true);
   const stopEditing = useCallback(() => setEditing(undefined), []);
   useEffect(() => {
     setPicking(undefined);
     setEditing(undefined);
     setHighlighted(undefined);
+    setShowDictation(true);
   }, [meeting.id]);
+
+  const dictationCount = useMemo(() => lines.filter((line) => line.dictation).length, [lines]);
+  const visibleRows = useMemo(
+    () => (showDictation || dictationCount === 0
+      ? rows
+      : rows.filter((row) => row.kind !== "line" || !row.dictation)),
+    [rows, showDictation, dictationCount],
+  );
+  useEffect(() => {
+    if (!showDictation && active !== undefined && lineById.get(active)?.dictation) {
+      setShowDictation(true);
+    }
+  }, [active, lineById, showDictation]);
 
   const busy = overview.redoing.some((r) => r.meeting === meeting.id);
   const lineActions = !isLive && meeting.state.kind === "ready" && !busy && !picking;
@@ -128,7 +143,7 @@ export function MeetingPane({
     return () => observer.disconnect();
   }, []);
 
-  const canWriteNotes = !isLive && meeting.state.kind === "ready" && lines.length > 0;
+  const canWriteNotes = !isLive && meeting.state.kind === "ready" && lines.some((line) => !line.dictation);
   const hasNotesPanel = !isLive && (
     canWriteNotes || meeting.state.kind === "processing" || detail.notes !== null
     || writingNotes || notesError !== undefined || hasSearchHits || notesOnly
@@ -382,6 +397,25 @@ export function MeetingPane({
                     cancel={() => setPicking(undefined)} confirm={redoPicked} />
                 )}
 
+                {dictationCount > 0 && (
+                  <div className="findbar" role="group" aria-label="Dictation filter">
+                    <Mic size={15} aria-hidden="true" />
+                    <span>
+                      {dictationCount} {dictationCount === 1 ? "dictation line" : "dictation lines"}
+                      {!showDictation && " hidden"}
+                    </span>
+                    <span className="sp" />
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={!showDictation}
+                      onClick={() => setShowDictation((shown) => !shown)}
+                    >
+                      {showDictation ? "Hide dictation" : "Show dictation"}
+                    </button>
+                  </div>
+                )}
+
                 {!isLive && detail.staleLines > 0 && (
                   <div className="findbar wordsbar" role="status">
                     <span>
@@ -418,7 +452,7 @@ export function MeetingPane({
                         if (value === "from-here") setPicking({ redo: "transcript", first: lineMenuFor });
                         if (value === "speakers-from-here") setPicking({ redo: "speakers", first: lineMenuFor });
                       }}>
-                      {rows.map((row) => row.kind === "pause" ? (
+                      {visibleRows.map((row) => row.kind === "pause" ? (
                         <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
                       ) : (
                         <TranscriptLine

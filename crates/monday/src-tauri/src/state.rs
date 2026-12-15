@@ -688,7 +688,7 @@ impl AppState {
         let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
         let refused = if !opens_mic {
             None
-        } else if self.starting || self.is_recording() {
+        } else if self.starting {
             Some(DictationError::MeetingRecording)
         } else if !self.models_ready() {
             Some(DictationError::ModelsMissing)
@@ -830,6 +830,7 @@ impl AppState {
             SettingsChange::SpeechModel(speech) => speech.id().clone_into(&mut new.speech_model),
             SettingsChange::Cleanup(on) => new.cleanup = on,
             SettingsChange::CleanupStyle(style) => new.cleanup_style = style,
+            SettingsChange::RecordDictationInMeeting(on) => new.record_dictation_in_meeting = on,
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -854,6 +855,15 @@ impl AppState {
         if new.cleanup() != old.cleanup() {
             log::info!("dictation cleanup: {:?}", new.cleanup());
             commands.push(Command::UseCleanup(new.cleanup()));
+        }
+        if new.record_dictation_in_meeting != old.record_dictation_in_meeting {
+            log::info!(
+                "record dictation in meeting: {}",
+                new.record_dictation_in_meeting
+            );
+            commands.push(Command::RecordDictationInMeeting(
+                new.record_dictation_in_meeting,
+            ));
         }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));
@@ -1310,10 +1320,19 @@ mod tests {
         assert_eq!(cancelled.chime, None);
         assert_eq!(state.look(), Look::Recording);
 
-        // During a meeting the key is refused here, so no chime plays.
+        // While a recording is starting up, dictation is refused.
+        state.starting = true;
         assert_eq!(state.dictate(Dictation::toggle), None);
         assert_eq!(state.dictation.pill, Some(Pill::MeetingRecording));
         assert!(!state.dictation.is_active());
+        state.starting = false;
+
+        // Once recording, dictation works during the meeting (#64).
+        assert_eq!(
+            state.dictate(Dictation::toggle),
+            Some(Command::StartDictation)
+        );
+        state.apply(&Event::Dictation(DictationEvent::Cancelled));
 
         // Without speech models, dictation waits until they are ready.
         state.apply(&Event::RecordingStopped { meeting: M1 });

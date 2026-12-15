@@ -29,7 +29,7 @@
 use std::num::{NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -120,6 +120,29 @@ fn report(events: &SyncSender<Event>, error: EngineError) {
     let _ = events.try_send(Event::Error(error));
 }
 
+/// Work for the recording's transcriber thread.
+pub(crate) enum TranscribeJob {
+    /// A speech chunk from a meeting track.
+    Meeting {
+        chunk: SpeechChunk,
+        /// Spoken while dictating during the recording (#64).
+        dictation: bool,
+    },
+    /// A speech chunk from dictation while a meeting records (#64).
+    /// Reuses the recording's loaded speech model so memory is not doubled.
+    Dictation {
+        chunk: SpeechChunk,
+        reply: mpsc::Sender<Result<String, String>>,
+    },
+}
+
+/// Tells the mic track worker when dictation starts or stops during a
+/// recording (#64).
+pub(crate) enum MicControl {
+    StartDictation { sink: SyncSender<Feed> },
+    StopDictation,
+}
+
 /// Everything one track worker needs.
 pub struct TrackWorker {
     pub source: Source,
@@ -128,11 +151,15 @@ pub struct TrackWorker {
     /// Channels of the Opus file (1 or 2).
     pub channels: NonZeroU16,
     pub models: Arc<dyn Models>,
-    pub chunks: Sender<SpeechChunk>,
+    pub(crate) chunks: Sender<TranscribeJob>,
     pub events: SyncSender<Event>,
     pub clock: Arc<MeetingClock>,
     /// Set when the recording stops, so the track is padded to the end.
     pub stop_at: Arc<OnceLock<Duration>>,
+    /// Dictation start/stop signals for the mic track; `None` for system.
+    pub(crate) control: Option<Receiver<MicControl>>,
+    /// Whether dictation during a meeting is recorded into the mic track.
+    pub(crate) record_dictation: Arc<AtomicBool>,
 }
 
 /// Silence is written and analysed in blocks of this many frames.
@@ -158,12 +185,36 @@ impl TrackWorker {
         let mut audio_ok = true;
         let mut converted = Vec::new();
         let mut scratch = Vec::new();
+        let mut muted = Vec::new();
+        let mut dictation_tap: Option<SyncSender<Feed>> = None;
+        let mut recording_dictation = false;
 
         loop {
+            self.drain_control(
+                &mut dictation_tap,
+                &mut recording_dictation,
+                &mut speech,
+            );
             let received = self.buffers.recv_timeout(Duration::from_millis(50));
+            self.drain_control(
+                &mut dictation_tap,
+                &mut recording_dictation,
+                &mut speech,
+            );
             let now = self.clock.now();
             match received {
                 Ok(Feed::Audio(buffer)) => {
+                    let mut in_dictation = false;
+                    if let Some(tap) = &dictation_tap {
+                        // Never block the audio path if dictation falls behind.
+                        let _ = tap.try_send(Feed::Audio(buffer.clone()));
+                        let want_record = self.record_dictation.load(Ordering::Relaxed);
+                        if want_record != recording_dictation {
+                            self.settle_speech(&mut speech, recording_dictation);
+                            recording_dictation = want_record;
+                        }
+                        in_dictation = true;
+                    }
                     converted.clear();
                     to_track_format(
                         &buffer,
@@ -174,27 +225,37 @@ impl TrackWorker {
                     );
                     let frames = (converted.len() / channels) as u64;
                     let silence = timeline.place(buffer.at, frames, now);
-                    self.silence(silence, &mut speech, &mut audio_ok);
-                    self.audio(&converted, &mut speech, &mut audio_ok);
+                    self.silence(silence, &mut speech, &mut audio_ok, recording_dictation);
+                    if in_dictation && !recording_dictation {
+                        muted.clear();
+                        muted.resize(converted.len(), 0.0);
+                        self.audio(&muted, &mut speech, &mut audio_ok, false);
+                    } else {
+                        self.audio(&converted, &mut speech, &mut audio_ok, recording_dictation);
+                    }
                 }
                 Ok(Feed::Paused(at)) => {
+                    // Dropping the tap closes dictation's stream cleanly.
+                    let _ = dictation_tap.take();
                     let silence = timeline.finish(at);
-                    self.silence(silence, &mut speech, &mut audio_ok);
-                    self.settle(&mut speech, &mut audio_ok);
+                    self.silence(silence, &mut speech, &mut audio_ok, recording_dictation);
+                    self.settle(&mut speech, &mut audio_ok, recording_dictation);
+                    recording_dictation = false;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             let silence = timeline.tick(self.clock.now());
-            self.silence(silence, &mut speech, &mut audio_ok);
+            self.silence(silence, &mut speech, &mut audio_ok, recording_dictation);
         }
+        drop(dictation_tap);
         if let Some(&stop) = self.stop_at.get() {
             let silence = timeline.finish(stop);
-            self.silence(silence, &mut speech, &mut audio_ok);
+            self.silence(silence, &mut speech, &mut audio_ok, recording_dictation);
         }
         if let Some(speech) = &mut speech {
             let chunks = speech.finish();
-            self.send_chunks(chunks);
+            self.send_chunks(chunks, recording_dictation);
         }
         if let Err(error) = self.writer.finish() {
             report(
@@ -208,13 +269,44 @@ impl TrackWorker {
         frames_to_duration(timeline.written(), opus_file::RATE)
     }
 
-    /// The recording paused: store the speech so far and put the audio on
-    /// disk. The VAD carries on from here when the recording resumes.
-    fn settle(&mut self, speech: &mut Option<SpeechPath>, audio_ok: &mut bool) {
+    fn drain_control(
+        &self,
+        dictation_tap: &mut Option<SyncSender<Feed>>,
+        recording_dictation: &mut bool,
+        speech: &mut Option<SpeechPath>,
+    ) {
+        let Some(control) = &self.control else {
+            return;
+        };
+        loop {
+            match control.try_recv() {
+                Ok(MicControl::StartDictation { sink }) => {
+                    self.settle_speech(speech, *recording_dictation);
+                    *dictation_tap = Some(sink);
+                    *recording_dictation = self.record_dictation.load(Ordering::Relaxed);
+                }
+                Ok(MicControl::StopDictation) => {
+                    if dictation_tap.take().is_some() {
+                        self.settle_speech(speech, *recording_dictation);
+                        *recording_dictation = false;
+                    }
+                }
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
+    fn settle_speech(&self, speech: &mut Option<SpeechPath>, dictation: bool) {
         if let Some(speech) = speech {
             let chunks = speech.settle();
-            self.send_chunks(chunks);
+            self.send_chunks(chunks, dictation);
         }
+    }
+
+    /// The recording paused: store the speech so far and put the audio on
+    /// disk. The VAD carries on from here when the recording resumes.
+    fn settle(&mut self, speech: &mut Option<SpeechPath>, audio_ok: &mut bool, dictation: bool) {
+        self.settle_speech(speech, dictation);
         if *audio_ok && let Err(error) = self.writer.flush() {
             *audio_ok = false;
             report(
@@ -224,7 +316,13 @@ impl TrackWorker {
         }
     }
 
-    fn silence(&mut self, mut frames: u64, speech: &mut Option<SpeechPath>, audio_ok: &mut bool) {
+    fn silence(
+        &mut self,
+        mut frames: u64,
+        speech: &mut Option<SpeechPath>,
+        audio_ok: &mut bool,
+        dictation: bool,
+    ) {
         let block = vec![
             0f32;
             usize::try_from(SILENCE_BLOCK).unwrap_or(0)
@@ -233,13 +331,19 @@ impl TrackWorker {
         while frames > 0 {
             let n = frames.min(SILENCE_BLOCK);
             let samples = usize::try_from(n).unwrap_or(0) * usize::from(self.channels.get());
-            self.audio(&block[..samples], speech, audio_ok);
+            self.audio(&block[..samples], speech, audio_ok, dictation);
             frames -= n;
         }
     }
 
     /// Writes 48 kHz track-format samples and feeds the VAD.
-    fn audio(&mut self, samples: &[f32], speech: &mut Option<SpeechPath>, audio_ok: &mut bool) {
+    fn audio(
+        &mut self,
+        samples: &[f32],
+        speech: &mut Option<SpeechPath>,
+        audio_ok: &mut bool,
+        dictation: bool,
+    ) {
         if samples.is_empty() {
             return;
         }
@@ -252,17 +356,20 @@ impl TrackWorker {
         }
         if let Some(speech) = speech {
             let chunks = speech.feed(samples, usize::from(self.channels.get()));
-            self.send_chunks(chunks);
+            self.send_chunks(chunks, dictation);
         }
     }
 
-    fn send_chunks(&self, chunks: Result<Vec<SpeechChunk>, BoxError>) {
+    fn send_chunks(&self, chunks: Result<Vec<SpeechChunk>, BoxError>, dictation: bool) {
+        let dictation = dictation && self.source == Source::Mic;
         match chunks {
             Ok(chunks) => {
                 for chunk in chunks {
                     // The transcriber only goes away if it failed to start;
                     // the audio is still being saved.
-                    let _ = self.chunks.send(chunk);
+                    let _ = self
+                        .chunks
+                        .send(TranscribeJob::Meeting { chunk, dictation });
                 }
             }
             Err(error) => report(
@@ -363,46 +470,67 @@ pub(crate) fn to_track_format(
 /// The transcriber thread: one model for both tracks, chunks in order.
 /// Each segment is committed as soon as it is produced (D14). `load` builds
 /// the model here, so its load time does not hold up the recording start.
-pub fn transcribe(
+pub(crate) fn transcribe(
     store: &Store,
     meeting: MeetingId,
     load: impl FnOnce() -> Result<Box<dyn Transcriber>, BoxError>,
-    chunks: &Receiver<SpeechChunk>,
+    chunks: &Receiver<TranscribeJob>,
     events: &SyncSender<Event>,
     clock: &MeetingClock,
 ) {
     let mut transcriber = match load() {
         Ok(transcriber) => transcriber,
         Err(error) => {
-            report(events, EngineError::Transcription(error.to_string()));
-            // Keep draining so track workers never notice.
-            for _ in chunks {}
+            let message = error.to_string();
+            report(events, EngineError::Transcription(message.clone()));
+            // Keep draining so track workers and dictation never hang.
+            for job in chunks {
+                if let TranscribeJob::Dictation { reply, .. } = job {
+                    let _ = reply.send(Err(message.clone()));
+                }
+            }
             return;
         }
     };
-    for chunk in chunks {
-        let transcript = match transcriber.transcribe(&chunk) {
-            Ok(transcript) => transcript,
-            Err(error) => {
-                report(events, EngineError::Transcription(error.to_string()));
-                continue;
+    for job in chunks {
+        match job {
+            TranscribeJob::Meeting { chunk, dictation } => {
+                let transcript = match transcriber.transcribe(&chunk) {
+                    Ok(transcript) => transcript,
+                    Err(error) => {
+                        report(events, EngineError::Transcription(error.to_string()));
+                        continue;
+                    }
+                };
+                let Some(line) = segment(&chunk, transcript) else {
+                    continue;
+                };
+                // Live latency: how long after the speech ended its text is stored.
+                log::debug!(
+                    "{} segment at {:.1} s, {:.2} s after its speech ended",
+                    chunk.source.name(),
+                    line.span.start.as_secs_f64(),
+                    clock.now().saturating_sub(line.span.end()).as_secs_f64()
+                );
+                let inserted = if dictation && chunk.source == Source::Mic {
+                    store.insert_dictation_segment(meeting, line.span, &line.text, &line.words)
+                } else {
+                    store.insert_segment(meeting, chunk.source, line.span, &line.text, &line.words)
+                };
+                match inserted {
+                    Ok(segment) => {
+                        let _ = events.send(Event::Segment(segment));
+                    }
+                    Err(error) => report(events, EngineError::Store(error.to_string())),
+                }
             }
-        };
-        let Some(line) = segment(&chunk, transcript) else {
-            continue;
-        };
-        // Live latency: how long after the speech ended its text is stored.
-        log::debug!(
-            "{} segment at {:.1} s, {:.2} s after its speech ended",
-            chunk.source.name(),
-            line.span.start.as_secs_f64(),
-            clock.now().saturating_sub(line.span.end()).as_secs_f64()
-        );
-        match store.insert_segment(meeting, chunk.source, line.span, &line.text, &line.words) {
-            Ok(segment) => {
-                let _ = events.send(Event::Segment(segment));
+            TranscribeJob::Dictation { chunk, reply } => {
+                let outcome = transcriber
+                    .transcribe(&chunk)
+                    .map(|t| t.text)
+                    .map_err(|e| e.to_string());
+                let _ = reply.send(outcome);
             }
-            Err(error) => report(events, EngineError::Store(error.to_string())),
         }
     }
 }

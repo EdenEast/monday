@@ -681,8 +681,20 @@ function DictationPage({ settings, models, change, openModels }: {
       <div className="field">
         <div>
           <strong>Microphone</strong>
-          <small>Dictation uses the Recording microphone: {settings.mic ?? "System default"}. It waits while a meeting records.</small>
+          <small>Dictation uses the Recording microphone: {settings.mic ?? "System default"}.</small>
         </div>
+      </div>
+      <div className="field">
+        <div>
+          <strong>Record dictation in meetings</strong>
+          <small>
+            When on, dictation during a meeting is recorded and labeled so you can filter it out.
+            When off, the meeting mutes your mic while you dictate.
+          </small>
+        </div>
+        <button type="button" className="toggle" role="switch" aria-label="Record dictation in meetings"
+          aria-checked={dictation.recordInMeeting}
+          onClick={() => change({ kind: "recordDictationInMeeting", on: !dictation.recordInMeeting })} />
       </div>
 
       <CleanupSection dictation={dictation} model={models.cleanup} change={change} openModels={openModels} />

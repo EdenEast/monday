@@ -54,18 +54,19 @@ use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::cleanup::Style;
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
-use crate::dictation::{self, Dictation, DictationError, DictationEvent};
+use crate::dictation::{self, AudioInput, Dictation, DictationError, DictationEvent};
 use crate::import;
 use crate::meeting::{
     MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, Span, SpeakerId, Track,
 };
 use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
-use crate::pipeline::{self, LocalModels, Models, PROGRESS_EVERY, ProcessError, TrackWorker};
+use crate::pipeline::{
+    self, LocalModels, MicControl, Models, PROGRESS_EVERY, ProcessError, TrackWorker, TranscribeJob,
+};
 use crate::redo::{self, Redo};
 use crate::rewrite::{self, RewriteEvent};
 use crate::store::{self, Store, StoreError};
-use crate::vad::SpeechChunk;
 use crate::word_list::Use;
 
 /// Queued commands. Commands are rare and handled quickly.
@@ -93,6 +94,10 @@ pub struct Config {
     /// Tidies dictations in this style once the cleanup model is
     /// downloaded. `None`, the default, pastes them as heard.
     pub cleanup: Option<Style>,
+    /// Whether dictation during a meeting is also recorded into the meeting's
+    /// mic track (labeled as dictation). `false`, the default, mutes the
+    /// meeting's mic track while dictating (#64).
+    pub record_dictation_in_meeting: bool,
 }
 
 /// Who writes meeting notes, and whether they are written without asking.
@@ -121,6 +126,7 @@ impl Config {
             notes: NotesSetup::default(),
             keep_speech_model: None,
             cleanup: None,
+            record_dictation_in_meeting: false,
         }
     }
 
@@ -157,6 +163,12 @@ impl Config {
     #[must_use]
     pub fn with_cleanup(mut self, cleanup: Option<Style>) -> Self {
         self.cleanup = cleanup;
+        self
+    }
+
+    #[must_use]
+    pub fn with_record_dictation_in_meeting(mut self, on: bool) -> Self {
+        self.record_dictation_in_meeting = on;
         self
     }
 
@@ -269,8 +281,8 @@ pub enum Command {
         note: NoteId,
         text: String,
     },
-    /// Listens to the microphone for dictation. Not while a meeting
-    /// records. Its outcome arrives as [`Event::Dictation`].
+    /// Listens to the microphone for dictation. Works while a meeting
+    /// records too (#64). Its outcome arrives as [`Event::Dictation`].
     StartDictation,
     /// Stops listening and turns what was said into text.
     StopDictation,
@@ -299,6 +311,9 @@ pub enum Command {
     /// them as heard. Without the cleanup model, dictations are pasted as
     /// heard either way.
     UseCleanup(Option<Style>),
+    /// Controls whether dictation during a meeting is recorded into the
+    /// meeting's mic track (labeled as dictation) or muted from it (#64).
+    RecordDictationInMeeting(bool),
 }
 
 /// Something that happened in the engine, in the order it happened.
@@ -586,6 +601,11 @@ struct Session {
     /// Where this meeting's speech and diarization run, fixed at start so
     /// the whole meeting uses one choice.
     compute: Compute,
+    /// Tells the mic track worker when dictation starts or stops (#64).
+    mic_control: Sender<MicControl>,
+    /// Shared transcriber channel so dictation during a meeting reuses the
+    /// loaded speech model (#64).
+    transcriber_tx: Sender<TranscribeJob>,
 }
 
 struct SessionThreads {
@@ -658,6 +678,8 @@ struct EngineThread {
     dictation: Option<Dictation>,
     /// Stops the latest rewrite.
     rewrite: Option<Arc<AtomicBool>>,
+    /// Shared with the active recording's mic track worker (#64).
+    record_dictation_in_meeting: Arc<AtomicBool>,
 }
 
 /// The model download running, or just finished.
@@ -718,6 +740,9 @@ impl EngineThread {
         )
         .map_err(|error| log::error!("could not start the dictation thread: {error}"))
         .ok();
+        let record_dictation_in_meeting = Arc::new(AtomicBool::new(
+            config.record_dictation_in_meeting,
+        ));
         Self {
             config,
             store,
@@ -732,6 +757,7 @@ impl EngineThread {
             notes_thread,
             dictation,
             rewrite: None,
+            record_dictation_in_meeting,
         }
     }
 
@@ -924,31 +950,62 @@ impl EngineThread {
                 self.use_cleanup(cleanup);
                 Ok(())
             }
+            Command::RecordDictationInMeeting(on) => {
+                self.config.record_dictation_in_meeting = on;
+                self.record_dictation_in_meeting
+                    .store(on, Ordering::Relaxed);
+                Ok(())
+            }
         }
     }
 
     /// Starts dictation, or command mode's instruction when `words` is
-    /// [`Use::Instruction`].
+    /// [`Use::Instruction`]. While a meeting records, taps its mic stream
+    /// (unless paused, when the mic is free) and reuses its speech model (#64).
     fn start_dictation(&self, words: Use) {
-        let refused = if self.recording.is_some() {
-            Some(DictationError::MeetingRecording)
-        } else if !self.missing_models().is_empty() {
-            Some(DictationError::ModelsMissing)
-        } else {
-            None
-        };
-        match refused {
-            Some(error) => self.emit(Event::Dictation(DictationEvent::Failed(error))),
-            None => self.dictate(dictation::Request::Start {
-                capture: self.config.capture.clone(),
-                speech: self.config.speech,
-                compute: self.config.compute,
-                cleanup: self.config.cleanup.filter(|_| {
-                    words == Use::Dictation && self.config.models.missing(Pack::Cleanup).is_empty()
-                }),
-                words,
-            }),
+        if !self.missing_models().is_empty() {
+            self.emit(Event::Dictation(DictationEvent::Failed(
+                DictationError::ModelsMissing,
+            )));
+            return;
         }
+        let (input, transcriber) = if let Some(session) = &self.recording {
+            let input = if session.clock.paused_at().is_some() {
+                AudioInput::Capture(self.config.capture.clone())
+            } else {
+                let (tap_tx, tap_rx) = mpsc::sync_channel(capture::QUEUE);
+                if session
+                    .mic_control
+                    .send(MicControl::StartDictation { sink: tap_tx })
+                    .is_err()
+                {
+                    self.emit(Event::Dictation(DictationEvent::Failed(
+                        DictationError::NoMic("the meeting microphone stopped".into()),
+                    )));
+                    return;
+                }
+                let control = session.mic_control.clone();
+                AudioInput::Tap {
+                    buffers: tap_rx,
+                    stop: Box::new(move || {
+                        let _ = control.send(MicControl::StopDictation);
+                    }),
+                }
+            };
+            (input, Some(session.transcriber_tx.clone()))
+        } else {
+            (AudioInput::Capture(self.config.capture.clone()), None)
+        };
+        self.dictate(dictation::Request::Start {
+            input,
+            speech: self.config.speech,
+            compute: self.config.compute,
+            transcriber,
+            cleanup: self.config.cleanup.filter(|_| {
+                words == Use::Dictation && self.config.models.missing(Pack::Cleanup).is_empty()
+            }),
+            words,
+        });
     }
 
     /// Rewrites on a thread of its own, which ends in one
@@ -1071,7 +1128,9 @@ impl EngineThread {
             .start(origin, Duration::ZERO, sinks.clone())
             .map_err(|error| EngineError::Capture(error.to_string()))?;
 
-        let (chunks, chunk_inbox) = mpsc::channel::<SpeechChunk>();
+        let (chunks, chunk_inbox) = mpsc::channel::<TranscribeJob>();
+        let (mic_control, mic_control_rx) = mpsc::channel::<MicControl>();
+        let mut mic_control_rx = Some(mic_control_rx);
         let stop_at = Arc::new(OnceLock::new());
         let mut workers = Vec::with_capacity(2);
         for (source, buffers) in [(Source::Mic, mic_buffers), (Source::System, system_buffers)] {
@@ -1098,12 +1157,14 @@ impl EngineThread {
                 events: self.events.clone(),
                 clock: clock.clone(),
                 stop_at: stop_at.clone(),
+                control: (source == Source::Mic).then(|| mic_control_rx.take()).flatten(),
+                record_dictation: self.record_dictation_in_meeting.clone(),
             };
             workers.push(spawn(&format!("track-{}", source.name()), move || {
                 worker.run()
             })?);
         }
-        drop(chunks);
+        let transcriber_tx = chunks;
 
         let (speech, compute) = (self.config.speech, self.config.compute);
         let transcriber = {
@@ -1143,6 +1204,8 @@ impl EngineThread {
                 notices,
             },
             compute,
+            mic_control,
+            transcriber_tx,
         })
     }
 
@@ -1158,6 +1221,8 @@ impl EngineThread {
             clock,
             threads,
             compute,
+            mic_control,
+            transcriber_tx,
             ..
         } = session;
         let ended_at = SystemTime::now();
@@ -1169,6 +1234,8 @@ impl EngineThread {
         // Closes the track channels; the workers drain them and finish.
         drop(capture);
         drop(sinks);
+        drop(mic_control);
+        drop(transcriber_tx);
         let state = self
             .store
             .set_state(meeting, &MeetingState::Processing { ended_at });
@@ -1206,10 +1273,19 @@ impl EngineThread {
     }
 
     fn resume(&mut self) -> Result<(), EngineError> {
-        let session = self.recording.as_mut().ok_or(EngineError::NotRecording)?;
-        let Some((origin, from)) = session.clock.resume_point() else {
+        let paused = self
+            .recording
+            .as_ref()
+            .ok_or(EngineError::NotRecording)?
+            .clock
+            .resume_point();
+        let Some((origin, from)) = paused else {
             return Ok(());
         };
+        // A dictation started while paused opened its own mic capture;
+        // cancel it before the meeting reopens the devices.
+        self.dictate(dictation::Request::Cancel);
+        let session = self.recording.as_mut().ok_or(EngineError::NotRecording)?;
         // If capture cannot start, the recording stays paused.
         let capture = session
             .source

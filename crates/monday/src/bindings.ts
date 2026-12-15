@@ -75,7 +75,12 @@ commandProvider: NotesChoice,
 /**
  * Who receives the selected text, when it leaves the device.
  */
-commandRecipient: string | null, };
+commandRecipient: string | null, 
+/**
+ * Records dictation into the meeting's mic track (labeled as dictation)
+ * while a meeting records (#64).
+ */
+recordInMeeting: boolean, };
 
 export type ExportFormat = "markdown" | "text";
 
@@ -411,7 +416,7 @@ progress: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -534,7 +539,11 @@ export type TranscriptRow = { "kind": "line", id: number, at: number, text: stri
  * "Me", the speaker's name, or "Remote" (Android: "Room") before speakers
  * are known.
  */
-name: string, } | { "kind": "pause", at: number, 
+name: string, 
+/**
+ * Spoken while dictating during the recording (#64).
+ */
+dictation: boolean, } | { "kind": "pause", at: number, 
 /**
  * `null` while still paused, or if the app stopped during it.
  */

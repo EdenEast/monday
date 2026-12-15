@@ -41,7 +41,7 @@ use crate::engine::Event;
 use crate::meeting::Source;
 use crate::memory;
 use crate::models::SpeechModel;
-use crate::pipeline::{self, Models, SpeechPath};
+use crate::pipeline::{self, Models, SpeechPath, TranscribeJob};
 use crate::store::Store;
 use crate::vad::SpeechChunk;
 use crate::word_list::Use;
@@ -104,13 +104,28 @@ impl fmt::Display for DictationError {
 
 impl std::error::Error for DictationError {}
 
+/// Where dictation gets its microphone audio.
+pub(crate) enum AudioInput {
+    /// Opens the microphone directly (outside a meeting, or while paused).
+    Capture(Arc<dyn CaptureSource>),
+    /// Taps the active recording's microphone stream (#64).
+    Tap {
+        buffers: Receiver<Feed>,
+        /// Notifies the mic track worker when dictation closes.
+        stop: Box<dyn FnOnce() + Send>,
+    },
+}
+
 /// Work for the dictation thread.
 pub(crate) enum Request {
-    /// Opens the microphone and listens until `Stop` or `Cancel`.
+    /// Opens the microphone (or taps the meeting's mic) and listens until
+    /// `Stop` or `Cancel`.
     Start {
-        capture: Arc<dyn CaptureSource>,
+        input: AudioInput,
         speech: SpeechModel,
         compute: Compute,
+        /// Reuses the active recording's transcriber thread when present (#64).
+        transcriber: Option<Sender<TranscribeJob>>,
         /// Tidies the text in this style; `None` leaves it as heard.
         cleanup: Option<Style>,
         /// Which rules of the word list apply.
@@ -268,19 +283,26 @@ impl Worker {
             };
             match request {
                 Request::Start {
-                    capture,
+                    input,
                     speech,
                     compute,
+                    transcriber,
                     cleanup,
                     words,
                 } => {
-                    let event =
-                        match self.dictate(capture.as_ref(), speech, compute, cleanup, words) {
-                            Ok(text) => DictationEvent::Done { text },
-                            Err(End::Cancelled) => DictationEvent::Cancelled,
-                            Err(End::Failed(error)) => DictationEvent::Failed(error),
-                            Err(End::Quit) => return,
-                        };
+                    let event = match self.dictate(
+                        input,
+                        speech,
+                        compute,
+                        transcriber.as_ref(),
+                        cleanup,
+                        words,
+                    ) {
+                        Ok(text) => DictationEvent::Done { text },
+                        Err(End::Cancelled) => DictationEvent::Cancelled,
+                        Err(End::Failed(error)) => DictationEvent::Failed(error),
+                        Err(End::Quit) => return,
+                    };
                     if self.model.is_some() || self.cleaner.is_some() {
                         self.last_used = Some(Instant::now());
                     }
@@ -321,22 +343,24 @@ impl Worker {
     /// One dictation, from opening the microphone to its text.
     fn dictate(
         &mut self,
-        source: &dyn CaptureSource,
+        input: AudioInput,
         speech_model: SpeechModel,
         compute: Compute,
+        transcriber: Option<&Sender<TranscribeJob>>,
         cleanup: Option<Style>,
         words: Use,
     ) -> Result<String, End> {
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|(model, runs_on, _)| (*model, *runs_on) != (speech_model, compute))
+        if transcriber.is_none()
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|(model, runs_on, _)| (*model, *runs_on) != (speech_model, compute))
         {
             self.model = None;
         }
-        let loading = self.model.is_none();
+        let loading = transcriber.is_none() && self.model.is_none();
         self.emit(DictationEvent::Listening { loading });
-        let mut mic = Mic::open(source).map_err(|e| End::Failed(DictationError::NoMic(e)))?;
+        let mut mic = Mic::open(input).map_err(|e| End::Failed(DictationError::NoMic(e)))?;
         let vad = self.models.vad(Source::Mic).map_err(|error| {
             End::Failed(DictationError::Transcription(format!(
                 "voice detection unavailable: {error}"
@@ -377,10 +401,10 @@ impl Worker {
                 Ok(Feed::Audio(buffer)) => {
                     level.add(&buffer.samples);
                     let chunks = speech.feed(&buffer)?;
-                    stopped = self.transcribe(chunks, &mut texts)?;
+                    stopped = self.transcribe(chunks, &mut texts, transcriber)?;
                 }
                 Ok(Feed::Paused(_)) | Err(RecvTimeoutError::Timeout) => {}
-                // The source ran out, as a replayed file does.
+                // The source ran out, as a replayed file or stopped meeting does.
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             if let Some(loudness) = level.due() {
@@ -396,11 +420,11 @@ impl Worker {
         for feed in mic.close() {
             if let Feed::Audio(buffer) = feed {
                 let chunks = speech.feed(&buffer)?;
-                self.transcribe(chunks, &mut texts)?;
+                self.transcribe(chunks, &mut texts, transcriber)?;
             }
         }
         let chunks = speech.finish()?;
-        self.transcribe(chunks, &mut texts)?;
+        self.transcribe(chunks, &mut texts, transcriber)?;
         // A cancel that came during the last chunk still wins.
         self.poll()?;
         log::info!(
@@ -489,62 +513,104 @@ impl Worker {
         &mut self,
         chunks: Vec<SpeechChunk>,
         texts: &mut Vec<String>,
+        shared: Option<&Sender<TranscribeJob>>,
     ) -> Result<bool, End> {
         let mut stopped = false;
         for chunk in chunks {
             stopped |= self.poll()?;
-            let Some((_, _, model)) = &mut self.model else {
-                return Err(End::Failed(DictationError::Transcription(
-                    "the speech model is not loaded".into(),
-                )));
+            let text = if let Some(tx) = shared {
+                let (reply_tx, reply_rx) = mpsc::channel();
+                tx.send(TranscribeJob::Dictation {
+                    chunk,
+                    reply: reply_tx,
+                })
+                .map_err(|_| {
+                    End::Failed(DictationError::Transcription(
+                        "the recording transcriber stopped".into(),
+                    ))
+                })?;
+                loop {
+                    match reply_rx.recv_timeout(POLL) {
+                        Ok(Ok(text)) => break text,
+                        Ok(Err(why)) => return Err(End::Failed(DictationError::Transcription(why))),
+                        Err(RecvTimeoutError::Timeout) => {
+                            stopped |= self.poll()?;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
+                            return Err(End::Failed(DictationError::Transcription(
+                                "the recording transcriber stopped".into(),
+                            )));
+                        }
+                    }
+                }
+            } else {
+                let Some((_, _, model)) = &mut self.model else {
+                    return Err(End::Failed(DictationError::Transcription(
+                        "the speech model is not loaded".into(),
+                    )));
+                };
+                model
+                    .transcribe(&chunk)
+                    .map_err(|e| End::Failed(DictationError::Transcription(e.to_string())))?
+                    .text
             };
-            let transcript = model
-                .transcribe(&chunk)
-                .map_err(|e| End::Failed(DictationError::Transcription(e.to_string())))?;
-            if !transcript.text.is_empty() {
-                texts.push(transcript.text);
+            if !text.is_empty() {
+                texts.push(text);
             }
         }
         Ok(stopped)
     }
 }
 
-/// The open microphone.
+/// The open microphone, or a tap on the meeting's microphone.
 struct Mic {
     capture: Option<Box<dyn Capture>>,
+    stop_tap: Option<Box<dyn FnOnce() + Send>>,
     buffers: Receiver<Feed>,
-    notices: Receiver<Notice>,
+    notices: Option<Receiver<Notice>>,
 }
 
 impl Mic {
-    fn open(source: &dyn CaptureSource) -> Result<Self, String> {
-        let (mic, buffers) = mpsc::sync_channel(capture::QUEUE);
-        let (system, ignored) = mpsc::sync_channel(capture::QUEUE);
-        let (notices, notice_inbox) = mpsc::channel();
-        // A source that cannot leave the system track out sends it audio
-        // anyway. Taking it keeps that source from waiting on a full queue.
-        thread::Builder::new()
-            .name("dictation-ignored".into())
-            .spawn(move || ignored.iter().for_each(drop))
-            .map_err(|e| e.to_string())?;
-        let sinks = Sinks {
-            mic,
-            system,
-            notices,
-        };
-        let capture = source
-            .start_mic(Instant::now(), sinks)
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            capture: Some(capture),
-            buffers,
-            notices: notice_inbox,
-        })
+    fn open(input: AudioInput) -> Result<Self, String> {
+        match input {
+            AudioInput::Capture(source) => {
+                let (mic, buffers) = mpsc::sync_channel(capture::QUEUE);
+                let (system, ignored) = mpsc::sync_channel(capture::QUEUE);
+                let (notices, notice_inbox) = mpsc::channel();
+                // A source that cannot leave the system track out sends it audio
+                // anyway. Taking it keeps that source from waiting on a full queue.
+                thread::Builder::new()
+                    .name("dictation-ignored".into())
+                    .spawn(move || ignored.iter().for_each(drop))
+                    .map_err(|e| e.to_string())?;
+                let sinks = Sinks {
+                    mic,
+                    system,
+                    notices,
+                };
+                let capture = source
+                    .start_mic(Instant::now(), sinks)
+                    .map_err(|e| e.to_string())?;
+                Ok(Self {
+                    capture: Some(capture),
+                    stop_tap: None,
+                    buffers,
+                    notices: Some(notice_inbox),
+                })
+            }
+            AudioInput::Tap { buffers, stop } => Ok(Self {
+                capture: None,
+                stop_tap: Some(stop),
+                buffers,
+                notices: None,
+            }),
+        }
     }
 
     /// Why the microphone is missing, if capture said so.
     fn missing(&self) -> Option<String> {
-        self.notices.try_iter().find_map(|notice| match notice {
+        let notices = self.notices.as_ref()?;
+        notices.try_iter().find_map(|notice| match notice {
             Notice::NoDevice {
                 source: Source::Mic,
                 reason,
@@ -553,8 +619,12 @@ impl Mic {
         })
     }
 
-    /// Closes the microphone. Yields what it captured before closing.
+    /// Closes the microphone (or ends the meeting tap). Yields what it
+    /// captured before closing.
     fn close(&mut self) -> impl Iterator<Item = Feed> + '_ {
+        if let Some(stop) = self.stop_tap.take() {
+            stop();
+        }
         if let Some(capture) = self.capture.take() {
             // Closing can wait for the capture thread, which can wait for
             // these buffers to be taken, so it closes on a thread of its own.

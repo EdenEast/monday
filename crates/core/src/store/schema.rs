@@ -166,4 +166,9 @@ ALTER TABLE segments ADD COLUMN heard TEXT;
 -- from the timed words, which keep what the model heard.
 ALTER TABLE segments ADD COLUMN edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1));
 ",
+    r"
+-- A mic line spoken while dictating during a meeting (#64). Kept in the
+-- transcript so it can be filtered, and skipped by notes and exports.
+ALTER TABLE segments ADD COLUMN dictation INTEGER NOT NULL DEFAULT 0 CHECK (dictation IN (0, 1));
+",
 ];
