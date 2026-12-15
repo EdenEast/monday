@@ -16,6 +16,17 @@ build:
 run: build
     ../../target/release/monday
 
+# Build Monday in debug mode
+[working-directory: 'crates/monday']
+build-debug:
+    npm install --no-audit --no-fund
+    npm run tauri -- build --debug --no-bundle -- --locked
+
+# Build Monday in debug mode and run it on your meetings
+[working-directory: 'crates/monday']
+run-debug: build-debug
+    ../../target/debug/monday
+
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"
 # Where `monday-cli` and its library go on the device.

@@ -10,10 +10,12 @@ publish = false
 
 [workspace]
 
-# Desktop runs `main.rs`; Android loads the library (ARCHITECTURE D6).
+# Desktop runs `main.rs` (`rlib`); Android loads the shared library (`cdylib`,
+# ARCHITECTURE D6). `staticlib` is only needed for iOS and otherwise packs
+# every dependency into a ~1.6 GB archive on every build.
 [lib]
 name = "monday_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -70,6 +72,15 @@ missing_panics_doc = "allow"
 # Tauri gives a command its arguments by value.
 needless_pass_by_value = "allow"
 
-# As in the root workspace: inference is far too slow unoptimised.
+# As in the root workspace: inference is far too slow unoptimised, and full
+# debug info across dependencies bloats `target/debug` by gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
+
+[profile.dev.package.monday-core]
+opt-level = 2
+debug = "line-tables-only"
