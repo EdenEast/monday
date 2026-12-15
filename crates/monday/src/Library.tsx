@@ -141,8 +141,8 @@ export function Library({
               </div>
               <div className="t"><span>{liveMeeting?.title ?? "Untitled meeting"}</span></div>
               <div className="m">
-                {liveMeeting && <><span>Started at {time(liveMeeting.startedAt)}</span><span>·</span></>}
-                <LiveTimer recording={overview.recording} /> so far
+                {liveMeeting && <span>Started at {time(liveMeeting.startedAt)}</span>}
+                <span><LiveTimer recording={overview.recording} /> so far</span>
               </div>
             </button>
           </>
@@ -243,10 +243,10 @@ function MeetingRow({ entry: { meeting, hits, notes }, overview, searching, sele
           {/* Without date headings a search result names its day. */}
           <span>{searching ? relativeDay(meeting.startedAt) : listWhen(meeting.startedAt)}</span>
           {searching && matches > 0
-            ? <><span>·</span><span>{matches} {matches === 1 ? "match" : "matches"}</span></>
-            : meeting.length !== null && <><span>·</span><span>{durationLabel(meeting.length)}</span></>}
-          {state && <><span>·</span><em data-state={meeting.state.kind}>{state}</em></>}
-          {meeting.tags.map((name) => <span key={name}>· #{name}</span>)}
+            ? <span>{matches} {matches === 1 ? "match" : "matches"}</span>
+            : meeting.length !== null && <span>{durationLabel(meeting.length)}</span>}
+          {state && <em data-state={meeting.state.kind}>{state}</em>}
+          {meeting.tags.map((name) => <span key={name}>#{name}</span>)}
         </div>
         {snippet !== undefined && <div className="snippet"><Snippet text={snippet} /></div>}
       </MenuContextTrigger>

@@ -1,39 +1,46 @@
 /* ---------- settings modal (Ledger) ---------- */
 .dialog.settings {
-  width: min(1120px, calc(100vw - 32px));
+  width: min(1040px, calc(100vw - 32px));
   height: min(720px, calc(100dvh - 48px));
   padding: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   background: var(--bg2);
   border: 1px solid var(--ln);
-  border-radius: 8px;
+  border-radius: 14px;
 }
+.dialog.settings .dialog-close { top: 20px; right: 14px; }
 .dialog.settings.ed {
   display: flex;
   flex-direction: column;
 }
 .dnav {
   background: var(--side);
-  padding: 20px 12px;
+  padding: 28px 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
   border-right: 1px solid var(--ln);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
+.dnav select { display: none; }
 .dnav h2 {
-  font: 600 20px var(--serif);
-  padding: 0 10px 12px;
+  font: 600 23px/1.2 var(--serif);
+  padding: 0 12px 14px;
   color: var(--t);
 }
 .dnav button {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
+  padding: 10px 12px;
+  scroll-margin: 6px;
   border: 0;
   border-radius: var(--rc);
   background: transparent;
@@ -43,12 +50,15 @@
 }
 .dnav button:hover { background: color-mix(in srgb, var(--bg2) 60%, transparent); color: var(--t); }
 .dnav button[aria-current="page"] {
-  background: var(--bg2);
-  color: var(--t);
-  box-shadow: 0 0 0 1px var(--ln);
+  background: var(--acs);
+  color: var(--ac);
+  font-weight: 620;
+  box-shadow: inset 3px 0 var(--ac);
 }
 .dbody {
-  padding: 26px 36px 30px;
+  padding: 28px 60px 36px 32px;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   overflow: auto;
   min-width: 0;
   background: var(--bg2);
@@ -58,19 +68,22 @@
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding-right: 34px;
+  padding-bottom: 18px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--ln);
 }
 .dbody h3 {
   overflow-wrap: anywhere;
-  font: 600 26px/1.2 var(--serif);
+  font: 600 28px/1.2 var(--serif);
   color: var(--t);
 }
 .dbody .sub {
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--ink-3);
-  margin: 3px 0 16px;
+  margin-top: 4px;
+  max-width: 68ch;
 }
-.choices { display: grid; gap: 8px; }
+.choices { margin-top: 16px; display: grid; gap: 8px; }
 .choice {
   position: relative;
   padding: 12px 14px;
@@ -85,7 +98,7 @@
 }
 .choice-head {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: 12px;
   cursor: pointer;
@@ -127,7 +140,7 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.choice-extra select { height: 32px; min-width: 190px; max-width: 100%; }
+.choice-extra select { height: 32px; min-width: min(190px, 100%); max-width: 100%; }
 .ollama-url-form input { flex: 1 1 180px; min-width: 0; height: 32px; font-size: 13.5px; }
 
 .field {
@@ -135,13 +148,15 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 18px;
-  padding: 13px 0;
-  border-top: 1px solid var(--line);
+  padding: 16px 0;
+  border-top: 1px solid color-mix(in srgb, var(--ln) 65%, transparent);
 }
-.dbody-head + .field { border-top: 0; padding-top: 4px; }
-.field strong { display: block; font-size: 14px; font-weight: 560; color: var(--ink); }
+.field > div { min-width: 0; }
+.dbody-head + .field { border-top: 0; }
+.field strong { display: block; font-size: 14px; font-weight: 600; color: var(--ink); }
 .field small { display: block; font-size: 13px; color: var(--ink-3); margin-top: 2px; }
-.field select { height: 34px; min-width: 210px; }
+.field select { height: 36px; max-width: 100%; text-overflow: ellipsis; }
+.field > select { width: 240px; }
 .field-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mic-test-field small b { font-weight: 560; color: var(--ink-2); }
 .mic-test-format { font-variant-numeric: tabular-nums; }
@@ -184,18 +199,17 @@
   background: var(--surface);
   color: var(--accent-ink);
   border-color: var(--accent-line);
-  box-shadow: var(--shadow);
   font-weight: 620;
 }
 :root[data-theme="dark"] .seg button[aria-pressed="true"] {
   background: var(--raised);
 }
 .rpreview {
-  margin-bottom: 14px;
-  padding: 14px 16px;
+  margin: 18px 0;
+  padding: 16px 18px;
   border-radius: var(--r-card);
-  background: var(--surface);
-  border: 1px solid var(--line-2);
+  background: var(--side);
+  border: 1px solid var(--ln);
 }
 .rpreview-lbl {
   font-size: 12px;
@@ -236,6 +250,7 @@
 }
 .reading-fields .field { padding: 11px 0; }
 
+.storage-note svg { flex: none; }
 .storage-note {
   margin-top: 14px;
   padding: 14px;
@@ -301,14 +316,11 @@
 
 
 /* Dictation settings */
-.settings-note { margin: 0 0 6px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.settings-note { margin: 14px 0 6px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
 .settings-group {
-  margin: 18px 0 0;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: var(--ink-3);
+  margin: 24px 0 8px;
+  font: 600 20px/1.25 var(--serif);
+  color: var(--t);
 }
 .settings-group + .field { border-top: 0; }
 .field.paste-apps-field {
@@ -556,15 +568,29 @@
 }
 .tgrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
   gap: 16px;
 }
 .tcard {
+  position: relative;
   border: 1px solid var(--ln);
   border-radius: 6px;
   overflow: hidden;
   background: var(--bg2);
   cursor: pointer;
+}
+.tcard > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tcard:has(input:focus-visible) {
+  outline: 2px solid var(--ac);
+  outline-offset: 3px;
 }
 .tcard:hover { border-color: var(--ctl); }
 .tcard.on {
@@ -591,7 +617,7 @@
   color: var(--t2);
   font-size: 12px;
 }
-.tfoot-act { font-size: 13px; }
+.tfoot-act { position: relative; font-size: 13px; }
 .radio {
   width: 18px;
   height: 18px;
@@ -647,6 +673,9 @@
   border-bottom: 1px solid var(--ln);
 }
 .edh h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 600 22px var(--serif);
   margin: 0;
   color: var(--t);
@@ -990,6 +1019,12 @@
     grid-template-columns: minmax(0, 1fr) auto 18px;
   }
   .tfoot .radio { order: 3; }
+  .edh { flex-wrap: wrap; padding: 12px; gap: 10px; }
+  .edh h2 { flex: 1 1 50%; font-size: 19px; }
+  .edh .sp { display: none; }
+  .edh .btn { padding-inline: 10px; }
+  .edh .btn.primary { flex: 1; }
+  .edc { padding: 16px; border: 0; overflow-wrap: anywhere; }
   .ed-split { grid-template-columns: minmax(0, 1fr); }
   .edp { display: none; }
 }

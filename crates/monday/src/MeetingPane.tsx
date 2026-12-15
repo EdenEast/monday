@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Menu, MenuContent, MenuItem, MenuSeparator } from "@ui-sdk/react/menu";
 import { AlignLeft, ChevronDown, ChevronUp, FileText, Mic, Pause, Play, Search, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
@@ -607,67 +608,52 @@ export function MeetingPane({
             max={notesMax}
             resize={(width) => setNotesLayout((layout) => ({ ...layout, width: clampNotesWidth(width) }))}
           />
-          <div className="side-dock-inner">
-            <div className="side-tabs" role="tablist" aria-label="Right panel">
+          <Tabs className="side-dock-inner" value={activeSideTab} onValueChange={(value) => { if (value) setSideTab(value); }}>
+            <TabsList className="side-tabs" aria-label="Right panel">
               {hasSearchHits && (
-                <button
-                  type="button"
-                  role="tab"
-                  className="side-tab"
-                  aria-selected={activeSideTab === "matches"}
-                  onClick={() => setSideTab("matches")}
-                >
+                <TabsTab className="side-tab" value="matches">
                   Matches <span className="n">{hits.length}</span>
-                </button>
+                </TabsTab>
               )}
               {hasNotesPanel && (
-                <button
-                  type="button"
-                  role="tab"
-                  className="side-tab"
-                  aria-selected={activeSideTab === "notes"}
-                  onClick={() => setSideTab("notes")}
-                >
+                <TabsTab className="side-tab" value="notes">
                   Notes {noteMatches > 0 && <span className="n">{noteMatches}</span>}
-                </button>
+                </TabsTab>
               )}
               {hasSpeakersPanel && (
-                <button
-                  type="button"
-                  role="tab"
-                  className="side-tab"
-                  aria-selected={activeSideTab === "speakers"}
-                  onClick={() => setSideTab("speakers")}
-                >
+                <TabsTab className="side-tab" value="speakers">
                   Speakers <span className="n">{speakers.length}</span>
-                </button>
+                </TabsTab>
               )}
-            </div>
-
-            {activeSideTab === "matches" && hasSearchHits && (
-              <div className="notes-body">
+            </TabsList>
+            {hasSearchHits && (
+              <TabsPanel keepMounted value="matches" className="notes-body">
                 <Matches hits={hits} lineById={lineById} active={active} otherMatchCount={otherMatchCount} openSource={openSource} />
-              </div>
+              </TabsPanel>
             )}
-            {activeSideTab === "notes" && hasNotesPanel && (
-              <NotesTabPanel {...notesProps} hideHeader />
+            {hasNotesPanel && (
+              <TabsPanel keepMounted value="notes" className="side-tab-content">
+                {activeSideTab === "notes" && <NotesTabPanel {...notesProps} hideHeader />}
+              </TabsPanel>
             )}
             {hasSpeakersPanel && (
-              <SpeakersPanel
-                speakers={speakers}
-                lines={lines}
-                end={detail.end}
-                lineById={lineById}
-                meeting={meeting.id}
-                playhead={playhead}
-                meetingPlayerVisible={showPlayer}
-                hidden={activeSideTab !== "speakers"}
-                embedded
-                openSource={openExampleSource}
-                run={run}
-              />
+              <TabsPanel value="speakers" className="side-tab-content" keepMounted>
+                <SpeakersPanel
+                  speakers={speakers}
+                  lines={lines}
+                  end={detail.end}
+                  lineById={lineById}
+                  meeting={meeting.id}
+                  playhead={playhead}
+                  meetingPlayerVisible={showPlayer}
+                  hidden={activeSideTab !== "speakers"}
+                  embedded
+                  openSource={openExampleSource}
+                  run={run}
+                />
+              </TabsPanel>
             )}
-          </div>
+          </Tabs>
         </div>
       )}
     </main>

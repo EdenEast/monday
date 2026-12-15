@@ -34,6 +34,15 @@ mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding:
 }
 
 /* ---------- shared controls ---------- */
+.tab:hover, .side-tab:hover { background: var(--sunk); color: var(--t); }
+.tab[aria-selected="true"], .side-tab[aria-selected="true"] {
+  color: var(--ac);
+  background: var(--bg2);
+  box-shadow: 0 0 0 1px var(--ln);
+  font-weight: 620;
+}
+.btn.idle { font-weight: 600; }
+
 .btn {
   display: inline-flex;
   align-items: center;

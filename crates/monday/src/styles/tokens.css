@@ -32,7 +32,7 @@
   --sp5: #2d6a3e;
 
   /* Typography & geometry */
-  --rc: 4px;
+  --rc: 6px;
   --serif: "Newsreader Variable", Georgia, serif;
   --sans: "Inter Variable", system-ui, -apple-system, sans-serif;
   --read-font: "Inter Variable", system-ui, -apple-system, sans-serif;
@@ -77,7 +77,7 @@
   --s5: var(--sp4); --s5-bg: color-mix(in srgb, var(--sp4) 14%, var(--bg2));
   --s6: var(--sp5); --s6-bg: color-mix(in srgb, var(--sp5) 14%, var(--bg2));
   --shadow: 0 8px 24px -10px rgba(0, 0, 0, .24);
-  --r-card: 6px;
+  --r-card: 9px;
   --r-ctl: var(--rc);
 
   color-scheme: light;

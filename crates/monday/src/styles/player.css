@@ -8,7 +8,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 12px 32px;
+  padding: 12px 28px;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
   color: var(--t);
@@ -102,9 +102,10 @@
     display: grid;
     grid-template-columns: auto 1fr auto auto auto;
     padding: 0 16px 12px;
-    gap: 0 10px;
+    gap: 0 6px;
     align-items: center;
   }
+  .player-time { white-space: normal; text-wrap: balance; }
   /* Seek bar gets its own full-width row with 44px touch target so it never covers buttons. */
   .player-bar .scrub {
     grid-column: 1 / -1;
@@ -113,6 +114,7 @@
   }
   .player-speed {
     height: 44px;
-    min-width: 44px;
+    min-width: 76px;
+    padding-inline: 5px;
   }
 }

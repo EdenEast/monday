@@ -1,3 +1,4 @@
+import { DialogTitle } from "@ui-sdk/react/dialog";
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import {
   allThemesOf,
@@ -108,17 +109,9 @@ export function AppearancePage({
               <div
                 key={theme.id}
                 className={on ? "tcard on" : "tcard"}
-                role="radio"
-                aria-checked={on}
-                tabIndex={0}
-                onClick={() => selectTheme(theme)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    selectTheme(theme);
-                  }
-                }}
               >
+                <input type="radio" name={`theme-${base}`} aria-label={theme.name}
+                  checked={on} onChange={() => selectTheme(theme)} />
                 <ThemeMini tokens={theme.tokens} />
                 <div className="tfoot">
                   <span className="radio" aria-hidden="true" />
@@ -129,8 +122,7 @@ export function AppearancePage({
                   <button
                     type="button"
                     className="link-btn tfoot-act"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    onClick={() => {
                       if (theme.builtIn) startDuplicate(theme);
                       else openEditor({ ...theme, tokens: { ...theme.tokens } }, false);
                     }}
@@ -268,7 +260,7 @@ export function ThemeEditorView({
     <div className="theme-editor">
       <div className="edh">
         <button type="button" className="link-btn" onClick={onCancel}>‹ Appearance</button>
-        <h2>{isNew ? "New theme" : `Edit ${initial.name}`}</h2>
+        <DialogTitle>{isNew ? "New theme" : `Edit ${initial.name}`}</DialogTitle>
         <span className="sp" />
         <button type="button" className="link-btn" onClick={() => exportThemeFile({ ...initial, name: name.trim() || initial.name, tokens })}>
           Export file
@@ -281,6 +273,7 @@ export function ThemeEditorView({
         <div className="edc">
           <label htmlFor="theme-name-input">Name</label>
           <input
+            autoFocus
             id="theme-name-input"
             className="ed-name"
             value={name}

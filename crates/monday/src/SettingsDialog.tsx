@@ -103,10 +103,28 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   const visibleNav = navItems.filter((item) => !(overview.settings.mobile && item.desktopOnly));
   const activeTab: SettingsTab = visibleNav.some((item) => item.id === tab) ? tab : "notes";
 
+  const currentSection = useRef<HTMLButtonElement>(null);
+  const sectionPicker = useRef<HTMLSelectElement>(null);
+  function sectionControl() {
+    return currentSection.current?.offsetWidth ? currentSection.current : sectionPicker.current;
+  }
+  function initialSectionFocus() {
+    const control = sectionControl();
+    if (control === sectionPicker.current && !document.activeElement?.matches(":focus-visible")) {
+      return control?.closest<HTMLElement>(".dialog");
+    }
+    return control;
+  }
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && open && !themeEditor) sectionControl()?.focus();
+    wasOpen.current = open;
+  }, [open, activeTab, themeEditor]);
+
   return (
     <Dialog open={open} onOpenChange={(wanted) => wanted ? setOpen(true) : requestLeave({ kind: "dialog" })}>
       <DialogBackdrop className="backdrop" />
-      <DialogContent className={themeEditor ? "dialog settings ed" : "dialog settings"} data-agent-hidden="">
+      <DialogContent initialFocus={initialSectionFocus} className={themeEditor ? "dialog settings ed" : "dialog settings"} data-agent-hidden="">
         {themeEditor ? (
           <ThemeEditorView
             initial={themeEditor.draft}
@@ -118,10 +136,20 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
           />
         ) : (
           <>
-            <nav className="dnav" aria-label="Settings sections">
+            <nav className="dnav" aria-label="Settings sections" onBlur={({ target, relatedTarget }) => {
+              // Resizing can hide the focused section button or picker.
+              if (!relatedTarget && !target.offsetWidth) sectionControl()?.focus();
+            }}>
               <DialogTitle>Settings</DialogTitle>
+              <select ref={sectionPicker} aria-label="Settings section" value={activeTab} onChange={({ currentTarget }) => {
+                const item = visibleNav[currentTarget.selectedIndex];
+                if (item) requestLeave({ kind: "tab", tab: item.id });
+              }}>
+                {visibleNav.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
               {visibleNav.map((item) => (
                 <button key={item.id} type="button"
+                  ref={activeTab === item.id ? currentSection : undefined}
                   aria-current={activeTab === item.id ? "page" : undefined}
                   onClick={() => requestLeave({ kind: "tab", tab: item.id })}>
                   {item.icon}
@@ -130,7 +158,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
               ))}
             </nav>
 
-            <div className="dbody">
+            <div className="dbody" key={activeTab}>
               {open && (
                 editing !== undefined && activeTab === "templates" ? (
                   <TemplateEditor template={editing} setDirty={setDirty}

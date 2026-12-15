@@ -95,6 +95,7 @@ function NotesSurface({
   const writtenWith = listed(notes?.template);
   const template = (listed(pickedTemplate) ?? writtenWith)?.id ?? settings.template;
   const configured = notesConfigured(settings);
+  const showSetup = !notes && !writing && canWriteNotes && !configured;
   const recipient = settings.recipient;
   const notesAction = recipient !== null ? `Send to ${providerName(settings.choice)}` : notes ? "Rewrite notes" : "Write notes";
   const writeNotes = () => run(api.writeNotes(meeting.id, settings.choice, template));
@@ -149,6 +150,12 @@ function NotesSurface({
               </div>
             )}
 
+            {showSetup && (
+              <div className="notes-intro">
+                <h3>Meeting notes</h3>
+                <p>Choose how to turn this transcript into a summary, decisions and action items.</p>
+              </div>
+            )}
             <div className="notes-tools">
               {writing ? (
                 <p role="status">Writing notes…</p>
@@ -174,7 +181,7 @@ function NotesSurface({
 
             {notes ? (
               <NotesContent notes={notes} speakers={detail.speakers} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
-            ) : (
+            ) : !writing && !showSetup && (
               <p className="notes-src notes-empty">
                 {meeting.state.kind === "processing"
                   ? "Notes are written after speakers are found."

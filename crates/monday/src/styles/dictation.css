@@ -8,11 +8,11 @@
 }
 .shell > .app { flex: 1; height: auto; }
 .topbar {
-  height: 52px;
+  height: 56px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   padding: 0 16px;
   background: var(--desk);
   border-bottom: 1px solid var(--ln);
@@ -51,15 +51,7 @@
   align-items: center;
   gap: 7px;
 }
-.tab:hover { color: var(--t); }
-.tab[aria-selected="true"] {
-  color: var(--t);
-  background: var(--bg2);
-  box-shadow: 0 0 0 1px var(--ln);
-}
 .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rec); }
-/* Under the top bar the list is headed "Meetings". */
-h2.brand-name { margin: 0; }
 
 .recstrip {
   flex: none;
@@ -151,9 +143,6 @@ h2.brand-name { margin: 0; }
 .privacy svg { flex: none; margin-top: 2px; }
 
 @media (max-width: 640px) {
-  .topbar { gap: 6px; padding: 0 6px 0 10px; }
-  .top-brand { font-size: 0; gap: 0; }
-  .tab { padding: 0 9px; font-size: 13px; }
   .recstrip { padding: 6px 10px; }
   .recstrip-title, .recstrip .btn.ghost { display: none; }
   .dpane { padding: 18px 16px; }

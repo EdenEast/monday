@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Download, Keyboard, Mic, Monitor, PanelRight, Pause, Settings as SettingsIcon } from "lucide-react";
 import appIcon from "../src-tauri/icons/icon.svg";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -263,12 +264,73 @@ export function App() {
   const hasSidePanel = showing === "meetings" && detail !== undefined && detail.meeting.id === shown && !isViewingLive;
   const sideOpen = hasSidePanel && (notesLayout.open ?? true);
 
-  return (
-    <div className={shellClass}>
+  const meetings = showing === "meetings" && (
+    <>
+      <Library
+        overview={overview}
+        query={query}
+        setQuery={search}
+        searchRef={searchRef}
+        tag={tag}
+        setTag={setTag}
+        results={results}
+        resultsFor={found.query}
+        open={open}
+        openLive={openLive}
+        openSettings={() => openSettings("notes")}
+        importFile={() => run(api.chooseImport())}
+        run={run}
+        started={() => setActive(undefined)}
+        dockRedundant={mainHasControls}
+        topBar={desktop}
+      />
+
+      <div className="main-col">
+        {banners}
+
+        {detail && detail.meeting.id === shown ? (
+          <MeetingPane
+            key={shown}
+            overview={overview}
+            detail={detail}
+            query={found.query}
+            terms={found.found.terms}
+            hits={hits}
+            noteMatches={noteMatches}
+            otherMatchCount={otherMatchCount}
+            active={active}
+            setActive={setActive}
+            run={run}
+            say={say}
+            openSettings={openSettings}
+            browse={() => setBrowsing(true)}
+            notesLayout={notesLayout}
+            setNotesLayout={setNotesLayout}
+            sideToggleRef={sideToggleRef}
+          />
+        ) : (
+          <main className="welcome-pane">
+            {shown === null && (
+              <WelcomeView
+                overview={overview}
+                startRecording={() => { setActive(undefined); run(api.startRecording()); }}
+                importFile={() => run(api.chooseImport())}
+                openRecordingSettings={() => openSettings("recording")}
+                openSettings={() => openSettings("notes")}
+                openDictation={desktop ? () => setArea("dictation") : undefined}
+              />
+            )}
+          </main>
+        )}
+      </div>
+    </>
+  );
+
+  const content = (
+    <>
       {desktop && (
         <TopBar
           area={showing}
-          setArea={setArea}
           overview={overview}
           hideRecord={isHome}
           hasSidePanel={hasSidePanel}
@@ -285,71 +347,20 @@ export function App() {
           open={() => { setArea("meetings"); openLive(); }} />
       )}
 
-      {showing === "dictation" ? (
-        <div className="dictation-col">
-          {banners}
-          <DictationArea overview={overview} run={run} openSettings={openSettings} />
-        </div>
+      {desktop && (
+        <TabsPanel value="dictation" className="dictation-col" keepMounted>
+          {showing === "dictation" && (
+            <>
+              {banners}
+              <DictationArea overview={overview} run={run} openSettings={openSettings} />
+            </>
+          )}
+        </TabsPanel>
+      )}
+      {desktop ? (
+        <TabsPanel value="meetings" className="app" data-view={view} keepMounted>{meetings}</TabsPanel>
       ) : (
-        <div className="app" data-view={view}>
-          <Library
-            overview={overview}
-            query={query}
-            setQuery={search}
-            searchRef={searchRef}
-            tag={tag}
-            setTag={setTag}
-            results={results}
-            resultsFor={found.query}
-            open={open}
-            openLive={openLive}
-            openSettings={() => openSettings("notes")}
-            importFile={() => run(api.chooseImport())}
-            run={run}
-            started={() => setActive(undefined)}
-            dockRedundant={mainHasControls}
-            topBar={desktop}
-          />
-
-          <div className="main-col">
-            {banners}
-
-            {detail && detail.meeting.id === shown ? (
-              <MeetingPane
-                key={shown}
-                overview={overview}
-                detail={detail}
-                query={found.query}
-                terms={found.found.terms}
-                hits={hits}
-                noteMatches={noteMatches}
-                otherMatchCount={otherMatchCount}
-                active={active}
-                setActive={setActive}
-                run={run}
-                say={say}
-                openSettings={openSettings}
-                browse={() => setBrowsing(true)}
-                notesLayout={notesLayout}
-                setNotesLayout={setNotesLayout}
-                sideToggleRef={sideToggleRef}
-              />
-            ) : (
-              <main className="welcome-pane">
-                {shown === null && (
-                  <WelcomeView
-                    overview={overview}
-                    startRecording={() => { setActive(undefined); run(api.startRecording()); }}
-                    importFile={() => run(api.chooseImport())}
-                    openRecordingSettings={() => openSettings("recording")}
-                    openSettings={() => openSettings("notes")}
-                    openDictation={desktop ? () => setArea("dictation") : undefined}
-                  />
-                )}
-              </main>
-            )}
-          </div>
-        </div>
+        <div className="app" data-view={view}>{meetings}</div>
       )}
 
       {importActions && (
@@ -388,14 +399,18 @@ export function App() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
+  return desktop ? (
+    <Tabs className={shellClass} value={showing} onValueChange={(value) => { if (value) setArea(value); }}>
+      {content}
+    </Tabs>
+  ) : <div className={shellClass}>{content}</div>;
 }
 
 /** The desktop app's top bar: Meetings and Dictation, recording status or idle Record, side panel toggle, and Settings. */
-function TopBar({ area, setArea, overview, hideRecord, hasSidePanel, sideOpen, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
+function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
   area: Area;
-  setArea: (area: Area) => void;
   overview: Overview;
   hideRecord: boolean;
   hasSidePanel: boolean;
@@ -408,9 +423,7 @@ function TopBar({ area, setArea, overview, hideRecord, hasSidePanel, sideOpen, t
 }) {
   const { recording, settings, models, starting } = overview;
   const tab = (id: Area, label: string, extra?: ReactNode) => (
-    <button type="button" className="tab" role="tab" aria-selected={area === id} onClick={() => setArea(id)}>
-      {label}{extra}
-    </button>
+    <TabsTab className="tab" value={id}>{label}{extra}</TabsTab>
   );
   const shortcut = settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null
     ? shortKeys(settings.record.keys)
@@ -421,10 +434,10 @@ function TopBar({ area, setArea, overview, hideRecord, hasSidePanel, sideOpen, t
         <img className="mark" src={appIcon} alt="" />
         Monday
       </span>
-      <nav className="tabs" role="tablist" aria-label="Areas">
+      <TabsList className="tabs" aria-label="Areas">
         {tab("meetings", "Meetings", recording && area !== "meetings" && <span className="tab-dot" title="A meeting is recording" />)}
         {tab("dictation", "Dictation")}
-      </nav>
+      </TabsList>
       <span className="sp" />
       {recording ? (
         <button type="button" className={recording.paused ? "status-badge paused" : "status-badge"}
