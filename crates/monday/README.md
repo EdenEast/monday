@@ -6,7 +6,7 @@ Only one copy can open a data folder at a time, so two engines cannot interrupt 
 
 ## Run on Windows
 
-You need Node.js 22.12+ (or 20.19+), WebView2 (part of Windows 11), and what the [main README](../../README.md#build) lists: Rust, the MSVC build tools and CMake. With [just](https://just.systems), `just run` from the repository root builds and starts it, and `just build` only builds it. Without it, from this folder:
+You need Node.js 22.12+ (or 20.19+), WebView2 (part of Windows 11), and what the [main README](../../README.md#build) lists: Rust, the MSVC build tools and CMake. With [just](https://just.systems), `just run` from the repository root builds and starts it, `just build` only builds it, and `just run-debug` / `just build-debug` do the same in debug mode. Without it, from this folder:
 
 ```powershell
 npm.cmd ci
