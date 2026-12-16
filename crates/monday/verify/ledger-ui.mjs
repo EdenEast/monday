@@ -126,8 +126,15 @@ try {
   const nightBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg2").trim());
   assert.equal(nightBg, "#1f1e1b");
 
+  // Picking a built-in dark theme other than Night applies its tokens at once.
+  const darkThemes = page.getByRole("radiogroup", { name: "Dark theme" });
+  await darkThemes.getByRole("radio", { name: "Sage" }).check();
+  const sageBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg2").trim());
+  assert.equal(sageBg, "#1b211e");
+  await darkThemes.getByRole("radio", { name: "Night" }).check();
+
   // 3. Duplicate Night into a custom theme, trigger a contrast warning, apply one-click fix, and save.
-  await page.locator(".appear-group").nth(1).getByRole("button", { name: "Duplicate" }).press("Enter");
+  await page.getByRole("button", { name: "Duplicate Night dark theme", exact: true }).press("Enter");
   await page.getByLabel("Name", { exact: true }).fill("Evening");
   // Set Accent to a dark colour on dark background so contrast fails.
   const hexInput = page.getByLabel("Accent hex colour");
@@ -141,7 +148,7 @@ try {
   assert.ok(await page.getByRole("button", { name: "Appearance", exact: true }).evaluate((el) => el === document.activeElement));
   const evening = page.getByRole("radio", { name: "Evening" });
   await evening.press("ArrowLeft");
-  assert.ok(await page.getByRole("radio", { name: "Night" }).isChecked());
+  assert.ok(await darkThemes.getByRole("radio", { name: "High contrast" }).isChecked());
   await page.keyboard.press("ArrowRight");
   assert.ok(await evening.isChecked());
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -207,7 +214,7 @@ try {
   await page.getByRole("option", { name: "Roadmap sync" }).waitFor();
 
   assert.deepEqual(errors, []);
-  console.log("Ledger UI passed: Paper/Night themes, Appearance & Theme Editor checks/fixes, Recording/Paused/Processing states, and phone layout.");
+  console.log("Ledger UI passed: built-in themes, Appearance & Theme Editor checks/fixes, Recording/Paused/Processing states, and phone layout.");
 } finally {
   await browser?.close();
   await server.close();

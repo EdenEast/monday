@@ -2,8 +2,9 @@
  * Ledger colour themes, contrast/distinctness checks, and Appearance preferences.
  *
  * Every colour in Monday comes from the active theme's tokens. Built-in themes
- * (Paper and Night) cannot be edited directly; duplicating one creates a user
- * theme stored locally in the webview alongside Reading preferences.
+ * (Paper, Night, and light and dark Sage, Sepia and High contrast) cannot be
+ * edited directly; duplicating one creates a user theme stored locally in the
+ * webview alongside Reading preferences.
  */
 
 export type ThemeBase = "light" | "dark";
@@ -144,7 +145,103 @@ export const NIGHT_THEME: ThemeDefinition = {
   },
 };
 
-export const BUILT_IN_THEMES: readonly ThemeDefinition[] = [PAPER_THEME, NIGHT_THEME];
+export const SAGE_LIGHT_THEME: ThemeDefinition = {
+  id: "sage-light",
+  name: "Sage",
+  base: "light",
+  builtIn: true,
+  tokens: {
+    bg2: "#fafbf7", desk: "#e3e8df", side: "#eff2eb", sunk: "#e3e8df",
+    t: "#18201b", t2: "#4f5a52", ln: "#c2cbbf", ctl: "#7a8279",
+    ac: "#2b5c48", aci: "#ffffff", acs: "#dfeae1",
+    rec: "#b8321f", reci: "#ffffff", ok: "#386d05", unk: "#717a73",
+    sp0: "#1f5575", sp1: "#8a4b12", sp2: "#634596", sp3: "#a3243f",
+    sp4: "#6b5d00", sp5: "#7d3a72",
+  },
+};
+
+export const SAGE_DARK_THEME: ThemeDefinition = {
+  id: "sage-dark",
+  name: "Sage",
+  base: "dark",
+  builtIn: true,
+  tokens: {
+    bg2: "#1b211e", desk: "#111513", side: "#171c19", sunk: "#292f2c",
+    t: "#e6ece4", t2: "#a7b1a8", ln: "#36403a", ctl: "#666f69",
+    ac: "#d4ec7a", aci: "#181715", acs: "#2a3527",
+    rec: "#f07d65", reci: "#181715", ok: "#8cc9a4", unk: "#8b948c",
+    sp0: "#9fc3f0", sp1: "#e5b47c", sp2: "#c3a8ef", sp3: "#e59ab4",
+    sp4: "#7fd1c8", sp5: "#e8a0e0",
+  },
+};
+
+export const SEPIA_LIGHT_THEME: ThemeDefinition = {
+  id: "sepia-light",
+  name: "Sepia",
+  base: "light",
+  builtIn: true,
+  tokens: {
+    bg2: "#f8f1e3", desk: "#e8dcc5", side: "#f0e7d5", sunk: "#e8dcc5",
+    t: "#2a2118", t2: "#5f5447", ln: "#cdbfa6", ctl: "#847866",
+    ac: "#1d5f6b", aci: "#ffffff", acs: "#dfe5da",
+    rec: "#b2301c", reci: "#ffffff", ok: "#2b6142", unk: "#7e7366",
+    sp0: "#4f5e00", sp1: "#8a4b12", sp2: "#634596", sp3: "#a3243f",
+    sp4: "#1f4f8a", sp5: "#2d6a3e",
+  },
+};
+
+export const SEPIA_DARK_THEME: ThemeDefinition = {
+  id: "sepia-dark",
+  name: "Sepia",
+  base: "dark",
+  builtIn: true,
+  tokens: {
+    bg2: "#231d17", desk: "#17130f", side: "#1d1813", sunk: "#312b24",
+    t: "#eee2cc", t2: "#b3a58e", ln: "#40372c", ctl: "#746a5c",
+    ac: "#7cc7cf", aci: "#181715", acs: "#2b3230",
+    rec: "#f07d65", reci: "#181715", ok: "#8cc9a4", unk: "#968a76",
+    sp0: "#c5dc6c", sp1: "#e5b47c", sp2: "#c3a8ef", sp3: "#e59ab4",
+    sp4: "#9fc3f0", sp5: "#96d4a3",
+  },
+};
+
+export const HIGH_CONTRAST_LIGHT_THEME: ThemeDefinition = {
+  id: "high-contrast-light",
+  name: "High contrast",
+  base: "light",
+  builtIn: true,
+  tokens: {
+    bg2: "#ffffff", desk: "#e6e6e6", side: "#f2f2f2", sunk: "#e6e6e6",
+    t: "#000000", t2: "#333333", ln: "#8a8a8a", ctl: "#808080",
+    ac: "#0037a8", aci: "#ffffff", acs: "#dbe6ff",
+    rec: "#b00020", reci: "#ffffff", ok: "#2b6142", unk: "#5c5c5c",
+    sp0: "#3d4800", sp1: "#7a3d00", sp2: "#55308a", sp3: "#8f1035",
+    sp4: "#0d4f4a", sp5: "#1f5a2e",
+  },
+};
+
+export const HIGH_CONTRAST_DARK_THEME: ThemeDefinition = {
+  id: "high-contrast-dark",
+  name: "High contrast",
+  base: "dark",
+  builtIn: true,
+  tokens: {
+    bg2: "#0a0a0a", desk: "#000000", side: "#121212", sunk: "#1b1b1b",
+    t: "#ffffff", t2: "#d0d0d0", ln: "#5a5a5a", ctl: "#5e5e5e",
+    ac: "#9cc0ff", aci: "#181715", acs: "#1c2a4a",
+    rec: "#ff8a75", reci: "#181715", ok: "#8cc9a4", unk: "#a8a8a8",
+    sp0: "#d8ef7a", sp1: "#ffc48a", sp2: "#d4bcff", sp3: "#ffadc8",
+    sp4: "#8ce6dc", sp5: "#a8e8b5",
+  },
+};
+
+/** Built-in themes in the order Appearance lists them; Paper and Night stay first as the defaults. */
+export const BUILT_IN_THEMES: readonly ThemeDefinition[] = [
+  PAPER_THEME, NIGHT_THEME,
+  SAGE_LIGHT_THEME, SAGE_DARK_THEME,
+  SEPIA_LIGHT_THEME, SEPIA_DARK_THEME,
+  HIGH_CONTRAST_LIGHT_THEME, HIGH_CONTRAST_DARK_THEME,
+];
 
 /** Extra candidate colours used when suggesting distinct speaker replacements. */
 const EXTRA_CANDIDATE_SPEAKERS = [
@@ -419,7 +516,7 @@ function validCustomTheme(raw: unknown): ThemeDefinition | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.id !== "string" || !obj.id.trim()) return null;
-  if (obj.id === PAPER_THEME.id || obj.id === NIGHT_THEME.id) return null;
+  if (BUILT_IN_THEMES.some((t) => t.id === obj.id)) return null;
   if (typeof obj.name !== "string" || !obj.name.trim()) return null;
   const base: ThemeBase = obj.base === "dark" ? "dark" : "light";
   const tokens = validTokens(obj.tokens);

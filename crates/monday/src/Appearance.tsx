@@ -122,6 +122,7 @@ export function AppearancePage({
                   <button
                     type="button"
                     className="link-btn tfoot-act"
+                    aria-label={`${theme.builtIn ? "Duplicate" : "Edit"} ${theme.name} ${theme.base} theme`}
                     onClick={() => {
                       if (theme.builtIn) startDuplicate(theme);
                       else openEditor({ ...theme, tokens: { ...theme.tokens } }, false);
