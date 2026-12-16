@@ -34,6 +34,7 @@ mod player;
 #[cfg(mobile)]
 mod recorder;
 mod settings;
+mod share;
 mod shell;
 #[cfg(desktop)]
 mod single_instance;
@@ -79,7 +80,7 @@ pub fn run() {
     }
     #[cfg(mobile)]
     {
-        builder = builder.plugin(recorder::init());
+        builder = builder.plugin(recorder::init()).plugin(share::init());
     }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -116,6 +117,7 @@ pub fn run() {
             commands::dismiss_import,
             commands::render,
             commands::save_meeting,
+            commands::share_meeting,
             commands::seek,
             commands::play_example,
             commands::back_to_meeting,

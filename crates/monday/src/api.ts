@@ -49,6 +49,8 @@ export const api = {
   render: (meeting: number, format: ExportFormat) => invoke<string>("render", { meeting, format }),
   /** The path saved to, or `null` if the dialog was closed. */
   saveMeeting: (meeting: number) => invoke<string | null>("save_meeting", { meeting }),
+  /** Phones only: opens the share sheet with the notes and transcript, and the recordings if `audio`. */
+  shareMeeting: (meeting: number, audio: boolean) => invoke<void>("share_meeting", { meeting, audio }),
   /** Plays the meeting normally, leaving any speaker example mode. */
   seek: (meeting: number, at: number, playing: boolean) => invoke<void>("seek", { meeting, at, playing }),
   /** Bounds and source are resolved from stored speech. `at` scrubs within the example. */

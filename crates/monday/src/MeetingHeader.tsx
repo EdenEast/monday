@@ -94,6 +94,7 @@ export function MeetingHeader({
             mobile={overview.settings.mobile}
             onCopy={(fmt) => run(copy(fmt))}
             onSave={() => run(save())}
+            onShare={(audio) => run(api.shareMeeting(meeting.id, audio))}
             onRename={() => setRenaming(true)}
             onRedo={(kind) => setAsking(kind)}
             onClose={close}
@@ -204,6 +205,7 @@ export function MeetingHeader({
                 mobile={overview.settings.mobile}
                 onCopy={(fmt) => run(copy(fmt))}
                 onSave={() => run(save())}
+            onShare={(audio) => run(api.shareMeeting(meeting.id, audio))}
                 onRename={() => setRenaming(true)}
                 onRedo={(kind) => setAsking(kind)}
                 onClose={close}
@@ -254,7 +256,7 @@ export function MeetingHeader({
 }
 
 function MeetingMoreMenu({
-  canExport, canRedo, deletable, mobile, onCopy, onSave, onRename, onRedo, onClose, onDelete,
+  canExport, canRedo, deletable, mobile, onCopy, onSave, onShare, onRename, onRedo, onClose, onDelete,
 }: {
   canExport: boolean;
   canRedo: boolean;
@@ -262,6 +264,8 @@ function MeetingMoreMenu({
   mobile: boolean;
   onCopy: (format: ExportFormat) => void;
   onSave: () => void;
+  /** Phones only: shares the notes and transcript, with the recordings if `audio`. */
+  onShare: (audio: boolean) => void;
   onRename: () => void;
   onRedo: (kind: Redo) => void;
   onClose: () => void;
@@ -273,6 +277,8 @@ function MeetingMoreMenu({
       if (value === "copy-markdown") onCopy("markdown");
       if (value === "copy-text") onCopy("text");
       if (value === "save") onSave();
+      if (value === "share") onShare(false);
+      if (value === "share-audio") onShare(true);
       if (value === "retranscribe") onRedo("transcript");
       if (value === "speakers") onRedo("speakers");
       if (value === "close") onClose();
@@ -289,7 +295,12 @@ function MeetingMoreMenu({
             <MenuSeparator />
             <MenuItem value="copy-markdown">Copy as Markdown</MenuItem>
             <MenuItem value="copy-text">Copy plain text</MenuItem>
-            {!mobile && <MenuItem value="save">Save as…</MenuItem>}
+            {mobile ? (
+              <>
+                <MenuItem value="share">Share notes and transcript…</MenuItem>
+                <MenuItem value="share-audio">Share with recordings…</MenuItem>
+              </>
+            ) : <MenuItem value="save">Save as…</MenuItem>}
           </>
         )}
         <MenuSeparator />

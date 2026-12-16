@@ -381,6 +381,36 @@ pub fn save_meeting(
     Ok(Some(path.display().to_string()))
 }
 
+/// Opens Android's share sheet with the meeting as Markdown, notes
+/// included, and its recordings too if `audio`. The desktop saves files
+/// with [`save_meeting`] instead, and the window offers this only on a
+/// phone.
+#[tauri::command(async)]
+pub fn share_meeting(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    meeting: u64,
+    audio: bool,
+) -> Answer<()> {
+    #[cfg(mobile)]
+    {
+        let loaded = load(&shell, meeting)?;
+        let tracks = if audio {
+            shell.read(|state| state.library.store().tracks(MeetingId::new(meeting)).map_err(text))?
+        } else {
+            Vec::new()
+        };
+        let cache = app.path().app_cache_dir().map_err(text)?;
+        app.state::<crate::share::Share>()
+            .meeting(&cache, &loaded, &tracks)
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, shell, meeting, audio);
+        Err("Sharing is only on phones. Use Save as… instead.".into())
+    }
+}
+
 /// Puts the player `at` ms into a meeting, playing or paused. The overview
 /// says where it is. This leaves any speaker example mode.
 #[tauri::command(async)]
