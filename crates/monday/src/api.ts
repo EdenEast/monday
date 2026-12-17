@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
+  CalendarListing, Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
   PersonMeetingView, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 } from "./bindings";
 
@@ -16,6 +16,9 @@ export const api = {
   select: (meeting: number | null) => invoke<void>("select", { meeting }),
 
   startRecording: () => invoke<void>("start_recording"),
+  /** Starts recording with a pre-filled title and optional calendar event id (#33). */
+  startRecordingForEvent: (title: string, eventId: string | null) =>
+    invoke<void>("start_recording_for_event", { title, eventId }),
   stopRecording: () => invoke<void>("stop_recording"),
   dismissReminder: () => invoke<void>("dismiss_reminder"),
   pauseRecording: () => invoke<void>("pause_recording"),
@@ -109,6 +112,11 @@ export const api = {
   gpuProblem: () => invoke<string | null>("gpu_problem"),
   changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
   chooseExportFolder: () => invoke<void>("choose_export_folder"),
+  chooseCalendarFile: () => invoke<void>("choose_calendar_file"),
+  refreshCalendar: () => invoke<number>("refresh_calendar"),
+  /** Lists expanded calendar events overlapping `startMs..endMs` (UTC ms). */
+  calendarEvents: (startMs: number, endMs: number) =>
+    invoke<CalendarListing>("calendar_events", { startMs, endMs }),
   captureShortcut: (which: ShortcutName | null) => invoke<void>("capture_shortcut", { which }),
   recordShortcut: (which: ShortcutName, held: HeldKeys, code: string) =>
     invoke<void>("record_shortcut", { which, held, code }),

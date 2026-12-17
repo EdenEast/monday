@@ -8,9 +8,12 @@ publish.workspace = true
 
 [dependencies]
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+chrono-tz = "=0.10.4"
 cpal = "=0.18.2"
 dirs = "=6.0.0"
 hound = "=3.5.1"
+# Reads `.ics` calendars (with time zones and RRULE recurrence) to title meetings (#33).
+icalendar = { version = "=0.17.17", features = ["recurrence"] }
 log = "=0.4.35"
 ogg = "=0.9.2"
 opus = "=0.4.0"

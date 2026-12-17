@@ -1,9 +1,10 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
-import { AudioLines, BookA, Boxes, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Palette, Play, Square, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, Boxes, Calendar, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Palette, Play, Square, RefreshCw, Sparkles, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import { AppearancePage, ThemeEditorView } from "./Appearance";
+import { CalendarPage } from "./CalendarSettings";
 import type { CleanupStyle, Devices, MicReading, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
@@ -14,7 +15,7 @@ import { allThemesOf, NIGHT_THEME, PAPER_THEME, type AppearancePrefs, type Theme
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "models" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "calendar" | "models" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
 
 type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
 /** Where the person is going when they leave the template editor. */
@@ -22,6 +23,7 @@ type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: Setti
 
 const navItems: readonly NavItem[] = [
   { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
+  { id: "calendar", label: "Calendar", icon: <Calendar size={16} aria-hidden="true" />, desktopOnly: true },
   { id: "models", label: "Models", icon: <Boxes size={16} aria-hidden="true" /> },
   { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true },
   { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" /> },
@@ -214,6 +216,9 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, openThemeEd
 
   if (tab === "recording") {
     return <RecordingPage settings={settings} recording={recording !== null} change={change} run={run} />;
+  }
+  if (tab === "calendar") {
+    return <CalendarPage settings={settings} change={change} run={run} />;
   }
   if (tab === "models") {
     return <ModelsPage settings={settings} models={overview.models} change={change} run={run} />;

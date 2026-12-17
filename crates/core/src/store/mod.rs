@@ -333,7 +333,16 @@ impl Store {
             for line in import.segments {
                 let NewSegment { span, text, words } = line;
                 let heard = Heard { text, words };
-                insert_segment(&tx, &list, meeting, Source::System, *span, heard, None, false)?;
+                insert_segment(
+                    &tx,
+                    &list,
+                    meeting,
+                    Source::System,
+                    *span,
+                    heard,
+                    None,
+                    false,
+                )?;
             }
             Ok(())
         })();
@@ -648,6 +657,16 @@ impl Store {
             params![meeting, title],
         )?;
         found(changed, "meeting")
+    }
+
+    /// Sets a meeting's title only when it is still untitled. Returns `true`
+    /// if the title was written, leaving a manual title untouched.
+    pub fn rename_meeting_if_untitled(&self, meeting: MeetingId, title: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE meetings SET title = ?2 WHERE id = ?1 AND title IS NULL",
+            params![meeting, title],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Adds a tag to a meeting, trimmed. A tag that differs from one in use
@@ -1291,7 +1310,16 @@ fn apply_relabels(
                     let text = join_words(words);
                     let heard = Heard { text: &text, words };
                     let speaker = speaker_id(*speaker)?;
-                    insert_segment(tx, fixes, meeting, Source::System, span, heard, speaker, false)?;
+                    insert_segment(
+                        tx,
+                        fixes,
+                        meeting,
+                        Source::System,
+                        span,
+                        heard,
+                        speaker,
+                        false,
+                    )?;
                 }
             }
         }

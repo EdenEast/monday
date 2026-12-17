@@ -5,6 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { api, on } from "./api";
 import { handleBack } from "./back";
 import type { Detail, Found, Hit, Models, Overview, People, SpeechModel } from "./bindings";
+import { CalendarArea, HomeCalendarSection, UpNextButton } from "./Calendar";
+import { useCalendar } from "./useCalendar";
 import { DictationArea } from "./Dictation";
 import { Confirm } from "./Confirm";
 import { ImportStrip, isImportRunning } from "./Import";
@@ -24,8 +26,8 @@ const nothingFound: Found = { terms: [], meetings: [] };
 /** A search's results, with the text and tag they are for. */
 type Search = { query: string; tag: string | null; found: Found };
 
-/** The areas of the desktop app. Android has only meetings. */
-type Area = "meetings" | "people" | "dictation";
+/** The areas of the desktop app. Android has only meetings; Calendar is hidden when off. */
+type Area = "meetings" | "calendar" | "people" | "dictation";
 
 const areaKey = "monday.area";
 
@@ -33,7 +35,7 @@ const areaKey = "monday.area";
 function loadArea(): Area {
   try {
     const saved = localStorage.getItem(areaKey);
-    return saved === "dictation" || saved === "people" ? saved : "meetings";
+    return saved === "dictation" || saved === "people" || saved === "calendar" ? saved : "meetings";
   } catch {
     return "meetings";
   }
@@ -227,10 +229,33 @@ export function App() {
     return () => { delete window.__mondayBack; };
   }, []);
 
-  if (!overview) return null;
   // Only the desktop app dictates, so only it has areas.
-  const desktop = !overview.settings.mobile;
-  const showing: Area = desktop ? area : "meetings";
+  const desktop = !overview?.settings.mobile;
+  const cal = useCalendar({
+    overview,
+    desktop,
+    active: desktop && area === "calendar",
+    onShowCalendar: () => setArea("calendar"),
+    onShowMeetings: () => {
+      setActive(undefined);
+      setBrowsing(false);
+      setArea("meetings");
+    },
+    onStartRecording: (title, eventId) => {
+      run(api.startRecordingForEvent(title, eventId));
+    },
+  });
+
+  // If the calendar is turned off while on the Calendar tab, return to Meetings.
+  useEffect(() => {
+    if (overview && area === "calendar" && !cal.configured) {
+      setArea("meetings");
+    }
+  }, [area, cal.configured, overview]);
+
+  if (!overview) return null;
+  const hasCalendarTab = desktop && cal.configured;
+  const showing: Area = !desktop ? "meetings" : (area === "calendar" && !hasCalendarTab ? "meetings" : area);
 
   function open(meeting: number) {
     setBrowsing(false);
@@ -303,8 +328,14 @@ export function App() {
   const isPaused = overview.recording?.paused === true;
   const isHome = showing === "meetings" && shown === null && !isRecording;
   const shellClass = isRecording ? (isPaused ? "shell paused" : "shell recording") : "shell";
-  const hasSidePanel = showing === "meetings" && detail !== undefined && detail.meeting.id === shown && !isViewingLive;
-  const sideOpen = hasSidePanel && (notesLayout.open ?? true);
+  const hasMeetingSide = showing === "meetings" && detail !== undefined && detail.meeting.id === shown && !isViewingLive;
+  const hasCalendarSide = showing === "calendar" && cal.configured;
+  const hasSidePanel = hasMeetingSide || hasCalendarSide;
+  const sideOpen = hasMeetingSide ? (notesLayout.open ?? true) : (hasCalendarSide ? cal.sideOpen : false);
+  const toggleSide = () => {
+    if (showing === "calendar") cal.setSideOpen((v) => !v);
+    else setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }));
+  };
 
   const meetings = showing === "meetings" && (
     <>
@@ -370,6 +401,16 @@ export function App() {
                 openRecordingSettings={() => openSettings("recording")}
                 openSettings={() => openSettings("notes")}
                 openDictation={desktop ? () => setArea("dictation") : undefined}
+                calendar={hasCalendarTab && !isRecording ? (
+                  <HomeCalendarSection
+                    events={cal.todayEvents}
+                    todayIso={cal.todayIso}
+                    canStart={overview.models.ready && !overview.starting}
+                    onStartEvent={cal.startRecordingForEvent}
+                    onJumpEvent={cal.jumpToEvent}
+                    onOpenCalendar={cal.openToday}
+                  />
+                ) : undefined}
               />
             )}
           </main>
@@ -384,10 +425,26 @@ export function App() {
         <TopBar
           area={showing}
           overview={overview}
+          showCalendarTab={hasCalendarTab}
+          upNext={hasCalendarTab && showing !== "calendar" && !isHome ? (
+            <UpNextButton
+              events={cal.todayEvents}
+              todayIso={cal.todayIso}
+              sourceLabel={overview.settings.calendar.sourceLabel ?? "Calendar"}
+              isRecording={isRecording}
+              onLive={showing === "meetings" && isViewingLive}
+              canStart={overview.models.ready && !overview.starting}
+              onStartEvent={cal.startRecordingForEvent}
+              onJumpEvent={cal.jumpToEvent}
+              onOpenCalendar={cal.openToday}
+              onOpenLive={() => { setArea("meetings"); openLive(); }}
+            />
+          ) : undefined}
           hideRecord={isHome}
           hasSidePanel={hasSidePanel}
           sideOpen={sideOpen}
-          toggleSide={() => setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }))}
+          sideControlsId={showing === "calendar" ? "calendar-side-panel" : "meeting-side-panel"}
+          toggleSide={toggleSide}
           sideToggleRef={sideToggleRef}
           startRecording={() => { setArea("meetings"); setActive(undefined); run(api.startRecording()); }}
           openLive={() => { setArea("meetings"); openLive(); }}
@@ -399,6 +456,22 @@ export function App() {
           open={() => { setArea("meetings"); openLive(); }} />
       )}
 
+      {desktop && hasCalendarTab && (
+        <TabsPanel value="calendar" className="calendar-col" keepMounted>
+          {showing === "calendar" && (
+            <>
+              {banners}
+              <CalendarArea
+                overview={overview}
+                calendar={cal}
+                onOpenMeeting={(id) => { setArea("meetings"); open(id); }}
+                onOpenLive={() => { setArea("meetings"); openLive(); }}
+                onOpenSettings={() => openSettings("calendar")}
+              />
+            </>
+          )}
+        </TabsPanel>
+      )}
       {desktop && (
         <TabsPanel value="dictation" className="dictation-col" keepMounted>
           {showing === "dictation" && (
@@ -484,13 +557,16 @@ export function App() {
   ) : <div className={shellClass}>{content}</div>;
 }
 
-/** The desktop app's top bar: Meetings, People and Dictation, recording status or idle Record, side panel toggle, and Settings. */
-function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
+/** The desktop app's top bar: Meetings, Calendar, People and Dictation, recording status or idle Record, side panel toggle, and Settings. */
+function TopBar({ area, overview, showCalendarTab, upNext, hideRecord, hasSidePanel, sideOpen, sideControlsId, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
   area: Area;
   overview: Overview;
+  showCalendarTab: boolean;
+  upNext?: ReactNode;
   hideRecord: boolean;
   hasSidePanel: boolean;
   sideOpen: boolean;
+  sideControlsId: string;
   toggleSide: () => void;
   sideToggleRef: RefObject<HTMLButtonElement | null>;
   startRecording: () => void;
@@ -512,10 +588,12 @@ function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide
       </span>
       <TabsList className="tabs" aria-label="Areas">
         {tab("meetings", "Meetings", recording && area !== "meetings" && <span className="tab-dot" title="A meeting is recording" />)}
+        {showCalendarTab && tab("calendar", "Calendar")}
         {tab("people", "People")}
         {tab("dictation", "Dictation")}
       </TabsList>
       <span className="sp" />
+      {upNext}
       {recording ? (
         <button type="button" className={recording.paused ? "status-badge paused" : "status-badge"}
           onClick={openLive} title="Open the active recording">
@@ -536,7 +614,7 @@ function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide
           type="button"
           className={sideOpen ? "icon-btn panel-toggle on" : "icon-btn panel-toggle"}
           aria-label={sideOpen ? "Hide right panel" : "Show right panel"}
-          aria-controls="meeting-side-panel"
+          aria-controls={sideControlsId}
           aria-expanded={sideOpen}
           title={sideOpen ? "Hide right panel" : "Show right panel"}
           onClick={toggleSide}
@@ -551,7 +629,7 @@ function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide
   );
 }
 
-function WelcomeView({ overview, startRecording, openLive, importFile, browse, openRecordingSettings, openSettings, openDictation }: {
+function WelcomeView({ overview, startRecording, openLive, importFile, browse, openRecordingSettings, openSettings, openDictation, calendar }: {
   overview: Overview;
   startRecording: () => void;
   openLive: () => void;
@@ -562,6 +640,7 @@ function WelcomeView({ overview, startRecording, openLive, importFile, browse, o
   openSettings: () => void;
   /** Opens the Dictation area. Only the desktop app has one. */
   openDictation: (() => void) | undefined;
+  calendar?: ReactNode;
 }) {
   const { models, settings, recording } = overview;
   const { ready } = models;
@@ -583,7 +662,7 @@ function WelcomeView({ overview, startRecording, openLive, importFile, browse, o
       <button type="button" className="icon-btn welcome-settings" aria-label="Settings" title="Settings" onClick={openSettings}>
         <SettingsIcon size={16} aria-hidden="true" />
       </button>
-      <div className="welcome-in">
+      <div className={calendar ? "welcome-in has-calendar" : "welcome-in"}>
         <h1>{recording ? "Recording in progress" : "Ready to record"}</h1>
         <div className="welcome-acts">
           {recording ? (
@@ -604,6 +683,7 @@ function WelcomeView({ overview, startRecording, openLive, importFile, browse, o
           )}
         </div>
         {recordKeys && <p><kbd>{recordKeys}</kbd> from anywhere</p>}
+        {calendar}
         <div className="checks">
           <button type="button" className="check" onClick={openRecordingSettings} title="Choose microphone">
             <Mic size={16} aria-hidden="true" />

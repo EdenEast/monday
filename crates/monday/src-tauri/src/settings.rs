@@ -6,13 +6,15 @@
 //! loads. Saving writes a temporary file and renames it over the old one,
 //! so a crash never leaves half a file.
 
-use std::fs;
-use std::io;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
 use global_hotkey::hotkey::HotKey;
+use monday_core::calendar::{CalendarSource, url_host};
 use monday_core::capture::cpal::CpalSource;
 use monday_core::cleanup::Style;
 #[cfg(test)]
@@ -133,6 +135,139 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Where Monday reads calendar events from to name untitled meetings (#33).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum CalendarChoice {
+    #[default]
+    Off,
+    /// A local `.ics` file on this machine.
+    File,
+    /// An HTTPS `.ics` subscription link stored in `calendar-links.json`.
+    Url,
+}
+
+/// String wrapper whose `Debug` output is always `[redacted]`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretUrl(pub String);
+
+impl SecretUrl {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for SecretUrl {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for SecretUrl {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl fmt::Debug for SecretUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+/// Temporary store for calendar subscription links, kept out of `settings.json`
+/// until Monday has OS secret management (#33).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarLinks {
+    pub url: Option<String>,
+}
+
+impl fmt::Debug for CalendarLinks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CalendarLinks")
+            .field("url", &self.url.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
+}
+
+impl CalendarLinks {
+    pub fn has_url(&self) -> bool {
+        self.url.as_deref().is_some_and(|u| !u.trim().is_empty())
+    }
+
+    pub fn host(&self) -> Option<String> {
+        self.url.as_deref().and_then(url_host)
+    }
+
+    /// Reads the temporary calendar links file. Any problem is returned beside
+    /// empty links, so the app still starts.
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            Err(error) => {
+                return (
+                    Self::default(),
+                    Some(format!("could not read calendar links: {error}")),
+                );
+            }
+        };
+        match serde_json::from_str(&text) {
+            Ok(links) => (links, None),
+            Err(error) => (
+                Self::default(),
+                Some(format!(
+                    "calendar links file is damaged ({error}); ignoring it"
+                )),
+            ),
+        }
+    }
+
+    /// Writes `calendar-links.json` atomically, or removes it when no link is saved.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if !self.has_url() {
+            return match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            };
+        }
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        let temporary = path.with_extension("json.tmp");
+        let write_result = (|| -> io::Result<()> {
+            let mut options = OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                // Create with 0600 before writing secret bytes so other users
+                // on the machine never see the link even briefly.
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temporary)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()
+        })();
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temporary, path) {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
 /// Who writes meeting notes, or rewrites text in command mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
@@ -193,6 +328,9 @@ pub enum SettingsChange {
     Hotkey(Shortcut, String),
     Compute(Compute),
     ExportFolder(Option<PathBuf>),
+    Calendar(CalendarChoice),
+    CalendarFile(Option<PathBuf>),
+    CalendarUrl(SecretUrl),
     Notes(NotesChoice),
     OllamaUrl(String),
     OllamaModel(String),
@@ -254,6 +392,10 @@ pub struct Settings {
     /// Where each meeting is saved as Markdown once it is ready, such as an
     /// Obsidian vault. `None` saves nothing.
     pub export_folder: Option<PathBuf>,
+    /// Where calendar events come from to name untitled meetings (#33).
+    pub calendar: CalendarChoice,
+    /// Local `.ics` file used when `calendar` is `CalendarChoice::File`.
+    pub calendar_file: Option<PathBuf>,
     /// Who writes meeting notes.
     pub notes: NotesChoice,
     /// Writes notes as soon as a meeting is ready, when Ollama on this
@@ -334,6 +476,8 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             gpu: false,
             export_folder: None,
+            calendar: CalendarChoice::Off,
+            calendar_file: None,
             notes: NotesChoice::Off,
             auto_notes: false,
             notes_template: TemplateId::default().to_string(),
@@ -515,6 +659,26 @@ impl Settings {
         }
     }
 
+    /// The active calendar source for the engine (#33). Desktop only for v1.
+    pub fn calendar_source(&self, links: &CalendarLinks) -> CalendarSource {
+        if MOBILE {
+            return CalendarSource::Off;
+        }
+        match self.calendar {
+            CalendarChoice::Off => CalendarSource::Off,
+            CalendarChoice::File => self
+                .calendar_file
+                .clone()
+                .map_or(CalendarSource::Off, CalendarSource::File),
+            CalendarChoice::Url => links
+                .url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map_or(CalendarSource::Off, |u| CalendarSource::Url(u.to_owned())),
+        }
+    }
+
     /// Reads the settings. Any problem is returned beside the defaults, so
     /// the app still starts.
     pub fn load(path: &Path) -> (Self, Option<String>) {
@@ -619,6 +783,11 @@ pub fn normalize_ollama_url(raw: &str, mobile: bool) -> Option<String> {
 /// Where the settings live in a data folder.
 pub fn path(data_root: &Path) -> PathBuf {
     data_root.join("settings.json")
+}
+
+/// Where calendar subscription links live, separate from `settings.json` (#33).
+pub fn calendar_links_path(data_root: &Path) -> PathBuf {
+    data_root.join("calendar-links.json")
 }
 
 /// Parses a shortcut such as "Ctrl+Alt+R" for registration.
@@ -750,6 +919,8 @@ mod tests {
             theme: ThemeMode::Light,
             gpu: true,
             export_folder: Some(PathBuf::from("Notes/Meetings")),
+            calendar: CalendarChoice::File,
+            calendar_file: Some(PathBuf::from("work.ics")),
             notes: NotesChoice::Codex,
             auto_notes: true,
             notes_template: "standup".to_owned(),
@@ -1067,5 +1238,45 @@ mod tests {
             ),
             PasteWith::CtrlV
         );
+    }
+
+    #[test]
+    fn calendar_links_stay_separate_and_redacted() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings_file = path(dir.path());
+        let links_file = calendar_links_path(dir.path());
+        let secret = "https://calendar.example.com/private/secret-token.ics";
+
+        let links = CalendarLinks {
+            url: Some(secret.to_owned()),
+        };
+        assert!(!format!("{links:?}").contains("secret-token"));
+        assert_eq!(links.host().as_deref(), Some("calendar.example.com"));
+        links.save(&links_file).unwrap();
+
+        let settings = Settings {
+            calendar: CalendarChoice::Url,
+            ..Settings::default()
+        };
+        settings.save(&settings_file).unwrap();
+
+        let settings_json = fs::read_to_string(&settings_file).unwrap();
+        assert!(!settings_json.contains("secret-token"));
+        assert!(!settings_json.contains("calendar.example.com"));
+
+        let (loaded, problem) = CalendarLinks::load(&links_file);
+        assert_eq!(problem, None);
+        assert_eq!(loaded, links);
+
+        CalendarLinks::default().save(&links_file).unwrap();
+        assert!(!links_file.exists());
+
+        let change = SettingsChange::CalendarUrl(secret.into());
+        assert!(!format!("{change:?}").contains("secret-token"));
+        assert!(format!("{change:?}").contains("[redacted]"));
+
+        let view = crate::views::SettingChange::CalendarUrl { url: secret.into() };
+        assert!(!format!("{view:?}").contains("secret-token"));
+        assert!(format!("{view:?}").contains("[redacted]"));
     }
 }

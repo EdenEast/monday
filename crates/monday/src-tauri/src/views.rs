@@ -4,13 +4,15 @@
 //! Times are milliseconds. Ids are SQLite row ids, far below the 2^53 that
 //! JavaScript numbers hold exactly.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::dictation::{Dictated, Pill};
 use crate::hotkeys::ShortcutsMode;
 use crate::library;
 use crate::settings::{
-    self, NotesChoice, OverlayAt, PasteApp, PasteWith, SettingsChange, Shortcut,
+    self, CalendarChoice, NotesChoice, OverlayAt, PasteApp, PasteWith, SecretUrl, SettingsChange,
+    Shortcut,
 };
 use crate::state::AppState;
 use monday_core::audio::opus_file;
@@ -119,6 +121,8 @@ pub struct Recording {
     pub recorded: u64,
     /// Shows "Let people know you're recording" (#18).
     pub remind: bool,
+    /// Calendar event occurrence id if this recording was started from the calendar.
+    pub calendar_event_id: Option<String>,
 }
 
 /// Where the player is in a meeting. While it plays, `playhead` events say
@@ -445,12 +449,121 @@ pub struct Settings {
     pub cancel: ShortcutSetting,
     pub dictation: DictationSettings,
     pub notes: NotesSettings,
+    pub calendar: CalendarSettings,
     /// In percent.
     pub playback_speed: u16,
     /// A sound when a recording starts and stops.
     pub chimes: bool,
     /// "Let people know you're recording" when a recording starts.
     pub consent_reminder: bool,
+}
+
+/// How calendar events are read to title untitled meetings (#33).
+/// The raw subscription link is never sent back to the page.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct CalendarSettings {
+    pub choice: CalendarChoice,
+    /// True on desktop when a file or subscription link is actively configured.
+    pub configured: bool,
+    /// Short display label: file name or link host (never a full URL).
+    pub source_label: Option<String>,
+    pub file: Option<String>,
+    pub has_url: bool,
+    pub url_host: Option<String>,
+    pub status: Option<String>,
+    #[ts(type = "number | null")]
+    pub updated_at: Option<u64>,
+    pub error: Option<String>,
+    /// URL input validation or save error, separate from feed refresh errors.
+    pub url_error: Option<String>,
+    /// Incremented whenever the active source changes (including URL replacement).
+    #[ts(type = "number")]
+    pub source_seq: u64,
+    /// Session map of calendar occurrence id -> meeting id for recordings started from the calendar.
+    #[ts(type = "Record<string, number>")]
+    pub event_meetings: BTreeMap<String, u64>,
+}
+
+impl CalendarSettings {
+    fn from_state(state: &AppState) -> Self {
+        let cal = &state.calendar;
+        let source = state.settings.calendar_source(&cal.links);
+        let configured = !matches!(source, monday_core::calendar::CalendarSource::Off);
+        let source_label = match &source {
+            monday_core::calendar::CalendarSource::Off => None,
+            monday_core::calendar::CalendarSource::File(path) => path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            monday_core::calendar::CalendarSource::Url(_) => cal.links.host(),
+        };
+        Self {
+            choice: state.settings.calendar,
+            configured,
+            source_label,
+            file: state
+                .settings
+                .calendar_file
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            has_url: cal.links.has_url(),
+            url_host: cal.links.host(),
+            status: cal.status.clone(),
+            updated_at: cal.updated_at.map(unix_ms),
+            error: cal.feed_error.clone(),
+            url_error: cal.url_error.clone(),
+            source_seq: cal.source_seq,
+            event_meetings: cal
+                .event_meetings
+                .iter()
+                .map(|(event_id, meeting_id)| (event_id.clone(), meeting_id.get()))
+                .collect(),
+        }
+    }
+}
+
+/// One timed, non-cancelled calendar event instance for the UI (#33).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct CalendarEvent {
+    pub id: String,
+    pub title: String,
+    #[ts(type = "number")]
+    pub start_ms: u64,
+    #[ts(type = "number")]
+    pub end_ms: u64,
+}
+
+/// Expanded events for a requested time window.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct CalendarListing {
+    pub events: Vec<CalendarEvent>,
+    #[ts(type = "number | null")]
+    pub updated_at: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl CalendarListing {
+    pub fn from_core(listing: monday_core::calendar::CalendarListing) -> Self {
+        Self {
+            events: listing
+                .events
+                .into_iter()
+                .map(|event| CalendarEvent {
+                    id: event.id,
+                    title: event.title,
+                    start_ms: unix_ms(event.start),
+                    end_ms: unix_ms(event.end),
+                })
+                .collect(),
+            updated_at: listing.updated_at.map(unix_ms),
+            error: listing.error,
+        }
+    }
 }
 
 /// How dictated text is pasted, and what shows meanwhile.
@@ -818,6 +931,14 @@ pub enum SettingChange {
         on: bool,
     },
     ExportOff,
+    Calendar {
+        choice: CalendarChoice,
+    },
+    CalendarFileOff,
+    CalendarUrl {
+        #[ts(type = "string")]
+        url: SecretUrl,
+    },
     Notes {
         choice: NotesChoice,
     },
@@ -928,6 +1049,9 @@ impl From<SettingChange> for SettingsChange {
                 Self::Compute(if on { Compute::Gpu } else { Compute::Cpu })
             }
             SettingChange::ExportOff => Self::ExportFolder(None),
+            SettingChange::Calendar { choice } => Self::Calendar(choice),
+            SettingChange::CalendarFileOff => Self::CalendarFile(None),
+            SettingChange::CalendarUrl { url } => Self::CalendarUrl(url),
             SettingChange::Notes { choice } => Self::Notes(choice),
             SettingChange::OllamaUrl { url } => Self::OllamaUrl(url),
             SettingChange::OllamaModel { model } => Self::OllamaModel(model),
@@ -952,9 +1076,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::SpeechModel { speech } => Self::SpeechModel(speech.into()),
             SettingChange::Cleanup { on } => Self::Cleanup(on),
             SettingChange::CleanupStyle { style } => Self::CleanupStyle(style.into()),
-            SettingChange::RecordDictationInMeeting { on } => {
-                Self::RecordDictationInMeeting(on)
-            }
+            SettingChange::RecordDictationInMeeting { on } => Self::RecordDictationInMeeting(on),
         }
     }
 }
@@ -1015,6 +1137,7 @@ impl Overview {
                 paused: live.is_paused(),
                 recorded: ms(live.recorded()),
                 remind: state.settings.consent_reminder && !live.reminder_dismissed,
+                calendar_event_id: state.calendar.recording_event.clone(),
             }),
             processing: state
                 .processing
@@ -1187,6 +1310,7 @@ impl Settings {
                     })
                     .collect(),
             },
+            calendar: CalendarSettings::from_state(state),
             playback_speed: settings.playback_speed,
             chimes: settings.chimes,
             consent_reminder: settings.consent_reminder,

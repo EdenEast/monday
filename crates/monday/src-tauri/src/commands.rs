@@ -97,6 +97,12 @@ pub fn start_recording(shell: State<'_, Shell>) {
     shell.send(Command::StartRecording);
 }
 
+/// Starts recording with a pre-filled title and optional calendar event id (#33).
+#[tauri::command(async)]
+pub fn start_recording_for_event(shell: State<'_, Shell>, title: String, event_id: Option<String>) {
+    shell.start_recording_for_event(title, event_id);
+}
+
 #[tauri::command(async)]
 pub fn stop_recording(shell: State<'_, Shell>) {
     shell.send(Command::StopRecording);
@@ -434,7 +440,13 @@ pub fn share_meeting(
     {
         let loaded = load(&shell, meeting)?;
         let tracks = if audio {
-            shell.read(|state| state.library.store().tracks(MeetingId::new(meeting)).map_err(text))?
+            shell.read(|state| {
+                state
+                    .library
+                    .store()
+                    .tracks(MeetingId::new(meeting))
+                    .map_err(text)
+            })?
         } else {
             Vec::new()
         };
@@ -565,6 +577,45 @@ pub fn choose_export_folder(app: AppHandle) {
     }
     #[cfg(mobile)]
     drop(app);
+}
+
+/// Asks for a local `.ics` calendar file (#33). Desktop only.
+#[tauri::command(async)]
+pub fn choose_calendar_file(app: AppHandle) {
+    #[cfg(desktop)]
+    {
+        let chosen = app.clone();
+        file_dialog(&app)
+            .set_title("Choose a calendar file")
+            .add_filter("Calendar", &["ics"])
+            .pick_file(move |file| {
+                if let Some(file) = file.and_then(local) {
+                    let change = SettingsChange::CalendarFile(Some(file));
+                    chosen.state::<Shell>().change_setting(change);
+                }
+            });
+    }
+    #[cfg(mobile)]
+    drop(app);
+}
+
+/// Reloads the configured calendar source and waits for the result.
+#[tauri::command(async)]
+pub fn refresh_calendar(shell: State<'_, Shell>) -> Answer<usize> {
+    shell.refresh_calendar()
+}
+
+/// Returns expanded calendar events overlapping `start_ms..end_ms` (UTC ms).
+#[tauri::command(async)]
+pub fn calendar_events(
+    shell: State<'_, Shell>,
+    start_ms: u64,
+    end_ms: u64,
+) -> Answer<crate::views::CalendarListing> {
+    use std::time::{Duration, UNIX_EPOCH};
+    let start = UNIX_EPOCH + Duration::from_millis(start_ms);
+    let end = UNIX_EPOCH + Duration::from_millis(end_ms);
+    shell.calendar_events(start, end)
 }
 
 /// Starts waiting for a shortcut's new keys, or stops. No shortcut acts

@@ -1199,3 +1199,22 @@ fn rename_speakers_renames_across_meetings_and_can_be_undone() {
         [Some("Priya S.".to_owned()), Some("priya s.".to_owned())]
     );
 }
+
+#[test]
+fn rename_meeting_if_untitled_sets_once_and_keeps_manual_title() {
+    let (_dir, _data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+
+    assert!(store.rename_meeting_if_untitled(id, "Weekly Standup").unwrap());
+    assert_eq!(
+        store.meeting(id).unwrap().unwrap().title.as_deref(),
+        Some("Weekly Standup")
+    );
+
+    // Second call does not overwrite an existing title.
+    assert!(!store.rename_meeting_if_untitled(id, "Other Title").unwrap());
+    assert_eq!(
+        store.meeting(id).unwrap().unwrap().title.as_deref(),
+        Some("Weekly Standup")
+    );
+}

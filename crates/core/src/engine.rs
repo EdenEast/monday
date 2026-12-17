@@ -49,6 +49,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::Compute;
 use crate::audio::opus_file::{self, OpusWriter};
+use crate::calendar::{
+    CalendarCache, CalendarError, CalendarListing, CalendarSource, CalendarUpdate,
+};
 use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
 use crate::cleanup::Style;
@@ -88,6 +91,8 @@ pub struct Config {
     pub compute: Compute,
     /// Who writes meeting notes, and when. Defaults to nobody.
     pub notes: NotesSetup,
+    /// Calendar source used to title untitled meetings on finish (#33).
+    pub calendar: CalendarSource,
     /// How long dictation keeps its speech model loaded when unused;
     /// `None`, the default, keeps it loaded.
     pub keep_speech_model: Option<Duration>,
@@ -124,6 +129,7 @@ impl Config {
             speech: SpeechModel::default(),
             compute: Compute::Cpu,
             notes: NotesSetup::default(),
+            calendar: CalendarSource::Off,
             keep_speech_model: None,
             cleanup: None,
             record_dictation_in_meeting: false,
@@ -151,6 +157,12 @@ impl Config {
     #[must_use]
     pub fn with_notes(mut self, notes: NotesSetup) -> Self {
         self.notes = notes;
+        self
+    }
+
+    #[must_use]
+    pub fn with_calendar(mut self, calendar: CalendarSource) -> Self {
+        self.calendar = calendar;
         self
     }
 
@@ -183,6 +195,9 @@ impl Config {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     StartRecording,
+    /// Starts recording with an initial title already set (for example, from a
+    /// calendar event, #33). Blank titles behave like [`Self::StartRecording`].
+    StartRecordingTitled(String),
     StopRecording,
     /// Stops capturing without ending the meeting (#15). Nothing is
     /// captured, written or transcribed until `ResumeRecording`. Pausing a
@@ -429,6 +444,14 @@ pub enum Event {
     Dictation(DictationEvent),
     /// How a rewrite ended. Every `Rewrite` ends in exactly one.
     Rewrite(RewriteEvent),
+    /// A calendar refresh succeeded; `events` is the number of `VEVENT` entries.
+    CalendarRefreshed {
+        events: usize,
+    },
+    /// A calendar refresh or match failed. Messages never include the URL.
+    CalendarFailed {
+        error: String,
+    },
     /// Something failed. The engine keeps running.
     Error(EngineError),
 }
@@ -498,12 +521,37 @@ impl fmt::Display for EngineStopped {
 
 impl std::error::Error for EngineStopped {}
 
+/// Pending calendar listing returned by [`Engine::request_calendar_events`].
+///
+/// Dropping this handle marks the request cancelled so the calendar thread can
+/// skip it if it has not started yet.
+pub struct CalendarPending<T> {
+    rx: Receiver<Result<T, CalendarError>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl<T> CalendarPending<T> {
+    pub fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<Result<T, CalendarError>, mpsc::RecvTimeoutError> {
+        self.rx.recv_timeout(timeout)
+    }
+}
+
+impl<T> Drop for CalendarPending<T> {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Handle to the engine.
 ///
 /// Call [`Engine::shutdown`] to stop it. Dropping the handle also ends the
 /// engine, but does not wait for it.
 pub struct Engine {
     commands: SyncSender<Command>,
+    calendar: Sender<CalendarRequest>,
     thread: JoinHandle<()>,
     store: Store,
     config: Config,
@@ -528,12 +576,20 @@ impl Engine {
         import::remove_stale_scratch(&config.data_dir);
         let (commands, inbox) = mpsc::sync_channel(COMMAND_CAPACITY);
         let (events, outbox) = mpsc::sync_channel(EVENT_CAPACITY);
+        let (calendar, calendar_queue) = mpsc::channel();
+        let thread_calendar = calendar.clone();
         let thread_config = config.clone();
         let thread = thread::Builder::new()
             .name("monday-engine".into())
             .spawn(move || {
-                let mut engine =
-                    EngineThread::new(thread_config, engine_store, dictation_store, events);
+                let mut engine = EngineThread::new(
+                    thread_config,
+                    engine_store,
+                    dictation_store,
+                    events,
+                    thread_calendar,
+                    calendar_queue,
+                );
                 for meeting in recovery.unfinished {
                     engine.requeue(meeting);
                 }
@@ -542,6 +598,7 @@ impl Engine {
         Ok((
             Self {
                 commands,
+                calendar,
                 thread,
                 store,
                 config,
@@ -558,6 +615,38 @@ impl Engine {
     /// Read-only access to meetings and transcripts.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Reads calendar events from `source` from now on (#33). Queued directly
+    /// on the calendar thread so subsequent listings always see the new source.
+    pub fn use_calendar(&self, source: CalendarSource) {
+        let _ = self.calendar.send(CalendarRequest::Use(source));
+    }
+
+    /// Forces a reload of the configured calendar source (bypassing backoff)
+    /// and delivers the outcome on the returned channel.
+    pub fn refresh_calendar(&self) -> Receiver<Result<usize, CalendarError>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let _ = self.calendar.send(CalendarRequest::Refresh { reply });
+        rx
+    }
+
+    /// Requests expanded calendar events for `start..end` on the calendar
+    /// thread without blocking the caller while queuing.
+    pub fn request_calendar_events(
+        &self,
+        start: SystemTime,
+        end: SystemTime,
+    ) -> CalendarPending<CalendarListing> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _ = self.calendar.send(CalendarRequest::List {
+            start,
+            end,
+            cancelled: cancelled.clone(),
+            reply,
+        });
+        CalendarPending { rx, cancelled }
     }
 
     pub fn data_dir(&self) -> &DataDir {
@@ -579,9 +668,13 @@ impl Engine {
     /// payload if the engine thread panicked.
     pub fn shutdown(self) -> thread::Result<()> {
         let Self {
-            commands, thread, ..
+            commands,
+            calendar,
+            thread,
+            ..
         } = self;
         drop(commands);
+        drop(calendar);
         thread.join()
     }
 }
@@ -677,6 +770,8 @@ struct EngineThread {
     import: Option<ImportRun>,
     notes: Option<Sender<NotesRequest>>,
     notes_thread: Option<JoinHandle<()>>,
+    calendar: Option<Sender<CalendarRequest>>,
+    calendar_thread: Option<JoinHandle<()>>,
     /// `None` if its thread could not start.
     dictation: Option<Dictation>,
     /// Stops the latest rewrite.
@@ -708,12 +803,39 @@ enum NotesRequest {
     Ready(MeetingId),
 }
 
+/// Work for the calendar thread (#33).
+enum CalendarRequest {
+    /// Read calendar events from this source from now on.
+    Use(CalendarSource),
+    /// Populate or refresh the cache if stale, respecting backoff.
+    Warm,
+    /// Force a reload (bypassing backoff) and reply with the outcome.
+    Refresh {
+        reply: SyncSender<Result<usize, CalendarError>>,
+    },
+    /// Find the best-matching event title for a finished recording.
+    Match {
+        start: SystemTime,
+        end: SystemTime,
+        reply: SyncSender<Result<Option<String>, CalendarError>>,
+    },
+    /// List expanded events overlapping `start..end` for the calendar UI.
+    List {
+        start: SystemTime,
+        end: SystemTime,
+        cancelled: Arc<AtomicBool>,
+        reply: SyncSender<Result<CalendarListing, CalendarError>>,
+    },
+}
+
 impl EngineThread {
     fn new(
         config: Config,
         store: Store,
         dictation_store: Store,
         events: SyncSender<Event>,
+        calendar: Sender<CalendarRequest>,
+        calendar_queue: Receiver<CalendarRequest>,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let (notes, notes_queue) = mpsc::channel();
@@ -725,13 +847,22 @@ impl EngineThread {
                 .map_err(|error| log::error!("could not start the notes thread: {error}"))
                 .ok()
         };
+        let calendar_thread = {
+            let (source, events, cancel) =
+                (config.calendar.clone(), events.clone(), cancel.clone());
+            thread::Builder::new()
+                .name("monday-calendar".into())
+                .spawn(move || run_calendar(source, &calendar_queue, &events, &cancel))
+                .map_err(|error| log::error!("could not start the calendar thread: {error}"))
+                .ok()
+        };
         let (jobs, queue) = mpsc::channel();
         let processor = {
             let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
-            let notes = notes.clone();
+            let (notes, calendar) = (notes.clone(), calendar.clone());
             thread::Builder::new()
                 .name("monday-processor".into())
-                .spawn(move || run_processor(&config, &queue, &events, &cancel, &notes))
+                .spawn(move || run_processor(&config, &queue, &events, &cancel, &notes, &calendar))
                 .map_err(|error| log::error!("could not start the processor: {error}"))
                 .ok()
         };
@@ -743,9 +874,8 @@ impl EngineThread {
         )
         .map_err(|error| log::error!("could not start the dictation thread: {error}"))
         .ok();
-        let record_dictation_in_meeting = Arc::new(AtomicBool::new(
-            config.record_dictation_in_meeting,
-        ));
+        let record_dictation_in_meeting =
+            Arc::new(AtomicBool::new(config.record_dictation_in_meeting));
         Self {
             config,
             store,
@@ -758,6 +888,8 @@ impl EngineThread {
             import: None,
             notes: Some(notes),
             notes_thread,
+            calendar: Some(calendar),
+            calendar_thread,
             dictation,
             rewrite: None,
             record_dictation_in_meeting,
@@ -819,6 +951,12 @@ impl EngineThread {
         {
             log::error!("the notes thread panicked");
         }
+        self.calendar = None;
+        if let Some(calendar) = self.calendar_thread.take()
+            && calendar.join().is_err()
+        {
+            log::error!("the calendar thread panicked");
+        }
         if let Some(download) = self.download.take() {
             download.cancel.store(true, Ordering::Relaxed);
             let _ = download.thread.join();
@@ -828,7 +966,8 @@ impl EngineThread {
     #[expect(clippy::too_many_lines, reason = "one short arm per command")]
     fn handle(&mut self, command: Command) -> Result<(), EngineError> {
         match command {
-            Command::StartRecording => self.start(),
+            Command::StartRecording => self.start(None),
+            Command::StartRecordingTitled(title) => self.start(Some(&title)),
             Command::StopRecording => self.stop(),
             Command::PauseRecording => self.pause(),
             Command::ResumeRecording => self.resume(),
@@ -1087,7 +1226,15 @@ impl EngineThread {
         }
     }
 
-    fn start(&mut self) -> Result<(), EngineError> {
+    fn ask_calendar(&self, request: CalendarRequest) {
+        if let Some(calendar) = &self.calendar
+            && calendar.send(request).is_err()
+        {
+            log::error!("the calendar thread has stopped");
+        }
+    }
+
+    fn start(&mut self, title: Option<&str>) -> Result<(), EngineError> {
         if let Some(session) = &self.recording {
             return Err(EngineError::AlreadyRecording {
                 meeting: session.meeting,
@@ -1101,6 +1248,11 @@ impl EngineThread {
         self.dictate(dictation::Request::Cancel);
         self.dictate(dictation::Request::Unload);
         let meeting = self.store.create_meeting(SystemTime::now())?;
+        if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty())
+            && let Err(error) = self.store.rename_meeting(meeting, Some(title))
+        {
+            log::warn!("could not set initial title for meeting {meeting}: {error}");
+        }
         match self.start_session(meeting) {
             Ok(session) => {
                 self.recording = Some(session);
@@ -1166,7 +1318,9 @@ impl EngineThread {
                 events: self.events.clone(),
                 clock: clock.clone(),
                 stop_at: stop_at.clone(),
-                control: (source == Source::Mic).then(|| mic_control_rx.take()).flatten(),
+                control: (source == Source::Mic)
+                    .then(|| mic_control_rx.take())
+                    .flatten(),
                 record_dictation: self.record_dictation_in_meeting.clone(),
             };
             workers.push(spawn(&format!("track-{}", source.name()), move || {
@@ -1249,6 +1403,8 @@ impl EngineThread {
             .store
             .set_state(meeting, &MeetingState::Processing { ended_at });
         self.emit(Event::RecordingStopped { meeting });
+        // Warm the calendar cache while diarization runs so auto-titling rarely waits.
+        self.ask_calendar(CalendarRequest::Warm);
         self.queue(Job {
             meeting,
             ended_at,
@@ -1623,6 +1779,7 @@ fn run_processor(
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
     notes: &Sender<NotesRequest>,
+    calendar: &Sender<CalendarRequest>,
 ) {
     let store = match Store::open(&config.data_dir) {
         Ok(store) => store,
@@ -1658,7 +1815,9 @@ fn run_processor(
     };
     for work in queue {
         match work {
-            Work::Process(job) => process_job(config, &store, job, events, cancel, notes),
+            Work::Process(job) => {
+                process_job(config, &store, job, events, cancel, notes, calendar);
+            }
             Work::Redo {
                 meeting,
                 redo,
@@ -1718,6 +1877,7 @@ fn process_job(
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
     notes: &Sender<NotesRequest>,
+    calendar: &Sender<CalendarRequest>,
 ) {
     if let Some(threads) = job.threads {
         threads.join();
@@ -1739,6 +1899,9 @@ fn process_job(
         )
     };
     let ready = matches!(outcome, Some(Event::MeetingReady { .. }));
+    if ready && job.import.is_none() && !cancel.load(Ordering::Relaxed) {
+        auto_title_from_calendar(store, job.meeting, job.ended_at, calendar);
+    }
     match &job.import {
         Some(control) => import::finished(store, Some(job.meeting), outcome, control, events),
         None => {
@@ -1808,5 +1971,119 @@ fn run_notes(
                 }
             }
         });
+    }
+}
+
+/// How long the processor waits for a calendar match before announcing `Ready`.
+const CALENDAR_MATCH_WAIT: Duration = Duration::from_secs(12);
+
+fn auto_title_from_calendar(
+    store: &Store,
+    meeting_id: MeetingId,
+    ended_at: SystemTime,
+    calendar: &Sender<CalendarRequest>,
+) {
+    let Ok(Some(meeting)) = store.meeting(meeting_id) else {
+        return;
+    };
+    if meeting.title.is_some() {
+        return;
+    }
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if calendar
+        .send(CalendarRequest::Match {
+            start: meeting.started_at,
+            end: ended_at,
+            reply: reply_tx,
+        })
+        .is_err()
+    {
+        return;
+    }
+    match reply_rx.recv_timeout(CALENDAR_MATCH_WAIT) {
+        Ok(Ok(Some(title))) => match store.rename_meeting_if_untitled(meeting_id, &title) {
+            Ok(true) => log::info!("titled meeting {meeting_id} from calendar"),
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("could not save calendar title for meeting {meeting_id}: {error}");
+            }
+        },
+        Ok(Ok(None) | Err(CalendarError::Cancelled))
+        | Err(mpsc::RecvTimeoutError::Disconnected) => {}
+        Ok(Err(error)) => {
+            log::warn!("calendar match failed: {error}");
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            log::warn!("calendar match timed out; leaving meeting {meeting_id} untitled");
+        }
+    }
+}
+
+fn emit_calendar_update(cache: &mut CalendarCache, events: &SyncSender<Event>) {
+    match cache.take_update() {
+        Some(CalendarUpdate::Refreshed(count)) => {
+            let _ = events.send(Event::CalendarRefreshed { events: count });
+        }
+        Some(CalendarUpdate::Failed(error)) => {
+            log::warn!("calendar refresh failed: {error}");
+            let _ = events.send(Event::CalendarFailed { error });
+        }
+        None => {}
+    }
+}
+
+/// The calendar thread: owns the configured source and in-memory `.ics` cache.
+fn run_calendar(
+    initial: CalendarSource,
+    queue: &Receiver<CalendarRequest>,
+    events: &SyncSender<Event>,
+    cancel: &AtomicBool,
+) {
+    let mut cache = CalendarCache::new(initial);
+    for request in queue {
+        match request {
+            CalendarRequest::Use(source) => cache.set_source(source),
+            CalendarRequest::Warm => {
+                if !cancel.load(Ordering::Relaxed) {
+                    let _ = cache.warm(cancel);
+                    emit_calendar_update(&mut cache, events);
+                }
+            }
+            CalendarRequest::Refresh { reply } => {
+                let result = if cancel.load(Ordering::Relaxed) {
+                    Err(CalendarError::Cancelled)
+                } else {
+                    cache.refresh(cancel)
+                };
+                emit_calendar_update(&mut cache, events);
+                let _ = reply.send(result);
+            }
+            CalendarRequest::Match { start, end, reply } => {
+                let result = if cancel.load(Ordering::Relaxed) {
+                    Err(CalendarError::Cancelled)
+                } else {
+                    cache.match_meeting(start, end, cancel)
+                };
+                emit_calendar_update(&mut cache, events);
+                let _ = reply.send(result);
+            }
+            CalendarRequest::List {
+                start,
+                end,
+                cancelled,
+                reply,
+            } => {
+                if cancelled.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let result = if cancel.load(Ordering::Relaxed) {
+                    Err(CalendarError::Cancelled)
+                } else {
+                    cache.list_events(start, end, cancel)
+                };
+                emit_calendar_update(&mut cache, events);
+                let _ = reply.send(result);
+            }
+        }
     }
 }

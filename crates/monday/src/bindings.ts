@@ -8,6 +8,47 @@ export type BeforeLine = {
 name: string, at: number, text: string, };
 
 /**
+ * Where Monday reads calendar events from to name untitled meetings (#33).
+ */
+export type CalendarChoice = "off" | "file" | "url";
+
+/**
+ * One timed, non-cancelled calendar event instance for the UI (#33).
+ */
+export type CalendarEvent = { id: string, title: string, startMs: number, endMs: number, };
+
+/**
+ * Expanded events for a requested time window.
+ */
+export type CalendarListing = { events: Array<CalendarEvent>, updatedAt: number | null, error: string | null, };
+
+/**
+ * How calendar events are read to title untitled meetings (#33).
+ * The raw subscription link is never sent back to the page.
+ */
+export type CalendarSettings = { choice: CalendarChoice, 
+/**
+ * True on desktop when a file or subscription link is actively configured.
+ */
+configured: boolean, 
+/**
+ * Short display label: file name or link host (never a full URL).
+ */
+sourceLabel: string | null, file: string | null, hasUrl: boolean, urlHost: string | null, status: string | null, updatedAt: number | null, error: string | null, 
+/**
+ * URL input validation or save error, separate from feed refresh errors.
+ */
+urlError: string | null, 
+/**
+ * Incremented whenever the active source changes (including URL replacement).
+ */
+sourceSeq: number, 
+/**
+ * Session map of calendar occurrence id -> meeting id for recordings started from the calendar.
+ */
+eventMeetings: Record<string, number>, };
+
+/**
  * The cleanup model's id.
  */
 export type CleanupModel = "s1-mini";
@@ -468,7 +509,11 @@ recorded: number,
 /**
  * Shows "Let people know you're recording" (#18).
  */
-remind: boolean, };
+remind: boolean, 
+/**
+ * Calendar event occurrence id if this recording was started from the calendar.
+ */
+calendarEventId: string | null, };
 
 /**
  * What a ready meeting has done again.
@@ -488,7 +533,7 @@ progress: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -515,7 +560,7 @@ command: ShortcutSetting,
 /**
  * Portal-managed shortcut that cancels dictation on Wayland.
  */
-cancel: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, 
+cancel: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, calendar: CalendarSettings, 
 /**
  * In percent.
  */

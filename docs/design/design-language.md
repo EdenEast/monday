@@ -34,6 +34,8 @@ These were decided after seeing earlier versions. Do not reopen them without new
 - **A theme is a full set of colour tokens.** Users pick one light and one dark theme. Built-in themes cannot be edited; duplicate one to change it.
 - **New built-in themes come as a light and a dark version** with one name, so a user can switch both at once.
 - **Theme checks warn but never block saving.** A user may choose colours that fail; the editor says why and offers a fix.
+- **Calendar tab is hidden when no source is configured.** When a calendar is configured on desktop, it appears between Meetings and Dictation, alongside Today's schedule on Home and the Up next popover in the top bar.
+- **Calendar times and states (#33).** Calendar views may show start–end clock time ranges (keeping `h:mm:ss` durations inside the detail card only so two colon-heavy numbers do not sit side by side). Use `--ok` for Recorded, `--ctl` for functional Week and Month grid borders (3:1+ contrast), and `--shadow` for the floating Up next popover. At narrow desktop widths (1040px and below), compact Month chips hide time and status-word prefixes and use distinct shapes (filled dot for Recording, diamond for Now, checkmark for Recorded, dashed border for Ended) with full text in tooltips, accessible names, and the Side panel. Day view shows inline row actions only for Recording and Recorded events.
 
 ## Surfaces
 

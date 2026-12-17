@@ -1,8 +1,9 @@
 //! What the UI knows, built from engine events and store reads. No Tauri
 //! types, so its rules are unit-tested; the window renders it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use monday_core::capture::Notice;
 use monday_core::dictation::{DictationError, DictationEvent};
@@ -18,7 +19,9 @@ use crate::dictation::{Dictation, Next};
 use crate::hotkeys::{PortalState, PortalTriggers, Shortcuts, ShortcutsMode};
 use crate::library::{Library, Selection};
 use crate::look::Look;
-use crate::settings::{PerShortcut, Settings, SettingsChange, Shortcut};
+use crate::settings::{
+    CalendarLinks, PerShortcut, Settings, SettingsChange, Shortcut, calendar_links_path,
+};
 
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
@@ -173,6 +176,38 @@ pub enum Start {
     Now,
 }
 
+/// In-memory calendar feed state and session occurrence links (#33).
+#[derive(Debug, Default)]
+pub struct CalendarState {
+    /// Temporary store for calendar subscription links, kept out of `settings.json`.
+    pub links: CalendarLinks,
+    /// Incremented whenever the active `CalendarSource` changes, so the UI
+    /// refetches even when replacing one subscription link with another.
+    pub source_seq: u64,
+    /// Last successful calendar refresh summary, shown in Settings.
+    pub status: Option<String>,
+    /// When the calendar feed was last refreshed in this session.
+    pub updated_at: Option<SystemTime>,
+    /// Last feed read/fetch/parse error (never includes the URL).
+    pub feed_error: Option<String>,
+    /// Last URL input validation or link-save error, shown beside the URL field.
+    pub url_error: Option<String>,
+    /// Calendar event id for a recording that is currently starting up.
+    pub pending_event: Option<String>,
+    /// Calendar event id linked to the active recording, if started from the calendar.
+    pub recording_event: Option<String>,
+    /// In-memory map of calendar event occurrence id -> meeting id for this session.
+    pub event_meetings: HashMap<String, MeetingId>,
+}
+
+impl CalendarState {
+    fn clear_source_status(&mut self) {
+        self.status = None;
+        self.updated_at = None;
+        self.feed_error = None;
+    }
+}
+
 #[derive(Debug)]
 pub struct AppState {
     pub models: ModelState,
@@ -206,6 +241,8 @@ pub struct AppState {
     pub library: Library,
     /// The settings in effect. Only the shell changes them.
     pub settings: Settings,
+    /// In-memory calendar state and session occurrence links (#33).
+    pub calendar: CalendarState,
     /// Why the system last refused each shortcut, if it did.
     pub hotkey_errors: PerShortcut<Option<String>>,
     /// The settings window is waiting for new keys for this shortcut, so
@@ -263,6 +300,7 @@ impl AppState {
             playhead: None,
             library,
             settings,
+            calendar: CalendarState::default(),
             hotkey_errors: PerShortcut::default(),
             capturing_shortcut: None,
             shortcuts_mode: ShortcutsMode::initial(),
@@ -279,14 +317,13 @@ impl AppState {
         match self.library.selection {
             Selection::None => None,
             Selection::Meeting(id) if self.library.contains(id) => Some(id),
-            Selection::Meeting(_) | Selection::Auto => [
-                self.recording.as_ref().map(|live| live.meeting),
-                self.last,
-            ]
-            .into_iter()
-            .flatten()
-            .find(|&id| self.library.contains(id))
-            .or_else(|| Some(self.library.meetings.first()?.id)),
+            Selection::Meeting(_) | Selection::Auto => {
+                [self.recording.as_ref().map(|live| live.meeting), self.last]
+                    .into_iter()
+                    .flatten()
+                    .find(|&id| self.library.contains(id))
+                    .or_else(|| Some(self.library.meetings.first()?.id))
+            }
         }
     }
 
@@ -370,10 +407,19 @@ impl AppState {
         // A start that failed comes back as an error.
         if matches!(event, Event::RecordingStarted { .. } | Event::Error(_)) {
             self.starting = false;
+            if matches!(event, Event::Error(_)) {
+                self.calendar.pending_event = None;
+            }
         }
         match event {
             Event::RecordingStarted { meeting } => {
                 self.recording = Some(Live::new(*meeting));
+                if let Some(event_id) = self.calendar.pending_event.take() {
+                    self.calendar.recording_event = Some(event_id.clone());
+                    self.calendar.event_meetings.insert(event_id, *meeting);
+                } else {
+                    self.calendar.recording_event = None;
+                }
                 self.notice = None;
                 // Show the live transcript.
                 self.library.selection = Selection::Auto;
@@ -405,6 +451,7 @@ impl AppState {
             Event::RecordingStopped { meeting } => {
                 if let Some(live) = self.recording.take_if(|l| l.meeting == *meeting) {
                     self.last = Some(live.meeting);
+                    self.calendar.recording_event = None;
                 }
                 self.set_progress(*meeting, 0.0);
                 reaction.reload = true;
@@ -475,6 +522,7 @@ impl AppState {
                 self.notes_failure.take_if(|(id, _)| id == meeting);
                 self.import_result
                     .take_if(|(_, outcome)| *outcome == ImportOutcome::Ready(*meeting));
+                self.calendar.event_meetings.retain(|_, id| id != meeting);
                 reaction.reload = true;
             }
             Event::Importing { file, progress } => {
@@ -553,6 +601,16 @@ impl AppState {
             Event::DownloadCancelled(_) => self.models.download = None,
             Event::ModelsDeleted(pack) => self.models.installed.retain(|m| m != pack),
             Event::Rewrite(event) => reaction.dictation = self.dictation.apply_rewrite(event),
+            Event::CalendarRefreshed { events } => {
+                let word = if *events == 1 { "event" } else { "events" };
+                self.calendar.status = Some(format!("Loaded {events} {word}."));
+                self.calendar.updated_at = Some(SystemTime::now());
+                self.calendar.feed_error = None;
+            }
+            Event::CalendarFailed { error } => {
+                self.calendar.feed_error = Some(error.clone());
+                self.calendar.status = None;
+            }
             Event::Dictation(event) => {
                 reaction.dictation = self.dictation.apply(event);
                 // The microphone has closed. A recording starting cancels
@@ -773,6 +831,7 @@ impl AppState {
     /// A shortcut that cannot be registered (usually because another app
     /// owns it) is refused, and the keys that work are kept. If none work
     /// yet, the new choice is saved anyway, so it is tried again at start.
+    #[expect(clippy::too_many_lines, reason = "one arm per setting")]
     pub fn apply_settings(
         &mut self,
         change: SettingsChange,
@@ -780,6 +839,8 @@ impl AppState {
         path: &Path,
     ) -> Vec<Command> {
         let old = self.settings.clone();
+        let old_calendar = old.calendar_source(&self.calendar.links);
+        let mut links_changed = false;
         let new = &mut self.settings;
         match change {
             SettingsChange::Mic(mic) => new.mic = mic,
@@ -812,6 +873,37 @@ impl AppState {
             }
             SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
             SettingsChange::ExportFolder(folder) => new.export_folder = folder,
+            SettingsChange::Calendar(choice) => {
+                new.calendar = choice;
+                self.calendar.url_error = None;
+            }
+            SettingsChange::CalendarFile(file) => {
+                new.calendar_file = file;
+                self.calendar.url_error = None;
+            }
+            SettingsChange::CalendarUrl(raw) => {
+                let trimmed = raw.as_str().trim();
+                if trimmed.is_empty() {
+                    if self.calendar.links.url.is_some() {
+                        self.calendar.links.url = None;
+                        links_changed = true;
+                    }
+                    self.calendar.url_error = None;
+                } else {
+                    match monday_core::calendar::validate_url(trimmed) {
+                        Ok(valid) => {
+                            if self.calendar.links.url.as_deref() != Some(valid.as_str()) {
+                                self.calendar.links.url = Some(valid);
+                                links_changed = true;
+                            }
+                            self.calendar.url_error = None;
+                        }
+                        Err(error) => {
+                            self.calendar.url_error = Some(error.to_string());
+                        }
+                    }
+                }
+            }
             SettingsChange::Notes(choice) => new.notes = choice,
             SettingsChange::OllamaUrl(url) => {
                 new.ollama_url =
@@ -869,6 +961,20 @@ impl AppState {
             commands.push(Command::RecordDictationInMeeting(
                 new.record_dictation_in_meeting,
             ));
+        }
+        let new_calendar = new.calendar_source(&self.calendar.links);
+        if new_calendar != old_calendar {
+            log::info!("calendar source: {new_calendar:?}");
+            self.calendar.source_seq = self.calendar.source_seq.wrapping_add(1);
+            self.calendar.clear_source_status();
+        }
+        if links_changed {
+            let links_path = path
+                .parent()
+                .map_or_else(|| PathBuf::from("calendar-links.json"), calendar_links_path);
+            if let Err(error) = self.calendar.links.save(&links_path) {
+                self.calendar.url_error = Some(format!("could not save calendar link: {error}"));
+            }
         }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));
@@ -1683,5 +1789,71 @@ mod tests {
         state.apply(&Event::Imported { meeting: M1 });
         state.apply(&Event::MeetingReady { meeting: M1 });
         assert!(state.retry_import().is_empty());
+    }
+
+    #[test]
+    fn calendar_settings_and_event_meetings_lifecycle() {
+        let (dir, mut state) = state(true);
+        let settings_path = crate::settings::path(dir.path());
+
+        // Switching to URL with no saved link leaves source Off and source_seq at 0.
+        state.apply_settings(
+            SettingsChange::Calendar(crate::settings::CalendarChoice::Url),
+            None,
+            &settings_path,
+        );
+        assert_eq!(state.calendar.source_seq, 0);
+
+        // Saving a valid URL increments source_seq.
+        state.apply_settings(
+            SettingsChange::CalendarUrl("https://example.com/a.ics".into()),
+            None,
+            &settings_path,
+        );
+        assert_eq!(state.calendar.source_seq, 1);
+        assert_eq!(state.calendar.url_error, None);
+
+        // Simulate a successful refresh.
+        state.apply(&Event::CalendarRefreshed { events: 3 });
+        assert_eq!(state.calendar.status.as_deref(), Some("Loaded 3 events."));
+        assert!(state.calendar.updated_at.is_some());
+
+        // Invalid URL sets url_error without clobbering feed_error, status, or source_seq.
+        state.apply_settings(
+            SettingsChange::CalendarUrl("http://insecure.example.com/a.ics".into()),
+            None,
+            &settings_path,
+        );
+        assert_eq!(state.calendar.source_seq, 1);
+        assert!(state.calendar.url_error.is_some());
+        assert_eq!(state.calendar.feed_error, None);
+        assert_eq!(state.calendar.status.as_deref(), Some("Loaded 3 events."));
+
+        // Replacing with a different valid URL increments source_seq and clears stale status.
+        state.apply_settings(
+            SettingsChange::CalendarUrl("https://example.com/b.ics".into()),
+            None,
+            &settings_path,
+        );
+        assert_eq!(state.calendar.source_seq, 2);
+        assert_eq!(state.calendar.url_error, None);
+        assert_eq!(state.calendar.status, None);
+        assert_eq!(state.calendar.updated_at, None);
+
+        // Session occurrence link is recorded on RecordingStarted, kept on stop, pruned on delete.
+        state.calendar.pending_event = Some("evt-1@1000".into());
+        state.apply(&Event::RecordingStarted { meeting: M1 });
+        assert_eq!(
+            state.calendar.recording_event.as_deref(),
+            Some("evt-1@1000")
+        );
+        assert_eq!(state.calendar.event_meetings.get("evt-1@1000"), Some(&M1));
+
+        state.apply(&Event::RecordingStopped { meeting: M1 });
+        assert_eq!(state.calendar.recording_event, None);
+        assert_eq!(state.calendar.event_meetings.get("evt-1@1000"), Some(&M1));
+
+        state.apply(&Event::MeetingDeleted { meeting: M1 });
+        assert!(!state.calendar.event_meetings.contains_key("evt-1@1000"));
     }
 }

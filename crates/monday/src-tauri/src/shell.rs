@@ -131,6 +131,8 @@ impl Shell {
         }
         let settings_path = settings::path(data_dir.root());
         let (mut settings, settings_problem) = Settings::load(&settings_path);
+        let links_path = settings::calendar_links_path(data_dir.root());
+        let (calendar_links, links_problem) = settings::CalendarLinks::load(&links_path);
         let templates = templates::list(data_dir);
         let chosen = settings.notes_template();
         if !templates.iter().any(|template| template.id == chosen) {
@@ -142,6 +144,7 @@ impl Shell {
         let config = Config::new(data_dir.clone())
             .with_compute(settings.compute())
             .with_notes(settings.notes_setup())
+            .with_calendar(settings.calendar_source(&calendar_links))
             .with_keep_speech_model(settings.keep_speech_model())
             .with_speech(settings.speech_model())
             .with_cleanup(settings.cleanup())
@@ -162,8 +165,12 @@ impl Shell {
             .filter(|pack| engine.missing_models(*pack).is_empty())
             .collect();
         let mut state = AppState::new(installed, library, settings, templates);
+        state.calendar.links = calendar_links;
         if let Some(problem) = settings_problem {
             state.problem(problem);
+        }
+        if let Some(problem) = links_problem {
+            state.calendar.url_error = Some(problem);
         }
         state.hotkey_errors = start_hotkeys(app, &state.settings);
         let bridge_app = app.clone();
@@ -218,40 +225,93 @@ impl Shell {
     /// Queues a command. Its outcome arrives as an engine event.
     pub fn send(&self, command: Command) {
         if command == Command::StartRecording {
-            self.start_recording();
+            self.start_recording_inner(None, None);
         } else {
             self.send_now(command);
         }
+    }
+
+    /// Starts recording with an initial title and optional calendar event id (#33).
+    pub fn start_recording_for_event(&self, title: String, event_id: Option<String>) {
+        self.start_recording_inner(Some(title), event_id);
+    }
+
+    /// Queues a calendar source change directly on the calendar thread.
+    fn use_calendar(&self, source: monday_core::calendar::CalendarSource) {
+        let guard = locked(&self.engine);
+        if let Some(engine) = guard.as_ref() {
+            engine.use_calendar(source);
+        }
+    }
+
+    /// Forces a calendar reload (bypassing backoff) and waits for the result.
+    pub fn refresh_calendar(&self) -> Result<usize, String> {
+        let rx = {
+            let guard = locked(&self.engine);
+            let Some(engine) = guard.as_ref() else {
+                return Err("the engine is not running".into());
+            };
+            engine.refresh_calendar()
+        };
+        rx.recv_timeout(Duration::from_secs(12))
+            .map_err(|_| "calendar refresh timed out".to_owned())?
+            .map_err(|error| error.to_string())
+    }
+
+    /// Fetches expanded calendar events for `start..end` without holding the
+    /// engine mutex during the network or file wait.
+    pub fn calendar_events(
+        &self,
+        start: std::time::SystemTime,
+        end: std::time::SystemTime,
+    ) -> Result<views::CalendarListing, String> {
+        let pending = {
+            let guard = locked(&self.engine);
+            let Some(engine) = guard.as_ref() else {
+                return Err("the engine is not running".into());
+            };
+            engine.request_calendar_events(start, end)
+        };
+        let listing = pending
+            .recv_timeout(Duration::from_secs(12))
+            .map_err(|_| "calendar request timed out".to_owned())?
+            .map_err(|error| error.to_string())?;
+        Ok(views::CalendarListing::from_core(listing))
     }
 
     /// Starts a recording, after the start chime if it is on (#18). The
     /// chime ends before capture starts, so neither track records it. On
     /// Android, a Bluetooth mic is turned on first, which takes a moment,
     /// so that start also runs on its own thread.
-    fn start_recording(&self) {
+    fn start_recording_inner(&self, title: Option<String>, event_id: Option<String>) {
         let sound = !self.replaying;
-        let Some(start) = self.change(|state| state.begin_start(sound)) else {
+        let Some(start) = self.change(|state| {
+            let start = state.begin_start(sound)?;
+            state.calendar.pending_event = event_id;
+            Some(start)
+        }) else {
             return;
         };
         let chime = start == Start::AfterChime;
         if !chime && cfg!(desktop) {
-            return self.start_capture();
+            return self.start_capture(title);
         }
         let output = self.read(|state| state.settings.output.clone());
         let app = self.app.clone();
+        let title_fallback = title.clone();
         let spawned = thread::Builder::new().name("start".into()).spawn(move || {
             if chime && let Err(error) = Chime::Start.play(output.as_deref()) {
                 log::warn!("could not play the start chime: {error}");
             }
-            app.state::<Self>().start_capture();
+            app.state::<Self>().start_capture(title);
         });
         if let Err(error) = spawned {
             log::warn!("could not start the recording's thread: {error}");
-            self.start_capture();
+            self.start_capture(title_fallback);
         }
     }
 
-    fn start_capture(&self) {
+    fn start_capture(&self, title: Option<String>) {
         // A meeting playing would be recorded as the computer's audio.
         self.stop_playback();
         self.stop_mic_test(None);
@@ -260,7 +320,11 @@ impl Shell {
             let mic = self.read(|state| state.settings.mic.clone());
             self.app.state::<Recorder>().use_mic(mic.as_deref());
         }
-        self.send_now(Command::StartRecording);
+        let command = match title {
+            Some(title) if !title.trim().is_empty() => Command::StartRecordingTitled(title),
+            _ => Command::StartRecording,
+        };
+        self.send_now(command);
     }
 
     /// Plays a chime once capture has stopped. Not while quitting, or while
@@ -311,6 +375,14 @@ impl Shell {
 
     /// As [`Shell::change`]; `f` also says whether stored meetings changed.
     pub fn change_meetings<T>(&self, f: impl FnOnce(&mut AppState) -> (T, bool)) -> T {
+        self.change_before_emit(f, |_| {})
+    }
+
+    fn change_before_emit<T>(
+        &self,
+        f: impl FnOnce(&mut AppState) -> (T, bool),
+        before_emit: impl FnOnce(&T),
+    ) -> T {
         let mut ui = locked(&self.ui);
         let (result, stored) = f(&mut ui.state);
         ui.revision += u32::from(stored);
@@ -341,6 +413,7 @@ impl Shell {
         let escape_changed = escape != ui.escape;
         ui.escape = escape;
         drop(ui);
+        before_emit(&result);
         if let Some((seq, pill, overlay_on, at, shortcuts_mode)) = pill {
             self.show_pill(seq, pill, overlay_on, at, shortcuts_mode);
         }
@@ -783,10 +856,25 @@ impl Shell {
         self.on_main_thread(move |shell| {
             let speed_changed = matches!(change, SettingsChange::PlaybackSpeed(_));
             let commands = HOTKEYS.with_borrow_mut(|hotkeys| {
-                shell.change(|state| {
-                    let shortcuts = hotkeys.as_mut().map(|h| h as &mut dyn Shortcuts);
-                    state.apply_settings(change, shortcuts, &shell.settings_path)
-                })
+                let (commands, _) = shell.change_before_emit(
+                    |state| {
+                        let before_seq = state.calendar.source_seq;
+                        let shortcuts = hotkeys.as_mut().map(|h| h as &mut dyn Shortcuts);
+                        let commands =
+                            state.apply_settings(change, shortcuts, &shell.settings_path);
+                        let next_calendar = (state.calendar.source_seq != before_seq)
+                            .then(|| state.settings.calendar_source(&state.calendar.links));
+                        ((commands, next_calendar), false)
+                    },
+                    |(_, next_calendar)| {
+                        // Queue the new calendar source before emitting `overview`
+                        // so the frontend's refetch always hits the new source.
+                        if let Some(source) = next_calendar {
+                            shell.use_calendar(source.clone());
+                        }
+                    },
+                );
+                commands
             });
             for command in commands {
                 // Files stay the source of audio while replaying.

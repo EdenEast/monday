@@ -27,6 +27,7 @@
 
 pub mod asr;
 pub mod audio;
+pub mod calendar;
 pub mod capture;
 pub mod cleanup;
 pub mod clock;
