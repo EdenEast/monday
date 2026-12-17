@@ -1,6 +1,6 @@
 //! A meeting's transcript as people read it: speaker names, timestamps,
 //! pauses in order, and export to Markdown or plain text, with the notes
-//! above the transcript.
+//! above the transcript. A recap is the notes alone, as plain text.
 //!
 //! Every UI uses these rules, so a copied or saved transcript reads the
 //! same as the one on screen.
@@ -230,6 +230,22 @@ impl Transcript<'_> {
         out
     }
 
+    /// The notes alone as plain text, for pasting anywhere: the title and
+    /// date, then each kind of note under its heading. Leaves out the
+    /// transcript and who wrote the notes. `None` when there are no notes.
+    pub fn recap(&self) -> Option<String> {
+        let notes = self.notes.filter(|notes| !notes.items.is_empty())?;
+        let mut out = format!(
+            "{}\n{}\n\n",
+            meeting_title(self.meeting),
+            format_utc(self.meeting.started_at)
+        );
+        out += &render_sections(notes, Format::Text);
+        out.truncate(out.trim_end().len());
+        out.push('\n');
+        Some(out)
+    }
+
     /// Wall-clock length, pauses included, as the window shows it.
     fn length(&self) -> Option<Duration> {
         let ended = self.meeting.state.ended_at()?;
@@ -283,6 +299,14 @@ fn render_notes(notes: &Notes, format: Format) -> String {
     } else {
         format!("Notes. {by}\n\n")
     };
+    out += &render_sections(notes, format);
+    out
+}
+
+/// Each kind of note under its own heading, with a blank line after each.
+fn render_sections(notes: &Notes, format: Format) -> String {
+    let markdown = format == Format::Markdown;
+    let mut out = String::new();
     for kind in NoteKind::ALL {
         let mut items = notes.of_kind(kind).peekable();
         if items.peek().is_none() {
@@ -505,6 +529,25 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_recap_has_the_notes_without_the_transcript() {
+        let fixture = Fixture::new(Some("Standup")).with_notes();
+        assert_eq!(
+            fixture.transcript().recap().as_deref(),
+            Some(
+                "Standup\n\
+                 2024-02-29 13:37 UTC\n\
+                 \n\
+                 Summary\n\
+                 - The *budget* is fine.\n\
+                 \n\
+                 Action items\n\
+                 - Ada: send the budget.\n"
+            )
+        );
+        assert_eq!(Fixture::new(Some("Standup")).transcript().recap(), None);
     }
 
     #[test]

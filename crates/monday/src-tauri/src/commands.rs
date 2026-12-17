@@ -381,6 +381,16 @@ pub fn render(shell: State<'_, Shell>, meeting: u64, format: ExportFormat) -> An
     Ok(loaded.transcript().render(format.into()))
 }
 
+/// The meeting's notes as plain text, without the transcript, as copied.
+#[tauri::command(async)]
+pub fn recap(shell: State<'_, Shell>, meeting: u64) -> Answer<String> {
+    let loaded = load(&shell, meeting)?;
+    Ok(loaded
+        .transcript()
+        .recap()
+        .ok_or("this meeting has no notes")?)
+}
+
 /// Asks where to save the meeting and writes it: plain text for a `.txt`
 /// name, and Markdown otherwise. Returns the path, or `null` if the user
 /// closed the dialog.

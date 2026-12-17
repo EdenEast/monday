@@ -119,6 +119,7 @@ pub fn run() {
             commands::retry_import,
             commands::dismiss_import,
             commands::render,
+            commands::recap,
             commands::save_meeting,
             commands::share_meeting,
             commands::seek,

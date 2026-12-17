@@ -1,5 +1,5 @@
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
-import { PanelRight, Pause, Play, Sparkles } from "lucide-react";
+import { Check, Copy, PanelRight, Pause, Play, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Detail, Hit, MeetingNotes, Overview, Term } from "./bindings";
@@ -147,6 +147,7 @@ function NotesSurface({
                   {writtenWith !== undefined && ` · ${writtenWith.name}`}
                   {notes.edited ? " · edited" : ""}
                 </span>
+                <CopyRecap meeting={meeting.id} run={run} />
               </div>
             )}
 
@@ -205,6 +206,26 @@ function NotesSurface({
         {recipient !== null && ` This sends the transcript to ${recipient}. Audio is never sent.`}
       </Confirm>
     </>
+  );
+}
+
+/** Copies the notes as plain text, without the transcript, and says so for two seconds. */
+function CopyRecap({ meeting, run }: { meeting: number; run: (request: Promise<unknown>) => void }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    await navigator.clipboard.writeText(await api.recap(meeting));
+    setCopied(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <button type="button" className="btn ghost sm recap-copy" title="Copy the notes without the transcript"
+      onClick={() => run(copy())}>
+      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      {copied ? "Copied" : "Copy recap"}
+    </button>
   );
 }
 

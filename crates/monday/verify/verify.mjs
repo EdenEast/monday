@@ -21,7 +21,9 @@ const { values: options } = parseArgs({ options: {
   exe: { type: "string", default: path.join(import.meta.dirname, "../../../target/debug/monday.exe") },
   out: { type: "string", default: path.join(os.tmpdir(), "monday-verify") },
 } });
-if (!options.models || !fs.existsSync(path.join(options.models, "asr/encoder-model.int8.onnx"))) {
+// The default speech model, diarization and voice detection: all a run uses.
+const needed = ["speech/parakeet-ultra", "diar", "vad"];
+if (!options.models || !fs.existsSync(path.join(options.models, "speech/parakeet-ultra/encoder-model.int8.onnx"))) {
   console.error("Pass --models <folder>: the models folder that `monday-cli models download` fills.");
   process.exit(2);
 }
@@ -30,7 +32,9 @@ const data = path.join(out, "data");
 const file = (name) => path.join(out, name);
 for (const old of ["data", "webview", "app.log", "vault"]) fs.rmSync(file(old), { recursive: true, force: true });
 fs.mkdirSync(data, { recursive: true });
-fs.cpSync(options.models, path.join(data, "models"), { recursive: true });
+for (const folder of needed) {
+  fs.cpSync(path.join(options.models, folder), path.join(data, "models", folder), { recursive: true });
+}
 
 // Exercise the real Ollama adapter with deterministic replies on a private port.
 const notesRequests = [];
@@ -342,6 +346,10 @@ await check("notes can be configured, retried, and written into the meeting and 
   await app.shows("Send the meeting notes.", ".notes-panel");
   await app.shows("test-notes (Ollama)", ".notes-panel");
   await app.shows("Rewrite notes", ".notes-tools");
+  await app.press(".recap-copy", "Copy recap");
+  await until("the recap", () => app.evaluate(`window.copied.includes("The pilot starts Monday.")`));
+  const recap = await app.evaluate("window.copied");
+  if (!recap.startsWith("Budget review\n") || recap.includes("Ada Lovelace:") || recap.includes("test-notes")) throw new Error(recap);
   same(notesRequests.map(({ model }) => model), ["test-notes", "test-notes"]);
   const { transcript } = notesRequests[1];
   if (!transcript.includes("Ada Lovelace:") || !/launch budget/i.test(transcript)) throw new Error("missing labelled transcript");

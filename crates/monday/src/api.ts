@@ -53,6 +53,8 @@ export const api = {
   moveSegment: (segment: number, speaker: number) => invoke<void>("move_segment", { segment, speaker }),
   deleteMeeting: (meeting: number) => invoke<void>("delete_meeting", { meeting }),
   render: (meeting: number, format: ExportFormat) => invoke<string>("render", { meeting, format }),
+  /** The notes as plain text, without the transcript. Fails when there are no notes. */
+  recap: (meeting: number) => invoke<string>("recap", { meeting }),
   /** The path saved to, or `null` if the dialog was closed. */
   saveMeeting: (meeting: number) => invoke<string | null>("save_meeting", { meeting }),
   /** Phones only: opens the share sheet with the notes and transcript, and the recordings if `audio`. */
