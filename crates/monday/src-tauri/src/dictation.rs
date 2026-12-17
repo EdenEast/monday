@@ -9,6 +9,11 @@
 //! The last few dictations are kept, as text in memory only, so one whose
 //! paste failed can still be copied, or pasted again with Paste last.
 //!
+//! A dictation is pasted only into the window it started in. As it starts,
+//! the shell asks the desktop which window is in front
+//! ([`Dictation::origin_wanted`]). If another window is in front when the
+//! text is ready, or the desktop would not say, the text is only copied.
+//!
 //! Command mode (#82) runs through the same phases with its own key: the
 //! spoken instruction is heard like a dictation, and meanwhile the shell
 //! reads the selected text ([`Dictation::selection_wanted`]). Once both are
@@ -143,10 +148,10 @@ pub enum Pill {
     NoCommandProvider,
     /// The rewrite failed or took too long. Nothing changed.
     RewriteFailed,
-    /// Another window came in front, so the rewrite was only copied.
+    /// Another window came in front, so the text was only copied.
     WindowChanged,
-    /// The desktop would not say which window had the selection, so the
-    /// rewrite was only copied.
+    /// The desktop would not say which window the dictation or selection
+    /// was in, so the text was only copied.
     UnknownWindow,
     /// The microphone heard no speech.
     Silence,
@@ -230,18 +235,33 @@ pub enum Pasted {
     )]
     KeysHeld,
     NoClipboard,
-    /// A rewrite was only copied: another window came in front.
+    /// The text was only copied: another window came in front.
     WindowChanged,
-    /// A rewrite was only copied: the desktop would not say which window
-    /// had the selection.
+    /// The text was only copied: the desktop would not say which window
+    /// the dictation or selection was in.
     UnknownWindow,
 }
 
 /// What the shell does next for a dictation or command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
-    Paste { text: String, into: Destination },
+    Paste {
+        text: String,
+        into: Destination,
+        /// A dictation, which gets the space and Enter the settings ask
+        /// for. A rewrite replaces the selection exactly, so it gets neither.
+        dictated: bool,
+    },
     Send(Command),
+}
+
+/// The window a dictation started in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Origin {
+    /// The shell is asking the desktop, for this run.
+    Asking(u32),
+    /// The window in front as it started, if the desktop said.
+    Known(Option<Target>),
 }
 
 /// A command-mode run, from its key press to its paste.
@@ -287,6 +307,8 @@ pub struct Dictation {
     next_id: u32,
     /// The command-mode run under way, if this is one.
     command: Option<CommandRun>,
+    /// Where the dictation under way started, if this is one.
+    origin: Option<Origin>,
     next_run: u32,
 }
 
@@ -300,6 +322,7 @@ impl Default for Dictation {
             recent: VecDeque::new(),
             next_id: 1,
             command: None,
+            origin: None,
             next_run: 1,
         }
     }
@@ -407,8 +430,26 @@ impl Dictation {
     }
 
     fn start(&mut self, hold: Hold) -> Command {
+        self.origin = Some(Origin::Asking(self.next_run));
+        self.next_run += 1;
         self.listen(hold, false);
         Command::StartDictation
+    }
+
+    /// The run whose start window the shell should ask the desktop for, as
+    /// the dictation starts.
+    pub fn origin_wanted(&self) -> Option<u32> {
+        match self.origin {
+            Some(Origin::Asking(run)) => Some(run),
+            _ => None,
+        }
+    }
+
+    /// The desktop said dictation `run` started in `window`, or would not.
+    pub fn started_in(&mut self, run: u32, window: Option<Target>) {
+        if self.origin == Some(Origin::Asking(run)) {
+            self.origin = Some(Origin::Known(window));
+        }
     }
 
     fn start_command(&mut self, hold: Hold, provider: Option<Provider>) -> Option<Command> {
@@ -416,6 +457,7 @@ impl Dictation {
             self.end(Pill::NoCommandProvider);
             return None;
         };
+        self.origin = None;
         self.command = Some(CommandRun {
             id: self.next_run,
             provider,
@@ -515,6 +557,7 @@ impl Dictation {
                 Some(Next::Paste {
                     text: self.pasting(),
                     into: Destination::Window(window),
+                    dictated: false,
                 })
             }
             RewriteEvent::Cancelled => {
@@ -586,10 +629,16 @@ impl Dictation {
                     self.show(Some(Pill::Rewriting { to }));
                     return self.rewrite().map(Next::Send);
                 } else {
+                    // Still unknown if the desktop has not answered yet.
+                    let window = match self.origin.take() {
+                        Some(Origin::Known(window)) => window,
+                        Some(Origin::Asking(_)) | None => None,
+                    };
                     self.keep(text.to_owned());
                     return Some(Next::Paste {
                         text: self.pasting(),
-                        into: Destination::Focused,
+                        into: Destination::Window(window),
+                        dictated: true,
                     });
                 }
             }
@@ -682,6 +731,7 @@ impl Dictation {
     fn end(&mut self, pill: Pill) {
         self.phase = Phase::Idle;
         self.command = None;
+        self.origin = None;
         self.show(Some(pill));
     }
 
@@ -724,7 +774,8 @@ mod tests {
             }),
             Some(Next::Paste {
                 text: "Book the flights to Lisbon.".into(),
-                into: Destination::Focused,
+                into: Destination::Window(None),
+                dictated: true,
             })
         );
         assert_eq!(d.phase, Phase::Pasting);
@@ -733,6 +784,50 @@ mod tests {
         d.pasted(Pasted::Sent);
         assert_eq!(d.pill, Some(Pill::Pasted { words: 5 }));
         assert!(!d.is_active());
+    }
+
+    #[test]
+    fn a_dictation_is_pasted_only_into_the_window_it_started_in() {
+        let done = |text: &str| DictationEvent::Done { text: text.into() };
+        let mut d = Dictation::default();
+        assert_eq!(d.origin_wanted(), None);
+        d.toggle();
+        let run = d.origin_wanted().unwrap();
+        d.started_in(run, Some(Target::fake()));
+        assert_eq!(d.origin_wanted(), None, "asked once");
+        d.toggle();
+        assert_eq!(
+            d.apply(&done("Hello.")),
+            Some(Next::Paste {
+                text: "Hello.".into(),
+                into: Destination::Window(Some(Target::fake())),
+                dictated: true,
+            })
+        );
+        d.pasted(Pasted::WindowChanged);
+        assert_eq!(d.pill, Some(Pill::WindowChanged));
+        assert_eq!(d.recent[0].pasted, Some(Pasted::WindowChanged));
+
+        // An answer for an older dictation is ignored.
+        d.toggle();
+        let newer = d.origin_wanted().unwrap();
+        assert_ne!(newer, run);
+        d.started_in(run, Some(Target::fake()));
+        d.toggle();
+        // The desktop has not answered yet: the window is unknown.
+        assert_eq!(
+            d.apply(&done("Again.")),
+            Some(Next::Paste {
+                text: "Again.".into(),
+                into: Destination::Window(None),
+                dictated: true,
+            })
+        );
+
+        // A command asks for its selection's window instead.
+        d.pasted(Pasted::UnknownWindow);
+        d.toggle_command(Some(Provider::Claude { model: None }));
+        assert_eq!(d.origin_wanted(), None);
     }
 
     #[test]
@@ -936,6 +1031,7 @@ mod tests {
             Some(Next::Paste {
                 text: "Short.".into(),
                 into: Destination::Window(None),
+                dictated: false,
             })
         );
         assert_eq!(d.phase, Phase::Pasting);

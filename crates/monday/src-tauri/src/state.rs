@@ -1311,7 +1311,8 @@ mod tests {
             done.dictation,
             Some(Next::Paste {
                 text: "Hello there.".into(),
-                into: crate::paste::Destination::Focused,
+                into: crate::paste::Destination::Window(None),
+                dictated: true,
             })
         );
 

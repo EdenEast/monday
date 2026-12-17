@@ -438,7 +438,11 @@ impl Shell {
             self.play_chime(chime);
         }
         match reaction.dictation.take() {
-            Some(Next::Paste { text, into }) => self.paste(text, into),
+            Some(Next::Paste {
+                text,
+                into,
+                dictated,
+            }) => self.paste(text, into, dictated),
             Some(Next::Send(command)) => self.send_now(command),
             None => {}
         }
@@ -510,7 +514,7 @@ impl Shell {
     /// Pastes the last dictation again, where the user is typing now.
     pub fn paste_last(&self) {
         if let Some(text) = self.change(|state| state.dictation.paste_last()) {
-            self.paste(text, Destination::Focused);
+            self.paste(text, Destination::Focused, true);
         }
     }
 
@@ -629,6 +633,9 @@ impl Shell {
         let Some(command) = self.change(|state| state.dictate(f)) else {
             return;
         };
+        if matches!(command, Command::StartDictation) {
+            self.note_origin();
+        }
         // The chime plays as the microphone opens, except while a meeting
         // records so it does not play into the meeting's system audio.
         let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
@@ -638,11 +645,33 @@ impl Shell {
         self.send_now(command);
     }
 
-    /// Pastes dictated text on its own thread, which waits for the keys to
-    /// come up and the app to read the clipboard. A rewrite replaces the
-    /// selection exactly, so it gets no space or Enter after it.
-    fn paste(&self, text: String, into: Destination) {
-        let dictated = into == Destination::Focused;
+    /// Asks the desktop, on a thread of its own, which window the dictation
+    /// starting now is in, so its text goes nowhere else.
+    fn note_origin(&self) {
+        let Some(run) = self.read(|state| state.dictation.origin_wanted()) else {
+            return;
+        };
+        let app = self.app.clone();
+        let spawned = thread::Builder::new().name("origin".into()).spawn(move || {
+            let window = paste::target();
+            log::info!(
+                "dictation: window {}",
+                if window.is_some() { "known" } else { "unknown" }
+            );
+            app.state::<Self>()
+                .change(|state| state.dictation.started_in(run, window));
+        });
+        if let Err(error) = spawned {
+            log::error!("could not ask which window is in front: {error}");
+            self.change(|state| state.dictation.started_in(run, None));
+        }
+    }
+
+    /// Pastes text on its own thread, which waits for the keys to come up
+    /// and the app to read the clipboard. Only `dictated` text gets the
+    /// space and Enter the settings ask for: a rewrite replaces the
+    /// selection exactly.
+    fn paste(&self, text: String, into: Destination, dictated: bool) {
         let request = self.read(|state| Paste {
             text,
             with: state.settings.paste_with,

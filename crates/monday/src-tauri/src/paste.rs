@@ -18,8 +18,11 @@
 //! Command mode (#82) also reads the selection: it presses the app's copy
 //! keys, which match its paste keys (Ctrl+Shift+C where Ctrl+Shift+V
 //! pastes, so a terminal is not sent Ctrl+C), takes what was copied, and
-//! puts the old clipboard text back. It notes the window in front, and
-//! pastes the rewrite only if that window is still in front.
+//! puts the old clipboard text back.
+//!
+//! A dictation or a rewrite is pasted only into the window it started in.
+//! If another window is in front, or the desktop will not say which one is,
+//! the text is only copied, and no paste or Enter keys are pressed.
 
 use std::time::Duration;
 
@@ -59,18 +62,30 @@ pub struct Paste {
 /// Where pasted text may go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Destination {
-    /// Whichever app has focus: a dictation goes where the user is typing.
+    /// Whichever app has focus, for Paste last, which the user presses in
+    /// the window they want it in.
     Focused,
-    /// Only the window a command's selection came from, so a rewrite never
-    /// lands in another app. `None` when the desktop would not say which
-    /// window that was; then the text is only copied.
+    /// Only the window a dictation started in, or a command's selection
+    /// came from, so the text never lands in another window. `None` when
+    /// the desktop would not say which window that was; then the text is
+    /// only copied.
     Window(Option<Target>),
 }
 
-/// The window in front, as far as the desktop tells: the window itself on
-/// Windows, the app on Linux, where compositors expose only that.
+/// The window in front, as far as the desktop tells: the window handle on
+/// Windows, and on Linux the window id that Hyprland, Sway, niri, kdotool
+/// or xdotool gives. An app name is not enough, since two windows of one
+/// app would look the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target(platform::Window);
+
+#[cfg(test)]
+impl Target {
+    /// A window for tests, which no desktop is asked for.
+    pub fn fake() -> Self {
+        Self(platform::Window::default())
+    }
+}
 
 /// The window in front now, if the desktop says.
 pub fn target() -> Option<Target> {
@@ -90,7 +105,7 @@ pub fn paste(paste: &Paste) -> Pasted {
             (None, _) => Some(Pasted::UnknownWindow),
         };
         if let Some(refused) = refused {
-            log::info!("command: the text stays copied: {refused:?}");
+            log::info!("paste: the text stays copied: {refused:?}");
             return match platform::paste(&text, PasteWith::CopyOnly, &[], false) {
                 Pasted::Copied => refused,
                 other => other,
@@ -615,11 +630,37 @@ mod platform {
         }
     }
 
-    /// The app in front: compositors name the app, not the window.
+    /// The window in front, by the id its compositor or X server gives it.
     pub type Window = String;
 
+    /// The id of the window in front. `None` where the desktop does not say,
+    /// such as stock GNOME.
     pub fn window() -> Option<Window> {
-        focused_app()
+        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            return run_output("hyprctl", &["activewindow", "-j"])
+                .as_deref()
+                .and_then(linux_parse::hyprland_window_id);
+        }
+        if env::var_os("SWAYSOCK").is_some() {
+            return run_output("swaymsg", &["-t", "get_tree"])
+                .as_deref()
+                .and_then(linux_parse::sway_focused_id);
+        }
+        if env::var_os("NIRI_SOCKET").is_some() {
+            return run_output("niri", &["msg", "-j", "focused-window"])
+                .as_deref()
+                .and_then(linux_parse::niri_window_id);
+        }
+        let tool = if env::var_os("WAYLAND_DISPLAY").is_some() {
+            KDOTOOL
+        } else if env::var_os("DISPLAY").is_some() {
+            "xdotool"
+        } else {
+            return None;
+        };
+        run_output(tool, &["getactivewindow"])
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
     }
 
     pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Option<Window>) {
@@ -976,6 +1017,12 @@ mod linux_parse {
         non_empty(value.get("class")).or_else(|| non_empty(value.get("initialClass")))
     }
 
+    /// The window's address, which no other open window shares.
+    pub fn hyprland_window_id(json: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(json).ok()?;
+        non_empty(value.get("address"))
+    }
+
     pub fn hyprland_clients(json: &str) -> Vec<String> {
         let Ok(Value::Array(clients)) = serde_json::from_str(json) else {
             return Vec::new();
@@ -993,17 +1040,18 @@ mod linux_parse {
             .or_else(|| non_empty(node.get("window_properties").and_then(|p| p.get("class"))))
     }
 
-    fn sway_find_focused(node: &Value) -> Option<String> {
+    /// The focused window: the focused node that belongs to an app.
+    fn sway_find_focused(node: &Value) -> Option<&Value> {
         if node.get("focused").and_then(Value::as_bool) == Some(true)
-            && let Some(app) = sway_node_app(node)
+            && sway_node_app(node).is_some()
         {
-            return Some(app);
+            return Some(node);
         }
         for key in ["nodes", "floating_nodes"] {
             if let Some(children) = node.get(key).and_then(Value::as_array) {
                 for child in children {
-                    if let Some(app) = sway_find_focused(child) {
-                        return Some(app);
+                    if let Some(found) = sway_find_focused(child) {
+                        return Some(found);
                     }
                 }
             }
@@ -1026,7 +1074,15 @@ mod linux_parse {
 
     pub fn sway_focused(json: &str) -> Option<String> {
         let value: Value = serde_json::from_str(json).ok()?;
+        sway_find_focused(&value).and_then(sway_node_app)
+    }
+
+    pub fn sway_focused_id(json: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(json).ok()?;
         sway_find_focused(&value)
+            .and_then(|node| node.get("id"))
+            .and_then(Value::as_u64)
+            .map(|id| id.to_string())
     }
 
     pub fn sway_apps(json: &str) -> Vec<String> {
@@ -1041,6 +1097,14 @@ mod linux_parse {
     pub fn niri_window(json: &str) -> Option<String> {
         let value: Value = serde_json::from_str(json).ok()?;
         non_empty(value.get("app_id"))
+    }
+
+    pub fn niri_window_id(json: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(json).ok()?;
+        value
+            .get("id")
+            .and_then(Value::as_u64)
+            .map(|id| id.to_string())
     }
 
     pub fn niri_windows(json: &str) -> Vec<String> {
@@ -1113,6 +1177,14 @@ mod tests {
         );
         assert_eq!(linux_parse::hyprland_window("{}"), None);
         assert_eq!(
+            linux_parse::hyprland_window_id(r#"{"address":"0x5634a1b2c3d0","class":"Alacritty"}"#),
+            Some("0x5634a1b2c3d0".into())
+        );
+        assert_eq!(
+            linux_parse::hyprland_window_id(r#"{"class":"Alacritty"}"#),
+            None
+        );
+        assert_eq!(
             linux_parse::hyprland_clients(
                 r#"[{"class":"kitty"},{"class":"","initialClass":"firefox"}]"#
             ),
@@ -1125,14 +1197,17 @@ mod tests {
         let tree = r#"{
             "nodes": [
                 {
+                    "id": 4,
                     "focused": false,
                     "app_id": "firefox",
                     "nodes": []
                 },
                 {
+                    "id": 5,
                     "focused": false,
                     "nodes": [
                         {
+                            "id": 7,
                             "focused": true,
                             "app_id": null,
                             "window_properties": { "class": "Alacritty" }
@@ -1145,6 +1220,12 @@ mod tests {
             ]
         }"#;
         assert_eq!(linux_parse::sway_focused(tree), Some("Alacritty".into()));
+        assert_eq!(linux_parse::sway_focused_id(tree), Some("7".into()));
+        // A focused empty workspace is no window.
+        assert_eq!(
+            linux_parse::sway_focused_id(r#"{"id":1,"focused":true,"nodes":[]}"#),
+            None
+        );
         assert_eq!(
             dedup_sorted(linux_parse::sway_apps(tree)),
             vec!["Alacritty", "firefox", "foot"]
@@ -1158,6 +1239,11 @@ mod tests {
             Some("com.mitchellh.ghostty".into())
         );
         assert_eq!(linux_parse::niri_window("null"), None);
+        assert_eq!(
+            linux_parse::niri_window_id(r#"{"id":4,"app_id":"com.mitchellh.ghostty"}"#),
+            Some("4".into())
+        );
+        assert_eq!(linux_parse::niri_window_id("null"), None);
         assert_eq!(
             linux_parse::niri_windows(r#"[{"app_id":"kitty"},{"app_id":null},{"app_id":"code"}]"#),
             vec!["kitty", "code"]

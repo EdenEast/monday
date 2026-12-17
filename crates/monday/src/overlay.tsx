@@ -110,10 +110,10 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
         hint="Your text was not changed. Try again." />;
     case "windowChanged":
       return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
-        hint="Another window came in front. Paste the rewrite yourself." />;
+        hint="Another window came in front. Paste it yourself, or use Paste last in the right window." />;
     case "unknownWindow":
       return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
-        hint="Monday can’t tell which window has focus here. Paste the rewrite yourself." />;
+        hint="Monday can’t tell which window has focus here. Paste it yourself, or use Paste last." />;
 
     case "pasted":
       return <Shell tone="ok" icon={<Check size={17} aria-hidden="true" />}
