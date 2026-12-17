@@ -24,8 +24,10 @@ use monday_core::{Compute, GPU_SUPPORTED};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod people;
 mod search;
 mod words;
+pub use people::{People, PersonMeetingView};
 pub use search::Found;
 pub use words::{HeardPreview, WordKind, WordRule};
 

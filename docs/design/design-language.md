@@ -286,6 +286,17 @@ The Speakers panel helps the user name voices with evidence.
 - **Show in transcript:** rings the line in the transcript. Playback does not move. On the phone it switches to the Transcript tab, with a strip holding the clip's pause button, "Example 0:02 of 0:04" and "← Speaker 6".
 - **Named speakers:** collapsed to name, minutes and a chevron. The whole header opens the section. Rename and "Show 3 more examples" sit at the foot of an open section, never inside the header.
 - **After Done:** the name changes everywhere. The section shows "Speaker 6 is now Lena Ito. Undo". It stays on top until the panel is next opened, then takes its place in order.
+- **On the desktop,** an open named section ends with "Meetings labelled Lena Ito (4)", which opens her People page.
+
+### People
+
+The People area shows every meeting where a speaker was given a name. The rules are in `prototypes/people-prototypes.html`.
+
+- Desk list of names on the left, each with "6 meetings · last today", and a footer leading to speakers still to name.
+- The person's page: a serif name, "N meetings labelled X", search, and "Show what came before".
+- Meetings newest first, under month headings. Each row is the title and one muted line ("Today, 10:00 · spoke 7 min · 6 lines"). An open row shows 3 lines, then 10 more at a time.
+- Their lines use one rule colour, `--sp1`, with a fixed 76px margin holding only the time.
+- "Actions that mention Priya" sits on the side surface at 1100px and wider. Narrower, "Show actions (N)" opens it over the meetings, with a border and no shadow.
 
 ### Phone tabs
 

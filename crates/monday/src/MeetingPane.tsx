@@ -9,7 +9,7 @@ import { dividerWidth, Matches, NotesResizeHandle, NotesTabPanel } from "./Notes
 import { PlayerBar, usePlayhead } from "./PlayerBar";
 import { LivePanel, RecordingControls } from "./Recording";
 import type { SettingsTab } from "./SettingsDialog";
-import { SpeakersPanel } from "./SpeakersPanel";
+import { SpeakersPanel, type PersonLink } from "./SpeakersPanel";
 import { clock, displayName, percent, shortClock } from "./text";
 import { PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
 
@@ -41,11 +41,15 @@ type Props = {
   notesLayout: NotesLayout;
   setNotesLayout: Dispatch<SetStateAction<NotesLayout>>;
   sideToggleRef: RefObject<HTMLButtonElement | null>;
+  /** Opens on Speakers, as when looking for speakers to name. */
+  startOnSpeakers: boolean;
+  /** How many meetings have a speaker label, and how to see them in People. */
+  personLink: PersonLink | undefined;
 };
 
 export function MeetingPane({
   overview, detail, query, terms, hits, noteMatches, otherMatchCount, active, setActive,
-  run, say, openSettings, browse, close, notesLayout, setNotesLayout, sideToggleRef,
+  run, say, openSettings, browse, close, notesLayout, setNotesLayout, sideToggleRef, startOnSpeakers, personLink,
 }: Props) {
   const { meeting, speakers, rows } = detail;
   const isLive = overview.recording?.meeting === meeting.id;
@@ -53,9 +57,9 @@ export function MeetingPane({
   const lineById = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
 
   // Phone tab state (Transcript | Notes | Speakers | Sources).
-  const [tab, setTab] = useState<MeetingTab>("transcript");
+  const [tab, setTab] = useState<MeetingTab>(startOnSpeakers ? "speakers" : "transcript");
   // Desktop right-panel active tab: Matches (when searching), Notes, or Speakers.
-  const [sideTab, setSideTab] = useState<"matches" | "notes" | "speakers">("notes");
+  const [sideTab, setSideTab] = useState<"matches" | "notes" | "speakers">(startOnSpeakers ? "speakers" : "notes");
   // Line ringed in speaker colour via "Show in transcript", plus the speaker to return to on phone.
   const [highlighted, setHighlighted] = useState<{ segment: number; speakerId: number }>();
 
@@ -550,6 +554,7 @@ export function MeetingPane({
                   playhead={playhead}
                   meetingPlayerVisible={showPlayer}
                   hidden={!viewingSpeakersTab}
+                  personLink={personLink}
                   openSource={openExampleSource}
                   run={run}
                 />
@@ -684,6 +689,7 @@ export function MeetingPane({
                   meetingPlayerVisible={showPlayer}
                   hidden={activeSideTab !== "speakers"}
                   embedded
+                  personLink={personLink}
                   openSource={openExampleSource}
                   run={run}
                 />

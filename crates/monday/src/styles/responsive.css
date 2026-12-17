@@ -50,6 +50,9 @@
   .topbar .tab { padding: 6px 8px; font-size: 13px; }
   .topbar .btn.idle { padding: 0 10px; }
   .topbar .btn.idle kbd { display: none; }
+  /* Three areas must fit beside Record: the tabs scroll rather than widen the page. */
+  .topbar .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .topbar .tab { flex: none; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .app[data-view="list"] { grid-template-rows: auto minmax(0, 1fr); }
   .app[data-view="list"] .main-col { display: contents; }
@@ -61,6 +64,11 @@
   .mh-actions { display: none; }
   .proc { margin: 10px 16px 0; }
   .findbar { padding: 10px 16px; }
+}
+
+@media (max-width: 480px) {
+  /* The tabs name the area, so the brand gives way to them. */
+  .topbar .top-brand { display: none; }
 }
 
 /* The notes divider can narrow the meeting even on a wide window. */

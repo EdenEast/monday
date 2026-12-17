@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, Redo, SettingChange,
-  ShortcutName, TemplateText, WordKind, WordRule,
+  Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
+  PersonMeetingView, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -41,6 +41,12 @@ export const api = {
   tagMeeting: (meeting: number, tag: string) => invoke<void>("tag_meeting", { meeting, tag }),
   untagMeeting: (meeting: number, tag: string) => invoke<void>("untag_meeting", { meeting, tag }),
   renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
+  /** Names several speakers in one change. A blank name goes back to "Speaker N". */
+  renameSpeakers: (names: readonly (readonly [number, string])[]) => invoke<void>("rename_speakers", { names }),
+  /** Everyone named when labelling speakers. */
+  people: () => invoke<People>("people"),
+  /** Every meeting where a speaker was labelled `name`, ignoring capitals and extra spaces, newest first. */
+  person: (name: string) => invoke<PersonMeetingView[]>("person", { name }),
   mergeSpeakers: (from: number, into: number) => invoke<void>("merge_speakers", { from, into }),
   /** Corrects a line's text by hand. Blank text is refused. */
   editSegment: (segment: number, text: string) => invoke<void>("edit_segment", { segment, text }),

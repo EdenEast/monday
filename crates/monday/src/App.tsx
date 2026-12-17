@@ -4,12 +4,13 @@ import appIcon from "../src-tauri/icons/icon.svg";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
-import type { Detail, Found, Hit, Models, Overview, SpeechModel } from "./bindings";
+import type { Detail, Found, Hit, Models, Overview, People, SpeechModel } from "./bindings";
 import { DictationArea } from "./Dictation";
 import { Confirm } from "./Confirm";
 import { ImportStrip, isImportRunning } from "./Import";
 import { Library, type Result } from "./Library";
 import { MeetingPane, type NotesLayout } from "./MeetingPane";
+import { findPerson, PeopleArea } from "./People";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
 import { applyTheme, loadAppearancePrefs, resolveActiveTheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
 import { LiveTimer, RecordingStrip } from "./Recording";
@@ -23,15 +24,16 @@ const nothingFound: Found = { terms: [], meetings: [] };
 /** A search's results, with the text and tag they are for. */
 type Search = { query: string; tag: string | null; found: Found };
 
-/** The two areas of the desktop app. Android has only meetings. */
-type Area = "meetings" | "dictation";
+/** The areas of the desktop app. Android has only meetings. */
+type Area = "meetings" | "people" | "dictation";
 
 const areaKey = "monday.area";
 
 /** The area used last. The first time, Meetings. */
 function loadArea(): Area {
   try {
-    return localStorage.getItem(areaKey) === "dictation" ? "dictation" : "meetings";
+    const saved = localStorage.getItem(areaKey);
+    return saved === "dictation" || saved === "people" ? saved : "meetings";
   } catch {
     return "meetings";
   }
@@ -51,6 +53,11 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("notes");
   const [area, setArea] = useState<Area>(loadArea);
   const [notesLayout, setNotesLayout] = useState<NotesLayout>({});
+  // Everyone named when labelling speakers, and the person chosen in People.
+  const [people, setPeople] = useState<People>();
+  const [person, setPerson] = useState<string | null>(null);
+  // The list is kept to meetings with speakers to name, and they open on Speakers.
+  const [toName, setToName] = useState(false);
   const sideToggleRef = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
   // At phone width the list and a meeting take turns on screen.
@@ -170,13 +177,26 @@ export function App() {
     return () => { current = false; };
   }, [query, tag, revision, run]);
 
+  // Only the desktop app has People.
+  const mobile = overview?.settings.mobile ?? true;
+  useEffect(() => {
+    if (mobile) return;
+    let current = true;
+    run(api.people().then((loaded) => { if (current) setPeople(loaded); }));
+    return () => { current = false; };
+  }, [mobile, revision, run]);
+
   // A tag that no meeting has any more stops keeping the list to it.
   const tags = overview?.tags;
   useEffect(() => {
     if (tag !== null && tags && !tags.some(({ name }) => name.toLowerCase() === tag.toLowerCase())) setTag(null);
   }, [tag, tags]);
 
-  const results = useMemo(() => find(overview, found), [overview, found]);
+  const allResults = useMemo(() => find(overview, found), [overview, found]);
+  const unnamedMeetings = people?.unnamedMeetings;
+  const results = useMemo(() => toName && unnamedMeetings
+    ? allResults.filter(({ meeting }) => unnamedMeetings.includes(meeting.id))
+    : allResults, [allResults, toName, unnamedMeetings]);
   const shownResult = results.find(({ meeting }) => meeting.id === shown);
   const hits = shownResult?.hits ?? noHits;
   const noteMatches = shownResult?.notes.length ?? 0;
@@ -218,6 +238,19 @@ export function App() {
     if (meeting === shown) return;
     setActive(results.find((result) => result.meeting.id === meeting)?.hits[0]?.segment);
     run(api.select(meeting));
+  }
+
+  /** Opens a meeting from People, at one of its lines if given. */
+  function openAt(meeting: number, segment?: number) {
+    setArea("meetings");
+    setBrowsing(false);
+    setActive(segment);
+    if (meeting !== shown) run(api.select(meeting));
+  }
+
+  function openPerson(name: string) {
+    setPerson(name);
+    setArea("people");
   }
 
   function search(next: string) {
@@ -282,6 +315,8 @@ export function App() {
         searchRef={searchRef}
         tag={tag}
         setTag={setTag}
+        toName={toName}
+        clearToName={() => setToName(false)}
         results={results}
         resultsFor={found.query}
         open={open}
@@ -317,6 +352,11 @@ export function App() {
             notesLayout={notesLayout}
             setNotesLayout={setNotesLayout}
             sideToggleRef={sideToggleRef}
+            startOnSpeakers={toName}
+            personLink={desktop ? (name) => {
+              const found = findPerson(people, name);
+              return found && { meetings: found.meetings, open: () => openPerson(found.name) };
+            } : undefined}
           />
         ) : (
           <main className="welcome-pane">
@@ -354,7 +394,7 @@ export function App() {
           openSettings={() => openSettings("notes")}
         />
       )}
-      {showing === "dictation" && overview.recording && (
+      {showing !== "meetings" && overview.recording && (
         <RecordingStrip overview={overview} recording={overview.recording} run={run}
           open={() => { setArea("meetings"); openLive(); }} />
       )}
@@ -367,6 +407,30 @@ export function App() {
               <DictationArea overview={overview} run={run} openSettings={openSettings} />
             </>
           )}
+        </TabsPanel>
+      )}
+      {desktop && (
+        <TabsPanel value="people" className="people-col" keepMounted>
+          {showing === "people" && banners}
+          {/* Stays mounted, so coming back from a meeting finds the same person, search and open rows. */}
+          <PeopleArea
+            people={people}
+            chosen={person}
+            choose={setPerson}
+            openMeeting={(meeting, segment) => { setToName(false); openAt(meeting, segment); }}
+            findSpeakersToName={() => {
+              setQuery("");
+              setTag(null);
+              setToName(true);
+              setArea("meetings");
+              setBrowsing(true);
+              // A meeting with every speaker named would sit beside a list without it.
+              if (shown !== null && !people?.unnamedMeetings.includes(shown)) closeMeeting();
+            }}
+            record={overview.meetings.length === 0 ? () => { setArea("meetings"); run(api.startRecording()); } : undefined}
+            revision={revision ?? 0}
+            run={run}
+          />
         </TabsPanel>
       )}
       {desktop ? (
@@ -420,7 +484,7 @@ export function App() {
   ) : <div className={shellClass}>{content}</div>;
 }
 
-/** The desktop app's top bar: Meetings and Dictation, recording status or idle Record, side panel toggle, and Settings. */
+/** The desktop app's top bar: Meetings, People and Dictation, recording status or idle Record, side panel toggle, and Settings. */
 function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
   area: Area;
   overview: Overview;
@@ -448,6 +512,7 @@ function TopBar({ area, overview, hideRecord, hasSidePanel, sideOpen, toggleSide
       </span>
       <TabsList className="tabs" aria-label="Areas">
         {tab("meetings", "Meetings", recording && area !== "meetings" && <span className="tab-dot" title="A meeting is recording" />)}
+        {tab("people", "People")}
         {tab("dictation", "Dictation")}
       </TabsList>
       <span className="sp" />

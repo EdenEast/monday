@@ -26,6 +26,9 @@ type Props = {
   /** The tag the list is kept to, or `null` for every meeting. */
   tag: string | null;
   setTag: (tag: string | null) => void;
+  /** The list is kept to meetings with speakers to name. */
+  toName: boolean;
+  clearToName: () => void;
   results: readonly Result[];
   /** The query `results` are for. It trails `query` while a search runs. */
   resultsFor: string;
@@ -47,7 +50,7 @@ const bucketOrder: readonly DateBucket[] = ["Today", "Yesterday", "Previous 7 da
 const searchKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
 
 export function Library({
-  overview, query, setQuery, searchRef, tag, setTag, results, resultsFor,
+  overview, query, setQuery, searchRef, tag, setTag, toName, clearToName, results, resultsFor,
   open, openLive, openSettings,
   importFile, run, started, dockRedundant, topBar,
 }: Props) {
@@ -111,6 +114,14 @@ export function Library({
             : !overview.settings.mobile && <span className="kbd" aria-hidden="true">{searchKeys}</span>}
         </InputGroup>
       </div>
+
+      {toName && (
+        <div className="tag-filter">
+          <button type="button" className="tag-chip" aria-pressed="true" title="Show every meeting" onClick={clearToName}>
+            Speakers to name <X size={12} aria-label="Show every meeting" />
+          </button>
+        </div>
+      )}
 
       {overview.tags.length > 0 && (
         <div className="tag-filter" role="group" aria-label="Show meetings tagged">
@@ -206,7 +217,9 @@ export function Library({
 
         {!list.length && (
           <p className="no-results">
-            {trimmed || tag !== null
+            {toName && !trimmed && tag === null
+              ? "Every speaker has a name."
+              : trimmed || tag !== null
               ? "No meetings match your search."
               : live !== undefined
                 ? "Your recording will appear here when it stops."

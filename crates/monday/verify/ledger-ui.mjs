@@ -39,6 +39,8 @@ function patch(next) {
 }
 window.ledgerTest = { patch };
 export const api = {
+  people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
+  person: async () => [],
   openApps: async () => [],
   devices: async () => ({ inputs: ['Jabra Evolve2'], outputs: ['Realtek Audio'] }),
   overview: async () => overview,
@@ -91,8 +93,12 @@ try {
   await page.getByRole("tab", { name: "Notes" }).press("ArrowRight");
   assert.equal(await speakerName.inputValue(), "Alex");
   await page.getByRole("tab", { name: "Meetings" }).press("ArrowRight");
+  await page.getByRole("tabpanel", { name: "People" }).waitFor();
+  await page.getByRole("tab", { name: "People" }).press("ArrowRight");
   await page.getByRole("tabpanel", { name: "Dictation" }).waitFor();
   await page.getByRole("tab", { name: "Dictation" }).press("ArrowLeft");
+  await page.getByRole("tabpanel", { name: "People" }).waitFor();
+  await page.getByRole("tab", { name: "People" }).press("ArrowLeft");
   await page.getByRole("tabpanel", { name: "Meetings" }).getByRole("heading", { name: "Roadmap sync" }).waitFor();
 
   // 1. Paper theme tokens are active by default (light mode).

@@ -27,12 +27,15 @@ function talkMinutes(lines: readonly Line[], endMs: number): ReadonlyMap<number,
 
 type JustNamed = { id: number; label: string; name: string };
 
+/** Finds a label in People: how many meetings have it, and how to open them. */
+export type PersonLink = (name: string) => { meetings: number; open: () => void } | undefined;
+
 /**
  * Ledger Speakers panel: one section per speaker with a 3px colour rule,
  * unnamed speakers open on paper first, named speakers collapsed below.
  */
 export function SpeakersPanel({
-  speakers, lines, end, lineById, meeting, playhead, meetingPlayerVisible, hidden, embedded, openSource, run,
+  speakers, lines, end, lineById, meeting, playhead, meetingPlayerVisible, hidden, embedded, personLink, openSource, run,
 }: {
   speakers: readonly Speaker[];
   lines: readonly Line[];
@@ -45,6 +48,8 @@ export function SpeakersPanel({
   hidden: boolean;
   /** True when rendered inside the unified desktop right-panel dock (which supplies its own border, width, and tab bar). */
   embedded?: boolean;
+  /** Links a named speaker to their meetings in People. Desktop only. */
+  personLink?: PersonLink;
   openSource: (segment: number, speakerId: number) => void;
   run: (request: Promise<unknown>) => void;
 }) {
@@ -100,6 +105,7 @@ export function SpeakersPanel({
             liveAt={liveAt}
             namedNotice={namedNotice}
             onNamed={(name) => setJustNamed((prev) => [...prev.filter((x) => x.id !== speaker.id), { id: speaker.id, label: speaker.label, name }])}
+            person={speaker.givenName !== null ? personLink?.(speaker.givenName) : undefined}
             onUndoNamed={() => {
               setJustNamed((prev) => prev.filter((x) => x.id !== speaker.id));
               run(api.renameSpeaker(speaker.id, ""));
@@ -114,7 +120,7 @@ export function SpeakersPanel({
 }
 
 function SpeakerSection({
-  speaker, speakers, minutes, colorVar, lineById, meeting, playhead, liveAt, namedNotice, onNamed, onUndoNamed, openSource, run,
+  speaker, speakers, minutes, colorVar, lineById, meeting, playhead, liveAt, namedNotice, onNamed, onUndoNamed, person, openSource, run,
 }: {
   speaker: Speaker;
   speakers: readonly Speaker[];
@@ -127,6 +133,7 @@ function SpeakerSection({
   namedNotice: JustNamed | undefined;
   onNamed: (name: string) => void;
   onUndoNamed: () => void;
+  person: ReturnType<PersonLink>;
   openSource: (segment: number) => void;
   run: (request: Promise<unknown>) => void;
 }) {
@@ -327,6 +334,11 @@ function SpeakerSection({
               </select>
               <button type="button" className="link-btn" onClick={() => setMerging(false)}>Cancel</button>
             </label>
+          )}
+          {person && (
+            <button type="button" className="link-btn person-link" onClick={person.open}>
+              Meetings labelled {speaker.name} ({person.meetings})
+            </button>
           )}
         </div>
       )}

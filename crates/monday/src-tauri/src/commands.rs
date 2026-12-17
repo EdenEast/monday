@@ -23,7 +23,7 @@ use crate::library::Selection;
 use crate::shell::Shell;
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview, Pack,
-    Placeholder, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
+    People, PersonMeetingView, Placeholder, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.
@@ -62,6 +62,22 @@ pub fn search(shell: State<'_, Shell>, query: &str, tag: Option<String>) -> Answ
     shell.read(|state| {
         let found = state.library.store().find(&query, HITS).map_err(text)?;
         Ok(Found::new(&query, found))
+    })
+}
+
+/// Everyone named when labelling speakers.
+#[tauri::command(async)]
+pub fn people(shell: State<'_, Shell>) -> Answer<People> {
+    shell.read(|state| Ok(People::new(state.library.store().people().map_err(text)?)))
+}
+
+/// Every meeting where a speaker was labelled `name`, ignoring capitals and
+/// extra spaces, newest first.
+#[tauri::command(async)]
+pub fn person(shell: State<'_, Shell>, name: &str) -> Answer<Vec<PersonMeetingView>> {
+    shell.read(|state| {
+        let found = state.library.store().person(name).map_err(text)?;
+        Ok(found.iter().map(PersonMeetingView::new).collect())
     })
 }
 
@@ -252,6 +268,18 @@ pub fn rename_speaker(shell: State<'_, Shell>, speaker: u64, name: &str) {
         speaker: SpeakerId::new(speaker),
         name: given(name),
     });
+}
+
+/// Names several speakers in one change. A blank name goes back to
+/// "Speaker N".
+#[tauri::command(async)]
+pub fn rename_speakers(shell: State<'_, Shell>, names: Vec<(u64, String)>) {
+    shell.send(Command::RenameSpeakers(
+        names
+            .into_iter()
+            .map(|(speaker, name)| (SpeakerId::new(speaker), given(&name)))
+            .collect(),
+    ));
 }
 
 #[tauri::command(async)]

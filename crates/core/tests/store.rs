@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monday_core::data_dir::DataDir;
 use monday_core::meeting::{
-    MeetingId, MeetingState, Pause, SegmentId, Source, Span, Track, Voice, Word,
+    MeetingId, MeetingState, Pause, SegmentId, Source, Span, SpeakerId, Track, Voice, Word,
 };
 use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind, TemplateId};
 use monday_core::search::Query;
@@ -994,4 +994,208 @@ fn speakers_found_again_keep_names_where_matched() {
         store.relabel_lines(recording, &[], &[]),
         Err(StoreError::Invalid(_))
     ));
+}
+
+/// A ready meeting at `started` with these lines, each a speaker ordinal
+/// (0 for the mic) and its text, one second apart. Returns the meeting, its
+/// segments in order, and its speakers by ordinal.
+fn spoken(
+    store: &Store,
+    started: u64,
+    lines: &[(u32, &str)],
+) -> (MeetingId, Vec<SegmentId>, Vec<SpeakerId>) {
+    let meeting = store.create_meeting(at(started)).unwrap();
+    let mut segments = Vec::new();
+    let mut relabels = Vec::new();
+    for (i, &(who, text)) in (0u32..).zip(lines) {
+        let span = Span::between(secs(f64::from(i)), secs(f64::from(i) + 0.5));
+        let source = if who == 0 {
+            Source::Mic
+        } else {
+            Source::System
+        };
+        let segment = store
+            .insert_segment(meeting, source, span, text, &[])
+            .unwrap();
+        if who > 0 {
+            relabels.push(Relabel::Whole {
+                segment: segment.id,
+                speaker: ordinal(who),
+            });
+        }
+        segments.push(segment.id);
+    }
+    let processed = Processed {
+        relabels,
+        duplicates: vec![],
+    };
+    store
+        .finish_processing(meeting, &processed, at(started + 60))
+        .unwrap();
+    let speakers = store
+        .speakers(meeting)
+        .unwrap()
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    (meeting, segments, speakers)
+}
+
+#[test]
+fn people_are_labels_matched_without_capitals_or_spaces() {
+    let (_dir, _data, store) = open();
+    let (older, _, old) = spoken(&store, 1_000, &[(1, "Hello."), (2, "Hi."), (3, "Hey.")]);
+    let (newer, _, new) = spoken(&store, 2_000, &[(1, "Morning."), (2, "Yes.")]);
+    store.rename_speaker(old[0], Some("priya  shah")).unwrap();
+    store.rename_speaker(old[1], Some("Priya S.")).unwrap();
+    store.rename_speaker(new[0], Some("Priya Shah")).unwrap();
+
+    let people = store.people().unwrap();
+    let names: Vec<_> = people
+        .everyone
+        .iter()
+        .map(|p| (p.name.as_str(), p.meetings, p.last))
+        .collect();
+    // Named as typed in the newest meeting; "Speaker N" is never a person.
+    assert_eq!(
+        names,
+        [("Priya S.", 1, at(1_000)), ("Priya Shah", 2, at(2_000))]
+    );
+    assert_eq!(people.similar.len(), 1);
+    assert_eq!(people.similar[0].from, "Priya S.");
+    assert_eq!(people.similar[0].into, "Priya Shah");
+    // Speaker 3 in the older meeting and speaker 2 in the newer one.
+    assert_eq!(people.unnamed, 2);
+    assert_eq!(people.unnamed_meetings, [newer, older]);
+}
+
+#[test]
+fn a_person_has_their_lines_newest_meeting_first_with_the_line_before() {
+    let (_dir, _data, store) = open();
+    let (older, old_lines, old) = spoken(
+        &store,
+        1_000,
+        &[
+            (0, "Where are we?"),
+            (1, "On the emulator."),
+            (1, "Not a phone yet."),
+            (2, "Okay."),
+        ],
+    );
+    let (newer, new_lines, new) = spoken(&store, 2_000, &[(1, "Morning.")]);
+    store.rename_speaker(old[0], Some("Priya Shah")).unwrap();
+    store.rename_speaker(new[0], Some("PRIYA SHAH")).unwrap();
+
+    let meetings = store.person("priya shah").unwrap();
+    let ids: Vec<_> = meetings.iter().map(|m| m.meeting.id).collect();
+    assert_eq!(ids, [newer, older]);
+    assert_eq!(meetings[0].lines.len(), 1);
+    assert_eq!(meetings[0].lines[0].segment.id, new_lines[0]);
+    assert_eq!(meetings[0].lines[0].before, None);
+
+    let lines = &meetings[1].lines;
+    let said: Vec<_> = lines.iter().map(|l| l.segment.id).collect();
+    assert_eq!(said, [old_lines[1], old_lines[2]]);
+    // The line before is someone else's, so a run of theirs adds nothing.
+    assert_eq!(lines[0].before.as_ref().map(|b| b.id), Some(old_lines[0]));
+    assert_eq!(lines[0].before.as_ref().map(|b| b.voice), Some(Voice::Me));
+    assert_eq!(lines[1].before, None);
+
+    assert!(store.person("Priya").unwrap().is_empty());
+}
+
+#[test]
+fn a_person_has_the_actions_that_name_them() {
+    let (_dir, _data, store) = open();
+    let (meeting, lines, speakers) = spoken(
+        &store,
+        1_000,
+        &[
+            (1, "I'll own the labels."),
+            (2, "Fine."),
+            (1, "By the twentieth."),
+        ],
+    );
+    store
+        .rename_speaker(speakers[0], Some("Priya Shah"))
+        .unwrap();
+    store
+        .rename_speaker(speakers[1], Some("Tom Ellis"))
+        .unwrap();
+    let author = Author {
+        provider: ProviderKind::Ollama,
+        model: None,
+    };
+    let written = [
+        note(
+            NoteKind::Action,
+            "Priya to build labels.",
+            &[lines[2], lines[0]],
+        ),
+        note(NoteKind::Action, "Priya Shah sends the build.", &[]),
+        note(NoteKind::Action, "I'll send it.", &[lines[0]]),
+        note(NoteKind::Action, "Tom reviews it.", &[]),
+        note(NoteKind::Decision, "Priya owns labels.", &[]),
+    ];
+    store
+        .replace_notes(meeting, &author, None, at(2_000), &written)
+        .unwrap();
+
+    let actions: Vec<_> = store.person("Priya Shah").unwrap()[0]
+        .actions
+        .iter()
+        .map(|a| (a.text.clone(), a.at))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("Priya to build labels.".to_owned(), Some(secs(0.0))),
+            ("Priya Shah sends the build.".to_owned(), None),
+        ]
+    );
+
+    // With two Priyas in the meeting, the first name alone is no one's.
+    store
+        .rename_speaker(speakers[1], Some("Priya Rao"))
+        .unwrap();
+    let actions: Vec<_> = store.person("Priya Shah").unwrap()[0]
+        .actions
+        .iter()
+        .map(|a| a.text.clone())
+        .collect();
+    assert_eq!(actions, ["Priya Shah sends the build."]);
+}
+
+#[test]
+fn rename_speakers_renames_across_meetings_and_can_be_undone() {
+    let (_dir, _data, store) = open();
+    let (first, _, a) = spoken(&store, 1_000, &[(1, "One.")]);
+    let (second, _, b) = spoken(&store, 2_000, &[(1, "Two.")]);
+    store.rename_speaker(a[0], Some("Priya S.")).unwrap();
+    store.rename_speaker(b[0], Some("priya s.")).unwrap();
+
+    let renamed = store
+        .rename_speakers(&[
+            (a[0], Some("Priya Shah".into())),
+            (b[0], Some("Priya Shah".into())),
+        ])
+        .unwrap();
+    assert_eq!(renamed, [first, second]);
+    assert_eq!(store.person("Priya Shah").unwrap().len(), 2);
+    assert!(store.person("Priya S.").unwrap().is_empty());
+
+    store
+        .rename_speakers(&[
+            (a[0], Some("Priya S.".into())),
+            (b[0], Some("priya s.".into())),
+        ])
+        .unwrap();
+    let names: Vec<_> = [first, second]
+        .iter()
+        .map(|&m| store.speakers(m).unwrap()[0].name.clone())
+        .collect();
+    assert_eq!(
+        names,
+        [Some("Priya S.".to_owned()), Some("priya s.".to_owned())]
+    );
 }

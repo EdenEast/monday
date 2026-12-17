@@ -236,6 +236,9 @@ pub enum Command {
         speaker: SpeakerId,
         name: Option<String>,
     },
+    /// Names several speakers at once, in one change, such as joining two
+    /// labels for one person, or undoing that.
+    RenameSpeakers(Vec<(SpeakerId, Option<String>)>),
     /// Moves every segment of `from` to `into` and removes `from`.
     MergeSpeakers {
         from: SpeakerId,
@@ -867,6 +870,12 @@ impl EngineThread {
             Command::RenameSpeaker { speaker, name } => {
                 let meeting = self.store.rename_speaker(speaker, name.as_deref())?;
                 self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::RenameSpeakers(names) => {
+                for meeting in self.store.rename_speakers(&names)? {
+                    self.emit(Event::MeetingChanged { meeting });
+                }
                 Ok(())
             }
             Command::MergeSpeakers { from, into } => {

@@ -21,6 +21,7 @@
 //! - [`transcript`]: names, timestamps and pauses as people read them,
 //!   and export to Markdown or plain text.
 //! - [`notes`]: meeting notes written by a language model.
+//! - [`people`]: speaker labels matched across meetings, as text only.
 //! - [`word_list`]: fixes for misheard words, and snippets for dictation.
 //! - [`cleanup`]: dictation tidied by a local language model.
 
@@ -40,6 +41,7 @@ pub mod memory;
 pub mod models;
 pub mod notes;
 mod onnx;
+pub mod people;
 pub mod pipeline;
 pub mod redo;
 pub mod rewrite;

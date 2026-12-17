@@ -40,6 +40,8 @@ window.speakerTest = { calls, patch, finish:returnToMeeting,
   move(at) { if(overview.playhead) overview.playhead.at=at; for(const handler of listeners.get('playhead') ?? []) handler(at); }
 };
 export const api = {
+  people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
+  person: async () => [],
   overview: async () => overview,
   detail: async () => ({meeting,givenTitle:null,paused:0,end:60000,speakers,rows,notes:null,staleLines:0}),
   search: async () => ({terms:[],meetings:[]}),

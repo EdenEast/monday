@@ -38,6 +38,8 @@ function patch(next) {
 }
 window.redoTest = { calls, patch };
 export const api = {
+  people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
+  person: async () => [],
   overview: async () => overview,
   detail: async () => ({ meeting: overview.meetings[0], givenTitle: 'Budget review', paused: 0, end: 30000, speakers, rows, notes: null, staleLines: 0 }),
   select: async () => {},

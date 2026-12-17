@@ -37,9 +37,11 @@ use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, Templat
 use crate::word_list::{self, NewRule, Rule, RuleId, RuleKind, Use, WordList};
 
 mod find;
+mod people;
 mod schema;
 
 pub use find::{Found, Place, SearchHit};
+pub use people::{Mention, People, Person, PersonLine, PersonMeeting};
 use schema::MIGRATIONS;
 
 #[derive(Debug)]

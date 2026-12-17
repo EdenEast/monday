@@ -1,0 +1,166 @@
+/* ---------- the People area ---------- */
+.people-col {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.people-col > .app { flex: 1; height: auto; }
+
+.people-list { display: flex; flex-direction: column; }
+.person-row {
+  display: grid;
+  gap: 2px;
+  margin: 0 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--rc);
+  background: transparent;
+  text-align: left;
+}
+.person-row:hover { background: var(--sunk); }
+.person-row[aria-current="page"] { background: var(--bg2); box-shadow: 0 0 0 1px var(--ln); }
+.person-row .t { font-weight: 600; overflow-wrap: anywhere; }
+.person-row .m { font-size: 12.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.people-foot {
+  flex: none;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ln);
+  font-size: 13px;
+  color: var(--t2);
+}
+.people-foot .link-btn, .person-page .link-btn { font-size: 13px; }
+
+.people-empty { max-width: 440px; margin: 15vh auto 0; padding: 0 28px; display: grid; gap: 12px; justify-items: start; }
+.people-empty h1 { font: 600 28px/1.2 var(--serif); }
+.people-empty p { color: var(--t2); }
+
+/* The person's page, with actions on the right when the window is wide. */
+.person-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+.person-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.person-head { padding-bottom: 12px; }
+.people-back { display: none; align-items: center; gap: 2px; margin-bottom: 8px; }
+.person-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 0 28px 14px;
+}
+.person-tools .search { flex: 1 1 220px; max-width: 400px; height: 36px; }
+.person-tools .btn[aria-pressed="true"] { border-color: var(--ac); box-shadow: inset 0 0 0 1px var(--ac); }
+.person-stat { font-size: 13px; color: var(--t2); }
+.person-done {
+  margin: 0 28px 14px;
+  padding: 10px 14px;
+  border-radius: var(--rc);
+  background: var(--acs);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.person-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 28px 40px;
+  scrollbar-width: thin;
+}
+.person-similar {
+  margin: 4px 0 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--ln);
+  border-radius: var(--rc);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.person-similar > div { flex: 1 1 260px; }
+.person-similar p { font-size: 13px; color: var(--t2); }
+.person-month { font: 600 17px var(--serif); padding: 20px 0 4px; }
+.person-meeting { border-bottom: 1px solid var(--ln); }
+.person-meeting-head {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  align-items: center;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.person-meeting-head > span:first-child { display: grid; gap: 2px; }
+.person-meeting-head strong { font-weight: 600; overflow-wrap: anywhere; }
+.person-meeting-head .m { font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.person-meeting-head .go {
+  font-size: 13px;
+  color: var(--ac);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.person-meeting-body { padding: 0 0 12px; }
+.person-meeting-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 0 94px;
+}
+/* A fixed margin with the time only: the page is about one person. */
+.person-line { grid-template-columns: 76px minmax(0, 1fr); padding: 8px 0; }
+.person-pair { margin: 2px 0; }
+.person-line.before { padding-bottom: 2px; }
+.person-line.before .line-txt { color: var(--t2); }
+.person-line.before + .person-line { padding-top: 4px; }
+.person-who { display: block; font: 600 13px var(--sans); color: var(--t2); }
+.person-none { padding: 40px 0; display: grid; gap: 10px; justify-items: start; }
+.person-none h2 { font: 600 20px var(--serif); }
+.person-none p { color: var(--t2); }
+
+.person-actions {
+  width: 340px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  background: var(--side);
+  border-left: 1px solid var(--ln);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+/* Over the meetings in a narrow window, so the reading column keeps its width and place. */
+.person-actions.overlay { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; }
+.person-actions .nh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.person-actions h2 { font: 600 18px var(--serif); }
+.person-action { padding: 10px 0; border-bottom: 1px solid var(--ln); }
+.person-action p { font: var(--read-size)/var(--read-leading) var(--read-font); }
+.person-action .m { margin-top: 2px; font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.person-actions-src { font-size: 12px; color: var(--t2); }
+
+.person-link { margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .people-back { display: inline-flex; min-height: 44px; }
+  .person-meeting-head { min-height: 56px; }
+  .person-meeting-foot { padding-left: 0; flex-wrap: wrap; }
+  .person-tools, .person-scroll { padding-left: 16px; padding-right: 16px; }
+  .person-done { margin: 0 16px 14px; }
+  .person-actions.overlay { width: 100%; }
+  /* "What came before" is for wide screens only. */
+  .before-toggle, .person-line.before { display: none; }
+}
