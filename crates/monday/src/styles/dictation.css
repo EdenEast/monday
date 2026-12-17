@@ -81,12 +81,12 @@
 .dpane { width: 100%; max-width: 820px; margin: 0 auto; padding: 26px 32px 32px; }
 .dhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dhead h2 { font: 500 30px/1.15 var(--serif); letter-spacing: -.015em; }
-.dwait {
+.dictation-recording-note {
   margin: 16px 0 0;
   padding: 8px 12px;
+  border: 1px solid var(--line-2);
   border-radius: var(--r-ctl);
-  background: var(--rec-soft);
-  color: var(--rec-ink);
+  color: var(--ink-2);
   font-size: 13px;
 }
 .try { margin-top: 18px; display: grid; gap: 6px; }

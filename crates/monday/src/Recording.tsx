@@ -223,8 +223,9 @@ export function LivePanel({ overview, recording, lines = [], run, openNotesSetti
           </div>
           <p className="lp-muted">
             {settings.dictation.recordInMeeting
-              ? "Dictation is recorded and labeled so you can filter it out. Notes and exports skip it."
-              : "Your mic is muted in the meeting while you dictate."}
+              ? "Monday records dictated speech and labels it as dictation in the transcript. Notes and exports skip it."
+              : "Monday leaves dictated speech out of its meeting mic track."}{" "}
+            This does not mute you in your call app.
           </p>
         </div>
       )}

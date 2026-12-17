@@ -81,7 +81,7 @@ pub enum DictationEvent {
 /// Why a dictation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DictationError {
-    /// A meeting is recording. Dictation waits for it to end.
+    /// A meeting is still starting. Try again once it starts.
     MeetingRecording,
     /// The speech models are not downloaded yet.
     ModelsMissing,

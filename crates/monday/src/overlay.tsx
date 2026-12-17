@@ -150,8 +150,8 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
       return <Shell tone="warn" icon={<Hourglass size={16} aria-hidden="true" />} label="Speech models are still downloading"
         hint="Dictation works when they finish" />;
     case "meetingRecording":
-      return <Shell tone="warn" icon={<MicOff size={16} aria-hidden="true" />} label="Dictation is off while a meeting records"
-        hint="It works again when the recording ends" />;
+      return <Shell tone="warn" icon={<MicOff size={16} aria-hidden="true" />} label="Recording is starting"
+        hint="Try dictating again once it starts" />;
   }
 }
 

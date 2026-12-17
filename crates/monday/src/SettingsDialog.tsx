@@ -716,8 +716,9 @@ function DictationPage({ settings, models, change, openModels }: {
         <div>
           <strong>Record dictation in meetings</strong>
           <small>
-            When on, dictation during a meeting is recorded and labeled so you can filter it out.
-            When off, the meeting mutes your mic while you dictate.
+            Off by default: Monday leaves dictated speech out of its meeting mic track.
+            Turn this on to include it and label it as dictation in the transcript.
+            This does not mute you in your call app.
           </small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Record dictation in meetings"

@@ -22,7 +22,8 @@ let overview = {
     chimes: true, consentReminder: false, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
-      cleanup: false, cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off' } }
+      cleanup: false, cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off',
+      recordInMeeting: false } }
 };
 const speakers = [
   { id: 1, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [{ segment: 2, at: 859000, end: 865000 }] },
@@ -51,6 +52,10 @@ export const api = {
     rows: id === 1 ? rows : [{ kind: 'line', id: 10, at: 12000, voice: { kind: 'remote', speaker: null }, name: 'Others', text: 'Working on it.' }],
     notes: null, staleLines: 0
   }),
+  changeSetting: async (change) => {
+    if (change.kind !== 'recordDictationInMeeting') throw new Error('Unexpected setting: ' + change.kind);
+    patch({ settings: { ...overview.settings, dictation: { ...overview.settings.dictation, recordInMeeting: change.on } } });
+  },
   select: async (id) => patch({ shown: id }),
   search: async () => ({ terms: [], meetings: [] }),
   startRecording: async () => {},
@@ -164,11 +169,30 @@ try {
     recording: { meeting: 1, recorded: 724000, paused: false, remind: false },
   }));
   await page.locator(".shell.recording .topbar .status-badge").getByText(/Recording · 0:12:04/).waitFor();
+
+  // Changing the setting mid-recording updates the Dictation tab without stopping the meeting.
+  await page.getByRole("tab", { name: "Dictation" }).click();
+  const guidance = page.getByRole("main").getByText("You can dictate while recording.", { exact: false });
+  await guidance.waitFor();
+  assert.match(await guidance.innerText(), /leaves dictated speech out of its meeting mic track/);
+  assert.match(await guidance.innerText(), /does not mute you in your call app/);
+  await page.getByRole("button", { name: "Dictation settings" }).click();
+  const recordDictation = page.getByRole("switch", { name: "Record dictation in meetings" });
+  assert.equal(await recordDictation.getAttribute("aria-checked"), "false");
+  await recordDictation.click();
+  await page.getByRole("switch", { name: "Record dictation in meetings", checked: true }).waitFor();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await guidance.and(page.getByText(/keeps dictated speech.*labels it as dictation/)).waitFor();
+  assert.match(await guidance.innerText(), /does not mute you in your call app/);
+  await page.getByRole("group", { name: "Recording controls" }).getByRole("button", { name: "Pause" }).waitFor();
+
   await page.evaluate(() => window.ledgerTest.patch({
     recording: { meeting: 1, recorded: 724000, paused: true, remind: false },
   }));
   await page.locator(".shell.paused .topbar .status-badge.paused").getByText(/Paused · 0:12:04/).waitFor();
+  await guidance.waitFor({ state: "hidden" });
   await page.evaluate(() => window.ledgerTest.patch({ recording: null }));
+  await page.getByRole("tab", { name: "Meetings" }).click();
 
   // 5. Processing meeting shows Ledger processing box & Notes message.
   await page.getByRole("option", { name: "Weekly design crit" }).click();
@@ -220,7 +244,7 @@ try {
   await page.getByRole("option", { name: "Roadmap sync" }).waitFor();
 
   assert.deepEqual(errors, []);
-  console.log("Ledger UI passed: built-in themes, Appearance & Theme Editor checks/fixes, Recording/Paused/Processing states, and phone layout.");
+  console.log("Ledger UI passed: built-in themes, Appearance & Theme Editor checks/fixes, recording states, both dictation recording settings, and phone layout.");
 } finally {
   await browser?.close();
   await server.close();

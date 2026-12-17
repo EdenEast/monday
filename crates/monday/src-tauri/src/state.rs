@@ -683,9 +683,8 @@ impl AppState {
     }
 
     /// Changes the dictation with `f`, as a key or command asks. A start the
-    /// engine would refuse, during a meeting or without the speech models,
-    /// is refused here instead, before its chime could play into the
-    /// meeting.
+    /// app cannot handle while a meeting is starting or the speech models
+    /// are missing is refused before the dictation chime plays.
     pub fn dictate(
         &mut self,
         f: impl FnOnce(&mut Dictation) -> Option<Command>,

@@ -27,10 +27,10 @@
 //!   device (D4);
 //! - the dictation thread turns speech into text for other apps (see
 //!   [`crate::dictation`]). It keeps its own speech model, and the cleanup
-//!   model when cleanup is on, loaded between dictations. Dictation waits
-//!   while a meeting records: starting a recording cancels any dictation
-//!   and unloads those models. It also hears command mode's spoken
-//!   instruction (#82);
+//!   model when cleanup is on, loaded between dictations. Starting a
+//!   recording cancels any dictation and unloads those models. Dictation
+//!   during a meeting shares the recording's speech model. The dictation
+//!   thread also hears command mode's spoken instruction (#82);
 //! - a rewrite thread while command mode rewrites a selection (see
 //!   [`crate::rewrite`]). The UI runs one at a time.
 //!
@@ -1096,8 +1096,8 @@ impl EngineThread {
         if !self.missing_models().is_empty() {
             return Err(EngineError::ModelsMissing);
         }
-        // Dictation waits while a meeting records, and its model would
-        // double the memory the recording's own one takes.
+        // End any standalone dictation and release its model. New dictations
+        // will share the recording's transcriber.
         self.dictate(dictation::Request::Cancel);
         self.dictate(dictation::Request::Unload);
         let meeting = self.store.create_meeting(SystemTime::now())?;

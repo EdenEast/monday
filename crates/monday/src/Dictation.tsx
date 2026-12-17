@@ -29,8 +29,13 @@ export function DictationArea({ overview, run, openSettings }: {
             <SettingsIcon size={15} aria-hidden="true" /> Dictation settings
           </button>
         </div>
-        {overview.recording !== null && (
-          <p className="dwait" role="status">Dictation waits while a meeting records. Stop the recording to dictate.</p>
+        {overview.recording !== null && !overview.recording.paused && (
+          <p className="dictation-recording-note" role="status">
+            You can dictate while recording. {settings.dictation.recordInMeeting
+              ? "Monday keeps dictated speech in its meeting mic track and labels it as dictation in the transcript."
+              : "By default, Monday leaves dictated speech out of its meeting mic track. Turn on “Record dictation in meetings” in Dictation settings to include it with a label in the transcript."}{" "}
+            This does not mute you in your call app.
+          </p>
         )}
 
         <div className="try">
@@ -63,7 +68,7 @@ export function DictationArea({ overview, run, openSettings }: {
         )}
         <p className="privacy">
           <Lock size={13} aria-hidden="true" />
-          <span>Monday keeps your last 10 dictations as text, in memory only. They are cleared when Monday quits. Audio is never kept.</span>
+          <span>The dictation history keeps your last 10 dictations as text only and clears when Monday quits.</span>
         </p>
       </div>
     </main>
