@@ -21,6 +21,7 @@ let overview = {
   settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut,
     chimes: true, consentReminder: false, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
       cleanup: false, cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off',
       recordInMeeting: false } }
@@ -109,6 +110,18 @@ try {
   // 1. Paper theme tokens are active by default (light mode).
   const paperBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg2").trim());
   assert.equal(paperBg, "#fdfcf9");
+
+  // Ctrl+, opens Settings when focused, ignoring extra modifiers and leaving an open page intact.
+  await page.keyboard.press("Control+Alt+,");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await page.keyboard.press("Control+,");
+  await page.getByRole("dialog").waitFor();
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  await page.getByRole("dialog").getByRole("heading", { name: "Appearance", exact: true }).waitFor();
+  await page.keyboard.press("Control+,");
+  assert.equal(await page.getByRole("dialog").getByRole("heading", { name: "Appearance", exact: true }).isVisible(), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("dialog").count(), 0);
 
   // 2. Open Settings › Appearance and switch to Dark (Night).
   await page.getByRole("button", { name: "Settings", exact: true }).click();

@@ -133,19 +133,24 @@ export function App() {
     return () => listeners.forEach(({ stop }) => stop());
   }, [openSettings]);
 
-  // Ctrl+K / Cmd+K focuses the meeting search field, unless a dialog is open.
+  // Ctrl+K / Cmd+K focuses meeting search; Ctrl+, / Cmd+, opens Settings, unless a dialog is open.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      event.preventDefault();
-      setArea("meetings");
-      setBrowsing(true);
-      setSearchFocus((count) => count + 1);
+      if (event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setArea("meetings");
+        setBrowsing(true);
+        setSearchFocus((count) => count + 1);
+      } else if (event.key === ",") {
+        event.preventDefault();
+        openSettings("notes");
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openSettings]);
   // After the render that shows the list at phone width, so the field can take focus.
   useLayoutEffect(() => {
     if (searchFocus === 0) return;
