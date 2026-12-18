@@ -599,6 +599,26 @@ pub fn choose_calendar_file(app: AppHandle) {
     drop(app);
 }
 
+/// Makes the Obsidian note for a calendar event occurrence, or opens the
+/// one it has. Returns at once; the outcome is an event.
+#[tauri::command(async)]
+pub fn prep_obsidian_note(shell: State<'_, Shell>, event_id: String) {
+    shell.send(Command::PrepNote(event_id));
+}
+
+/// Writes the meeting into its Obsidian note, making the note if needed,
+/// and opens it. Returns at once; the outcome is an event.
+#[tauri::command(async)]
+pub fn send_to_obsidian(shell: State<'_, Shell>, meeting: u64) {
+    shell.send(Command::SendToObsidian(MeetingId::new(meeting)));
+}
+
+/// The Obsidian vault's templates, for the Settings picker.
+#[tauri::command(async)]
+pub fn obsidian_templates(shell: State<'_, Shell>) -> Answer<Vec<String>> {
+    shell.obsidian_templates()
+}
+
 /// Reloads the configured calendar source and waits for the result.
 #[tauri::command(async)]
 pub fn refresh_calendar(shell: State<'_, Shell>) -> Answer<usize> {

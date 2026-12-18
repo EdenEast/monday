@@ -41,9 +41,11 @@ pub mod meeting;
 pub mod memory;
 pub mod models;
 pub mod notes;
+pub mod obsidian;
 mod onnx;
 pub mod people;
 pub mod pipeline;
+mod process;
 pub mod redo;
 pub mod rewrite;
 

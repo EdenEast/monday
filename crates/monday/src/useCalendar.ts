@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import type { CalendarEvent, Overview } from "./bindings";
+import type { CalendarEvent, CalendarListing, Overview } from "./bindings";
 import {
   dateInVisibleRange, dayEndMs, dayStartMs, detectWeekStart, eventInVisibleRange,
   groupEventsByDate, isoFromDate, parseIso, pickDefaultTodayEvent, resolveEvents,
@@ -40,7 +40,13 @@ export type CalendarController = {
   refresh: () => void;
 };
 
-const EMPTY_MEETINGS: Record<string, number> = {};
+/** Which recordings and Obsidian notes belong to the listed events. */
+type Links = { meetings: Record<string, number>; notes: Record<string, string> };
+const NO_LINKS: Links = { meetings: {}, notes: {} };
+const linksOf = (listing: CalendarListing): Links => ({
+  meetings: listing.eventMeetings,
+  notes: listing.eventNotes,
+});
 
 /**
  * Owns all calendar tab state, split IPC queries (today vs. visible window),
@@ -75,6 +81,8 @@ export function useCalendar({
 
   const [rawToday, setRawToday] = useState<CalendarEvent[]>([]);
   const [rawView, setRawView] = useState<CalendarEvent[]>([]);
+  const [linksToday, setLinksToday] = useState<Links>(NO_LINKS);
+  const [linksView, setLinksView] = useState<Links>(NO_LINKS);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,7 +93,8 @@ export function useCalendar({
   const configured = desktop && calSettings?.configured === true;
   const sourceSeq = calSettings?.sourceSeq ?? 0;
   const settingsUpdatedAt = calSettings?.updatedAt ?? null;
-  const eventMeetings = calSettings?.eventMeetings ?? EMPTY_MEETINGS;
+  // Grows when a recording or note may have joined an event.
+  const linksSeq = calSettings?.linksSeq ?? 0;
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
@@ -103,6 +112,8 @@ export function useCalendar({
   useEffect(() => {
     setRawToday([]);
     setRawView([]);
+    setLinksToday(NO_LINKS);
+    setLinksView(NO_LINKS);
     setUpdatedAt(null);
     setError(null);
     setLoading(false);
@@ -119,6 +130,7 @@ export function useCalendar({
       .then((listing) => {
         if (!current) return;
         setRawToday(listing.events);
+        setLinksToday(linksOf(listing));
         if (!active) {
           setUpdatedAt(listing.updatedAt ?? settingsUpdatedAt);
           setError(listing.error ?? null);
@@ -129,7 +141,7 @@ export function useCalendar({
         if (!active) setError(err instanceof Error ? err.message : String(err));
       });
     return () => { current = false; };
-  }, [active, configured, refreshTick, settingsUpdatedAt, sourceSeq, todayIso, ttlBucket]);
+  }, [active, configured, linksSeq, refreshTick, settingsUpdatedAt, sourceSeq, todayIso, ttlBucket]);
 
   // Query 2: Calendar tab's visible window (only when the Calendar tab is active).
   const visBounds = useMemo(() => {
@@ -145,6 +157,7 @@ export function useCalendar({
       .then((listing) => {
         if (!current) return;
         setRawView(listing.events);
+        setLinksView(linksOf(listing));
         setUpdatedAt(listing.updatedAt ?? settingsUpdatedAt);
         setError(listing.error ?? null);
         setLoading(false);
@@ -155,18 +168,25 @@ export function useCalendar({
         setLoading(false);
       });
     return () => { current = false; };
-  }, [active, configured, refreshTick, settingsUpdatedAt, sourceSeq, ttlBucket, visBounds.endMs, visBounds.startMs]);
+  }, [active, configured, linksSeq, refreshTick, settingsUpdatedAt, sourceSeq, ttlBucket, visBounds.endMs, visBounds.startMs]);
 
   const recording = overview?.recording ?? null;
   const meetings = overview?.meetings ?? [];
 
+  const links = useMemo<Links>(
+    () => ({
+      meetings: { ...linksView.meetings, ...linksToday.meetings },
+      notes: { ...linksView.notes, ...linksToday.notes },
+    }),
+    [linksToday, linksView],
+  );
   const todayEvents = useMemo(
-    () => resolveEvents(rawToday, nowMs, recording, meetings, eventMeetings),
-    [eventMeetings, meetings, nowMs, rawToday, recording],
+    () => resolveEvents(rawToday, nowMs, recording, meetings, links.meetings, links.notes),
+    [links, meetings, nowMs, rawToday, recording],
   );
   const events = useMemo(
-    () => resolveEvents(rawView, nowMs, recording, meetings, eventMeetings),
-    [eventMeetings, meetings, nowMs, rawView, recording],
+    () => resolveEvents(rawView, nowMs, recording, meetings, links.meetings, links.notes),
+    [links, meetings, nowMs, rawView, recording],
   );
   const byDate = useMemo(() => groupEventsByDate(events), [events]);
   const selectedEv = useMemo(

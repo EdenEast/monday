@@ -20,7 +20,15 @@ export type CalendarEvent = { id: string, title: string, startMs: number, endMs:
 /**
  * Expanded events for a requested time window.
  */
-export type CalendarListing = { events: Array<CalendarEvent>, updatedAt: number | null, error: string | null, };
+export type CalendarListing = { events: Array<CalendarEvent>, updatedAt: number | null, error: string | null, 
+/**
+ * Event occurrence id → its latest recording.
+ */
+eventMeetings: Record<string, number>, 
+/**
+ * Event occurrence id → path of its Obsidian note.
+ */
+eventNotes: { [key in string]: string }, };
 
 /**
  * How calendar events are read to title untitled meetings (#33).
@@ -44,9 +52,9 @@ urlError: string | null,
  */
 sourceSeq: number, 
 /**
- * Session map of calendar occurrence id -> meeting id for recordings started from the calendar.
+ * Grows when a recording or an Obsidian note may have joined an event.
  */
-eventMeetings: Record<string, number>, };
+linksSeq: number, };
 
 /**
  * The cleanup model's id.
@@ -87,7 +95,11 @@ end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: Meetin
  * Lines the word list would now write differently, because it changed
  * since they were stored.
  */
-staleLines: number, };
+staleLines: number, 
+/**
+ * Its Obsidian note, if it has one.
+ */
+obsidian: NoteLink | null, };
 
 export type Devices = { inputs: Array<string>, outputs: Array<string>, };
 
@@ -290,6 +302,11 @@ export type NoteItem = { text: string, sources: number[], };
 export type NoteKind = "summary" | "decision" | "action";
 
 /**
+ * Where a meeting's Obsidian note stands.
+ */
+export type NoteLink = { "kind": "sent", vault: string, path: string, } | { "kind": "waiting", vault: string, path: string, reason: string, };
+
+/**
  * Who writes meeting notes, or rewrites text in command mode.
  */
 export type NotesChoice = "off" | "ollama" | "claude" | "codex";
@@ -307,6 +324,23 @@ template: string,
  * The built-in ones, then the user's own.
  */
 templates: Array<Template>, };
+
+/**
+ * Meeting notes in an Obsidian vault. Desktop only.
+ */
+export type ObsidianSettings = { on: boolean, 
+/**
+ * Empty: the vault open in Obsidian.
+ */
+vault: string, folder: string, 
+/**
+ * From `{date}`, `{time}` and `{title}`.
+ */
+name: string, template: string | null, createOnRecord: boolean, includeTranscript: boolean, 
+/**
+ * Why the last change was refused.
+ */
+error: string | null, };
 
 /**
  * Where the dictation overlay shows on the screen.
@@ -533,7 +567,7 @@ progress: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -560,7 +594,7 @@ command: ShortcutSetting,
 /**
  * Portal-managed shortcut that cancels dictation on Wayland.
  */
-cancel: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, calendar: CalendarSettings, 
+cancel: ShortcutSetting, dictation: DictationSettings, notes: NotesSettings, calendar: CalendarSettings, obsidian: ObsidianSettings, 
 /**
  * In percent.
  */

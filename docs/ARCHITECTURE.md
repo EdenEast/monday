@@ -406,6 +406,17 @@ It is an open source alternative to Granola.
 - **Measured** (Linux, CLI, one sentence): Claude Code with Haiku took 2.3–2.4 s, Codex 3.8 s. Ollama not yet measured.
 - Not yet: tested on Windows, or end to end in the app on Linux; a built-in rewrite model; saved prompts (#30).
 
+### D26. Meeting notes in Obsidian, through its command line
+
+- **What it does.** On desktop, a meeting can have one note in the user's Obsidian vault. Monday writes one marked block per recording into it: the summary, decisions and action items (as `- [ ]` tasks), named speakers as `[[links]]`, and the transcript folded in a collapsed callout. The user writes their own notes in the same file; Monday never touches text outside its block. A note is made by **Prep note in Obsidian** on a calendar event, **Send to Obsidian** on a meeting, or, if turned on, when a recording starts. Settings → Obsidian holds the vault (empty is the open one), the folder, the name pattern, one vault template, the auto-create toggle, and whether the block includes the transcript (on by default). The brief and design are in `docs/ideas/2026-12-18-obsidian-*`.
+- **Obsidian's own command line, required.** Every write runs `obsidian eval`, which runs `obsidian/note.js` inside Obsidian through its plugin API (`vault.create`, `vault.process`, `fileManager.processFrontMatter`). These act on the open editor's text, so nothing the user is typing is lost; rewriting a file from outside did lose typing in the spike. Content never travels in the command line, which rewrites `\n` and `\t` and caps each argument: a short loader reads the script and a JSON payload from files in the data folder. Obsidian 1.15.1 or newer is required, for an `eval` that awaits and returns a value. The daily note is never edited; the note links to its day through a property.
+- **One thread writes.** `monday-obsidian` handles Obsidian requests one at a time and is the only writer of `vault_notes` and `vault_blocks`, so two requests can never make two notes for one event.
+- **Desired vs written, by comparison.** A block is written when the hash of the block rendered from the store now differs from the hash `note.js` last confirmed. Ready, notes written, done again and edited meetings only hint at a comparison, and start-up compares every block. Turning the transcript on or off compares them all at once too, so notes already made change with it. So a lost hint or a crash costs at most one write that changes nothing.
+- **Found by a hidden key.** A new note's row is stored first, then one exclusive create writes a file that has its `monday-note` key from the first byte. A retry finds the keyed file or creates it. The key also finds the note after the user renames or moves it. A file the user made at the planned name is never overwritten: the next name is used.
+- **Loud and quiet.** A user action may start Obsidian (through its `obsidian://` link; the command line does not start it), reports failures as problems, and opens the note. Background writes never start Obsidian and never name a vault that is not open, since that opens a window. They leave the meeting "Waiting for Obsidian" and retry every 30 s while any wait.
+- **Calendar events are stored with meetings.** `meetings.calendar_event` holds the occurrence a recording was started from, or else the one event on at its start (allowing 5 minutes early), or else the one event covering half of it. Two candidates link nothing. Many recordings may share an event and its note. The schedule reads both from the store, so they survive a restart.
+- Tested end to end against real Obsidian 1.15.1 on Linux, in a sandbox, and on Windows, in a real vault, by an ignored test (`a_meeting_goes_into_a_real_obsidian`). On Windows Monday runs `obsidian.com`: `Obsidian.exe` is the app, and its replies are not reliable. The other tests use a stand-in that answers as the real CLI did; it is a shell script, so they skip on Windows. Not yet: macOS; the app's buttons by hand; Android; editing settings of notes already made.
+
 ## Crate layout
 
 ```
@@ -415,7 +426,7 @@ crates/
   monday/    monday          Tauri app for desktop (D21) and Android (D6). Its own workspace.
 ```
 
-- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `redo`, `notes` (providers, prompt and reply), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
+- `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `redo`, `notes` (providers, prompt and reply), `obsidian` (D26), `process` (runs other programs), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
 - `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
 
 ## Core API
@@ -485,7 +496,7 @@ The Tauri app wraps this shape directly, on desktop and Android: commands become
 ## Data model
 
 ```
-Meeting   id, title, started_at, ended_at, state
+Meeting   id, title, started_at, ended_at, state, calendar_event?
 Track     meeting_id, source (Mic | System), audio_path, sample_rate
 Segment   id, meeting_id, source, start_ms, end_ms, text, speaker_id?, edited
 Speaker   id, meeting_id, ordinal, name?          -- system-track speakers only
@@ -493,6 +504,8 @@ Pause     meeting_id, at_ms, length_ms?            -- length unknown while pause
 Notes     meeting_id, provider, model?, written_at, edited
 NoteItem  id, meeting_id, kind (summary | decision | action), position, text
 NoteSource note_id, segment_id                     -- the lines a note came from (#14)
+VaultNote id, key, vault, path, day, calendar_event?, created  -- an Obsidian note Monday made (D26)
+VaultBlock meeting_id, note_id, sent_hash?, waiting?            -- one recording's block in it
 ```
 
 - Mic segments have `source = Mic` and are shown as "Me". They never get a `speaker_id`.

@@ -1,7 +1,6 @@
 //! What the UI knows, built from engine events and store reads. No Tauri
 //! types, so its rules are unit-tested; the window renders it.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -10,6 +9,7 @@ use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId, Voice};
 use monday_core::models::{Pack, Progress};
 use monday_core::notes::templates::Template;
+use monday_core::obsidian::{ObsidianError, ObsidianEvent, Subject};
 use monday_core::redo::Redo;
 use monday_core::{Command, Compute, EngineError, Event};
 
@@ -196,8 +196,9 @@ pub struct CalendarState {
     pub pending_event: Option<String>,
     /// Calendar event id linked to the active recording, if started from the calendar.
     pub recording_event: Option<String>,
-    /// In-memory map of calendar event occurrence id -> meeting id for this session.
-    pub event_meetings: HashMap<String, MeetingId>,
+    /// Grows when a recording or an Obsidian note may have joined an event,
+    /// so the schedule reads which ones did again.
+    pub links_seq: u64,
 }
 
 impl CalendarState {
@@ -243,6 +244,8 @@ pub struct AppState {
     pub settings: Settings,
     /// In-memory calendar state and session occurrence links (#33).
     pub calendar: CalendarState,
+    /// Why the last Obsidian settings were refused, shown beside them.
+    pub obsidian_error: Option<String>,
     /// Why the system last refused each shortcut, if it did.
     pub hotkey_errors: PerShortcut<Option<String>>,
     /// The settings window is waiting for new keys for this shortcut, so
@@ -301,6 +304,7 @@ impl AppState {
             library,
             settings,
             calendar: CalendarState::default(),
+            obsidian_error: None,
             hotkey_errors: PerShortcut::default(),
             capturing_shortcut: None,
             shortcuts_mode: ShortcutsMode::initial(),
@@ -401,9 +405,38 @@ impl AppState {
         self.problems.truncate(MAX_PROBLEMS);
     }
 
+    /// What went wrong with Obsidian, and about what, in plain words.
+    fn obsidian_problem(&self, subject: &Subject, error: &ObsidianError) -> String {
+        match subject {
+            Subject::Event(_) => format!("Could not prepare the meeting note. {error}"),
+            Subject::Meeting(meeting) => {
+                let title = self
+                    .library
+                    .meetings
+                    .iter()
+                    .find(|m| m.id == *meeting)
+                    .map_or_else(
+                        || format!("Meeting {meeting}"),
+                        monday_core::transcript::meeting_title,
+                    );
+                format!("Could not send “{title}” to Obsidian. {error}")
+            }
+            Subject::Setup => format!("Obsidian: {error}"),
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "one match over every event")]
     pub fn apply(&mut self, event: &Event) -> Reaction {
         let mut reaction = Reaction::default();
+        if matches!(
+            event,
+            Event::RecordingStarted { .. }
+                | Event::MeetingReady { .. }
+                | Event::MeetingDeleted { .. }
+                | Event::Obsidian(ObsidianEvent::NoteOpened { .. })
+        ) {
+            self.calendar.links_seq = self.calendar.links_seq.wrapping_add(1);
+        }
         // A start that failed comes back as an error.
         if matches!(event, Event::RecordingStarted { .. } | Event::Error(_)) {
             self.starting = false;
@@ -414,19 +447,19 @@ impl AppState {
         match event {
             Event::RecordingStarted { meeting } => {
                 self.recording = Some(Live::new(*meeting));
-                if let Some(event_id) = self.calendar.pending_event.take() {
-                    self.calendar.recording_event = Some(event_id.clone());
-                    self.calendar.event_meetings.insert(event_id, *meeting);
-                } else {
-                    self.calendar.recording_event = None;
-                }
+                self.calendar.recording_event = self.calendar.pending_event.take();
                 self.notice = None;
                 // Show the live transcript.
                 self.library.selection = Selection::Auto;
                 reaction.reload = true;
             }
-            // Already stored; the window reads it from there.
-            Event::Segment(_) => {}
+            // Already stored; the window reads it from there. A meeting's
+            // Obsidian status and an event's note are re-read the same way,
+            // and Obsidian itself is in front with the note.
+            Event::Segment(_)
+            | Event::Obsidian(
+                ObsidianEvent::LinkChanged { .. } | ObsidianEvent::NoteOpened { .. },
+            ) => {}
             Event::Notice(notice) => {
                 if matches!(notice, Notice::NoDevice { .. } | Notice::Dropped { .. }) {
                     self.problem(notice.to_string());
@@ -522,7 +555,6 @@ impl AppState {
                 self.notes_failure.take_if(|(id, _)| id == meeting);
                 self.import_result
                     .take_if(|(_, outcome)| *outcome == ImportOutcome::Ready(*meeting));
-                self.calendar.event_meetings.retain(|_, id| id != meeting);
                 reaction.reload = true;
             }
             Event::Importing { file, progress } => {
@@ -611,6 +643,11 @@ impl AppState {
                 self.calendar.feed_error = Some(error.clone());
                 self.calendar.status = None;
             }
+            Event::Obsidian(ObsidianEvent::Failed { subject, error }) => {
+                let text = self.obsidian_problem(subject, error);
+                self.problem(text);
+            }
+
             Event::Dictation(event) => {
                 reaction.dictation = self.dictation.apply(event);
                 // The microphone has closed. A recording starting cancels
@@ -904,6 +941,13 @@ impl AppState {
                     }
                 }
             }
+            SettingsChange::Obsidian(next) => match next.setup() {
+                Ok(_) => {
+                    new.obsidian = next;
+                    self.obsidian_error = None;
+                }
+                Err(error) => self.obsidian_error = Some(error),
+            },
             SettingsChange::Notes(choice) => new.notes = choice,
             SettingsChange::OllamaUrl(url) => {
                 new.ollama_url =
@@ -941,6 +985,14 @@ impl AppState {
         let notes = new.notes_setup();
         if notes != old.notes_setup() {
             commands.push(Command::UseNotes(notes));
+        }
+        let obsidian = new.obsidian_setup();
+        if obsidian != old.obsidian_setup() {
+            log::info!(
+                "Obsidian notes: {}",
+                if obsidian.is_some() { "on" } else { "off" }
+            );
+            commands.push(Command::UseObsidian(obsidian));
         }
         if new.unload_speech_model != old.unload_speech_model {
             commands.push(Command::KeepSpeechModel(new.keep_speech_model()));
@@ -1792,7 +1844,7 @@ mod tests {
     }
 
     #[test]
-    fn calendar_settings_and_event_meetings_lifecycle() {
+    fn calendar_settings_lifecycle_and_recording_event() {
         let (dir, mut state) = state(true);
         let settings_path = crate::settings::path(dir.path());
 
@@ -1840,20 +1892,63 @@ mod tests {
         assert_eq!(state.calendar.status, None);
         assert_eq!(state.calendar.updated_at, None);
 
-        // Session occurrence link is recorded on RecordingStarted, kept on stop, pruned on delete.
+        // The recording's event shows while it records. Which meetings
+        // belong to an event is stored with the meeting (core store tests).
         state.calendar.pending_event = Some("evt-1@1000".into());
         state.apply(&Event::RecordingStarted { meeting: M1 });
         assert_eq!(
             state.calendar.recording_event.as_deref(),
             Some("evt-1@1000")
         );
-        assert_eq!(state.calendar.event_meetings.get("evt-1@1000"), Some(&M1));
-
         state.apply(&Event::RecordingStopped { meeting: M1 });
         assert_eq!(state.calendar.recording_event, None);
-        assert_eq!(state.calendar.event_meetings.get("evt-1@1000"), Some(&M1));
+    }
 
-        state.apply(&Event::MeetingDeleted { meeting: M1 });
-        assert!(!state.calendar.event_meetings.contains_key("evt-1@1000"));
+    #[test]
+    fn obsidian_settings_are_checked_before_they_reach_the_engine() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        let on = crate::settings::ObsidianSettings {
+            on: true,
+            folder: "work\\meetings/".into(),
+            ..Default::default()
+        };
+        let commands = state.apply_settings(SettingsChange::Obsidian(on.clone()), None, &path);
+        let [Command::UseObsidian(Some(setup))] = commands.as_slice() else {
+            panic!("{commands:?}");
+        };
+        assert_eq!(setup.folder.as_str(), "work/meetings");
+        assert_eq!(state.obsidian_error, None);
+
+        // A bad name is refused and shown; the last good settings stay.
+        let bad = crate::settings::ObsidianSettings {
+            name: "{day}".into(),
+            ..on.clone()
+        };
+        assert!(
+            state
+                .apply_settings(SettingsChange::Obsidian(bad), None, &path)
+                .is_empty()
+        );
+        assert!(state.obsidian_error.is_some());
+        assert_eq!(state.settings.obsidian, on);
+
+        let off = crate::settings::ObsidianSettings { on: false, ..on };
+        let commands = state.apply_settings(SettingsChange::Obsidian(off), None, &path);
+        assert_eq!(commands, [Command::UseObsidian(None)]);
+        assert_eq!(state.obsidian_error, None);
+    }
+
+    #[test]
+    fn an_obsidian_failure_names_the_meeting() {
+        let (_dir, mut state) = state(true);
+        state.apply(&Event::Obsidian(ObsidianEvent::Failed {
+            subject: Subject::Meeting(MeetingId::new(404)),
+            error: ObsidianError::NotRunning,
+        }));
+        assert_eq!(
+            state.problems.first().map(String::as_str),
+            Some("Could not send “Meeting 404” to Obsidian. Obsidian is not open.")
+        );
     }
 }

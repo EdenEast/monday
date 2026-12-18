@@ -11,6 +11,8 @@ export type ResolvedEvent = CalendarEvent & {
   durationLabel: string;
   status: EventStatus;
   linkedMeeting: MeetingItem | null;
+  /** Path of the event's Obsidian note, if Monday made one. */
+  notePath: string | null;
 };
 
 const dowShortFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
@@ -217,8 +219,8 @@ function overlapMs(aStart: number, aEnd: number, bStart: number, bEnd: number): 
 
 /**
  * Resolves raw backend calendar events into display-ready objects with linked
- * meetings and live status. Session-linked event ids match exactly; meetings
- * from earlier sessions match by same title (case-insensitive) plus time overlap.
+ * meetings and live status. Meetings stored with their event match exactly;
+ * others match by same title (case-insensitive) plus time overlap.
  */
 export function resolveEvents(
   raw: readonly CalendarEvent[],
@@ -226,6 +228,7 @@ export function resolveEvents(
   recording: Recording | null,
   meetings: readonly MeetingItem[],
   eventMeetings: Record<string, number>,
+  eventNotes: Record<string, string> = {},
 ): ResolvedEvent[] {
   const byId = new Map(meetings.map((m) => [m.id, m]));
   return raw.map((ev) => {
@@ -267,6 +270,7 @@ export function resolveEvents(
       durationLabel: fmtDurationHms(ev.endMs - ev.startMs),
       status,
       linkedMeeting: linked,
+      notePath: eventNotes[ev.id] ?? null,
     };
   });
 }

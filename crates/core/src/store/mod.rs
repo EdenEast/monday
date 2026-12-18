@@ -39,10 +39,12 @@ use crate::word_list::{self, NewRule, Rule, RuleId, RuleKind, Use, WordList};
 mod find;
 mod people;
 mod schema;
+mod vault;
 
 pub use find::{Found, Place, SearchHit};
 pub use people::{Mention, People, Person, PersonLine, PersonMeeting};
 use schema::MIGRATIONS;
+pub(crate) use vault::VaultNote;
 
 #[derive(Debug)]
 pub enum StoreError {

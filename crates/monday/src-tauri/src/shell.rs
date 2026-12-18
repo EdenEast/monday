@@ -41,6 +41,7 @@ use monday_core::capture::mic_test::MicTest;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
 use monday_core::dictation::DictationEvent;
+use monday_core::obsidian::ObsidianEvent;
 use monday_core::rewrite::RewriteEvent;
 
 use monday_core::meeting::{MeetingId, MeetingState};
@@ -145,6 +146,7 @@ impl Shell {
             .with_compute(settings.compute())
             .with_notes(settings.notes_setup())
             .with_calendar(settings.calendar_source(&calendar_links))
+            .with_obsidian(settings.obsidian_setup())
             .with_keep_speech_model(settings.keep_speech_model())
             .with_speech(settings.speech_model())
             .with_cleanup(settings.cleanup())
@@ -276,7 +278,30 @@ impl Shell {
             .recv_timeout(Duration::from_secs(12))
             .map_err(|_| "calendar request timed out".to_owned())?
             .map_err(|error| error.to_string())?;
-        Ok(views::CalendarListing::from_core(listing))
+        let ids: Vec<String> = listing.events.iter().map(|e| e.id.clone()).collect();
+        let (meetings, notes) = self.read(|state| {
+            let store = state.library.store();
+            Ok::<_, String>((
+                store.meetings_for_events(&ids).map_err(|e| e.to_string())?,
+                store.notes_for_events(&ids).map_err(|e| e.to_string())?,
+            ))
+        })?;
+        Ok(views::CalendarListing::from_core(listing, &meetings, notes))
+    }
+
+    /// The templates of the Obsidian vault, for Settings. Waits off the UI
+    /// lock: Obsidian may take a moment to answer.
+    pub fn obsidian_templates(&self) -> Result<Vec<String>, String> {
+        let rx = {
+            let guard = locked(&self.engine);
+            let Some(engine) = guard.as_ref() else {
+                return Err("the engine is not running".into());
+            };
+            engine.obsidian_templates()
+        };
+        rx.recv_timeout(Duration::from_secs(40))
+            .map_err(|_| "Obsidian did not answer in time".to_owned())?
+            .map_err(|error| error.to_string())
     }
 
     /// Starts a recording, after the start chime if it is on (#18). The
@@ -320,8 +345,14 @@ impl Shell {
             let mic = self.read(|state| state.settings.mic.clone());
             self.app.state::<Recorder>().use_mic(mic.as_deref());
         }
-        let command = match title {
-            Some(title) if !title.trim().is_empty() => Command::StartRecordingTitled(title),
+        // Started from the calendar: the meeting is stored with its event,
+        // so it joins the event's Obsidian note and shows on the schedule.
+        let event = self.read(|state| state.calendar.pending_event.clone());
+        let command = match (title, event) {
+            (Some(title), Some(event)) if !title.trim().is_empty() => {
+                Command::StartRecordingForEvent { title, event }
+            }
+            (Some(title), _) if !title.trim().is_empty() => Command::StartRecordingTitled(title),
             _ => Command::StartRecording,
         };
         self.send_now(command);
@@ -472,6 +503,10 @@ impl Shell {
                 | Event::RecordingPaused { .. }
                 | Event::RecordingResumed { .. }
                 | Event::NotesReady { .. }
+                // A meeting's note status, or an event's note, changed.
+                | Event::Obsidian(
+                    ObsidianEvent::LinkChanged { .. } | ObsidianEvent::NoteOpened { .. }
+                )
         );
         let mut reaction = self.change_meetings(|state| {
             let reaction = state.apply(event);

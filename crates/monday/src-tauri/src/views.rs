@@ -21,6 +21,7 @@ use monday_core::cleanup;
 use monday_core::meeting::{self, Voice};
 use monday_core::models;
 use monday_core::notes::{self, TemplateId};
+use monday_core::obsidian;
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
 use serde::{Deserialize, Serialize};
@@ -450,12 +451,31 @@ pub struct Settings {
     pub dictation: DictationSettings,
     pub notes: NotesSettings,
     pub calendar: CalendarSettings,
+    pub obsidian: ObsidianSettings,
     /// In percent.
     pub playback_speed: u16,
     /// A sound when a recording starts and stops.
     pub chimes: bool,
     /// "Let people know you're recording" when a recording starts.
     pub consent_reminder: bool,
+}
+
+/// Meeting notes in an Obsidian vault. Desktop only.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct ObsidianSettings {
+    pub on: bool,
+    /// Empty: the vault open in Obsidian.
+    pub vault: String,
+    pub folder: String,
+    /// From `{date}`, `{time}` and `{title}`.
+    pub name: String,
+    pub template: Option<String>,
+    pub create_on_record: bool,
+    pub include_transcript: bool,
+    /// Why the last change was refused.
+    pub error: Option<String>,
 }
 
 /// How calendar events are read to title untitled meetings (#33).
@@ -481,9 +501,9 @@ pub struct CalendarSettings {
     /// Incremented whenever the active source changes (including URL replacement).
     #[ts(type = "number")]
     pub source_seq: u64,
-    /// Session map of calendar occurrence id -> meeting id for recordings started from the calendar.
-    #[ts(type = "Record<string, number>")]
-    pub event_meetings: BTreeMap<String, u64>,
+    /// Grows when a recording or an Obsidian note may have joined an event.
+    #[ts(type = "number")]
+    pub links_seq: u64,
 }
 
 impl CalendarSettings {
@@ -514,11 +534,7 @@ impl CalendarSettings {
             error: cal.feed_error.clone(),
             url_error: cal.url_error.clone(),
             source_seq: cal.source_seq,
-            event_meetings: cal
-                .event_meetings
-                .iter()
-                .map(|(event_id, meeting_id)| (event_id.clone(), meeting_id.get()))
-                .collect(),
+            links_seq: cal.links_seq,
         }
     }
 }
@@ -545,10 +561,19 @@ pub struct CalendarListing {
     #[ts(type = "number | null")]
     pub updated_at: Option<u64>,
     pub error: Option<String>,
+    /// Event occurrence id → its latest recording.
+    #[ts(type = "Record<string, number>")]
+    pub event_meetings: BTreeMap<String, u64>,
+    /// Event occurrence id → path of its Obsidian note.
+    pub event_notes: BTreeMap<String, String>,
 }
 
 impl CalendarListing {
-    pub fn from_core(listing: monday_core::calendar::CalendarListing) -> Self {
+    pub fn from_core(
+        listing: monday_core::calendar::CalendarListing,
+        meetings: &BTreeMap<String, Vec<meeting::MeetingId>>,
+        event_notes: BTreeMap<String, String>,
+    ) -> Self {
         Self {
             events: listing
                 .events
@@ -562,6 +587,11 @@ impl CalendarListing {
                 .collect(),
             updated_at: listing.updated_at.map(unix_ms),
             error: listing.error,
+            event_meetings: meetings
+                .iter()
+                .filter_map(|(event, ids)| Some((event.clone(), ids.last()?.get())))
+                .collect(),
+            event_notes,
         }
     }
 }
@@ -718,6 +748,40 @@ pub struct Detail {
     /// Lines the word list would now write differently, because it changed
     /// since they were stored.
     pub stale_lines: u32,
+    /// Its Obsidian note, if it has one.
+    pub obsidian: Option<NoteLink>,
+}
+
+/// Where a meeting's Obsidian note stands.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum NoteLink {
+    /// The note shows the meeting's current notes and transcript.
+    Sent { vault: String, path: String },
+    /// Not written yet, or waiting to be written again; `reason` says why.
+    Waiting {
+        vault: String,
+        path: String,
+        reason: String,
+    },
+}
+
+impl From<&obsidian::NoteLink> for NoteLink {
+    fn from(link: &obsidian::NoteLink) -> Self {
+        match link.clone() {
+            obsidian::NoteLink::Sent { vault, path } => Self::Sent { vault, path },
+            obsidian::NoteLink::Waiting {
+                vault,
+                path,
+                reason,
+            } => Self::Waiting {
+                vault,
+                path,
+                reason,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -939,6 +1003,16 @@ pub enum SettingChange {
         #[ts(type = "string")]
         url: SecretUrl,
     },
+    /// The whole Obsidian section, checked together.
+    Obsidian {
+        on: bool,
+        vault: String,
+        folder: String,
+        name: String,
+        template: Option<String>,
+        create: bool,
+        transcript: bool,
+    },
     Notes {
         choice: NotesChoice,
     },
@@ -1052,6 +1126,23 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::Calendar { choice } => Self::Calendar(choice),
             SettingChange::CalendarFileOff => Self::CalendarFile(None),
             SettingChange::CalendarUrl { url } => Self::CalendarUrl(url),
+            SettingChange::Obsidian {
+                on,
+                vault,
+                folder,
+                name,
+                template,
+                create,
+                transcript,
+            } => Self::Obsidian(settings::ObsidianSettings {
+                on,
+                vault,
+                folder,
+                name,
+                template,
+                create_on_record: create,
+                include_transcript: transcript,
+            }),
             SettingChange::Notes { choice } => Self::Notes(choice),
             SettingChange::OllamaUrl { url } => Self::OllamaUrl(url),
             SettingChange::OllamaModel { model } => Self::OllamaModel(model),
@@ -1311,6 +1402,16 @@ impl Settings {
                     .collect(),
             },
             calendar: CalendarSettings::from_state(state),
+            obsidian: ObsidianSettings {
+                on: settings.obsidian.on,
+                vault: settings.obsidian.vault.clone(),
+                folder: settings.obsidian.folder.clone(),
+                name: settings.obsidian.name.clone(),
+                template: settings.obsidian.template.clone(),
+                create_on_record: settings.obsidian.create_on_record,
+                include_transcript: settings.obsidian.include_transcript,
+                error: state.obsidian_error.clone(),
+            },
             playback_speed: settings.playback_speed,
             chimes: settings.chimes,
             consent_reminder: settings.consent_reminder,
@@ -1335,6 +1436,7 @@ impl Detail {
             meeting,
             given_title: detail.meeting.title.clone(),
             stale_lines: u32::try_from(detail.stale_lines).unwrap_or(u32::MAX),
+            obsidian: detail.note.as_ref().map(NoteLink::from),
             notes: detail.notes.as_ref().map(|notes| MeetingNotes {
                 author: notes.author.to_string(),
                 template: notes.template,

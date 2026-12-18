@@ -50,7 +50,8 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::Compute;
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::calendar::{
-    CalendarCache, CalendarError, CalendarListing, CalendarSource, CalendarUpdate,
+    CalendarCache, CalendarError, CalendarEvent, CalendarListing, CalendarSource, CalendarUpdate,
+    Find,
 };
 use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
@@ -64,6 +65,7 @@ use crate::meeting::{
 };
 use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
+use crate::obsidian::{self, ObsidianError, ObsidianEvent, ObsidianRequest, ObsidianSetup};
 use crate::pipeline::{
     self, LocalModels, MicControl, Models, PROGRESS_EVERY, ProcessError, TrackWorker, TranscribeJob,
 };
@@ -103,6 +105,8 @@ pub struct Config {
     /// mic track (labeled as dictation). `false`, the default, mutes the
     /// meeting's mic track while dictating (#64).
     pub record_dictation_in_meeting: bool,
+    /// How meeting notes go to Obsidian. `None`, the default, is off.
+    pub obsidian: Option<ObsidianSetup>,
 }
 
 /// Who writes meeting notes, and whether they are written without asking.
@@ -133,6 +137,7 @@ impl Config {
             keep_speech_model: None,
             cleanup: None,
             record_dictation_in_meeting: false,
+            obsidian: None,
         }
     }
 
@@ -185,6 +190,12 @@ impl Config {
     }
 
     #[must_use]
+    pub fn with_obsidian(mut self, obsidian: Option<ObsidianSetup>) -> Self {
+        self.obsidian = obsidian;
+        self
+    }
+
+    #[must_use]
     pub fn with_models(mut self, models: impl Models + 'static) -> Self {
         self.models = Arc::new(models);
         self
@@ -198,6 +209,12 @@ pub enum Command {
     /// Starts recording with an initial title already set (for example, from a
     /// calendar event, #33). Blank titles behave like [`Self::StartRecording`].
     StartRecordingTitled(String),
+    /// Starts recording for a calendar event occurrence: its title, and its
+    /// id, stored on the meeting so the meeting joins the event's note.
+    StartRecordingForEvent {
+        title: String,
+        event: String,
+    },
     StopRecording,
     /// Stops capturing without ending the meeting (#15). Nothing is
     /// captured, written or transcribed until `ResumeRecording`. Pausing a
@@ -288,6 +305,15 @@ pub enum Command {
     CancelImport,
     /// Writes notes this way from now on.
     UseNotes(NotesSetup),
+    /// Writes to Obsidian this way from now on. `None` turns it off;
+    /// nothing is lost, as turning it on again compares every block.
+    UseObsidian(Option<ObsidianSetup>),
+    /// Makes, or opens, the Obsidian note for a calendar event occurrence.
+    /// Ends in one `ObsidianEvent::NoteOpened` or `Failed`.
+    PrepNote(String),
+    /// Writes the meeting's block into its Obsidian note, making the note
+    /// if it has none, and opens it. Ends in one `NoteOpened` or `Failed`.
+    SendToObsidian(MeetingId),
     /// Writes, or rewrites, a `Ready` meeting's notes with the provider in
     /// use. Rewriting replaces the user's edits.
     WriteNotes {
@@ -452,6 +478,8 @@ pub enum Event {
     CalendarFailed {
         error: String,
     },
+    /// News from the Obsidian thread.
+    Obsidian(ObsidianEvent),
     /// Something failed. The engine keeps running.
     Error(EngineError),
 }
@@ -552,6 +580,7 @@ impl<T> Drop for CalendarPending<T> {
 pub struct Engine {
     commands: SyncSender<Command>,
     calendar: Sender<CalendarRequest>,
+    obsidian: Sender<ObsidianRequest>,
     thread: JoinHandle<()>,
     store: Store,
     config: Config,
@@ -578,6 +607,8 @@ impl Engine {
         let (events, outbox) = mpsc::sync_channel(EVENT_CAPACITY);
         let (calendar, calendar_queue) = mpsc::channel();
         let thread_calendar = calendar.clone();
+        let (obsidian, obsidian_queue) = mpsc::channel();
+        let thread_obsidian = obsidian.clone();
         let thread_config = config.clone();
         let thread = thread::Builder::new()
             .name("monday-engine".into())
@@ -587,8 +618,8 @@ impl Engine {
                     engine_store,
                     dictation_store,
                     events,
-                    thread_calendar,
-                    calendar_queue,
+                    (thread_calendar, calendar_queue),
+                    (thread_obsidian, obsidian_queue),
                 );
                 for meeting in recovery.unfinished {
                     engine.requeue(meeting);
@@ -599,6 +630,7 @@ impl Engine {
             Self {
                 commands,
                 calendar,
+                obsidian,
                 thread,
                 store,
                 config,
@@ -653,6 +685,13 @@ impl Engine {
         &self.config.data_dir
     }
 
+    /// The templates of the vault Settings names, or of the active vault.
+    pub fn obsidian_templates(&self) -> Receiver<Result<Vec<String>, ObsidianError>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let _ = self.obsidian.send(ObsidianRequest::Templates(reply));
+        rx
+    }
+
     /// Files `pack` still needs. Recording needs none missing for the
     /// speech model in use.
     pub fn missing_models(&self, pack: Pack) -> Vec<ModelFile> {
@@ -670,11 +709,13 @@ impl Engine {
         let Self {
             commands,
             calendar,
+            obsidian,
             thread,
             ..
         } = self;
         drop(commands);
         drop(calendar);
+        drop(obsidian);
         thread.join()
     }
 }
@@ -772,6 +813,8 @@ struct EngineThread {
     notes_thread: Option<JoinHandle<()>>,
     calendar: Option<Sender<CalendarRequest>>,
     calendar_thread: Option<JoinHandle<()>>,
+    obsidian: Option<Sender<ObsidianRequest>>,
+    obsidian_thread: Option<JoinHandle<()>>,
     /// `None` if its thread could not start.
     dictation: Option<Dictation>,
     /// Stops the latest rewrite.
@@ -819,6 +862,11 @@ enum CalendarRequest {
         end: SystemTime,
         reply: SyncSender<Result<Option<String>, CalendarError>>,
     },
+    /// Find one event occurrence (see [`Find`]).
+    Find {
+        find: Find,
+        reply: SyncSender<Result<Option<CalendarEvent>, CalendarError>>,
+    },
     /// List expanded events overlapping `start..end` for the calendar UI.
     List {
         start: SystemTime,
@@ -834,16 +882,17 @@ impl EngineThread {
         store: Store,
         dictation_store: Store,
         events: SyncSender<Event>,
-        calendar: Sender<CalendarRequest>,
-        calendar_queue: Receiver<CalendarRequest>,
+        (calendar, calendar_queue): (Sender<CalendarRequest>, Receiver<CalendarRequest>),
+        (obsidian, obsidian_queue): (Sender<ObsidianRequest>, Receiver<ObsidianRequest>),
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let (notes, notes_queue) = mpsc::channel();
         let notes_thread = {
             let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
+            let obsidian = obsidian.clone();
             thread::Builder::new()
                 .name("monday-notes".into())
-                .spawn(move || run_notes(&config, &notes_queue, &events, &cancel))
+                .spawn(move || run_notes(&config, &notes_queue, &events, &cancel, &obsidian))
                 .map_err(|error| log::error!("could not start the notes thread: {error}"))
                 .ok()
         };
@@ -856,13 +905,36 @@ impl EngineThread {
                 .map_err(|error| log::error!("could not start the calendar thread: {error}"))
                 .ok()
         };
+        let obsidian_thread = {
+            let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
+            let calendar = CalendarLookup(calendar.clone());
+            thread::Builder::new()
+                .name("monday-obsidian".into())
+                .spawn(move || {
+                    obsidian::run_obsidian(
+                        &config.data_dir,
+                        config.obsidian.clone(),
+                        &obsidian_queue,
+                        &events,
+                        &calendar,
+                        &cancel,
+                    );
+                })
+                .map_err(|error| log::error!("could not start the Obsidian thread: {error}"))
+                .ok()
+        };
         let (jobs, queue) = mpsc::channel();
         let processor = {
             let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
             let (notes, calendar) = (notes.clone(), calendar.clone());
+            let later = Later {
+                notes,
+                calendar,
+                obsidian: obsidian.clone(),
+            };
             thread::Builder::new()
                 .name("monday-processor".into())
-                .spawn(move || run_processor(&config, &queue, &events, &cancel, &notes, &calendar))
+                .spawn(move || run_processor(&config, &queue, &events, &cancel, &later))
                 .map_err(|error| log::error!("could not start the processor: {error}"))
                 .ok()
         };
@@ -890,6 +962,8 @@ impl EngineThread {
             notes_thread,
             calendar: Some(calendar),
             calendar_thread,
+            obsidian: Some(obsidian),
+            obsidian_thread,
             dictation,
             rewrite: None,
             record_dictation_in_meeting,
@@ -902,8 +976,18 @@ impl EngineThread {
     }
 
     fn emit(&self, event: Event) {
+        // A renamed speaker or edited line changes the meeting's block.
+        if let Event::MeetingChanged { meeting } = &event {
+            self.ask_obsidian(ObsidianRequest::Changed(*meeting));
+        }
         // The UI may have dropped its receiver while quitting; that is fine.
         let _ = self.events.send(event);
+    }
+
+    fn ask_obsidian(&self, request: ObsidianRequest) {
+        if let Some(obsidian) = &self.obsidian {
+            let _ = obsidian.send(request);
+        }
     }
 
     fn error(&self, error: EngineError) {
@@ -951,6 +1035,13 @@ impl EngineThread {
         {
             log::error!("the notes thread panicked");
         }
+        // Before the calendar thread, which it asks about events.
+        self.obsidian = None;
+        if let Some(obsidian) = self.obsidian_thread.take()
+            && obsidian.join().is_err()
+        {
+            log::error!("the Obsidian thread panicked");
+        }
         self.calendar = None;
         if let Some(calendar) = self.calendar_thread.take()
             && calendar.join().is_err()
@@ -966,8 +1057,11 @@ impl EngineThread {
     #[expect(clippy::too_many_lines, reason = "one short arm per command")]
     fn handle(&mut self, command: Command) -> Result<(), EngineError> {
         match command {
-            Command::StartRecording => self.start(None),
-            Command::StartRecordingTitled(title) => self.start(Some(&title)),
+            Command::StartRecording => self.start(None, None),
+            Command::StartRecordingTitled(title) => self.start(Some(&title), None),
+            Command::StartRecordingForEvent { title, event } => {
+                self.start(Some(&title), Some(&event))
+            }
             Command::StopRecording => self.stop(),
             Command::PauseRecording => self.pause(),
             Command::ResumeRecording => self.resume(),
@@ -1050,6 +1144,18 @@ impl EngineThread {
             }
             Command::UseNotes(setup) => {
                 self.ask_notes(NotesRequest::Use(setup));
+                Ok(())
+            }
+            Command::UseObsidian(setup) => {
+                self.ask_obsidian(ObsidianRequest::Use(setup));
+                Ok(())
+            }
+            Command::PrepNote(event) => {
+                self.ask_obsidian(ObsidianRequest::Prep(event));
+                Ok(())
+            }
+            Command::SendToObsidian(meeting) => {
+                self.ask_obsidian(ObsidianRequest::Send(meeting));
                 Ok(())
             }
             Command::WriteNotes { meeting, template } => {
@@ -1234,7 +1340,7 @@ impl EngineThread {
         }
     }
 
-    fn start(&mut self, title: Option<&str>) -> Result<(), EngineError> {
+    fn start(&mut self, title: Option<&str>, event: Option<&str>) -> Result<(), EngineError> {
         if let Some(session) = &self.recording {
             return Err(EngineError::AlreadyRecording {
                 meeting: session.meeting,
@@ -1253,10 +1359,16 @@ impl EngineThread {
         {
             log::warn!("could not set initial title for meeting {meeting}: {error}");
         }
+        if let Some(event) = event
+            && let Err(error) = self.store.set_calendar_event_if_unset(meeting, event)
+        {
+            log::warn!("could not link meeting {meeting} to its calendar event: {error}");
+        }
         match self.start_session(meeting) {
             Ok(session) => {
                 self.recording = Some(session);
                 self.emit(Event::RecordingStarted { meeting });
+                self.ask_obsidian(ObsidianRequest::Started(meeting));
                 Ok(())
             }
             Err(error) => {
@@ -1773,13 +1885,19 @@ fn spawn<T: Send + 'static>(
         .map_err(|error| EngineError::Audio(format!("starting thread {name}: {error}")))
 }
 
+/// The threads the processor tells when a meeting is ready or redone.
+struct Later {
+    notes: Sender<NotesRequest>,
+    calendar: Sender<CalendarRequest>,
+    obsidian: Sender<ObsidianRequest>,
+}
+
 fn run_processor(
     config: &Config,
     queue: &Receiver<Work>,
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
-    notes: &Sender<NotesRequest>,
-    calendar: &Sender<CalendarRequest>,
+    later: &Later,
 ) {
     let store = match Store::open(&config.data_dir) {
         Ok(store) => store,
@@ -1816,7 +1934,7 @@ fn run_processor(
     for work in queue {
         match work {
             Work::Process(job) => {
-                process_job(config, &store, job, events, cancel, notes, calendar);
+                process_job(config, &store, job, events, cancel, later);
             }
             Work::Redo {
                 meeting,
@@ -1854,6 +1972,7 @@ fn run_processor(
                     Ok(()) => {
                         log::info!("did {redo:?} again for meeting {meeting}");
                         let _ = events.send(Event::Redone { meeting, redo });
+                        let _ = later.obsidian.send(ObsidianRequest::Changed(meeting));
                     }
                     Err(ProcessError::Cancelled) => {}
                     Err(ProcessError::Failed(error)) => {
@@ -1876,8 +1995,7 @@ fn process_job(
     job: Job,
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
-    notes: &Sender<NotesRequest>,
-    calendar: &Sender<CalendarRequest>,
+    later: &Later,
 ) {
     if let Some(threads) = job.threads {
         threads.join();
@@ -1900,7 +2018,8 @@ fn process_job(
     };
     let ready = matches!(outcome, Some(Event::MeetingReady { .. }));
     if ready && job.import.is_none() && !cancel.load(Ordering::Relaxed) {
-        auto_title_from_calendar(store, job.meeting, job.ended_at, calendar);
+        auto_title_from_calendar(store, job.meeting, job.ended_at, &later.calendar);
+        link_to_calendar(store, job.meeting, job.ended_at, &later.calendar);
     }
     match &job.import {
         Some(control) => import::finished(store, Some(job.meeting), outcome, control, events),
@@ -1911,7 +2030,8 @@ fn process_job(
         }
     }
     if ready {
-        let _ = notes.send(NotesRequest::Ready(job.meeting));
+        let _ = later.obsidian.send(ObsidianRequest::Changed(job.meeting));
+        let _ = later.notes.send(NotesRequest::Ready(job.meeting));
     }
 }
 
@@ -1922,6 +2042,7 @@ fn run_notes(
     queue: &Receiver<NotesRequest>,
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
+    obsidian: &Sender<ObsidianRequest>,
 ) {
     let mut setup = config.notes.clone();
     let store = Store::open(&config.data_dir).map_err(|error| error.to_string());
@@ -1960,6 +2081,9 @@ fn run_notes(
                 })
             }
         };
+        if result.is_ok() {
+            let _ = obsidian.send(ObsidianRequest::Changed(meeting));
+        }
         let _ = events.send(match result {
             Ok(()) => Event::NotesReady { meeting },
             Err(NotesError::Cancelled) => continue,
@@ -2019,6 +2143,53 @@ fn auto_title_from_calendar(
     }
 }
 
+/// The calendar thread, for other threads that look events up.
+pub(crate) struct CalendarLookup(Sender<CalendarRequest>);
+
+impl CalendarLookup {
+    /// One event occurrence, or `None` when none fits, the calendar is off,
+    /// or it does not answer in time.
+    pub(crate) fn find(&self, find: Find) -> Option<CalendarEvent> {
+        find_event(&self.0, find)
+    }
+}
+
+fn find_event(calendar: &Sender<CalendarRequest>, find: Find) -> Option<CalendarEvent> {
+    let (reply, rx) = mpsc::sync_channel(1);
+    calendar.send(CalendarRequest::Find { find, reply }).ok()?;
+    match rx.recv_timeout(CALENDAR_MATCH_WAIT) {
+        Ok(Ok(event)) => event,
+        Ok(Err(CalendarError::Cancelled | CalendarError::NotConfigured)) | Err(_) => None,
+        Ok(Err(error)) => {
+            log::warn!("calendar lookup failed: {error}");
+            None
+        }
+    }
+}
+
+/// Links a finished meeting to the one event it covered, unless it is
+/// linked already (started from the calendar, or matched at its start).
+/// Only an occurrence that alone covers half the meeting counts, so a
+/// recording never joins the wrong event's note.
+fn link_to_calendar(
+    store: &Store,
+    meeting: MeetingId,
+    ended_at: SystemTime,
+    calendar: &Sender<CalendarRequest>,
+) {
+    let Ok(Some(row)) = store.meeting(meeting) else {
+        return;
+    };
+    if !matches!(store.calendar_event(meeting), Ok(None)) {
+        return;
+    }
+    if let Some(event) = find_event(calendar, Find::Over(row.started_at, ended_at))
+        && let Err(error) = store.set_calendar_event_if_unset(meeting, &event.id)
+    {
+        log::warn!("could not link meeting {meeting} to its calendar event: {error}");
+    }
+}
+
 fn emit_calendar_update(cache: &mut CalendarCache, events: &SyncSender<Event>) {
     match cache.take_update() {
         Some(CalendarUpdate::Refreshed(count)) => {
@@ -2063,6 +2234,15 @@ fn run_calendar(
                     Err(CalendarError::Cancelled)
                 } else {
                     cache.match_meeting(start, end, cancel)
+                };
+                emit_calendar_update(&mut cache, events);
+                let _ = reply.send(result);
+            }
+            CalendarRequest::Find { find, reply } => {
+                let result = if cancel.load(Ordering::Relaxed) {
+                    Err(CalendarError::Cancelled)
+                } else {
+                    cache.find_event(&find, cancel)
                 };
                 emit_calendar_update(&mut cache, events);
                 let _ = reply.send(result);

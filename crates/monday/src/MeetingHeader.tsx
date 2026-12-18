@@ -34,6 +34,8 @@ export function MeetingHeader({
   const canRedo = meeting.state.kind === "ready" && !busy && overview.models.ready;
   const [asking, setAsking] = useState<Redo>();
   const canExport = lines.some((l) => !l.dictation);
+  const obsidian = overview.settings.obsidian.on && !overview.settings.mobile;
+  const note = detail.obsidian;
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -95,6 +97,8 @@ export function MeetingHeader({
             onCopy={(fmt) => run(copy(fmt))}
             onSave={() => run(save())}
             onShare={(audio) => run(api.shareMeeting(meeting.id, audio))}
+            obsidian={obsidian}
+            onObsidian={() => run(api.sendToObsidian(meeting.id))}
             onRename={() => setRenaming(true)}
             onRedo={(kind) => setAsking(kind)}
             onClose={close}
@@ -132,6 +136,12 @@ export function MeetingHeader({
                   </>
                 )}
             </span>
+
+            {note && (
+              <span className="mh-src" title={`${note.vault}: ${note.path}`}>
+                {note.kind === "sent" ? "In Obsidian" : `Waiting for Obsidian: ${note.reason}`}
+              </span>
+            )}
 
             {showSources && (
               <>
@@ -206,6 +216,8 @@ export function MeetingHeader({
                 onCopy={(fmt) => run(copy(fmt))}
                 onSave={() => run(save())}
             onShare={(audio) => run(api.shareMeeting(meeting.id, audio))}
+            obsidian={obsidian}
+            onObsidian={() => run(api.sendToObsidian(meeting.id))}
                 onRename={() => setRenaming(true)}
                 onRedo={(kind) => setAsking(kind)}
                 onClose={close}
@@ -256,9 +268,13 @@ export function MeetingHeader({
 }
 
 function MeetingMoreMenu({
-  canExport, canRedo, deletable, mobile, onCopy, onSave, onShare, onRename, onRedo, onClose, onDelete,
+  canExport, canRedo, deletable, mobile, obsidian, onCopy, onSave, onShare, onObsidian, onRename, onRedo,
+  onClose, onDelete,
 }: {
   canExport: boolean;
+  /** Obsidian notes are on. */
+  obsidian: boolean;
+  onObsidian: () => void;
   canRedo: boolean;
   deletable: boolean;
   mobile: boolean;
@@ -277,6 +293,7 @@ function MeetingMoreMenu({
       if (value === "copy-markdown") onCopy("markdown");
       if (value === "copy-text") onCopy("text");
       if (value === "save") onSave();
+      if (value === "obsidian") onObsidian();
       if (value === "share") onShare(false);
       if (value === "share-audio") onShare(true);
       if (value === "retranscribe") onRedo("transcript");
@@ -303,6 +320,7 @@ function MeetingMoreMenu({
             ) : <MenuItem value="save">Save as…</MenuItem>}
           </>
         )}
+        {obsidian && <MenuItem value="obsidian">Send to Obsidian</MenuItem>}
         <MenuSeparator />
         <MenuItem value="retranscribe" disabled={!canRedo}>Transcribe again…</MenuItem>
         <MenuItem value="speakers" disabled={!canRedo}>Detect speakers again…</MenuItem>

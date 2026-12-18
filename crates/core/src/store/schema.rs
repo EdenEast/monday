@@ -171,4 +171,38 @@ ALTER TABLE segments ADD COLUMN edited INTEGER NOT NULL DEFAULT 0 CHECK (edited 
 -- transcript so it can be filtered, and skipped by notes and exports.
 ALTER TABLE segments ADD COLUMN dictation INTEGER NOT NULL DEFAULT 0 CHECK (dictation IN (0, 1));
 ",
+    r"
+-- The calendar event occurrence a meeting was recorded for. Many meetings
+-- may share one (stop and start again).
+ALTER TABLE meetings ADD COLUMN calendar_event TEXT;
+CREATE INDEX meetings_calendar_event ON meetings(calendar_event)
+    WHERE calendar_event IS NOT NULL;
+
+-- A note in an Obsidian vault that Monday made (store/vault.rs). `key` is
+-- the hidden id in the note's `monday-note` property; it finds the note
+-- after renames and moves, so `path` is only a hint. The row is inserted
+-- before the file is created: `created` = 0 means the file may not exist
+-- yet. `day` is the local date the note is for. At most one note per
+-- calendar event.
+CREATE TABLE vault_notes (
+    id             INTEGER PRIMARY KEY,
+    key            TEXT NOT NULL UNIQUE CHECK (key <> ''),
+    vault          TEXT NOT NULL CHECK (vault <> ''),
+    path           TEXT NOT NULL CHECK (path <> ''),
+    day            TEXT NOT NULL,
+    calendar_event TEXT UNIQUE,
+    created        INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0, 1))
+) STRICT;
+
+-- One block per recording. `sent_hash`: hash of the block text note.js last
+-- confirmed (NULL: never written). `waiting`: why the last write did not
+-- happen; NULL once one succeeds. Deleting the meeting drops its row; the
+-- note and its text stay in the vault.
+CREATE TABLE vault_blocks (
+    meeting_id INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+    note_id    INTEGER NOT NULL REFERENCES vault_notes(id) ON DELETE CASCADE,
+    sent_hash  TEXT,
+    waiting    TEXT
+) STRICT;
+",
 ];

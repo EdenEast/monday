@@ -21,6 +21,7 @@ use monday_core::cleanup::Style;
 use monday_core::cleanup::Styling;
 use monday_core::models::SpeechModel;
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, ProviderKind, TemplateId};
+use monday_core::obsidian::{NamePattern, ObsidianSetup, VaultFolder, VaultName};
 
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
@@ -174,6 +175,60 @@ impl From<&str> for SecretUrl {
 impl fmt::Debug for SecretUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[redacted]")
+    }
+}
+
+/// How meeting notes go to Obsidian. Desktop only. Kept as typed, and
+/// checked by [`ObsidianSettings::setup`] before it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObsidianSettings {
+    pub on: bool,
+    /// Empty: the vault open in Obsidian.
+    pub vault: String,
+    /// The folder in the vault for new notes.
+    pub folder: String,
+    /// How new notes are named, from `{date}`, `{time}` and `{title}`.
+    pub name: String,
+    /// One of the vault's templates for new notes, or none.
+    pub template: Option<String>,
+    /// Makes the note when a recording starts, if it has none.
+    pub create_on_record: bool,
+    /// Puts the transcript in the note, under the summary.
+    pub include_transcript: bool,
+}
+
+impl Default for ObsidianSettings {
+    fn default() -> Self {
+        Self {
+            on: false,
+            vault: String::new(),
+            folder: VaultFolder::DEFAULT.to_owned(),
+            name: NamePattern::DEFAULT.to_owned(),
+            template: None,
+            create_on_record: false,
+            include_transcript: true,
+        }
+    }
+}
+
+impl ObsidianSettings {
+    /// The engine's setup, or why the folder or name cannot be used.
+    pub fn setup(&self) -> Result<ObsidianSetup, String> {
+        Ok(ObsidianSetup {
+            program: PathBuf::from(ObsidianSetup::PROGRAM),
+            vault: VaultName::new(&self.vault),
+            folder: VaultFolder::parse(&self.folder)?,
+            name: NamePattern::parse(&self.name)?,
+            template: self
+                .template
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
+            create_on_record: self.create_on_record,
+            include_transcript: self.include_transcript,
+        })
     }
 }
 
@@ -331,6 +386,7 @@ pub enum SettingsChange {
     Calendar(CalendarChoice),
     CalendarFile(Option<PathBuf>),
     CalendarUrl(SecretUrl),
+    Obsidian(ObsidianSettings),
     Notes(NotesChoice),
     OllamaUrl(String),
     OllamaModel(String),
@@ -396,6 +452,8 @@ pub struct Settings {
     pub calendar: CalendarChoice,
     /// Local `.ics` file used when `calendar` is `CalendarChoice::File`.
     pub calendar_file: Option<PathBuf>,
+    /// Meeting notes in an Obsidian vault.
+    pub obsidian: ObsidianSettings,
     /// Who writes meeting notes.
     pub notes: NotesChoice,
     /// Writes notes as soon as a meeting is ready, when Ollama on this
@@ -478,6 +536,7 @@ impl Default for Settings {
             export_folder: None,
             calendar: CalendarChoice::Off,
             calendar_file: None,
+            obsidian: ObsidianSettings::default(),
             notes: NotesChoice::Off,
             auto_notes: false,
             notes_template: TemplateId::default().to_string(),
@@ -677,6 +736,18 @@ impl Settings {
                 .filter(|u| !u.is_empty())
                 .map_or(CalendarSource::Off, |u| CalendarSource::Url(u.to_owned())),
         }
+    }
+
+    /// The Obsidian setup for the engine: `None` when it is off, on Android,
+    /// or (in a hand-edited file) not valid.
+    pub fn obsidian_setup(&self) -> Option<ObsidianSetup> {
+        if MOBILE || !self.obsidian.on {
+            return None;
+        }
+        self.obsidian
+            .setup()
+            .map_err(|error| log::warn!("Obsidian settings: {error}"))
+            .ok()
     }
 
     /// Reads the settings. Any problem is returned beside the defaults, so
@@ -921,6 +992,15 @@ mod tests {
             export_folder: Some(PathBuf::from("Notes/Meetings")),
             calendar: CalendarChoice::File,
             calendar_file: Some(PathBuf::from("work.ics")),
+            obsidian: ObsidianSettings {
+                on: true,
+                vault: "Work".into(),
+                folder: "meetings".into(),
+                name: "{date} {title}".into(),
+                template: Some("Meeting".into()),
+                create_on_record: true,
+                include_transcript: false,
+            },
             notes: NotesChoice::Codex,
             auto_notes: true,
             notes_template: "standup".to_owned(),
@@ -973,6 +1053,16 @@ mod tests {
         };
         dark.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (dark, None));
+    }
+
+    #[test]
+    fn obsidian_settings_from_before_the_transcript_toggle_keep_the_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        fs::write(&file, r#"{ "obsidian": { "on": true, "vault": "Work" } }"#).unwrap();
+        let (settings, problem) = Settings::load(&file);
+        assert_eq!(problem, None);
+        assert!(settings.obsidian.setup().unwrap().include_transcript);
     }
 
     #[test]

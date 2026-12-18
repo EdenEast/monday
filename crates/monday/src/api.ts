@@ -115,6 +115,12 @@ export const api = {
   chooseCalendarFile: () => invoke<void>("choose_calendar_file"),
   refreshCalendar: () => invoke<number>("refresh_calendar"),
   /** Lists expanded calendar events overlapping `startMs..endMs` (UTC ms). */
+  /** Makes the event's Obsidian note, or opens it. The outcome arrives as an overview. */
+  prepObsidianNote: (eventId: string) => invoke<void>("prep_obsidian_note", { eventId }),
+  /** Writes the meeting into its Obsidian note and opens it. */
+  sendToObsidian: (meeting: number) => invoke<void>("send_to_obsidian", { meeting }),
+  /** The Obsidian vault's templates, for Settings. */
+  obsidianTemplates: () => invoke<string[]>("obsidian_templates"),
   calendarEvents: (startMs: number, endMs: number) =>
     invoke<CalendarListing>("calendar_events", { startMs, endMs }),
   captureShortcut: (which: ShortcutName | null) => invoke<void>("capture_shortcut", { which }),

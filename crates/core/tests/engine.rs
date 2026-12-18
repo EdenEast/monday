@@ -2717,3 +2717,411 @@ fn a_rewrite_can_be_cancelled_and_a_bad_reply_fails() {
     ));
     engine.shutdown().unwrap();
 }
+
+/// Meeting notes in Obsidian, end to end: the engine's Obsidian thread runs
+/// the real `note.js` through a stand-in for the `obsidian` command line
+/// (tests/fixtures/fake-obsidian.mjs), which keeps the vault on disk. Needs
+/// `node` and a Unix shell; skipped without them. The real-Obsidian test at
+/// the end runs everywhere.
+mod obsidian {
+    use std::fs;
+
+    use monday_core::calendar::CalendarSource;
+    use monday_core::obsidian::{
+        NamePattern, NoteLink, ObsidianEvent, ObsidianSetup, Subject, VaultFolder,
+    };
+
+    use super::*;
+
+    struct Vault {
+        home: PathBuf,
+        program: PathBuf,
+    }
+
+    impl Vault {
+        /// A running Obsidian with one vault, "Work", open.
+        #[cfg(not(unix))]
+        fn new(_dir: &Path) -> Option<Self> {
+            eprintln!("skipped: the Obsidian stand-in is a shell script");
+            None
+        }
+
+        /// A running Obsidian with one vault, "Work", open.
+        #[cfg(unix)]
+        fn new(dir: &Path) -> Option<Self> {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            if std::process::Command::new("node")
+                .arg("--version")
+                .output()
+                .is_err()
+            {
+                eprintln!("skipped: the Obsidian tests need node");
+                return None;
+            }
+            let home = dir.join("obsidian");
+            fs::create_dir_all(home.join("vaults/Work")).unwrap();
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-obsidian.mjs");
+            let program = dir.join("obsidian-cli");
+            fs::write(
+                &program,
+                format!(
+                    "#!/bin/sh\nFAKE_OBSIDIAN_HOME='{}' exec node '{}' \"$@\"\n",
+                    home.display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            let vault = Self { home, program };
+            vault.set_running(true);
+            Some(vault)
+        }
+
+        fn set_running(&self, running: bool) {
+            let state = format!(r#"{{"running":{running},"active":"Work","vaults":["Work"]}}"#);
+            fs::write(self.home.join("state.json"), state).unwrap();
+        }
+
+        fn setup(&self) -> ObsidianSetup {
+            ObsidianSetup {
+                program: self.program.clone(),
+                vault: None,
+                folder: VaultFolder::default(),
+                name: NamePattern::default(),
+                template: None,
+                create_on_record: false,
+                include_transcript: true,
+            }
+        }
+
+        fn path(&self, note: &str) -> PathBuf {
+            self.home.join("vaults/Work").join(note)
+        }
+
+        fn read(&self, note: &str) -> String {
+            fs::read_to_string(self.path(note)).unwrap()
+        }
+
+        /// Every note in the vault, relative to it.
+        fn notes(&self) -> Vec<String> {
+            fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+                for entry in fs::read_dir(dir).unwrap() {
+                    let entry = entry.unwrap();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let rel = if rel.is_empty() {
+                        name
+                    } else {
+                        format!("{rel}/{name}")
+                    };
+                    if entry.file_type().unwrap().is_dir() {
+                        walk(&entry.path(), &rel, out);
+                    } else if Path::new(&rel).extension().is_some_and(|e| e == "md") {
+                        out.push(rel);
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(&self.home.join("vaults/Work"), "", &mut out);
+            out.sort();
+            out
+        }
+    }
+
+    fn opened(subject: Subject) -> impl Fn(&Event) -> bool {
+        move |e| matches!(e, Event::Obsidian(ObsidianEvent::NoteOpened { subject: s, .. }) if *s == subject)
+    }
+
+    fn link_changed(meeting: MeetingId) -> impl Fn(&Event) -> bool {
+        move |e| matches!(e, Event::Obsidian(ObsidianEvent::LinkChanged { meeting: m }) if *m == meeting)
+    }
+
+    fn no_failure(seen: &[Event]) {
+        for event in seen {
+            assert!(
+                !matches!(event, Event::Obsidian(ObsidianEvent::Failed { .. })),
+                "{event:?}"
+            );
+        }
+    }
+
+    fn rename(engine: &Engine, events: &Receiver<Event>, meeting: MeetingId, name: &str) {
+        let speaker = engine.store().speakers(meeting).unwrap()[0].id;
+        engine
+            .send(Command::RenameSpeaker {
+                speaker,
+                name: Some(name.into()),
+            })
+            .unwrap();
+        no_failure(&until(events, link_changed(meeting)));
+    }
+
+    /// Turns the transcript off, then on, and reads the note after each.
+    fn toggle_transcript(
+        engine: &Engine,
+        events: &Receiver<Event>,
+        meeting: MeetingId,
+        setup: &ObsidianSetup,
+        read: impl Fn() -> String,
+    ) -> [String; 2] {
+        [false, true].map(|include_transcript| {
+            let setup = ObsidianSetup {
+                include_transcript,
+                ..setup.clone()
+            };
+            engine.send(Command::UseObsidian(Some(setup))).unwrap();
+            no_failure(&until(events, link_changed(meeting)));
+            read()
+        })
+    }
+
+    #[test]
+    fn turning_the_transcript_off_and_on_updates_notes_already_made() {
+        let setup = setup();
+        let Some(vault) = Vault::new(setup.dir.path()) else {
+            return;
+        };
+        let config = config(&setup, FakeModels::default()).with_obsidian(Some(vault.setup()));
+        let (engine, events) = Engine::start(config).unwrap();
+        let (meeting, _) = record(&engine, &events);
+        engine.send(Command::SendToObsidian(meeting)).unwrap();
+        no_failure(&until(&events, opened(Subject::Meeting(meeting))));
+        let [path] = &vault.notes()[..] else {
+            panic!("{:?}", vault.notes())
+        };
+        let before = vault.read(path);
+        assert!(before.contains("alpha beta gamma delta"), "{before}");
+
+        let [off, on] =
+            toggle_transcript(&engine, &events, meeting, &vault.setup(), || vault.read(path));
+        assert!(!off.contains("Transcript"), "{off}");
+        assert!(!off.contains("alpha beta gamma delta"), "{off}");
+        assert_eq!(off.matches("<!-- monday:begin").count(), 1, "{off}");
+        assert_eq!(on, before);
+        engine.shutdown().unwrap();
+    }
+
+    #[test]
+    fn a_sent_meeting_keeps_one_block_that_follows_renames_and_waits_for_obsidian() {
+        let setup = setup();
+        let Some(vault) = Vault::new(setup.dir.path()) else {
+            return;
+        };
+        let config = config(&setup, FakeModels::default()).with_obsidian(Some(vault.setup()));
+        let (engine, events) = Engine::start(config).unwrap();
+        let (meeting, _) = record(&engine, &events);
+        // No note yet: a meeting goes to Obsidian when asked.
+        assert!(vault.notes().is_empty());
+
+        engine.send(Command::SendToObsidian(meeting)).unwrap();
+        let seen = until(&events, opened(Subject::Meeting(meeting)));
+        no_failure(&seen);
+        let notes = vault.notes();
+        let [path] = notes.as_slice() else {
+            panic!("{notes:?}")
+        };
+        assert!(
+            path.starts_with("calendar/meetings/") && path.ends_with(" Meeting 1.md"),
+            "{path}"
+        );
+        let text = vault.read(path);
+        for part in [
+            "monday-note: \"mn-",
+            "## Notes",
+            "<!-- monday:begin mn-",
+            "> [!quote]- Transcript",
+            "alpha beta gamma delta",
+        ] {
+            assert!(text.contains(part), "{part} missing from:\n{text}");
+        }
+        assert_eq!(
+            engine.store().note_link(meeting).unwrap(),
+            Some(NoteLink::Sent {
+                vault: "Work".into(),
+                path: path.clone()
+            })
+        );
+
+        // The user writes in the note, then moves and renames it.
+        let mine = text.replace("## Notes\n", "## Notes\nMy own words.\n");
+        fs::write(vault.path("Planning.md"), &mine).unwrap();
+        fs::remove_file(vault.path(path)).unwrap();
+
+        // A change in Monday rewrites only its block, in the moved note.
+        rename(&engine, &events, meeting, "Ada");
+        assert_eq!(vault.notes(), ["Planning.md"]);
+        let text = vault.read("Planning.md");
+        assert!(text.contains("My own words.\n"), "{text}");
+        assert!(text.contains("People: [[Ada]]"), "{text}");
+        assert!(
+            text.contains("**[0:02] Ada:** alpha beta gamma delta"),
+            "{text}"
+        );
+        assert_eq!(text.matches("<!-- monday:begin").count(), 1, "{text}");
+
+        // Obsidian closes: the change waits, and the note is untouched.
+        vault.set_running(false);
+        rename(&engine, &events, meeting, "Ada Lovelace");
+        assert!(
+            matches!(
+                engine.store().note_link(meeting).unwrap(),
+                Some(NoteLink::Waiting { ref reason, .. }) if reason == "Obsidian is not open."
+            ),
+            "{:?}",
+            engine.store().note_link(meeting)
+        );
+        assert_eq!(vault.read("Planning.md"), text);
+
+        // It is open again: the next change writes the latest block.
+        vault.set_running(true);
+        rename(&engine, &events, meeting, "Ada L.");
+        let text = vault.read("Planning.md");
+        assert!(text.contains("**[0:02] Ada L.:**"), "{text}");
+        assert!(matches!(
+            engine.store().note_link(meeting).unwrap(),
+            Some(NoteLink::Sent { ref path, .. }) if path == "Planning.md"
+        ));
+        engine.shutdown().unwrap();
+    }
+
+    /// The same against a real Obsidian, run by hand: set
+    /// `MONDAY_OBSIDIAN_CLI` to the `obsidian` command and
+    /// `MONDAY_OBSIDIAN_VAULT_DIR` to the open vault's folder. Writes one
+    /// note into `monday-test/` in that vault. Use a scratch vault.
+    #[test]
+    #[ignore = "needs a running Obsidian and a scratch vault"]
+    fn a_meeting_goes_into_a_real_obsidian() {
+        let (Ok(program), Ok(dir)) = (
+            std::env::var("MONDAY_OBSIDIAN_CLI"),
+            std::env::var("MONDAY_OBSIDIAN_VAULT_DIR"),
+        ) else {
+            panic!("set MONDAY_OBSIDIAN_CLI and MONDAY_OBSIDIAN_VAULT_DIR");
+        };
+        let setup = setup();
+        let obsidian = ObsidianSetup {
+            program: program.into(),
+            vault: None,
+            folder: VaultFolder::parse("monday-test").unwrap(),
+            name: NamePattern::parse("{date} {time} {title} {title}").unwrap(),
+            template: None,
+            create_on_record: false,
+            include_transcript: true,
+        };
+        let config = config(&setup, FakeModels::default()).with_obsidian(Some(obsidian.clone()));
+        let (engine, events) = Engine::start(config).unwrap();
+        let (meeting, _) = record(&engine, &events);
+        engine.send(Command::SendToObsidian(meeting)).unwrap();
+        no_failure(&until(&events, opened(Subject::Meeting(meeting))));
+        let Some(NoteLink::Sent { path, .. }) = engine.store().note_link(meeting).unwrap() else {
+            panic!("{:?}", engine.store().note_link(meeting));
+        };
+        let file = Path::new(&dir).join(&path);
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("monday-note:") && text.contains("<!-- monday:begin"), "{text}");
+
+        // The user writes in the note; a change in Monday keeps it.
+        fs::write(&file, text.replace("## Notes\n", "## Notes\nTyped in Obsidian.\n")).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        rename(&engine, &events, meeting, "Ada");
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Typed in Obsidian.") && text.contains("[[Ada]]"), "{text}");
+        assert_eq!(text.matches("<!-- monday:begin").count(), 1, "{text}");
+        eprintln!("{}:\n{text}", file.display());
+
+        let [off, on] = toggle_transcript(&engine, &events, meeting, &obsidian, || {
+            fs::read_to_string(&file).unwrap()
+        });
+        assert!(!off.contains("Transcript"), "{off}");
+        assert!(off.contains("Typed in Obsidian."), "{off}");
+        assert_eq!(on, text);
+        engine.shutdown().unwrap();
+    }
+
+    #[test]
+    fn a_recording_for_a_prepped_event_joins_its_note() {
+        let setup = setup();
+        let Some(vault) = Vault::new(setup.dir.path()) else {
+            return;
+        };
+        // An event on now, with two people invited.
+        let start = SystemTime::now() - Duration::from_mins(10);
+        let fmt = |at: SystemTime| {
+            chrono::DateTime::<chrono::Utc>::from(at)
+                .format("%Y%m%dT%H%M%SZ")
+                .to_string()
+        };
+        let ics = setup.dir.path().join("work.ics");
+        fs::write(
+            &ics,
+            format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\n\
+                 UID:plan@example.com\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:Planning\r\n\
+                 ORGANIZER;CN=Ada Lovelace:mailto:ada@example.com\r\n\
+                 ATTENDEE;CN=Bob:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                fmt(start),
+                fmt(start + Duration::from_hours(1)),
+            ),
+        )
+        .unwrap();
+        let start_ms = chrono::DateTime::<chrono::Utc>::from(start).timestamp() * 1000;
+        let event = format!("plan@example.com@{start_ms}");
+        let config = config(&setup, FakeModels::default())
+            .with_calendar(CalendarSource::File(ics))
+            .with_obsidian(Some(vault.setup()));
+        let (engine, events) = Engine::start(config).unwrap();
+
+        engine.send(Command::PrepNote(event.clone())).unwrap();
+        no_failure(&until(&events, opened(Subject::Event(event.clone()))));
+        // Prepping twice opens the same note.
+        engine.send(Command::PrepNote(event.clone())).unwrap();
+        no_failure(&until(&events, opened(Subject::Event(event.clone()))));
+        let notes = vault.notes();
+        let [path] = notes.as_slice() else {
+            panic!("{notes:?}")
+        };
+        assert!(path.ends_with(" Planning.md"), "{path}");
+        let prepped = vault.read(path);
+        assert!(
+            prepped.contains("Ada Lovelace") && prepped.contains("Bob"),
+            "{prepped}"
+        );
+        assert!(!prepped.contains("monday:begin"), "{prepped}");
+
+        engine
+            .send(Command::StartRecordingForEvent {
+                title: "Planning".into(),
+                event: event.clone(),
+            })
+            .unwrap();
+        let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+        let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+            unreachable!()
+        };
+        engine.send(Command::StopRecording).unwrap();
+        until(&events, ready(meeting));
+        // Written quietly once the meeting is ready.
+        until(&events, |e| {
+            link_changed(meeting)(e)
+                && matches!(
+                    engine.store().note_link(meeting),
+                    Ok(Some(NoteLink::Sent { .. }))
+                )
+        });
+        assert_eq!(vault.notes(), notes);
+        let text = vault.read(path);
+        assert!(text.contains("<!-- monday:begin"), "{text}");
+        assert!(
+            text.contains(&format!("calendar-event: \"{event}\"")),
+            "{text}"
+        );
+        assert_eq!(
+            engine
+                .store()
+                .meetings_for_events(std::slice::from_ref(&event))
+                .unwrap()[&event],
+            [meeting]
+        );
+        engine.shutdown().unwrap();
+    }
+}

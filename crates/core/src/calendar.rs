@@ -68,7 +68,26 @@ pub struct CalendarEvent {
     pub title: String,
     pub start: SystemTime,
     pub end: SystemTime,
+    /// Who is invited, as names: each ATTENDEE's and the ORGANIZER's `CN`,
+    /// in order, without duplicates. People with no `CN` are left out, so
+    /// an email address never becomes a person.
+    pub attendees: Vec<String>,
 }
+
+/// Which one event occurrence to find. Each finds an event only when
+/// exactly one fits, so a recording never joins the wrong event's note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Find {
+    /// The occurrence with this id.
+    Id(String),
+    /// The event a recording starting now belongs to: see [`sole_event_at`].
+    At(SystemTime),
+    /// The event a finished recording belongs to: see [`sole_event_over`].
+    Over(SystemTime, SystemTime),
+}
+
+/// How early a recording may start and still belong to the next event.
+pub const EARLY: Duration = Duration::from_mins(5);
 
 /// Expanded events for a requested time window, plus cache freshness and any
 /// non-fatal refresh error (when stale cached events are still shown).
@@ -349,6 +368,32 @@ impl CalendarCache {
         })
     }
 
+    /// Finds one event occurrence, reloading the source first if stale.
+    /// `None` when none fits, or more than one does.
+    pub fn find_event(
+        &mut self,
+        find: &Find,
+        stop: &AtomicBool,
+    ) -> Result<Option<CalendarEvent>, CalendarError> {
+        let (start, end) = match find {
+            Find::Id(id) => {
+                let Some(start) = occurrence_start(id) else {
+                    return Ok(None);
+                };
+                (start, start + Duration::from_millis(1))
+            }
+            Find::At(at) => (*at, *at + EARLY + Duration::from_millis(1)),
+            Find::Over(start, end) => (*start, *end),
+        };
+        let listing = self.list_events(start, end, stop)?;
+        let events = listing.events;
+        Ok(match find {
+            Find::Id(id) => events.into_iter().find(|event| event.id == *id),
+            Find::At(at) => sole_event_at(&events, *at).cloned(),
+            Find::Over(start, end) => sole_event_over(&events, *start, *end).cloned(),
+        })
+    }
+
     fn ensure_fresh(&mut self, stop: &AtomicBool) -> Result<(), CalendarError> {
         let stale = match &self.source {
             CalendarSource::Off => return Ok(()),
@@ -420,6 +465,76 @@ pub fn best_match(events: &[CalendarEvent], start: SystemTime, end: SystemTime) 
         return None;
     }
     Some(best_title.to_owned())
+}
+
+/// The one event a recording starting at `at` belongs to: the event is on
+/// at `at`, or starts within [`EARLY`] after it. Two such events, even with
+/// one title, give `None`.
+pub fn sole_event_at(events: &[CalendarEvent], at: SystemTime) -> Option<&CalendarEvent> {
+    sole(
+        events
+            .iter()
+            .filter(|e| e.start <= at + EARLY && at < e.end),
+    )
+}
+
+/// The one event that overlaps at least half of the recording `start..end`.
+pub fn sole_event_over(
+    events: &[CalendarEvent],
+    start: SystemTime,
+    end: SystemTime,
+) -> Option<&CalendarEvent> {
+    let length = end.duration_since(start).ok()?;
+    if length.is_zero() {
+        return sole_event_at(events, start);
+    }
+    sole(
+        events
+            .iter()
+            .filter(|e| overlap_duration(e.start, e.end, start, end) * 2 >= length),
+    )
+}
+
+fn sole<'a>(mut found: impl Iterator<Item = &'a CalendarEvent>) -> Option<&'a CalendarEvent> {
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// The start of an occurrence, from its id (`<uid>@<start_ms>` or
+/// `ev@<start_ms>:<title>`; see `push_if_overlapping`).
+fn occurrence_start(id: &str) -> Option<SystemTime> {
+    let ms: i64 = id
+        .rsplit_once('@')
+        .and_then(|(_, ms)| ms.parse().ok())
+        .or_else(|| id.strip_prefix("ev@")?.split_once(':')?.0.parse().ok())?;
+    DateTime::<Utc>::from_timestamp_millis(ms).map(Into::into)
+}
+
+/// Names of the people invited to `event`; see [`CalendarEvent::attendees`].
+fn attendees(event: &icalendar::Event) -> Vec<String> {
+    let organizer = event.properties().get("ORGANIZER");
+    let invited = event
+        .multi_properties()
+        .get("ATTENDEE")
+        .into_iter()
+        .flatten();
+    let mut names: Vec<String> = Vec::new();
+    for prop in organizer.into_iter().chain(invited) {
+        let Some(name) = prop
+            .params()
+            .get("CN")
+            .map(|cn| cn.value().trim().trim_matches('"').trim())
+        else {
+            continue;
+        };
+        if !name.is_empty()
+            && !name.contains('@')
+            && !names.iter().any(|n| n.eq_ignore_ascii_case(name))
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 fn overlap_duration(
@@ -555,6 +670,7 @@ fn expand_events(
                 || event.multi_properties().contains_key("RDATE"));
 
         let uid = event.get_uid();
+        let details = Details::of(event, title);
         if is_recurring {
             let Ok(rrule_set) = event.get_recurrence() else {
                 continue;
@@ -589,8 +705,7 @@ fn expand_events(
                 }
                 if push_if_overlapping(
                     &mut out,
-                    uid,
-                    title,
+                    &details,
                     occ_utc,
                     duration,
                     window_start,
@@ -605,8 +720,7 @@ fn expand_events(
         } else {
             push_if_overlapping(
                 &mut out,
-                uid,
-                title,
+                &details,
                 start_utc,
                 duration,
                 window_start,
@@ -617,10 +731,26 @@ fn expand_events(
     Ok(out)
 }
 
+/// What every occurrence of one event shares.
+struct Details<'a> {
+    uid: Option<&'a str>,
+    title: &'a str,
+    attendees: Vec<String>,
+}
+
+impl<'a> Details<'a> {
+    fn of(event: &'a icalendar::Event, title: &'a str) -> Self {
+        Self {
+            uid: event.get_uid(),
+            title,
+            attendees: attendees(event),
+        }
+    }
+}
+
 fn push_if_overlapping(
     out: &mut Vec<CalendarEvent>,
-    uid: Option<&str>,
-    title: &str,
+    details: &Details<'_>,
     start_utc: DateTime<Utc>,
     duration: chrono::Duration,
     window_start: SystemTime,
@@ -635,7 +765,8 @@ fn push_if_overlapping(
         return false;
     }
     let start_ms = start_utc.timestamp_millis();
-    let id = match uid.map(str::trim).filter(|s| !s.is_empty()) {
+    let title = details.title;
+    let id = match details.uid.map(str::trim).filter(|s| !s.is_empty()) {
         Some(uid) => format!("{uid}@{start_ms}"),
         None => format!("ev@{start_ms}:{title}"),
     };
@@ -644,6 +775,7 @@ fn push_if_overlapping(
         title: title.to_owned(),
         start,
         end,
+        attendees: details.attendees.clone(),
     });
     true
 }
@@ -1179,12 +1311,14 @@ END:VCALENDAR\r\n";
                 title: "Event A".into(),
                 start: utc(2026, 11, 23, 14, 0),
                 end: utc(2026, 11, 23, 14, 30),
+                attendees: vec![],
             },
             CalendarEvent {
                 id: "b".into(),
                 title: "Event B".into(),
                 start: utc(2026, 11, 23, 14, 0),
                 end: utc(2026, 11, 23, 14, 30),
+                attendees: vec![],
             },
         ];
         assert_eq!(
@@ -1198,12 +1332,14 @@ END:VCALENDAR\r\n";
                 title: "Earlier".into(),
                 start: utc(2026, 11, 23, 13, 30),
                 end: utc(2026, 11, 23, 14, 0),
+                attendees: vec![],
             },
             CalendarEvent {
                 id: "actual".into(),
                 title: "Actual".into(),
                 start: utc(2026, 11, 23, 14, 0),
                 end: utc(2026, 11, 23, 14, 30),
+                attendees: vec![],
             },
         ];
         // Joined 2 minutes early; Actual has 28 min overlap vs 2 min.
@@ -1358,6 +1494,131 @@ END:VCALENDAR\r\n";
         assert!(!format!("{err:?}").contains("do-not-leak"));
     }
 
+    fn event(id: &str, start: SystemTime, end: SystemTime) -> CalendarEvent {
+        CalendarEvent {
+            id: id.into(),
+            title: "Same title".into(),
+            start,
+            end,
+            attendees: vec![],
+        }
+    }
+
+    #[test]
+    fn a_recording_start_joins_only_a_sole_event() {
+        let one = vec![event(
+            "a",
+            utc(2026, 11, 23, 14, 0),
+            utc(2026, 11, 23, 14, 30),
+        )];
+        let id = |e: Option<&CalendarEvent>| e.map(|e| e.id.clone());
+        // Five minutes early still counts; six does not.
+        assert_eq!(
+            id(sole_event_at(&one, utc(2026, 11, 23, 13, 55))),
+            Some("a".into())
+        );
+        assert_eq!(id(sole_event_at(&one, utc(2026, 11, 23, 13, 54))), None);
+        assert_eq!(
+            id(sole_event_at(&one, utc(2026, 11, 23, 14, 29))),
+            Some("a".into())
+        );
+        assert_eq!(id(sole_event_at(&one, utc(2026, 11, 23, 14, 30))), None);
+        // Two occurrences on at once, even with one title: no guess.
+        let two = vec![
+            one[0].clone(),
+            event("b", utc(2026, 11, 23, 14, 0), utc(2026, 11, 23, 15, 0)),
+        ];
+        assert_eq!(id(sole_event_at(&two, utc(2026, 11, 23, 14, 10))), None);
+    }
+
+    #[test]
+    fn a_finished_recording_joins_the_sole_event_covering_half_of_it() {
+        let events = vec![
+            event("early", utc(2026, 11, 23, 13, 30), utc(2026, 11, 23, 14, 0)),
+            event("main", utc(2026, 11, 23, 14, 0), utc(2026, 11, 23, 14, 30)),
+        ];
+        let found = sole_event_over(
+            &events,
+            utc(2026, 11, 23, 13, 58),
+            utc(2026, 11, 23, 14, 30),
+        );
+        assert_eq!(found.map(|e| e.id.as_str()), Some("main"));
+        // Half in each: no guess.
+        let found = sole_event_over(
+            &events,
+            utc(2026, 11, 23, 13, 45),
+            utc(2026, 11, 23, 14, 15),
+        );
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn an_occurrence_is_found_by_its_id_with_its_attendees() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cal.ics");
+        let ics = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:weekly@example.com\r\n\
+DTSTART:20261123T140000Z\r\n\
+DTEND:20261123T143000Z\r\n\
+RRULE:FREQ=WEEKLY;COUNT=3\r\n\
+SUMMARY:Planning\r\n\
+ORGANIZER;CN=Ada Lovelace:mailto:ada@example.com\r\n\
+ATTENDEE;CN=\"Bob, Jr.\":mailto:bob@example.com\r\n\
+ATTENDEE:mailto:nameless@example.com\r\n\
+ATTENDEE;CN=ada lovelace:mailto:ada@example.com\r\n\
+ATTENDEE;CN=carol@example.com:mailto:carol@example.com\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART:20261130T140000Z\r\n\
+DTEND:20261130T143000Z\r\n\
+SUMMARY:No uid: here\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        fs::write(&path, ics).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut cache = CalendarCache::new(CalendarSource::File(path));
+        let second = utc(2026, 11, 30, 14, 0);
+        let ms = DateTime::<Utc>::from(second).timestamp_millis();
+
+        let id = format!("weekly@example.com@{ms}");
+        let found = cache
+            .find_event(&Find::Id(id.clone()), &stop)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, id);
+        assert_eq!(found.start, second);
+        assert_eq!(
+            found.attendees,
+            vec!["Ada Lovelace".to_owned(), "Bob, Jr.".to_owned()]
+        );
+
+        let bare = format!("ev@{ms}:No uid: here");
+        assert_eq!(
+            cache
+                .find_event(&Find::Id(bare.clone()), &stop)
+                .unwrap()
+                .unwrap()
+                .id,
+            bare
+        );
+        assert_eq!(
+            cache
+                .find_event(&Find::Id("weekly@example.com@1".into()), &stop)
+                .unwrap(),
+            None
+        );
+        // Both events are on at once, so a start then matches neither.
+        assert_eq!(cache.find_event(&Find::At(second), &stop).unwrap(), None);
+        let first = cache
+            .find_event(&Find::At(utc(2026, 11, 23, 13, 57)), &stop)
+            .unwrap();
+        assert_eq!(first.map(|e| e.start), Some(utc(2026, 11, 23, 14, 0)));
+    }
+
     #[test]
     fn cache_falls_back_to_stale_on_delete_and_clears_on_source_change() {
         let dir = tempfile::tempdir().unwrap();
@@ -1446,15 +1707,20 @@ END:VCALENDAR\r\n";
                 title: "A".into(),
                 start: base,
                 end: base + Duration::from_mins(100),
+                attendees: vec![],
             },
             CalendarEvent {
                 id: "b".into(),
                 title: "B".into(),
                 start: base,
                 end: base + Duration::from_mins(80),
+                attendees: vec![],
             },
         ];
-        assert_eq!(best_match(&tie, base, base + Duration::from_mins(100)), None);
+        assert_eq!(
+            best_match(&tie, base, base + Duration::from_mins(100)),
+            None
+        );
 
         // 79% (79 min vs 100 min) -> clear winner.
         let clear = vec![
@@ -1464,6 +1730,7 @@ END:VCALENDAR\r\n";
                 title: "B".into(),
                 start: base,
                 end: base + Duration::from_mins(79),
+                attendees: vec![],
             },
         ];
         assert_eq!(
@@ -1479,6 +1746,7 @@ END:VCALENDAR\r\n";
                 title: "A".into(),
                 start: base,
                 end: base + Duration::from_mins(100),
+                attendees: vec![],
             },
         ];
         assert_eq!(

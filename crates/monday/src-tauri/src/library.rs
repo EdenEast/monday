@@ -20,6 +20,8 @@ pub struct Detail {
     pub notes: Option<Notes>,
     /// Lines the word list would now write differently.
     pub stale_lines: usize,
+    /// Its Obsidian note, if it has one.
+    pub note: Option<monday_core::obsidian::NoteLink>,
 }
 
 impl Detail {
@@ -99,6 +101,7 @@ impl Library {
             pauses: self.store.pauses(id)?,
             notes: self.store.notes(id)?,
             stale_lines: self.store.stale_lines(id)?,
+            note: self.store.note_link(id)?,
             meeting,
         }))
     }

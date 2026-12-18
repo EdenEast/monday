@@ -7,17 +7,16 @@
 //! The request goes in on stdin: Windows limits a command line to about
 //! 32,000 characters, which a long meeting exceeds.
 
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{Ask, NotesError, Reply};
+use crate::process::{self, Output, RunError};
 
 /// Sends `ask` to Claude Code. Its JSON messages carry the reply, checked
 /// against the schema, and the model that wrote it.
@@ -59,7 +58,7 @@ pub(super) fn claude(
         ask.timeout,
         stop,
     )?;
-    claude_reply(&output.stdout, model).unwrap_or_else(|| Err(output.failure("claude")))
+    claude_reply(&output.stdout, model).unwrap_or_else(|| Err(failure(&output, "claude")))
 }
 
 /// Reads Claude Code's messages; `None` if they are not what it writes. The
@@ -151,36 +150,28 @@ pub(super) fn codex(
             text,
             model: model.map(str::to_owned),
         }),
-        _ => Err(output.failure("codex")),
+        _ => Err(failure(&output, "codex")),
     }
 }
 
-struct Output {
-    status: ExitStatus,
-    stdout: String,
-    stderr: String,
+/// The command did not answer: its last words on stderr say why.
+fn failure(output: &Output, program: &str) -> NotesError {
+    let said = if output.stderr.trim().is_empty() {
+        &output.stdout
+    } else {
+        &output.stderr
+    };
+    let last: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let tail = last[last.len().saturating_sub(3)..].join(" ");
+    NotesError::Provider(format!("{program} failed ({}): {tail}", output.status))
 }
 
-impl Output {
-    /// The command did not answer: its last words on stderr say why.
-    fn failure(&self, program: &str) -> NotesError {
-        let said = if self.stderr.trim().is_empty() {
-            &self.stdout
-        } else {
-            &self.stderr
-        };
-        let last: Vec<&str> = said
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect();
-        let tail = last[last.len().saturating_sub(3)..].join(" ");
-        NotesError::Provider(format!("{program} failed ({}): {tail}", self.status))
-    }
-}
-
-/// Runs a command with `input` on stdin and collects what it prints. Stops
-/// it when `stop` is set or it runs past `timeout`.
+/// Runs a provider's command with `input` on stdin, in `folder`, with the
+/// provider's wording for each way it can fail.
 fn run(
     program: &str,
     args: &[&str],
@@ -189,97 +180,29 @@ fn run(
     timeout: Duration,
     stop: &AtomicBool,
 ) -> Result<Output, NotesError> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(folder)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        // The desktop app has no console, so without this each run would
-        // flash a console window.
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = command.spawn().map_err(|error| {
-        NotesError::Provider(if error.kind() == io::ErrorKind::NotFound {
-            format!(
+    process::run(program, args, Some(input), Some(folder), timeout, stop).map_err(|error| {
+        match error {
+            RunError::Stopped => NotesError::Cancelled,
+            RunError::NotFound => NotesError::Provider(format!(
                 "The {program} command was not found. Install it and sign in, \
                  or choose another provider."
-            )
-        } else {
-            format!("Could not run {program}: {error}")
-        })
-    })?;
-    // Write and read on their own threads, so a full pipe on one side
-    // cannot stall the other.
-    let writer = child.stdin.take().map(|mut stdin| {
-        let input = input.to_owned();
-        thread::spawn(move || {
-            let _ = stdin.write_all(input.as_bytes());
-        })
-    });
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
+            )),
+            RunError::Spawn(error) => {
+                NotesError::Provider(format!("Could not run {program}: {error}"))
             }
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => return Err(NotesError::Provider(format!("{program}: {error}"))),
+            RunError::Wait(error) => NotesError::Provider(format!("{program}: {error}")),
+            RunError::TimedOut(timeout) => NotesError::Provider(format!(
+                "{program} took longer than {}",
+                if timeout.as_secs() >= 120 {
+                    format!("{} minutes", timeout.as_secs() / 60)
+                } else {
+                    format!("{} seconds", timeout.as_secs())
+                }
+            )),
         }
-        let stopped = stop.load(Ordering::Relaxed);
-        if stopped || Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(if stopped {
-                NotesError::Cancelled
-            } else {
-                NotesError::Provider(format!(
-                    "{program} took longer than {}",
-                    if timeout.as_secs() >= 120 {
-                        format!("{} minutes", timeout.as_secs() / 60)
-                    } else {
-                        format!("{} seconds", timeout.as_secs())
-                    }
-                ))
-            });
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    if let Some(writer) = writer {
-        let _ = writer.join();
-    }
-    Ok(Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
     })
 }
 
-/// An empty folder the command runs in, removed afterwards.
 struct Scratch(PathBuf);
 
 impl Scratch {

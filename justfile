@@ -5,6 +5,10 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPoli
 default:
     @just --list
 
+# Test the script Monday runs inside Obsidian (needs node)
+test-obsidian-js:
+    node --test crates/core/src/obsidian/note.test.mjs
+
 # Build Monday
 [working-directory: 'crates/monday']
 build:
@@ -26,6 +30,9 @@ build-debug:
 [working-directory: 'crates/monday']
 run-debug: build-debug
     ../../target/debug/monday
+
+[working-directory: 'crates/monday']
+debug: run-debug
 
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"

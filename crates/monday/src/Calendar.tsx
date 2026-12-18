@@ -9,6 +9,7 @@ import {
   type CalendarViewMode, type EventStatus, type ResolvedEvent,
 } from "./calendarModel";
 import { LiveTimer } from "./Recording";
+import { api } from "./api";
 import type { CalendarController, SideMode } from "./useCalendar";
 
 export type { SideMode };
@@ -267,6 +268,7 @@ export function CalendarArea({
           onOpenDay={openDay}
           onPickEvent={(ev) => pickEvent(ev, true)}
           onStartEvent={calendar.startRecordingForEvent}
+          obsidian={settings.obsidian.on && !settings.mobile}
           onOpenMeeting={onOpenMeeting}
           onOpenLive={onOpenLive}
         />
@@ -555,7 +557,7 @@ function MonthView({
 function CalendarSidePanel({
   headingRef, view, sideMode, selectedDay, selectedEv, todayIso,
   dayEventsCount, selectedDayEvents, sourceLabel, recording, activeRecordingTitle, canStart,
-  onOpenDay, onPickEvent, onStartEvent, onOpenMeeting, onOpenLive,
+  onOpenDay, onPickEvent, onStartEvent, onOpenMeeting, onOpenLive, obsidian,
 }: {
   headingRef: RefObject<HTMLHeadingElement | null>;
   view: CalendarViewMode;
@@ -574,6 +576,8 @@ function CalendarSidePanel({
   onStartEvent: (ev: ResolvedEvent) => void;
   onOpenMeeting: (meetingId: number) => void;
   onOpenLive: () => void;
+  /** Obsidian notes are on. */
+  obsidian: boolean;
 }) {
   const canRecordDay = selectedEv !== null && (selectedEv.dateIso === todayIso || selectedEv.status === "now");
 
@@ -651,7 +655,20 @@ function CalendarSidePanel({
                 <span>Source</span>
                 <span>{sourceLabel}</span>
               </div>
+              {obsidian && selectedEv.notePath && (
+                <div className="cal-kv-row">
+                  <span>Note</span>
+                  <span>{selectedEv.notePath}</span>
+                </div>
+              )}
             </div>
+            {obsidian && (
+              <div>
+                <button type="button" className="btn cal-btn-sm" onClick={() => void api.prepObsidianNote(selectedEv.id)}>
+                  {selectedEv.notePath ? "Open note in Obsidian" : "Prep note in Obsidian"}
+                </button>
+              </div>
+            )}
             {selectedEv.status === "recording" ? (
               <div>
                 <button type="button" className="btn primary" onClick={onOpenLive}>Open active recording</button>
