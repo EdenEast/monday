@@ -1,6 +1,7 @@
+import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { Annotation, type EditorState, type Range } from "@codemirror/state";
+import { Annotation, Facet, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { GFM, type MarkdownConfig } from "@lezer/markdown";
@@ -62,6 +63,58 @@ class BulletWidget extends WidgetType {
     return false;
   }
 }
+
+export type MentionPerson = {
+  name: string;
+  detail?: string;
+  color?: string;
+  open?: () => void;
+};
+
+export const mentionPeopleFacet = Facet.define<readonly MentionPerson[], readonly MentionPerson[]>({
+  combine: (values) => values.at(-1) ?? [],
+});
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function personCompletionSource(context: CompletionContext): CompletionResult | null {
+  const people = context.state.facet(mentionPeopleFacet);
+  if (people.length === 0) return null;
+
+  const line = context.state.doc.lineAt(context.pos);
+  const before = line.text.slice(0, context.pos - line.from);
+  const match = before.match(/(?:^|[\s(\["'-])(@([^\s@]*(?:\s[^\s@]*){0,2}))$/);
+  if (!match) return null;
+
+  const from = context.pos - match[1].length;
+  return {
+    from,
+    validFor: /^@[^\s@]*(?:\s[^\s@]*){0,2}$/,
+    options: people.map((person) => ({
+      label: `@${person.name}`,
+      displayLabel: person.name,
+      detail: person.detail,
+      apply(view, _completion, start, end) {
+        const nextChar = view.state.doc.sliceString(end, end + 1);
+        const needsSpace = nextChar === "" || !/^[\s.,;:!?)}\]]/.test(nextChar);
+        const insert = `@${person.name}${needsSpace ? " " : ""}`;
+        view.dispatch({
+          changes: { from: start, to: end, insert },
+          selection: { anchor: start + insert.length },
+        });
+      },
+    })),
+  };
+}
+
+export const personMentionCompletion = autocompletion({
+  override: [personCompletionSource],
+  activateOnTyping: true,
+  icons: false,
+  closeOnBlur: true,
+});
 
 export const checkboxToggle = Annotation.define<boolean>();
 
@@ -209,6 +262,7 @@ function decorateInlineMarks(
 function buildDecorations(view: EditorView): DecorationSet {
   const { state, hasFocus } = view;
   const decos: Range<Decoration>[] = [];
+  const excludedForMentions: Array<{ from: number; to: number }> = [];
   const tree = syntaxTree(state);
 
   for (const { from, to } of view.visibleRanges) {
@@ -218,6 +272,10 @@ function buildDecorations(view: EditorView): DecorationSet {
       enter(ref) {
         const { name } = ref;
         const node = ref.node;
+
+        if (name === "InlineCode" || name === "FencedCode" || name === "Link" || name === "Autolink") {
+          excludedForMentions.push({ from: node.from, to: node.to });
+        }
 
         const headingDeco = headingLineDecos[name];
         if (headingDeco) {
@@ -460,6 +518,50 @@ function buildDecorations(view: EditorView): DecorationSet {
     });
   }
 
+  const people = state.facet(mentionPeopleFacet);
+  if (people.length > 0) {
+    const byLowerName = new Map<string, MentionPerson>();
+    const names: string[] = [];
+    for (const person of [...people].sort((a, b) => b.name.length - a.name.length)) {
+      const key = person.name.toLowerCase();
+      if (!person.name || byLowerName.has(key)) continue;
+      byLowerName.set(key, person);
+      names.push(escapeRegExp(person.name));
+    }
+    if (names.length > 0) {
+      const mentionRe = new RegExp(`(^|[\\s(\\[\\"'-])@(${names.join("|")})(?=$|[\\s.,;:!?)\\}\\]]|['"-])`, "gi");
+      const inExcluded = (start: number, end: number) =>
+        excludedForMentions.some((r) => start < r.to && end > r.from);
+
+      for (const { from, to } of view.visibleRanges) {
+        const startLine = state.doc.lineAt(from).number;
+        const endLine = state.doc.lineAt(to).number;
+        for (let n = startLine; n <= endLine; n++) {
+          const line = state.doc.line(n);
+          mentionRe.lastIndex = 0;
+          for (let m = mentionRe.exec(line.text); m !== null; m = mentionRe.exec(line.text)) {
+            const prefixLen = m[1].length;
+            const mentionFrom = line.from + m.index + prefixLen;
+            const mentionTo = mentionFrom + 1 + m[2].length;
+            if (inExcluded(mentionFrom, mentionTo)) continue;
+            const person = byLowerName.get(m[2].toLowerCase());
+            if (!person) continue;
+            if (selectionOverlaps(state, hasFocus, mentionFrom, mentionTo)) {
+              decos.push(markDeco.range(mentionFrom, mentionFrom + 1));
+            } else {
+              const attrs: Record<string, string> = {
+                "data-person": person.name,
+                title: person.open ? `Open ${person.name} (Ctrl+Click)` : person.name,
+              };
+              if (person.color) attrs.style = `--speaker-name: ${person.color}`;
+              decos.push(Decoration.mark({ class: "cm-md-mention", attributes: attrs }).range(mentionFrom, mentionTo));
+            }
+          }
+        }
+      }
+    }
+  }
+
   return Decoration.set(decos, true);
 }
 
@@ -476,6 +578,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
         || update.viewportChanged
         || update.focusChanged
         || syntaxTree(update.startState) !== syntaxTree(update.state)
+        || update.startState.facet(mentionPeopleFacet) !== update.state.facet(mentionPeopleFacet)
       ) {
         this.decorations = buildDecorations(update.view);
       }
@@ -487,10 +590,20 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 );
 
 const linkClickHandler = EditorView.domEventHandlers({
-  click(event) {
-    if (!(event.ctrlKey || event.metaKey)) return false;
-    const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-href]") : null;
-    const href = target?.dataset.href;
+  mousedown(event, view) {
+    if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const mentionEl = target?.closest<HTMLElement>("[data-person]");
+    if (mentionEl?.dataset.person) {
+      const person = view.state.facet(mentionPeopleFacet).find((p) => p.name === mentionEl.dataset.person);
+      if (person?.open) {
+        event.preventDefault();
+        person.open();
+        return true;
+      }
+    }
+    const linkEl = target?.closest<HTMLElement>("[data-href]");
+    const href = linkEl?.dataset.href;
     if (!href || !/^(?:https?:|mailto:)/i.test(href)) return false;
     event.preventDefault();
     window.open(href, "_blank", "noopener,noreferrer");

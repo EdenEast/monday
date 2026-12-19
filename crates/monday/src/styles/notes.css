@@ -286,3 +286,61 @@
   line-height: 0;
   overflow: hidden;
 }
+
+/* @person mentions and autocomplete dropdown */
+.note-box .cm-md-mention {
+  color: var(--ac);
+  background: color-mix(in srgb, var(--acs) 75%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-weight: 500;
+  cursor: pointer;
+}
+:root[data-colour-speaker-names="true"] .note-box .cm-md-mention {
+  color: var(--speaker-name, var(--ac));
+}
+.note-box .cm-md-mention:hover {
+  background: var(--acs);
+}
+.note-box .cm-tooltip.cm-tooltip-autocomplete {
+  border: 1px solid var(--ln);
+  border-radius: var(--rc);
+  background: var(--bg2);
+  color: var(--t);
+  box-shadow: var(--shadow);
+  padding: 4px;
+  min-width: 210px;
+  font: 13.5px/1.4 var(--sans);
+  z-index: 30;
+}
+.note-box .cm-editor .cm-tooltip-autocomplete > ul {
+  max-height: 220px;
+  font-family: var(--sans);
+}
+.note-box .cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 9px;
+  border-radius: calc(var(--rc) - 2px);
+  color: var(--t);
+  cursor: pointer;
+}
+.note-box .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--acs);
+  color: var(--ac);
+}
+.note-box .cm-tooltip-autocomplete .cm-completionLabel {
+  font-weight: 500;
+}
+.note-box .cm-tooltip-autocomplete .cm-completionDetail {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--t2);
+  margin-left: auto;
+}
+.note-box .cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail {
+  color: var(--ac);
+  opacity: 0.85;
+}

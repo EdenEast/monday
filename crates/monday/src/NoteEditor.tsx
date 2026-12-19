@@ -3,7 +3,15 @@ import { Annotation, Compartment, EditorSelection, EditorState, Transaction } fr
 import { EditorView, keymap, placeholder as cmPlaceholder } from "@codemirror/view";
 import { Bold, Code2, Heading2, List, ListTodo, Pencil } from "lucide-react";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { checkboxToggle, livePreviewExtension, markdownLanguage, sourceModeExtension } from "./livePreview";
+import {
+  checkboxToggle,
+  livePreviewExtension,
+  markdownLanguage,
+  mentionPeopleFacet,
+  personMentionCompletion,
+  sourceModeExtension,
+  type MentionPerson,
+} from "./livePreview";
 import { leaveNotes, storeNotes, typedNotes, typeNotes } from "./myNotes";
 
 const growsItself = CSS.supports("field-sizing", "content");
@@ -97,18 +105,20 @@ function wrapInline(view: EditorView, delimiter: string) {
  * Obsidian-style Markdown note editor: renders Live Preview by default, reveals
  * raw Markdown syntax when the cursor is on an item, and toggles to Source Mode.
  */
-export function NoteBox({ box, label, placeholder, initial, sourceMode = false, onText, onLeave }: {
+export function NoteBox({ box, label, placeholder, initial, sourceMode = false, people = [], onText, onLeave }: {
   box: RefObject<NoteBoxHandle | null>;
   label: string;
   placeholder: string;
   initial: string;
   sourceMode?: boolean;
+  people?: readonly MentionPerson[];
   onText: (text: string) => void;
   onLeave?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const modeCompartment = useRef(new Compartment());
+  const peopleCompartment = useRef(new Compartment());
   const onTextRef = useRef(onText);
   const onLeaveRef = useRef(onLeave);
   onTextRef.current = onText;
@@ -122,6 +132,7 @@ export function NoteBox({ box, label, placeholder, initial, sourceMode = false, 
       doc: initial,
       extensions: [
         history(),
+        personMentionCompletion,
         keymap.of([
           { key: "Mod-b", run: (v) => { wrapInline(v, "**"); return true; } },
           { key: "Mod-i", run: (v) => { wrapInline(v, "*"); return true; } },
@@ -129,6 +140,7 @@ export function NoteBox({ box, label, placeholder, initial, sourceMode = false, 
           ...historyKeymap,
         ]),
         markdownLanguage,
+        peopleCompartment.current.of(mentionPeopleFacet.of(people)),
         modeCompartment.current.of(sourceMode ? sourceModeExtension : livePreviewExtension),
         cmPlaceholder(placeholder),
         EditorView.lineWrapping,
@@ -170,6 +182,14 @@ export function NoteBox({ box, label, placeholder, initial, sourceMode = false, 
     });
   }, [sourceMode]);
 
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: peopleCompartment.current.reconfigure(mentionPeopleFacet.of(people)),
+    });
+  }, [people]);
+
   useImperativeHandle(box, () => ({
     focus(options) {
       const view = viewRef.current;
@@ -210,9 +230,10 @@ export function NoteBox({ box, label, placeholder, initial, sourceMode = false, 
 }
 
 /** The person's own notes on a meeting, stored as they type. `action` sits beside their heading. */
-export function MyNotes({ meeting, saved, action }: {
+export function MyNotes({ meeting, saved, people, action }: {
   meeting: number;
   saved: string;
+  people?: readonly MentionPerson[];
   action?: (box: RefObject<NoteBoxHandle | null>) => ReactNode;
 }) {
   const box = useRef<NoteBoxHandle>(null);
@@ -257,7 +278,7 @@ export function MyNotes({ meeting, saved, action }: {
         {action?.(box)}
       </div>
       <NoteBox box={box} label="My notes" placeholder="Write a note…" initial={typedNotes(meeting) ?? saved}
-        sourceMode={sourceMode}
+        sourceMode={sourceMode} people={people}
         onText={(text) => {
           typeNotes(meeting, text);
           window.clearTimeout(timer.current);

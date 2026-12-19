@@ -259,6 +259,29 @@ try {
   await page.locator(".note-box .cm-md-fence-collapsed").waitFor({ state: "attached" });
   assert.ok((await noteText(notes)).includes("const kept = 42;"), "Unclosed fenced code block keeps code visible");
 
+  // Typing `@` opens an autocomplete list of people in the meeting that filters and inserts a linked mention.
+  await notes.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Follow up with @");
+  const menu = page.locator(".cm-tooltip-autocomplete");
+  await menu.waitFor();
+  assert.ok(await menu.getByRole("option", { name: /Priya Shah/ }).isVisible(), "Autocomplete lists meeting speaker Priya Shah");
+  assert.ok(await menu.getByRole("option", { name: /Speaker 2/ }).isVisible(), "Autocomplete lists Speaker 2");
+  await shot(page, "desk-notes-mention-menu");
+  await page.keyboard.type("pri");
+  assert.equal(await menu.getByRole("option").count(), 1, "Typing filters the autocomplete list");
+  await page.keyboard.press("Enter");
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await noteText(notes), "Follow up with @Priya Shah");
+  await notes.blur();
+  const mention = page.locator(".note-box .cm-md-mention[data-person='Priya Shah']");
+  await mention.waitFor();
+  await shot(page, "desk-notes-mention-rendered");
+  // Ctrl+Clicking a linked person opens their page in People.
+  await mention.click({ modifiers: ["Control"] });
+  await page.getByRole("heading", { name: "Priya Shah", exact: true }).waitFor();
+  await mode(page, "Meetings");
+
   // The theme changes from the ribbon, and changes back.
   const themed = () => page.evaluate(() => document.documentElement.dataset.theme);
   await page.getByRole("button", { name: "Use dark theme" }).click();
