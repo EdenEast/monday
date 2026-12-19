@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Overview } from "./bindings";
 import { isImportRunning } from "./Import";
 import { loadDraft, saveDraft } from "./myNotes";
-import { NoteBox } from "./NoteEditor";
+import { NoteBox, SourceModeToggle, useSourceMode, type NoteBoxHandle } from "./NoteEditor";
 import { SwipeHint, useShell } from "./shell";
 import { percent, shortKeys, speechModel } from "./text";
 
@@ -34,7 +34,8 @@ export function Prepare({ overview, start, openLive, importFile, openRecordingSe
   const { ready } = models;
   const [first] = useState(loadDraft);
   const draft = useRef(first);
-  const notes = useRef<HTMLTextAreaElement>(null);
+  const notes = useRef<NoteBoxHandle>(null);
+  const [sourceMode, toggleSourceMode] = useSourceMode();
   const downloading = models.download?.pack === models.inUse ? models.download : null;
   const recordKeys = shownKeys(settings, "record");
   const dictateKeys = shownKeys(settings, "dictate");
@@ -71,8 +72,12 @@ export function Prepare({ overview, start, openLive, importFile, openRecordingSe
           </div>
 
           <section className="my-notes">
-            <h2>My notes</h2>
+            <div className="my-notes-head">
+              <h2>My notes</h2>
+              <SourceModeToggle sourceMode={sourceMode} toggle={toggleSourceMode} />
+            </div>
             <NoteBox box={notes} label="Notes for the next meeting" initial={first.notes}
+              sourceMode={sourceMode}
               placeholder="Agenda, questions, or anything to bring. These move into the meeting when you start recording."
               onText={(text) => {
                 draft.current = { ...draft.current, notes: text };

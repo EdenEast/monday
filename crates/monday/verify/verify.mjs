@@ -242,7 +242,7 @@ await check("a recording shows its transcript live and keeps prepared notes", as
   await app.shows("Recording", ".recstrip");
   await app.shows("Recording", ".livepanel");
   await app.shows("launch budget", ".transcript", 40);
-  same(await app.evaluate(`document.querySelector("[aria-label='My notes']")?.value`), "Agenda: check pilot");
+  same(await app.evaluate(`document.querySelector("[aria-label='My notes']")?.innerText?.trim()`), "Agenda: check pilot");
   await app.shot(file("live.png"));
 });
 await check("pausing stops the clock and marks the transcript", async () => {

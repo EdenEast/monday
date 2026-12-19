@@ -7,13 +7,14 @@ import { MeetingHeader } from "./MeetingHeader";
 import { Matches, MeetingNotes } from "./MeetingNotes";
 import { StartDictation } from "./Dictation";
 import { MyNotes } from "./NoteEditor";
+import type { MentionPerson } from "./livePreview";
 import { PlayerBar, usePlayhead } from "./PlayerBar";
 import { RecordingDetails } from "./Recording";
 import type { SettingsTab } from "./SettingsDialog";
 import { SwipeHint, useShell, type Panel } from "./shell";
 import { SidePanel, type Panels } from "./SidePanel";
 import { SpeakersPanel, type PersonLink } from "./SpeakersPanel";
-import { clock, displayName, percent, shortClock } from "./text";
+import { clock, displayName, percent, shortClock, speakerNameColor } from "./text";
 import { PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
 
 const exactly = (at: number) => at;
@@ -65,6 +66,23 @@ export function MeetingPane({
   const isLive = overview.recording?.meeting === meeting.id;
   const lines = useMemo(() => rows.filter((row): row is Line => row.kind === "line"), [rows]);
   const lineById = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
+  const mentionPeople = useMemo<readonly MentionPerson[]>(() => {
+    const list: MentionPerson[] = speakers.map((s) => {
+      const link = personLink?.(s.name);
+      return {
+        name: s.name,
+        detail: link
+          ? `${link.meetings} ${link.meetings === 1 ? "meeting" : "meetings"}`
+          : "In this meeting",
+        color: speakerNameColor({ kind: "remote", speaker: s.id }, speakers),
+        open: link ? link.open : () => panels.show("speakers"),
+      };
+    });
+    if (lines.some((l) => l.voice.kind === "me" && !l.dictation)) {
+      list.push({ name: "You", detail: "In this meeting" });
+    }
+    return list;
+  }, [speakers, lines, personLink, panels]);
 
   // Line ringed in speaker colour via "Show in transcript", plus the speaker to return to.
   const [highlighted, setHighlighted] = useState<{ segment: number; speakerId: number }>();
@@ -340,7 +358,7 @@ export function MeetingPane({
                 run={run}
               />
             )}
-            <MyNotes key={meeting.id} meeting={meeting.id} saved={detail.myNotes}
+            <MyNotes key={meeting.id} meeting={meeting.id} saved={detail.myNotes} people={mentionPeople}
               action={isLive && !overview.settings.mobile
                 ? (box) => <StartDictation overview={overview} box={box} run={run} /> : undefined} />
             {isLive && overview.recording && (
