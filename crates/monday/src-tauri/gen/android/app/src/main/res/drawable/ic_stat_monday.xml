@@ -2,7 +2,10 @@
 <!-- Generated from icons/icon.svg by npm run icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
-    android:viewportWidth="128" android:viewportHeight="128">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M24 100 V28 H43 L60 55 V83 L43 58 V100 Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M104 100 V28 H85 L68 55 V83 L85 58 V100 Z" />
+    android:viewportWidth="64" android:viewportHeight="64">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M10.5 33.4C10.5 31.95 11.98 31.02 13.28 31.64L28.88 39.04C29.56 39.36 30 40.05 30 40.8V50.6C30 52.05 28.52 52.98 27.22 52.36L11.62 44.96C10.94 44.64 10.5 43.95 10.5 43.2V33.4Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M53.5 33.4C53.5 31.95 52.02 31.02 50.72 31.64L35.12 39.04C34.44 39.36 34 40.05 34 40.8V50.6C34 52.05 35.48 52.98 36.78 52.36L52.38 44.96C53.06 44.64 53.5 43.95 53.5 43.2V33.4Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M19.75 17.5A3.25 3.25 0 0 1 23 20.75V27.25A3.25 3.25 0 0 1 19.75 30.5A3.25 3.25 0 0 1 16.5 27.25V20.75A3.25 3.25 0 0 1 19.75 17.5Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M32 11A3.5 3.5 0 0 1 35.5 14.5V31.5A3.5 3.5 0 0 1 32 35A3.5 3.5 0 0 1 28.5 31.5V14.5A3.5 3.5 0 0 1 32 11Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M44.25 17.5A3.25 3.25 0 0 1 47.5 20.75V27.25A3.25 3.25 0 0 1 44.25 30.5A3.25 3.25 0 0 1 41 27.25V20.75A3.25 3.25 0 0 1 44.25 17.5Z" />
 </vector>

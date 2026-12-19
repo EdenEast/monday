@@ -8,13 +8,19 @@ const app = fileURLToPath(new URL("../", import.meta.url));
 const icons = join(app, "src-tauri/icons");
 const resources = join(app, "src-tauri/gen/android/app/src/main/res");
 const source = join(icons, "icon.svg");
+const debugSource = join(icons, "icon-debug.svg");
 const generated = await mkdtemp(join(tmpdir(), "monday-icons-"));
+const generatedDebug = await mkdtemp(join(tmpdir(), "monday-icons-debug-"));
 
 try {
   await run(["icon", source, "--output", generated]);
   await copyFile(join(generated, "icon.ico"), join(icons, "icon.ico"));
   // Keep the 256px PNG used by the tray and Linux hicolor installation.
   await copyFile(join(generated, "128x128@2x.png"), join(icons, "icon.png"));
+
+  // Generate the 256px debug tray PNG from icon-debug.svg.
+  await run(["icon", debugSource, "--output", generatedDebug]);
+  await copyFile(join(generatedDebug, "128x128@2x.png"), join(icons, "icon-debug.png"));
   for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
     const directory = `mipmap-${density}`;
     for (const name of ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]) {
@@ -39,4 +45,5 @@ ${paths.map(([, path]) => `    <path android:fillColor="#FFFFFFFF" android:pathD
 `);
 } finally {
   await rm(generated, { recursive: true, force: true });
+  await rm(generatedDebug, { recursive: true, force: true });
 }

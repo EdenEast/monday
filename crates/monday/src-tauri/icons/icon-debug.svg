@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <title>Monday Debug · A05 Voice Note</title>
+  <defs>
+    <linearGradient id="bg-a05" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3F3850"/>
+      <stop offset="100%" stop-color="#2B2638"/>
+    </linearGradient>
+    <linearGradient id="ink-a05" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAF7FF"/>
+      <stop offset="100%" stop-color="#E6DEFF"/>
+    </linearGradient>
+    <linearGradient id="accent-a05" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#C8B6FF"/>
+      <stop offset="100%" stop-color="#9A7DFF"/>
+    </linearGradient>
+    <filter id="shadow-a05" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.6" flood-color="#120E1C" flood-opacity="0.45"/>
+    </filter>
+    <mask id="bars-a05">
+      <rect width="64" height="64" fill="white"/>
+      <rect x="17" y="22.5" width="4.2" height="11" rx="2.1" fill="black"/>
+      <rect x="24.5" y="17" width="4.2" height="22" rx="2.1" fill="black"/>
+      <rect x="32" y="20.5" width="4.2" height="14" rx="2.1" fill="black"/>
+      <rect x="39.5" y="17.5" width="4.2" height="10.5" rx="2.1" fill="black"/>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg-a05)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1.5"/>
+  <g filter="url(#shadow-a05)">
+    <path fill="url(#ink-a05)" mask="url(#bars-a05)" d="M10 18A8 8 0 0 1 18 10H46A8 8 0 0 1 54 18V32.5H41.5A2.5 2.5 0 0 0 39 35V46H25.2L15.4 53.6C14.1 54.6 12.2 53.68 12.2 52.02V45.4A8 8 0 0 1 10 40Z"/>
+    <path fill="url(#accent-a05)" d="M42.5 36H52.2C53.54 36 54.21 37.62 53.26 38.56L44.56 47.26C43.62 48.21 42 47.54 42 46.2V36.5C42 36.22 42.22 36 42.5 36Z"/>
+  </g>
+</svg>
