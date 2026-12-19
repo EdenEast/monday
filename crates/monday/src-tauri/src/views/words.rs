@@ -5,13 +5,15 @@ use monday_core::store::{HeardFound, HeardLine};
 use monday_core::transcript;
 use monday_core::word_list::{self, RuleKind};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use ts_rs::TS;
 
 /// One rule of the word list.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct WordRule {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: u64,
     pub kind: WordKind,
     /// The phrases it replaces, as the model writes them.
@@ -22,9 +24,10 @@ pub struct WordRule {
 
 /// A fix corrects words in meetings and dictation. A snippet expands a
 /// phrase, in dictation only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum WordKind {
     Fix,
     Snippet,
@@ -60,8 +63,9 @@ impl From<&word_list::Rule> for WordRule {
 }
 
 /// Where phrases appear in past meetings, as the model wrote them.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct HeardPreview {
     /// How many times they appear.
     pub matches: u32,
@@ -72,8 +76,9 @@ pub struct HeardPreview {
 }
 
 /// A phrase in a line, with some words either side.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct HeardExample {
     pub meeting: String,
     /// Ends with "…" if the line goes on before it.

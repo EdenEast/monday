@@ -4,14 +4,16 @@ use monday_core::meeting::{Speaker, Voice};
 use monday_core::store::{self, PersonMeeting};
 use monday_core::transcript;
 use serde::Serialize;
+#[cfg(test)]
 use ts_rs::TS;
 
 use super::{MeetingItem, ms, unix_ms};
 
 /// Everyone named when labelling speakers.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct People {
     /// Sorted by name, ignoring capitals.
     pub everyone: Vec<PersonItem>,
@@ -20,82 +22,89 @@ pub struct People {
     /// Speakers with lines and no name yet.
     pub unnamed: u32,
     /// The meetings they are in, newest first.
-    #[ts(type = "number[]")]
+    #[cfg_attr(test, ts(type = "number[]"))]
     pub unnamed_meetings: Vec<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PersonItem {
     /// As typed in the newest meeting.
     pub name: String,
     pub meetings: u32,
     /// When the newest of them started, since 1970, UTC.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub last: u64,
     /// Every speaker with this label, to rename them together.
     pub speakers: Vec<Labelled>,
 }
 
 /// A speaker and its label as typed, so a rename can be undone exactly.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Labelled {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: u64,
     pub name: String,
 }
 
 /// Rename `from` to `into` to make them one person.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct SimilarName {
     pub from: String,
     pub into: String,
 }
 
 /// A meeting where the person was labelled, with what they said.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PersonMeetingView {
     pub meeting: MeetingItem,
     /// How long their lines last together.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub talk: u64,
     pub lines: Vec<PersonLine>,
     /// Actions in the notes that name them.
     pub actions: Vec<PersonAction>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PersonLine {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
     pub text: String,
     /// The line just before, when someone else said it.
     pub before: Option<BeforeLine>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct BeforeLine {
     /// "You", a speaker's name, "Speaker N", or "Others" before speakers
     /// are told apart.
     pub name: String,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PersonAction {
     pub text: String,
     /// Where its earliest source line starts, if it is still there.
-    #[ts(type = "number | null")]
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub at: Option<u64>,
 }
 

@@ -29,6 +29,7 @@ use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::notes::Provider;
 use monday_core::rewrite::RewriteEvent;
 use serde::Serialize;
+#[cfg(test)]
 use ts_rs::TS;
 
 use crate::paste::{Destination, Selected, Target};
@@ -80,9 +81,10 @@ pub enum Phase {
 }
 
 /// Who a rewrite is sent to, for the overlay to say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum Recipient {
     /// Ollama on this machine: the text stays on the device.
     ThisDevice,
@@ -104,9 +106,10 @@ impl Recipient {
 }
 
 /// What the overlay shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum Pill {
     #[serde(rename_all = "camelCase")]
     Listening {
@@ -165,7 +168,7 @@ pub enum Pill {
     MeetingRecording,
     /// A moment was marked in the active recording (#108).
     Marked {
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         at: u64,
     },
 }
@@ -224,9 +227,10 @@ impl Pill {
 }
 
 /// The dictation under way, as Monday's own window shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct LiveDictation {
     pub phase: LivePhase,
     /// Command mode: what is said changes the selected text.
@@ -235,9 +239,10 @@ pub struct LiveDictation {
     pub can_cancel: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum LivePhase {
     /// The microphone is open, so it can be finished.
     Listening,
@@ -246,9 +251,10 @@ pub enum LivePhase {
 }
 
 /// How pasting went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum Pasted {
     /// The paste keys were sent. Whether the app took them, Monday cannot
     /// tell.
@@ -316,13 +322,14 @@ struct CommandRun {
 }
 
 /// A dictation's text, kept to copy or paste again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Dictated {
     pub id: u32,
     /// When the text was ready, since 1970, UTC.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
     pub text: String,
     /// How its last paste went. `null` while it is being pasted.

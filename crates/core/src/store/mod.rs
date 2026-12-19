@@ -23,7 +23,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{
     Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
 };
@@ -95,10 +95,10 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 macro_rules! sql_id {
     ($($id:ty),*) => {$(
         impl ToSql for $id {
-            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                i64::try_from(self.get())
-                    .map(ToSqlOutput::from)
-                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+            fn to_sql(&self, assign: Assign<'_>) -> rusqlite::Result<()> {
+                let raw = i64::try_from(self.get())
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+                raw.to_sql(assign)
             }
         }
 

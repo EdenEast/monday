@@ -25,6 +25,7 @@ use monday_core::obsidian;
 use monday_core::transcript::{self, Row};
 use monday_core::{Compute, GPU_SUPPORTED};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use ts_rs::TS;
 
 mod people;
@@ -35,16 +36,17 @@ pub use search::Found;
 pub use words::{HeardPreview, WordKind, WordRule};
 
 /// Everything but transcripts, sent on every change.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Overview {
     /// Grows with every overview.
     pub seq: u32,
     /// Grows when a stored meeting changes.
     pub revision: u32,
     /// The meeting on screen.
-    #[ts(type = "number | null")]
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub shown: Option<u64>,
     /// Newest first.
     pub meetings: Vec<MeetingItem>,
@@ -66,7 +68,7 @@ pub struct Overview {
     /// The meeting being listened to.
     pub playhead: Option<Playhead>,
     pub settings: Settings,
-    #[ts(type = "number[]")]
+    #[cfg_attr(test, ts(type = "number[]"))]
     pub writing_notes: Vec<u64>,
     pub notes_failure: Option<NotesFailure>,
     /// Recent dictations, newest first. Kept in memory only.
@@ -75,35 +77,38 @@ pub struct Overview {
     pub dictating: Option<LiveDictation>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct MeetingItem {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: u64,
     pub title: String,
     /// Since 1970, UTC.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub started_at: u64,
     /// Wall-clock length, pauses included. `null` until it has ended.
-    #[ts(type = "number | null")]
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub length: Option<u64>,
     pub state: MeetingState,
     /// Sorted without case.
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Tag {
     pub name: String,
     /// How many meetings have it.
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum MeetingState {
     Recording,
     Interrupted,
@@ -112,15 +117,16 @@ pub enum MeetingState {
     Failed { error: String },
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Recording {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub meeting: u64,
     pub paused: bool,
     /// Time recorded when this was sent, pauses excluded.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub recorded: u64,
     /// Shows "Let people know you're recording" (#18).
     pub remind: bool,
@@ -130,42 +136,46 @@ pub struct Recording {
 
 /// Where the player is in a meeting. While it plays, `playhead` events say
 /// where it has got to.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Playhead {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub meeting: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
     /// False while paused.
     pub playing: bool,
     pub example: Option<PlayingExample>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PlayingExample {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub speaker: u64,
     pub clip: SpeakerExample,
-    #[ts(type = "number | null")]
+    #[cfg_attr(test, ts(type = "number | null"))]
     #[serde(rename = "returnTo")]
     pub return_to: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Processing {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub meeting: u64,
     /// From 0 to 1.
     pub progress: f32,
 }
 
 /// What a ready meeting has done again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "lowercase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum Redo {
     /// Transcribed again, keeping the speakers.
     Transcript,
@@ -192,10 +202,11 @@ impl From<Redo> for monday_core::redo::Redo {
 }
 
 /// A ready meeting having part of its processing done again.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Redoing {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub meeting: u64,
     pub redo: Redo,
     /// From 0 to 1.
@@ -212,17 +223,19 @@ impl From<&crate::state::Redoing> for Redoing {
     }
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Import {
     pub name: String,
     pub state: ImportState,
 }
 
 /// Percentages describe the current stage, never the whole import.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum ImportState {
     Transcribing {
         progress: f32,
@@ -232,7 +245,7 @@ pub enum ImportState {
     },
     Cancelling,
     Ready {
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         meeting: u64,
     },
     Failed {
@@ -284,9 +297,10 @@ impl Import {
 
 /// The models: which speech model runs, which models are on this device,
 /// and the download running.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Models {
     /// The speech model in use, whether or not it is installed.
     pub in_use: SpeechModel,
@@ -348,9 +362,10 @@ impl Models {
 
 /// A speech model's id. Mirrors `monday_core::models::SpeechModel`, which
 /// has no TypeScript type of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum SpeechModel {
     ParakeetUltra,
     ParakeetV3,
@@ -408,18 +423,20 @@ impl From<SpeechModel> for models::SpeechModel {
 /// What downloads as one: a speech model with the files every speech model
 /// shares, or a cleanup model. Mirrors `monday_core::models::Pack` by its
 /// id, so the window sees one string: the model's id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(untagged)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum Pack {
     Speech(SpeechModel),
     Cleanup(CleanupModel),
 }
 
 /// A cleanup model's id. Mirrors `monday_core::models::CleanupModel`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum CleanupModel {
     S1Mini,
     Cleanup1,
@@ -469,9 +486,10 @@ impl From<Pack> for models::Pack {
 
 /// A dictation cleanup model. The licence of S1-mini asks that it is always
 /// named "S1-mini" by "Superwhisper".
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct CleanupModelInfo {
     pub id: CleanupModel,
     pub name: String,
@@ -480,14 +498,15 @@ pub struct CleanupModelInfo {
     /// Licence and credit.
     pub credit: String,
     /// Bytes on disk.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub size: u64,
     pub installed: bool,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct SpeechModelInfo {
     pub id: SpeechModel,
     pub name: String,
@@ -496,32 +515,35 @@ pub struct SpeechModelInfo {
     /// Licence and credit; CC-BY needs attribution.
     pub credit: String,
     /// Bytes on disk.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub size: u64,
     pub installed: bool,
 }
 
 /// In bytes.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct ModelDownload {
     pub pack: Pack,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub done: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub total: u64,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct ModelFailure {
     pub pack: Pack,
     pub error: String,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is a separate fact for the window"
@@ -563,9 +585,10 @@ pub struct Settings {
 }
 
 /// Meeting notes in an Obsidian vault. Desktop only.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct ObsidianSettings {
     pub on: bool,
     /// Empty: the vault open in Obsidian.
@@ -582,9 +605,10 @@ pub struct ObsidianSettings {
 
 /// How calendar events are read to title untitled meetings (#33).
 /// The raw subscription link is never sent back to the page.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct CalendarSettings {
     pub choice: CalendarChoice,
     /// True on desktop when a file or subscription link is actively configured.
@@ -595,16 +619,16 @@ pub struct CalendarSettings {
     pub has_url: bool,
     pub url_host: Option<String>,
     pub status: Option<String>,
-    #[ts(type = "number | null")]
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub updated_at: Option<u64>,
     pub error: Option<String>,
     /// URL input validation or save error, separate from feed refresh errors.
     pub url_error: Option<String>,
     /// Incremented whenever the active source changes (including URL replacement).
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub source_seq: u64,
     /// Grows when a recording or an Obsidian note may have joined an event.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub links_seq: u64,
 }
 
@@ -642,29 +666,31 @@ impl CalendarSettings {
 }
 
 /// One timed, non-cancelled calendar event instance for the UI (#33).
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct CalendarEvent {
     pub id: String,
     pub title: String,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub start_ms: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub end_ms: u64,
 }
 
 /// Expanded events for a requested time window.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct CalendarListing {
     pub events: Vec<CalendarEvent>,
-    #[ts(type = "number | null")]
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub updated_at: Option<u64>,
     pub error: Option<String>,
     /// Event occurrence id → its latest recording.
-    #[ts(type = "Record<string, number>")]
+    #[cfg_attr(test, ts(type = "Record<string, number>"))]
     pub event_meetings: BTreeMap<String, u64>,
     /// Event occurrence id → path of its Obsidian note.
     pub event_notes: BTreeMap<String, String>,
@@ -699,9 +725,10 @@ impl CalendarListing {
 }
 
 /// How dictated text is pasted, and what shows meanwhile.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is a separate preference"
@@ -731,14 +758,15 @@ pub struct DictationSettings {
 
 /// How a dictation is tidied. Mirrors `monday_core::cleanup::Style`,
 /// whose values serialize the same.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct CleanupStyle {
-    #[ts(type = r#""casual" | "semi-casual" | "semi-formal" | "formal""#)]
+    #[cfg_attr(test, ts(type = r#""casual" | "semi-casual" | "semi-formal" | "formal""#))]
     pub styling: cleanup::Styling,
-    #[ts(type = r#""prose" | "lists""#)]
+    #[cfg_attr(test, ts(type = r#""prose" | "lists""#))]
     pub structure: cleanup::Structure,
-    #[ts(type = r#""general" | "email""#)]
+    #[cfg_attr(test, ts(type = r#""general" | "email""#))]
     pub context: cleanup::Context,
 }
 
@@ -763,9 +791,10 @@ impl From<CleanupStyle> for cleanup::Style {
 }
 
 /// What the dictation overlay shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct OverlayView {
     pub pill: Pill,
     /// Escape stops a dictation; Monday cannot take Escape on Wayland.
@@ -774,9 +803,10 @@ pub struct OverlayView {
     pub hold_to_talk: bool,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct NotesSettings {
     pub choice: NotesChoice,
     pub ollama_url: Option<String>,
@@ -784,24 +814,26 @@ pub struct NotesSettings {
     pub auto_notes: bool,
     pub recipient: Option<String>,
     /// The template used unless another is picked for a meeting.
-    #[ts(type = "string")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub template: TemplateId,
     /// The built-in ones, then the user's own.
     pub templates: Vec<Template>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Template {
-    #[ts(type = "string")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub id: TemplateId,
     pub name: String,
 }
 
 /// A template as it is edited.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct TemplateText {
     pub name: String,
     pub prompt: String,
@@ -811,17 +843,19 @@ pub struct TemplateText {
 }
 
 /// Text in a prompt that is replaced when notes are written.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Placeholder {
     pub text: &'static str,
     /// What it becomes, such as "the meeting's title".
     pub meaning: &'static str,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct ShortcutSetting {
     pub keys: String,
     pub default_keys: String,
@@ -832,19 +866,20 @@ pub struct ShortcutSetting {
 }
 
 /// One meeting with its transcript and saved notes.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Detail {
     pub meeting: MeetingItem,
     /// The title the user gave, if any. The meeting's own falls back to
     /// "Meeting N".
     pub given_title: Option<String>,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub paused: u64,
     /// Where its audio ends on the meeting clock, or its last line while it
     /// is being recorded.
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub end: u64,
     pub speakers: Vec<Speaker>,
     /// Marked moments on the meeting clock, in time order (#108).
@@ -861,9 +896,10 @@ pub struct Detail {
 }
 
 /// Where a meeting's Obsidian note stands.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum NoteLink {
     /// The note shows the meeting's current notes and transcript.
     Sent { vault: String, path: String },
@@ -892,20 +928,22 @@ impl From<&obsidian::NoteLink> for NoteLink {
     }
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct MeetingNotes {
     pub author: String,
     /// The template they were written with, if known. It may be deleted.
-    #[ts(type = "string | null")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub template: Option<TemplateId>,
     pub edited: bool,
     pub sections: Vec<NotesSection>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct NotesSection {
     pub kind: NoteKind,
     pub heading: &'static str,
@@ -913,9 +951,10 @@ pub struct NotesSection {
 }
 
 /// Which part of the notes a section is, so the window need not read its heading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "lowercase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum NoteKind {
     Summary,
     Decision,
@@ -932,28 +971,31 @@ impl From<notes::NoteKind> for NoteKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct NoteItem {
     pub text: String,
-    #[ts(type = "number[]")]
+    #[cfg_attr(test, ts(type = "number[]"))]
     pub sources: Vec<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct NotesFailure {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub meeting: u64,
     pub error: String,
 }
 
 /// A remote speaker.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Speaker {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: u64,
     pub name: String,
     /// Stable label, even after the speaker is named.
@@ -964,14 +1006,15 @@ pub struct Speaker {
 }
 
 /// A real speech span, capped for identification, in meeting milliseconds.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct SpeakerExample {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub segment: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub end: u64,
 }
 
@@ -985,14 +1028,15 @@ impl From<crate::examples::Example> for SpeakerExample {
     }
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum TranscriptRow {
     Line {
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         at: u64,
         text: String,
         voice: LineVoice,
@@ -1003,66 +1047,71 @@ pub enum TranscriptRow {
         dictation: bool,
     },
     Pause {
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         at: u64,
         /// `null` while still paused, or if the app stopped during it.
-        #[ts(type = "number | null")]
+        #[cfg_attr(test, ts(type = "number | null"))]
         length: Option<u64>,
     },
     Moment {
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
-        #[ts(type = "number")]
+        #[cfg_attr(test, ts(type = "number"))]
         at: u64,
     },
 }
 
 /// One marked moment in a meeting (#108).
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Moment {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum LineVoice {
     Me,
     Remote {
-        #[ts(type = "number | null")]
+        #[cfg_attr(test, ts(type = "number | null"))]
         speaker: Option<u64>,
     },
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Hit {
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub meeting: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub segment: u64,
-    #[ts(type = "number")]
+    #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
     /// The matches are wrapped in `[` and `]`.
     pub snippet: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct Devices {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
 }
 
 /// What the microphone test heard in the last moment.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct MicReading {
     /// Loudness from 0 (silence) to 1, as the dictation pill shows it.
     pub level: f32,
@@ -1092,9 +1141,10 @@ impl From<mic_test::Reading> for MicReading {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum ShortcutName {
     Record,
     Pause,
@@ -1106,9 +1156,10 @@ pub enum ShortcutName {
 
 /// A preference the window may set directly. A new shortcut and the export
 /// folder have their own commands, which check or ask for the value.
-#[derive(Debug, Clone, Deserialize, TS)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum SettingChange {
     Mic {
         device: Option<String>,
@@ -1125,7 +1176,7 @@ pub enum SettingChange {
     },
     CalendarFileOff,
     CalendarUrl {
-        #[ts(type = "string")]
+        #[cfg_attr(test, ts(type = "string"))]
         url: SecretUrl,
     },
     /// The whole Obsidian section, checked together.
@@ -1154,7 +1205,7 @@ pub enum SettingChange {
         choice: NotesChoice,
     },
     NotesTemplate {
-        #[ts(type = "string")]
+        #[cfg_attr(test, ts(type = "string"))]
         template: TemplateId,
     },
     DefaultShortcut {
@@ -1212,8 +1263,9 @@ pub enum SettingChange {
 }
 
 /// Keys held with a key press.
-#[derive(Debug, Clone, Copy, Deserialize, TS)]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per modifier key")]
 pub struct HeldKeys {
     pub control: bool,
@@ -1222,9 +1274,10 @@ pub struct HeldKeys {
     pub platform: bool,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum ExportFormat {
     Markdown,
     Text,

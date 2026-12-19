@@ -147,9 +147,10 @@ pub enum ThemeMode {
 }
 
 /// Where Monday reads calendar events from to name untitled meetings (#33).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum CalendarChoice {
     #[default]
     Off,
@@ -334,9 +335,10 @@ impl CalendarLinks {
 }
 
 /// Who writes meeting notes, or rewrites text in command mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum NotesChoice {
     #[default]
     Off,
@@ -349,9 +351,10 @@ pub enum NotesChoice {
 }
 
 /// The keys that paste dictated text.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum PasteWith {
     #[default]
     CtrlV,
@@ -363,9 +366,10 @@ pub enum PasteWith {
 }
 
 /// A paste-key override for one application (#83).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PasteApp {
     /// Executable name on Windows (such as `WindowsTerminal.exe`), or
     /// Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
@@ -375,9 +379,10 @@ pub struct PasteApp {
 }
 
 /// Where the dictation overlay shows on the screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum OverlayAt {
     #[default]
     Bottom,

@@ -3,6 +3,7 @@
 use global_hotkey::GlobalHotKeyManager;
 use global_hotkey::hotkey::{Code, HotKey};
 use serde::Serialize;
+#[cfg(test)]
 use ts_rs::TS;
 
 use crate::settings::{self, PerShortcut, Settings, Shortcut};
@@ -13,9 +14,10 @@ mod desktop_entry;
 pub mod portal;
 
 /// How global shortcuts work on this machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/bindings.ts")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum ShortcutsMode {
     /// Monday registers and captures shortcuts directly (Windows, macOS).
     Own,

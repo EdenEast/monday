@@ -24,11 +24,10 @@ tauri-build = { version = "2", features = [] }
 monday-core = { path = "../../core" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
-global-hotkey = "=0.10.0"
+global-hotkey = "=0.11.0"
 log = "=0.4.35"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
-ts-rs = "=12.0.1"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 
 # One app per process is Android's rule already. Dictation, and so its
 # cleanup with llama.cpp, is desktop only. So are the speech models that run
@@ -59,7 +58,8 @@ windows-sys = { version = "=0.59.0", features = [
 ] }
 
 [dev-dependencies]
-tempfile = "=3.23.0"
+tempfile = "=3.27.0"
+ts-rs = "=12.0.1"
 
 [lints.rust]
 unsafe_code = "deny"
@@ -85,3 +85,7 @@ debug = 0
 [profile.dev.package.monday-core]
 opt-level = 2
 debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
