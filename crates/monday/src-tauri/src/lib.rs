@@ -52,6 +52,28 @@ use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEve
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use shell::Shell;
+use state::WelcomeLaunch;
+
+fn welcome_launch_from_env() -> WelcomeLaunch {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--welcome-preview") {
+        return WelcomeLaunch::Preview;
+    }
+    if args.iter().any(|arg| arg == "--welcome") {
+        return WelcomeLaunch::Force;
+    }
+    match std::env::var("MONDAY_WELCOME")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("preview") => WelcomeLaunch::Preview,
+        Some("1" | "true" | "yes" | "on") => WelcomeLaunch::Force,
+        _ => WelcomeLaunch::Auto,
+    }
+}
 
 #[expect(clippy::too_many_lines, reason = "one list of every command")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -74,6 +96,8 @@ pub fn run() {
 
                     Some("cancel") => shell.cancel_dictation(),
                     Some("paste-last") => shell.paste_last(),
+                    Some("--welcome") => shell.open_welcome(WelcomeLaunch::Force),
+                    Some("--welcome-preview") => shell.open_welcome(WelcomeLaunch::Preview),
                     _ => shell.show_window(),
                 }
             }
@@ -143,6 +167,7 @@ pub fn run() {
             commands::ollama_models,
             commands::gpu_problem,
             commands::change_setting,
+            commands::dismiss_welcome,
             commands::choose_export_folder,
             commands::choose_calendar_file,
             commands::refresh_calendar,
@@ -250,7 +275,7 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
         .first()
         .ok_or("no window is configured")?
         .clone();
-    let shell = Shell::start(app.handle(), &DataDir::new(root))?;
+    let shell = Shell::start(app.handle(), &DataDir::new(root), welcome_launch_from_env())?;
     app.manage(shell);
     #[cfg(target_os = "linux")]
     app.state::<Shell>().start_portal_hotkeys();

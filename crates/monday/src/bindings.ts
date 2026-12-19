@@ -317,6 +317,10 @@ inUse: SpeechModel,
  */
 ready: boolean, 
 /**
+ * Bytes on disk for the shared diarization and VAD files.
+ */
+sharedSize: number, 
+/**
  * Every speech model Monday offers here, in order.
  */
 speech: Array<SpeechModelInfo>, 
@@ -324,7 +328,11 @@ speech: Array<SpeechModelInfo>,
  * Every dictation cleanup model, in order. The settings say which one
  * is in use.
  */
-cleanup: Array<CleanupModelInfo>, download: ModelDownload | null, failed: ModelFailure | null, };
+cleanup: Array<CleanupModelInfo>, download: ModelDownload | null, 
+/**
+ * Packs queued to download after the active one finishes.
+ */
+queued: Array<Pack>, failed: ModelFailure | null, };
 
 /**
  * One marked moment in a meeting (#108).
@@ -449,7 +457,15 @@ dictations: Array<Dictated>,
 /**
  * The dictation or command under way.
  */
-dictating: LiveDictation | null, };
+dictating: LiveDictation | null, 
+/**
+ * Show the first-run setup guide.
+ */
+showWelcome: boolean, 
+/**
+ * Setup guide is open in non-destructive preview mode (`--welcome-preview`).
+ */
+welcomePreview: boolean, };
 
 /**
  * What downloads as one: a speech model with the files every speech model
@@ -608,7 +624,7 @@ progress: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupModel", model: CleanupModel, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupModel", model: CleanupModel, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**

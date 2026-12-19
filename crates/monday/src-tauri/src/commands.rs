@@ -363,15 +363,15 @@ pub fn delete_meeting(shell: State<'_, Shell>, meeting: u64) {
     shell.send(Command::DeleteMeeting(MeetingId::new(meeting)));
 }
 
-/// Downloads what this pack still needs.
+/// Downloads what this pack still needs, queueing behind any active download.
 #[tauri::command(async)]
 pub fn download_models(shell: State<'_, Shell>, pack: Pack) {
-    shell.send(Command::DownloadModels(pack.into()));
+    shell.download_models(pack.into());
 }
 
 #[tauri::command(async)]
 pub fn cancel_model_download(shell: State<'_, Shell>) {
-    shell.send(Command::CancelDownload);
+    shell.cancel_model_download();
 }
 
 /// The window asks the user first.
@@ -600,6 +600,12 @@ pub fn gpu_problem() -> Option<String> {
 #[tauri::command(async)]
 pub fn change_setting(shell: State<'_, Shell>, change: SettingChange) {
     shell.change_setting(change.into());
+}
+
+/// Closes a forced or preview welcome launch without writing `settings.json`.
+#[tauri::command(async)]
+pub fn dismiss_welcome(shell: State<'_, Shell>) {
+    shell.dismiss_welcome();
 }
 
 /// Asks for the folder ready meetings are saved into. Android has no

@@ -847,12 +847,15 @@ struct EngineThread {
 struct Download {
     pack: Pack,
     cancel: Arc<AtomicBool>,
+    /// Set just before the worker emits its final event so an immediate
+    /// follow-up `DownloadModels` never races thread exit.
+    done: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
 
 impl Download {
     fn is_running(&self) -> bool {
-        !self.thread.is_finished()
+        !self.done.load(Ordering::Acquire) && !self.thread.is_finished()
     }
 }
 
@@ -1871,7 +1874,8 @@ impl EngineThread {
         }
         let dir = self.config.data_dir.models();
         let cancel = Arc::new(AtomicBool::new(false));
-        let (events, stop) = (self.events.clone(), cancel.clone());
+        let done = Arc::new(AtomicBool::new(false));
+        let (events, stop, finished) = (self.events.clone(), cancel.clone(), done.clone());
         let thread = spawn("model-download", move || {
             let mut last: Option<Instant> = None;
             let result = models::download(&dir, &missing, &stop, &mut |progress| {
@@ -1881,6 +1885,7 @@ impl EngineThread {
                     let _ = events.send(Event::ModelDownload { pack, progress });
                 }
             });
+            finished.store(true, Ordering::Release);
             let _ = events.send(match result {
                 Ok(()) => Event::ModelsReady(pack),
                 Err(models::DownloadError::Cancelled) => Event::DownloadCancelled(pack),
@@ -1893,6 +1898,7 @@ impl EngineThread {
         self.download = Some(Download {
             pack,
             cancel,
+            done,
             thread,
         });
         Ok(())

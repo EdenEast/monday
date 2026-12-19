@@ -75,6 +75,10 @@ pub struct Overview {
     pub dictations: Vec<Dictated>,
     /// The dictation or command under way.
     pub dictating: Option<LiveDictation>,
+    /// Show the first-run setup guide.
+    pub show_welcome: bool,
+    /// Setup guide is open in non-destructive preview mode (`--welcome-preview`).
+    pub welcome_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -306,12 +310,17 @@ pub struct Models {
     pub in_use: SpeechModel,
     /// The model in use, and the models every one shares, are installed.
     pub ready: bool,
+    /// Bytes on disk for the shared diarization and VAD files.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub shared_size: u64,
     /// Every speech model Monday offers here, in order.
     pub speech: Vec<SpeechModelInfo>,
     /// Every dictation cleanup model, in order. The settings say which one
     /// is in use.
     pub cleanup: Vec<CleanupModelInfo>,
     pub download: Option<ModelDownload>,
+    /// Packs queued to download after the active one finishes.
+    pub queued: Vec<Pack>,
     pub failed: Option<ModelFailure>,
 }
 
@@ -320,6 +329,7 @@ impl Models {
         Self {
             in_use: state.settings.speech_model().into(),
             ready: state.models_ready(),
+            shared_size: models::SHARED.iter().map(|file| file.size).sum(),
             speech: models::SpeechModel::available()
                 .map(|speech| SpeechModelInfo {
                     id: speech.into(),
@@ -348,6 +358,7 @@ impl Models {
                 done: progress.done,
                 total: progress.total,
             }),
+            queued: state.models.queued.iter().copied().map(Pack::from).collect(),
             failed: state
                 .models
                 .failed
@@ -1248,6 +1259,9 @@ pub enum SettingChange {
     SpeechModel {
         speech: SpeechModel,
     },
+    SpeechModelWhenReady {
+        speech: SpeechModel,
+    },
     Cleanup {
         on: bool,
     },
@@ -1259,6 +1273,9 @@ pub enum SettingChange {
     },
     RecordDictationInMeeting {
         on: bool,
+    },
+    SetupCompleted {
+        done: bool,
     },
 }
 
@@ -1347,10 +1364,14 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::OverlayAt { at } => Self::OverlayAt(at),
             SettingChange::UnloadSpeechModel { minutes } => Self::UnloadSpeechModel(minutes),
             SettingChange::SpeechModel { speech } => Self::SpeechModel(speech.into()),
+            SettingChange::SpeechModelWhenReady { speech } => {
+                Self::SpeechModelWhenReady(speech.into())
+            }
             SettingChange::Cleanup { on } => Self::Cleanup(on),
             SettingChange::CleanupModel { model } => Self::CleanupModel(model.into()),
             SettingChange::CleanupStyle { style } => Self::CleanupStyle(style.into()),
             SettingChange::RecordDictationInMeeting { on } => Self::RecordDictationInMeeting(on),
+            SettingChange::SetupCompleted { done } => Self::SetupCompleted(done),
         }
     }
 }
@@ -1447,6 +1468,8 @@ impl Overview {
             settings: Settings::new(state),
             dictations: state.dictation.recent.iter().cloned().collect(),
             dictating: state.dictation.live(),
+            show_welcome: state.show_welcome(),
+            welcome_preview: state.welcome_preview(),
         }
     }
 }
