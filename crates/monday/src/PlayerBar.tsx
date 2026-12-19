@@ -1,7 +1,7 @@
 import { Pause, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
-import type { Playhead } from "./bindings";
+import type { Moment, Playhead } from "./bindings";
 import { clock } from "./text";
 
 /** In percent. */
@@ -32,13 +32,15 @@ export function usePlayhead<T>(playhead: Playhead | null, read: (at: number) => 
 const exactly = (at: number) => at;
 
 /** The meeting's player: V13 calm play button, tabular times, waveform seek track, and speed. */
-export function PlayerBar({ playhead, idle, end, speed, seek, close, run, children }: {
+export function PlayerBar({ playhead, idle, end, speed, moments = [], onSelectMoment, seek, close, run, children }: {
   playhead: Playhead;
   /** Nothing has been played yet, so playing starts it and there is nothing to close. */
   idle: boolean;
   /** Where the meeting ends, in ms. */
   end: number;
   speed: number;
+  moments?: readonly Moment[];
+  onSelectMoment?: (moment: Moment) => void;
   seek: (at: number, playing: boolean) => Promise<void>;
   close: () => void;
   run: (request: Promise<unknown>) => void;
@@ -114,6 +116,24 @@ export function PlayerBar({ playhead, idle, end, speed, seek, close, run, childr
             value={shown}
             onChange={({ currentTarget }) => setMoving(currentTarget.valueAsNumber)}
           />
+          {moments.length > 0 && (
+            <div className="scrub-ticks" aria-label="Marked moments on timeline">
+              {moments.map((moment) => {
+                const left = `${(Math.min(Math.max(0, moment.at), safeEnd) / safeEnd) * 100}%`;
+                return (
+                  <button
+                    key={moment.id}
+                    type="button"
+                    className="scrub-tick"
+                    style={{ left }}
+                    aria-label={`Jump to marked moment at ${clock(moment.at)}`}
+                    title={`Marked moment · ${clock(moment.at)}`}
+                    onClick={() => onSelectMoment?.(moment)}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <span className="player-time player-end">{clock(safeEnd)}</span>

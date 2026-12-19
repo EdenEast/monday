@@ -23,6 +23,10 @@ export const api = {
   dismissReminder: () => invoke<void>("dismiss_reminder"),
   pauseRecording: () => invoke<void>("pause_recording"),
   resumeRecording: () => invoke<void>("resume_recording"),
+  markMoment: () => invoke<void>("mark_moment"),
+  /** Marks a moment at `at` ms on a meeting's clock (#108). */
+  addMoment: (meeting: number, at: number) => invoke<void>("add_moment", { meeting, at }),
+  deleteMoment: (id: number) => invoke<void>("delete_moment", { id }),
 
   /** Finalises an interrupted meeting or retries a failed one. */
   processMeeting: (meeting: number) => invoke<void>("process_meeting", { meeting }),

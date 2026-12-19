@@ -1,4 +1,4 @@
-import { Megaphone, Mic, Monitor, Pause, Play, X } from "lucide-react";
+import { Bookmark, Megaphone, Mic, Monitor, Pause, Play, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Overview, Recording } from "./bindings";
@@ -22,11 +22,16 @@ export function LiveTimer({ recording, className }: { recording: Recording; clas
   return <span className={className} aria-label="Elapsed time">{clock(recording.recorded + elapsed)}</span>;
 }
 
-/** Pause or Resume, then Stop. Stop is outlined: filled red only means "recording now". */
+/** Mark moment, Pause or Resume, then Stop. Stop is outlined: filled red only means "recording now". */
 function RecordingControls({ recording, run, iconSize }: { recording: Recording; run: Run; iconSize: number }) {
   const { paused } = recording;
   return (
     <>
+      <button type="button" className="btn mark-btn" aria-label="Mark moment" title="Mark moment"
+        onClick={() => run(api.markMoment())}>
+        <Bookmark size={iconSize} aria-hidden="true" />
+        <span className="mark-label">Mark<span className="more"> moment</span></span>
+      </button>
       <button type="button" className={paused ? "btn primary" : "btn"}
         onClick={() => run(paused ? api.resumeRecording() : api.pauseRecording())}>
         {paused

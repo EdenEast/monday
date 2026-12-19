@@ -70,7 +70,7 @@ export const api = {
   detail: async (id) => ({ meeting: meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 2400000,
     speakers: [{ id: 12, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [] }],
     rows: [{ kind: 'line', id: 101, at: 859000, voice: { kind: 'remote', speaker: 12 }, name: 'Priya Shah', text: 'Recording works.', dictation: false }],
-    notes: null, myNotes: '', staleLines: 0 }),
+    notes: null, moments: [], myNotes: '', staleLines: 0 }),
   search: async () => ({ terms: [], meetings: [] }),
   select: async (meeting) => { calls.push(['select', meeting]); patch({ shown: meeting }); },
   stopPlayback: async () => {},

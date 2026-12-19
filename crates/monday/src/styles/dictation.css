@@ -63,11 +63,14 @@
 
 /* Everything must fit beside the time at 320px. */
 :is([data-layout="phone"], .settings[data-phone]) .recstrip {
-  padding: 4px 8px;
-  gap: 4px;
-  .status-badge { height: 28px; padding: 0 9px; gap: 6px; font-size: 12px; }
-  .btn { height: 44px; min-width: 44px; padding: 0 9px; }
+  padding: 4px 6px;
+  gap: 3px;
+  .status-badge { height: 28px; padding: 0 7px; gap: 5px; font-size: 11.5px; }
+  .btn { height: 44px; min-width: 40px; padding: 0 7px; }
   .btn > :is(svg, .stop-sq) { display: none; }
+  .btn.mark-btn { min-width: 36px; padding: 0; justify-content: center; }
+  .btn.mark-btn > svg { display: block; }
+  .btn.mark-btn .mark-label { display: none; }
 }
 [data-layout="phone"] .recstrip-title, .settings[data-phone] .recstrip-title { display: none; }
 [data-layout="phone"] .recent .acts .btn { height: 40px; }

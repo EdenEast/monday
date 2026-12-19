@@ -61,7 +61,8 @@ use crate::data_dir::DataDir;
 use crate::dictation::{self, AudioInput, Dictation, DictationError, DictationEvent};
 use crate::import;
 use crate::meeting::{
-    MeetingId, MeetingState, NoteId, Segment, SegmentId, Source, Span, SpeakerId, Track,
+    MeetingId, MeetingState, Moment, MomentId, NoteId, Segment, SegmentId, Source, Span, SpeakerId,
+    Track,
 };
 use crate::models::{self, ModelFile, Pack, Progress, SpeechModel};
 use crate::notes::{self, NotesError, Provider, TemplateId};
@@ -223,6 +224,16 @@ pub enum Command {
     /// Captures again after a pause. Resuming a recording that is not
     /// paused does nothing.
     ResumeRecording,
+    /// Marks the current moment on the meeting clock (#108).
+    MarkMoment,
+    /// Marks a moment at `at` on a meeting's clock (#108), e.g. from a
+    /// transcript section after recording or import.
+    AddMoment {
+        meeting: MeetingId,
+        at: Duration,
+    },
+    /// Removes one marked moment from its meeting (#108).
+    DeleteMoment(MomentId),
     /// Finalises an `Interrupted` meeting or retries a `Failed` one.
     ProcessMeeting(MeetingId),
     /// Transcribes a `Ready` meeting again with the speech model in use, or
@@ -385,6 +396,11 @@ pub enum Event {
     RecordingResumed {
         meeting: MeetingId,
         paused_for: Duration,
+    },
+    /// A moment was marked on the meeting clock, already stored (#108).
+    MomentMarked {
+        meeting: MeetingId,
+        moment: Moment,
     },
     RecordingStopped {
         meeting: MeetingId,
@@ -1069,6 +1085,22 @@ impl EngineThread {
             Command::StopRecording => self.stop(),
             Command::PauseRecording => self.pause(),
             Command::ResumeRecording => self.resume(),
+            Command::MarkMoment => self.mark_moment(),
+            Command::AddMoment { meeting, at } => {
+                let moment = self.store.add_moment(meeting, at)?;
+                log::info!(
+                    "meeting {meeting} marked moment {} at {:.1} s",
+                    moment.id,
+                    at.as_secs_f64()
+                );
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::DeleteMoment(moment) => {
+                let meeting = self.store.delete_moment(moment)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
             Command::ProcessMeeting(meeting) => self.process(meeting),
             Command::Redo {
                 meeting,
@@ -1588,6 +1620,20 @@ impl EngineThread {
             meeting,
             paused_for,
         });
+        Ok(())
+    }
+
+    fn mark_moment(&mut self) -> Result<(), EngineError> {
+        let session = self.recording.as_ref().ok_or(EngineError::NotRecording)?;
+        let at = session.clock.now();
+        let meeting = session.meeting;
+        let moment = self.store.add_moment(meeting, at)?;
+        log::info!(
+            "meeting {meeting} marked moment {} at {:.1} s",
+            moment.id,
+            at.as_secs_f64()
+        );
+        self.emit(Event::MomentMarked { meeting, moment });
         Ok(())
     }
 

@@ -23,7 +23,7 @@ let overview = {
   models: { ready: true, cleanup: { name: 'Cleanup', installed: false }, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictating: null,
   dictations: [{ id: 1, at: now - 60000, text: 'Please move the beta to the first week of March.', pasted: 'sent' }, { id: 2, at: now - 600000, text: 'Thanks, I will check.', pasted: 'windowChanged' }],
-  settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'),
+  settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'),
     chimes: true, consentReminder: true, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
@@ -44,6 +44,8 @@ const notes = { author: 'Ollama', template: 'default', edited: false, sections: 
   { kind: 'actions', heading: 'Next steps', items: [{ text: 'Test Bluetooth audio on two phones.', sources: [3] }] },
 ] };
 const myNotes = { 1: 'Check how recording recovers after a call interruption.', 2: '', 3: '' };
+const momentsByMeeting = { 1: [{ id: 101, at: 860000 }, { id: 102, at: 1280000 }], 2: [], 3: [] };
+let nextMomentId = 200;
 const given = { 1: 'Roadmap sync', 2: 'Weekly design crit', 3: 'Product planning' };
 const calls = [];
 function patch(next) {
@@ -55,8 +57,25 @@ export const api = {
   overview: async () => overview,
   people: async () => ({ everyone: [{ name: 'Priya Shah', meetings: 1, last: now, speakers: [{ id: 1, name: 'Priya Shah' }] }], similar: [], unnamed: 1, unnamedMeetings: [1] }),
   person: async () => [{ meeting: overview.meetings[0], talk: 420000, actions: [], lines: [{ id: 2, at: 866000, text: words[1], before: null }] }],
-  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: given[id] ?? null, paused: 0, end: 1420000,
-    speakers: id === 1 ? speakers : [], rows: id === 1 ? rows : [], notes: id === 1 ? notes : null, myNotes: myNotes[id], staleLines: 0, obsidian: null }),
+  detail: async (id) => {
+    const meetingMoments = [...(momentsByMeeting[id] ?? [])].sort((a, b) => a.at - b.at || a.id - b.id);
+    const baseRows = id === 1 ? rows : [];
+    const merged = [];
+    let mi = 0;
+    for (const row of baseRows) {
+      while (mi < meetingMoments.length && meetingMoments[mi].at <= row.at) {
+        merged.push({ kind: 'moment', id: meetingMoments[mi].id, at: meetingMoments[mi].at });
+        mi++;
+      }
+      merged.push(row);
+    }
+    while (mi < meetingMoments.length) {
+      merged.push({ kind: 'moment', id: meetingMoments[mi].id, at: meetingMoments[mi].at });
+      mi++;
+    }
+    return { meeting: overview.meetings.find(m => m.id === id), givenTitle: given[id] ?? null, paused: 0, end: 1420000,
+      speakers: id === 1 ? speakers : [], moments: meetingMoments, rows: merged, notes: id === 1 ? notes : null, myNotes: myNotes[id], staleLines: 0, obsidian: null };
+  },
   search: async (query) => ({ terms: [{ text: query, prefix: true }], meetings: [{ meeting: 1, hits: [{ segment: 2, at: 866000, snippet: 'Recording works on the emulator.' }, { segment: 32, at: 1286000, snippet: 'Recording works on the emulator.' }], notes: [] }] }),
   select: async (id) => {
     calls.push(['select', id]);
@@ -78,6 +97,28 @@ export const api = {
   },
   pauseRecording: async () => patch({ recording: { ...overview.recording, paused: true } }),
   resumeRecording: async () => patch({ recording: { ...overview.recording, paused: false } }),
+  markMoment: async () => {
+    calls.push(['markMoment']);
+    if (!overview.recording) return;
+    const id = overview.recording.meeting;
+    const list = momentsByMeeting[id] ?? (momentsByMeeting[id] = []);
+    list.push({ id: nextMomentId++, at: overview.recording.recorded });
+    patch({ revision: overview.revision + 1 });
+  },
+  addMoment: async (meeting, at) => {
+    calls.push(['addMoment', meeting, at]);
+    const list = momentsByMeeting[meeting] ?? (momentsByMeeting[meeting] = []);
+    list.push({ id: nextMomentId++, at });
+    patch({ revision: overview.revision + 1 });
+  },
+  deleteMoment: async (momentId) => {
+    calls.push(['deleteMoment', momentId]);
+    for (const list of Object.values(momentsByMeeting)) {
+      const idx = list.findIndex((m) => m.id === momentId);
+      if (idx >= 0) list.splice(idx, 1);
+    }
+    patch({ revision: overview.revision + 1 });
+  },
   stopRecording: async () => patch({ recording: null, revision: overview.revision + 1, meetings: overview.meetings.map(m => m.id === 4 ? { ...m, state: { kind: 'ready' } } : m) }),
   seek: async (meeting, at, playing) => { calls.push(['seek', meeting, at, playing]); patch({ playhead: { meeting, at, playing, example: null } }); },
   pausePlayback: async () => patch({ playhead: { ...overview.playhead, playing: false } }),
@@ -582,6 +623,29 @@ try {
   assert.equal(await phone.getByRole("tab", { name: "Meetings" }).getAttribute("aria-selected"), "true");
   assert.equal(await phone.getByRole("tab", { name: "Dictation" }).count(), 0);
   await context.close();
+
+  // Marked moments (#108): shown in meeting view, inline in transcript, and as
+  // ticks on the playback scrubber; selecting one jumps and seeks without auto-playing.
+  const momentsPage = await open({ viewport: { width: 1280, height: 800 } });
+  const momentsSection = momentsPage.getByRole("region", { name: "Marked moments" });
+  await momentsSection.waitFor();
+  assert.equal(await momentsPage.locator(".scrub-tick").count(), 2, "Scrubber shows a tick per marked moment");
+  await momentsSection.getByRole("button", { name: /Jump to marked moment at .*21:20/ }).click();
+  await momentsPage.locator('.moment-mark[data-moment="102"][data-active]').waitFor();
+  const seekCall = await momentsPage.evaluate(() => window.shellTest.calls.findLast((c) => c[0] === "seek"));
+  assert.deepEqual(seekCall, ["seek", 1, 1280000, false], "Jumping to a moment seeks without auto-playing");
+  await momentsSection.getByRole("button", { name: /Remove mark at .*21:20/ }).click();
+  assert.equal(await momentsPage.locator(".scrub-tick").count(), 1, "Removing a moment updates the list and scrubber");
+
+  // Transcript sections can also be marked as moments after the fact (e.g. imported recordings).
+  const firstLine = momentsPage.locator('.line[data-segment="1"]');
+  await firstLine.hover();
+  const markBtn = firstLine.getByRole("button", { name: /Mark moment at / });
+  await markBtn.click();
+  assert.equal(await momentsPage.locator(".scrub-tick").count(), 2, "Marking a transcript line adds a moment and scrubber tick");
+  await firstLine.getByRole("button", { name: /Remove moment at / }).click();
+  assert.equal(await momentsPage.locator(".scrub-tick").count(), 1, "Clicking the line bookmark again removes that moment");
+  await momentsPage.close();
 
   assert.deepEqual(errors, []);
   console.log("Shell UI passed: modes kept, notes with undo, prepared draft, panels moved and kept, settings search, compact areas, and the phone's drawers, swipes, Back, formatting and settings.");

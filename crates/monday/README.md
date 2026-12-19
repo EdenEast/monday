@@ -24,7 +24,7 @@ npm.cmd run tauri -- dev
 - Closing the window hides it, and a recording goes on. Click the tray icon to bring it back. **Quit** is in the tray menu.
 - **Import audio** or drop an audio file to start an import. The bottom bar shows transcription and speaker identification progress while you keep browsing. Cancel there to remove the unfinished import and keep the original file. Failures show the error with **Try again** and **Choose another file**. When it finishes, choose **Open meeting** in the bar.
 - **Settings → Recording** turns on a chime when a recording starts and stops, and the reminder to let people know you're recording. The chime plays before capture starts and after it stops, so the recording leaves it out.
-- `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it. Change them in Settings.
+- `Ctrl+Alt+R` starts and stops a recording, `Ctrl+Alt+P` pauses it, and `Ctrl+Alt+M` marks a moment without switching windows. Change them in Settings.
 - Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
 - Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one under a meeting's notes.
 - Press ▶ on a line to listen from there. The line being heard is highlighted and the transcript follows. That opens the player below, which pauses, seeks and sets the playback speed. The speed is remembered. ✕ closes the player.
@@ -35,7 +35,7 @@ npm.cmd run tauri -- dev
 - On a phone, a meeting's **⋯** menu shares it through Android's share sheet: **Share notes and transcript** sends one Markdown file, and **Share with recordings** adds the recording, as `<meeting> mic.opus`. Send them to mail, chat, a cloud drive or another app.
 - Search finds titles, transcripts and notes. A word matches words that start with it, and `"a phrase"` matches whole words in order. Filter with `tag:acme`, `speaker:ada` (`me` is you), `from:2026-03` and `to:2026-03-31`. Matches are marked in the transcript and the notes.
 - Tag a meeting with a project or client under its title, or right-click it in the list (long-press on a phone). Tags appear under the search field; pick one to show only its meetings, as with a folder. It combines with a search.
-- `monday.exe toggle` and `monday.exe pause` do the same to the running app.
+- `monday.exe toggle`, `monday.exe pause` and `monday.exe mark` do the same to the running app.
 - **Dictate into any app** with `Ctrl+Alt+D`. Hold it while you talk and let go to paste the text where you are typing. A short tap starts hands-free; tap again to finish. Escape cancels. A small overlay shows when it is listening and transcribing.
 - **Settings → Dictation** picks the paste keys, a trailing space, pressing Enter, the overlay and where it sits, and how long the speech model stays loaded. Its Cleanup section turns on S1-mini by Superwhisper (0.5 GB), which tidies each dictation on this device: no filler words, fixed punctuation, and lists when you list things. `monday.exe dictate` and `monday.exe cancel` start, finish and cancel from a script.
 - **Paste key per app**, in Dictation settings, adds an override for an application. Choose Ctrl+V, Ctrl+Shift+V, Shift+Insert or Copy only. It applies to dictation and Paste last. Change the choice beside an app or choose Remove to use the default again.

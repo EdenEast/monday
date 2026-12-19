@@ -77,7 +77,7 @@ struct PortalInner {
 
 type RawShortcutList = Vec<(String, HashMap<String, OwnedValue>)>;
 
-const PORTAL_IDS: [(PortalAction, &str, &str); 6] = [
+const PORTAL_IDS: [(PortalAction, &str, &str); 7] = [
     (
         PortalAction::Shortcut(Shortcut::Record),
         "record",
@@ -87,6 +87,11 @@ const PORTAL_IDS: [(PortalAction, &str, &str); 6] = [
         PortalAction::Shortcut(Shortcut::Pause),
         "pause",
         "Pause or resume recording",
+    ),
+    (
+        PortalAction::Shortcut(Shortcut::Mark),
+        "mark",
+        "Mark a moment in the recording",
     ),
     (
         PortalAction::Shortcut(Shortcut::Dictate),
@@ -157,6 +162,7 @@ pub fn start(settings: &Settings, sink: Arc<dyn PortalSink>) {
     let preferred = PerShortcut {
         record: settings.hotkey(Shortcut::Record).to_owned(),
         pause: settings.hotkey(Shortcut::Pause).to_owned(),
+        mark: settings.hotkey(Shortcut::Mark).to_owned(),
         dictate: settings.hotkey(Shortcut::Dictate).to_owned(),
         paste_last: settings.hotkey(Shortcut::PasteLast).to_owned(),
         command: settings.hotkey(Shortcut::Command).to_owned(),
@@ -293,9 +299,10 @@ fn bind_active_session(inner: &PortalInner) -> Result<(), String> {
                 }
             }
             log::info!(
-                "XDG GlobalShortcuts bound: record={:?}, pause={:?}, dictate={:?}, paste-last={:?}, command={:?}, cancel={:?}",
+                "XDG GlobalShortcuts bound: record={:?}, pause={:?}, mark={:?}, dictate={:?}, paste-last={:?}, command={:?}, cancel={:?}",
                 triggers.shortcuts.record,
                 triggers.shortcuts.pause,
+                triggers.shortcuts.mark,
                 triggers.shortcuts.dictate,
                 triggers.shortcuts.paste_last,
                 triggers.shortcuts.command,
@@ -425,9 +432,10 @@ fn listen_signals(inner: &PortalInner, signals: MessageIterator) {
                 if sig_session == inner.current_session_path() {
                     let triggers = parse_triggers(&list);
                     log::info!(
-                        "XDG GlobalShortcuts updated: record={:?}, pause={:?}, dictate={:?}, paste-last={:?}, command={:?}, cancel={:?}",
+                        "XDG GlobalShortcuts updated: record={:?}, pause={:?}, mark={:?}, dictate={:?}, paste-last={:?}, command={:?}, cancel={:?}",
                         triggers.shortcuts.record,
                         triggers.shortcuts.pause,
+                        triggers.shortcuts.mark,
                         triggers.shortcuts.dictate,
                         triggers.shortcuts.paste_last,
                         triggers.shortcuts.command,
@@ -830,6 +838,7 @@ mod tests {
         let list = vec![
             entry("record", "Ctrl+Alt+R"),
             entry("pause", "Ctrl+Alt+P"),
+            entry("mark", "Ctrl+Alt+M"),
             entry("dictate", "Ctrl+Alt+D"),
             entry("paste-last", "Meta+Alt+V"),
             entry("cancel", "Ctrl+Alt+Escape"),
@@ -838,6 +847,7 @@ mod tests {
         let parsed = parse_triggers(&list);
         assert_eq!(parsed.shortcuts.record, "Ctrl+Alt+R");
         assert_eq!(parsed.shortcuts.pause, "Ctrl+Alt+P");
+        assert_eq!(parsed.shortcuts.mark, "Ctrl+Alt+M");
         assert_eq!(parsed.shortcuts.dictate, "Ctrl+Alt+D");
         assert_eq!(parsed.shortcuts.paste_last, "Meta+Alt+V");
         assert_eq!(parsed.cancel, "Ctrl+Alt+Escape");

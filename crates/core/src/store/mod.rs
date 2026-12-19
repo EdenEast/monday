@@ -30,8 +30,8 @@ use rusqlite::{
 
 use crate::data_dir::DataDir;
 use crate::meeting::{
-    Meeting, MeetingId, MeetingState, NoteId, Pause, Segment, SegmentId, Source, Span, Speaker,
-    SpeakerId, Track, Voice, Word,
+    Meeting, MeetingId, MeetingState, Moment, MomentId, NoteId, Pause, Segment, SegmentId, Source,
+    Span, Speaker, SpeakerId, Track, Voice, Word,
 };
 use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, TemplateId};
 use crate::word_list::{self, NewRule, Rule, RuleId, RuleKind, Use, WordList};
@@ -113,7 +113,7 @@ macro_rules! sql_id {
     )*};
 }
 
-sql_id!(MeetingId, SegmentId, SpeakerId, NoteId, RuleId);
+sql_id!(MeetingId, SegmentId, SpeakerId, NoteId, MomentId, RuleId);
 
 /// A system segment with its words, as diarization needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -431,6 +431,51 @@ impl Store {
             })
         })?;
         collect(rows)
+    }
+
+    // ---- moments ---------------------------------------------------------
+
+    /// Records a marked moment at `at` on the meeting clock (#108).
+    pub fn add_moment(&self, meeting: MeetingId, at: Duration) -> Result<Moment> {
+        if !meeting_exists(&self.conn, meeting)? {
+            return Err(StoreError::NotFound("meeting"));
+        }
+        let at_ms = duration_to_ms(at);
+        self.conn.execute(
+            "INSERT INTO moments (meeting_id, at_ms) VALUES (?1, ?2)",
+            params![meeting, at_ms],
+        )?;
+        let id = MomentId::new(id_from_rowid(self.conn.last_insert_rowid()));
+        Ok(Moment {
+            id,
+            at: ms_to_duration(at_ms),
+        })
+    }
+
+    /// The meeting's marked moments, in meeting-clock order.
+    pub fn moments(&self, meeting: MeetingId) -> Result<Vec<Moment>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, at_ms FROM moments WHERE meeting_id = ?1 ORDER BY at_ms, id")?;
+        let rows = stmt.query_map(params![meeting], |row| {
+            Ok(Moment {
+                id: row.get(0)?,
+                at: ms_to_duration(row.get(1)?),
+            })
+        })?;
+        collect(rows)
+    }
+
+    /// Removes one marked moment and returns the meeting it belonged to.
+    pub fn delete_moment(&self, moment: MomentId) -> Result<MeetingId> {
+        self.conn
+            .query_row(
+                "DELETE FROM moments WHERE id = ?1 RETURNING meeting_id",
+                params![moment],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound("moment"))
     }
 
     // ---- transcript ------------------------------------------------------

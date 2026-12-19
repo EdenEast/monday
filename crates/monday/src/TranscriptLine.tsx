@@ -1,5 +1,5 @@
 import { MenuTrigger } from "@ui-sdk/react/menu";
-import { Ellipsis, Mic, Pause } from "lucide-react";
+import { Bookmark, Ellipsis, Mic, Pause, X } from "lucide-react";
 import { memo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { LineVoice, NoteKind, Speaker, Term, TranscriptRow } from "./bindings";
@@ -17,6 +17,40 @@ export function PauseMark({ at, length, live }: { at: number; length: number | n
         {length !== null
           ? `Paused for ${clock(length)} at ${clock(at)}`
           : live ? "Paused here" : `Paused at ${clock(at)}`}
+      </span>
+    </div>
+  );
+}
+
+/** One marked moment in the transcript (#108). */
+export function MomentMark({ id, at, active, onSelect, onDelete }: {
+  id: number;
+  at: number;
+  active: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="moment-mark" data-moment={id} data-active={active || undefined} tabIndex={-1}>
+      <span className="mmark">
+        <button
+          type="button"
+          className="mmark-jump"
+          aria-label={`Jump to marked moment at ${clock(at)}`}
+          onClick={onSelect}
+        >
+          <Bookmark size={12} strokeWidth={2.2} aria-hidden="true" />
+          Marked · {clock(at)}
+        </button>
+        <button
+          type="button"
+          className="mmark-del"
+          aria-label={`Remove mark at ${clock(at)}`}
+          title="Remove mark"
+          onClick={onDelete}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
       </span>
     </div>
   );
@@ -45,6 +79,10 @@ type LineProps = {
   picked: boolean;
   /** Shows the button for the line's menu, which the transcript holds for every line. */
   hasMenu: boolean;
+  /** Whether a marked moment sits at this line's start (#108). */
+  marked: boolean;
+  /** Toggles a marked moment at this line's start (#108). */
+  toggleMoment: ((line: Line) => void) | undefined;
   /** Its text is open for editing. */
   editing: boolean;
   /** Ends editing. */
@@ -59,7 +97,7 @@ const speakerOf = (voice: LineVoice) => (voice.kind === "remote" ? voice.speaker
 export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
   const {
     line, speakers, terms, active, found, highlighted, heard, liveTail, moving,
-    pick, picked, hasMenu, editing, stopEditing, play, move, run,
+    pick, picked, hasMenu, marked, toggleMoment, editing, stopEditing, play, move, run,
   } = props;
   const canPlay = props.canPlay && !pick;
   const playing = heard === "playing";
@@ -126,19 +164,11 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
           </div>
         )}
 
-        {(line.dictation || (hasMenu && !editing)) && (
+        {line.dictation && (
           <div className="line-tools">
-            {line.dictation && (
-              <span className="tag dictation-tag">
-                <Mic size={11} strokeWidth={2.2} aria-hidden="true" /> Dictation
-              </span>
-            )}
-            {hasMenu && !editing && (
-              <MenuTrigger payload={line.id} className="icon-btn line-menu" aria-label={`Actions for the line at ${clock(line.at)}`}
-                title="Edit or transcribe again">
-                <Ellipsis size={16} aria-hidden="true" />
-              </MenuTrigger>
-            )}
+            <span className="tag dictation-tag">
+              <Mic size={11} strokeWidth={2.2} aria-hidden="true" /> Dictation
+            </span>
           </div>
         )}
 
@@ -155,6 +185,29 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
           </div>
         )}
       </div>
+
+      {!editing && (toggleMoment || hasMenu) && (
+        <div className="line-corner">
+          {toggleMoment && (
+            <button
+              type="button"
+              className="icon-btn line-mark"
+              aria-pressed={marked}
+              aria-label={marked ? `Remove moment at ${clock(line.at)}` : `Mark moment at ${clock(line.at)}`}
+              title={marked ? "Remove moment" : "Mark moment"}
+              onClick={() => toggleMoment(line)}
+            >
+              <Bookmark size={15} fill={marked ? "currentColor" : "none"} aria-hidden="true" />
+            </button>
+          )}
+          {hasMenu && (
+            <MenuTrigger payload={line.id} className="icon-btn line-menu" aria-label={`Actions for the line at ${clock(line.at)}`}
+              title="Edit or transcribe again">
+              <Ellipsis size={16} aria-hidden="true" />
+            </MenuTrigger>
+          )}
+        </div>
+      )}
     </article>
   );
 });

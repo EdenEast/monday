@@ -68,6 +68,7 @@ pub fn run() {
                 match args.get(1).map(String::as_str) {
                     Some("toggle") => shell.toggle_recording(),
                     Some("pause") => shell.toggle_pause(),
+                    Some("mark") => shell.mark_moment(),
                     Some("dictate") => shell.toggle_dictation(),
                     Some("command") => shell.toggle_command(),
 
@@ -97,6 +98,9 @@ pub fn run() {
             commands::dismiss_reminder,
             commands::pause_recording,
             commands::resume_recording,
+            commands::mark_moment,
+            commands::add_moment,
+            commands::delete_moment,
             commands::process_meeting,
             commands::redo,
             commands::write_notes,

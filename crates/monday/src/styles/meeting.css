@@ -293,9 +293,19 @@ textarea.title:focus { box-shadow: 0 2px var(--ac); }
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
-.line:has(.line-menu):hover .line-meta,
-.line:has(.line-menu):focus-within .line-meta {
-  padding-right: 28px;
+.line:has(.line-corner):hover .line-meta,
+.line:has(.line-corner):focus-within .line-meta,
+.line:has(.line-menu[aria-expanded="true"]) .line-meta {
+  padding-right: 30px;
+}
+.line:has(.line-mark):has(.line-menu):hover .line-meta,
+.line:has(.line-mark):has(.line-menu):focus-within .line-meta,
+.line:has(.line-mark):has(.line-menu[aria-expanded="true"]) .line-meta {
+  padding-right: 60px;
+}
+@media (hover: none) {
+  .line:has(.line-corner) .line-meta { padding-right: 30px; }
+  .line:has(.line-mark):has(.line-menu) .line-meta { padding-right: 60px; }
 }
 .line.unk {
   border-left: 2px dashed var(--unk);
@@ -392,20 +402,28 @@ button.line-tm.play[data-playing="true"] {
   font-size: 11.5px;
   font-weight: 500;
 }
-.line-menu {
+.line-corner {
   position: absolute;
   top: 7px;
   right: 7px;
-  width: 28px;
-  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   opacity: 0;
   transition: opacity 100ms ease;
 }
-@media (hover: none) { .line-menu { opacity: 1; } }
-.line:hover .line-menu,
-.line:focus-within .line-menu,
-.line-menu[aria-expanded="true"],
-.line-menu:focus-visible {
+.line-mark,
+.line-menu {
+  width: 28px;
+  height: 28px;
+}
+.line-mark[aria-pressed="true"] {
+  color: var(--ac);
+}
+@media (hover: none) { .line-corner { opacity: 1; } }
+.line:hover .line-corner,
+.line:focus-within .line-corner,
+.line-corner:has(.line-menu[aria-expanded="true"]) {
   opacity: 1;
 }
 
@@ -474,6 +492,127 @@ button.line-tm.play[data-playing="true"] {
   align-items: center;
   gap: 6px;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- marked moments (#108) ---------- */
+.moments-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ln);
+  border-radius: var(--rc);
+  background: var(--bg2);
+}
+.moments-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t2);
+}
+.moments-head svg {
+  color: var(--ac);
+}
+.moments-head small {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.moments-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.moment-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ln);
+  border-radius: 999px;
+  background: var(--side);
+  color: var(--t);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+.moment-chip[data-active] {
+  border-color: var(--ac);
+  background: color-mix(in srgb, var(--ac) 14%, var(--side));
+}
+.moment-chip-jump,
+.moment-chip-del {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.moment-chip-jump {
+  padding: 4px 8px 4px 10px;
+  font-weight: 500;
+}
+.moment-chip-jump:hover {
+  color: var(--ac);
+}
+.moment-chip-del {
+  padding: 4px 7px 4px 3px;
+  color: var(--t2);
+  opacity: 0.7;
+}
+.moment-chip-del:hover {
+  color: var(--t);
+  opacity: 1;
+}
+
+.moment-mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 4px;
+  color: var(--ac);
+  font-size: 12px;
+}
+.moment-mark::before, .moment-mark::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--ac) 35%, var(--ln));
+}
+.mmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ac) 35%, var(--ln));
+  background: color-mix(in srgb, var(--ac) 8%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.moment-mark[data-active] .mmark {
+  border-color: var(--ac);
+  background: color-mix(in srgb, var(--ac) 18%, transparent);
+}
+.mmark-jump,
+.mmark-del {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  padding: 1px 3px;
+  font: inherit;
+}
+.mmark-del {
+  color: var(--t2);
+  opacity: 0.75;
+}
+.mmark-del:hover {
+  color: var(--t);
+  opacity: 1;
 }
 
 /* ---------- scrolled away from playback & phone goback strip ---------- */

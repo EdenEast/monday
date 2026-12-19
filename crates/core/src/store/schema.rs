@@ -233,4 +233,13 @@ END;
 INSERT INTO my_notes_fts (rowid, my_notes)
     SELECT id, my_notes FROM meetings WHERE my_notes IS NOT NULL;
 ",
+    r"
+-- Moments marked during a recording (#108), on the meeting clock.
+CREATE TABLE moments (
+    id         INTEGER PRIMARY KEY,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    at_ms      INTEGER NOT NULL CHECK (at_ms >= 0)
+) STRICT;
+CREATE INDEX moments_by_meeting ON moments (meeting_id, at_ms);
+",
 ];
