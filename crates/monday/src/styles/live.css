@@ -1,19 +1,11 @@
-/* ---------- live recording right panel (Ledger side surface) ---------- */
+/* ---------- what is being recorded, under the live note ---------- */
 .livepanel {
-  width: 340px;
-  flex: none;
-  border-left: 1px solid var(--ln);
-  background: var(--side);
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 18px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-.livepanel .nh h2 {
-  font: 600 18px var(--serif);
-  color: var(--t);
+  padding: 18px 20px;
+  border: 1px solid var(--ln);
+  border-radius: 12px;
+  background: var(--side);
 }
 .lp-sources {
   display: flex;
@@ -52,7 +44,7 @@
 }
 
 .lp-notes h3, .lp-dictation h3 {
-  font: 600 17px var(--serif);
+  font: 600 15px var(--sans);
   color: var(--t);
   margin-bottom: 6px;
 }
@@ -66,7 +58,7 @@
 }
 .lp-muted + .lp-muted { margin-top: 8px; }
 
-/* "Let people know you're recording" (#18). */
+/* "Let people know you're recording". */
 .lp-card.consent {
   display: flex;
   gap: 10px;
@@ -90,7 +82,7 @@
 }
 .lp-card.consent .icon-btn { width: 28px; height: 28px; margin-top: -4px; }
 
-.capture-notice, .dock-notice {
+.capture-notice {
   margin-top: 12px;
   padding: 8px 10px;
   border-radius: var(--rc);
@@ -100,7 +92,7 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.dock-notice { margin-top: 0; }
+
 .row-check {
   display: flex;
   gap: 10px;

@@ -1,120 +1,136 @@
-/* ---------- Ledger player bar ---------- */
+/* ---------- V13 calm waveform player bar ---------- */
 .player-shell {
   flex: none;
   background: var(--bg2);
   border-top: 1px solid var(--ln);
+  container: player / inline-size;
 }
 .player-bar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 12px 28px;
+  gap: 8px;
+  min-height: 53px;
+  padding: 0 13px;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  color: var(--t);
+  font-size: 12.5px;
+  color: var(--t2);
 }
 .player-toggle {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rc);
   border: 0;
-  background: var(--ac);
-  color: var(--aci);
+  background: transparent;
+  color: var(--ac);
   display: grid;
   place-items: center;
   flex: none;
 }
 .player-toggle:hover {
-  background: color-mix(in srgb, var(--ac) 88%, var(--t));
+  background: var(--sunk);
 }
 .player-time {
-  font-size: 13px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--t);
+  color: var(--t2);
   white-space: nowrap;
   flex: none;
 }
 .scrub {
   flex: 1;
-  min-width: 80px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--bg2);
-  box-shadow: 0 0 0 1px var(--ctl);
+  min-width: 72px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   position: relative;
+  container-type: inline-size;
 }
-.scrub .pos {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background: var(--ac);
-  border-radius: 3px;
+.scrub i {
+  flex: 1;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ctl) 55%, var(--ln));
   pointer-events: none;
 }
-.scrub .knob {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  border-radius: 50%;
+.scrub i.past {
   background: var(--ac);
-  box-shadow: 0 0 0 3px var(--bg2);
-  pointer-events: none;
+}
+@container (max-width: 350px) {
+  .scrub i:nth-child(even) { display: none; }
+}
+@container (max-width: 174px) {
+  .scrub i:nth-child(4n+3) { display: none; }
 }
 .scrub input[type="range"] {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: -19px;
-  bottom: -19px;
+  inset: 0;
   width: 100%;
-  height: 44px;
+  height: 100%;
   margin: 0;
   opacity: 0;
   cursor: pointer;
   z-index: 2;
 }
-.scrub:has(input:focus-visible) {
-  outline: 2px solid var(--ac);
-  outline-offset: 4px;
+.scrub:focus-within {
+  outline: 1px solid var(--ac);
+  border-radius: 4px;
 }
 .player-speed {
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--ctl);
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
   border-radius: var(--rc);
-  background: var(--bg2);
-  color: var(--t);
+  background: transparent;
+  color: var(--t2);
   font: 500 13px var(--sans);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  appearance: none;
+  text-align: center;
 }
 .player-speed:hover {
-  background: var(--side);
+  background: var(--sunk);
+  color: var(--t);
+}
+.player-speed option {
+  background: var(--bg2);
+  color: var(--t);
+}
+.player-close {
+  width: 28px;
+  height: 28px;
 }
 
-/* Sized by the transcript column, not the window. */
-.transcript-pane { container: transcript / inline-size; }
-@container transcript (max-width: 560px) {
-  .player-bar {
-    display: grid;
-    grid-template-columns: auto 1fr auto auto auto;
-    padding: 0 16px 12px;
-    gap: 0 6px;
-    align-items: center;
-  }
-  .player-time { white-space: normal; text-wrap: balance; }
-  /* Seek bar gets its own full-width row with 44px touch target so it never covers buttons. */
-  .player-bar .scrub {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    margin: 19px 0;
-  }
-  .player-speed {
-    height: 44px;
-    min-width: 76px;
-    padding-inline: 5px;
-  }
+#panel-transcript { container: transcript / inline-size; }
+
+/* V13 compact single-row player on narrow/phone columns */
+[data-layout="phone"] .player-bar {
+  min-height: 54px;
+  padding: 5px 12px;
+  gap: 8px;
+}
+[data-layout="phone"] .player-toggle {
+  width: 44px;
+  height: 44px;
+}
+[data-layout="phone"] .scrub {
+  height: 44px;
+}
+[data-layout="phone"] .player-end,
+[data-layout="phone"] .player-speed,
+[data-layout="phone"] .player-close {
+  display: none;
+}
+.transcript-pill {
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--side);
+  color: var(--t);
+  font-weight: 500;
+  flex: none;
+}
+.transcript-pill:hover {
+  background: var(--sunk);
 }

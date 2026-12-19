@@ -1,11 +1,17 @@
 import { Pause, Play, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import type { Playhead } from "./bindings";
 import { clock } from "./text";
 
 /** In percent. */
 const speeds = [75, 100, 125, 150, 175, 200];
+
+/** Calm decorative bar waveform matching V13's `.wave` rhythm. */
+const WAVE_BARS = Array.from(
+  { length: 72 },
+  (_, i) => Math.round(4 + 20 * Math.abs(Math.sin(i * 0.76) * Math.cos(i * 0.27))),
+);
 
 /**
  * What `read` makes of where the player is, which moves many times a second.
@@ -25,15 +31,19 @@ export function usePlayhead<T>(playhead: Playhead | null, read: (at: number) => 
 
 const exactly = (at: number) => at;
 
-/** Ledger meeting player: round 44px play button, h:mm:ss times, plain seek bar, speed. */
-export function PlayerBar({ playhead, end, speed, seek, close, run }: {
+/** The meeting's player: V13 calm play button, tabular times, waveform seek track, and speed. */
+export function PlayerBar({ playhead, idle, end, speed, seek, close, run, children }: {
   playhead: Playhead;
+  /** Nothing has been played yet, so playing starts it and there is nothing to close. */
+  idle: boolean;
   /** Where the meeting ends, in ms. */
   end: number;
   speed: number;
   seek: (at: number, playing: boolean) => Promise<void>;
   close: () => void;
   run: (request: Promise<unknown>) => void;
+  /** More for the bar, such as a phone's way to the transcript. */
+  children?: ReactNode;
 }) {
   const at = usePlayhead(playhead, exactly) ?? playhead.at;
   /** Where the slider is while it is being moved. */
@@ -44,7 +54,7 @@ export function PlayerBar({ playhead, end, speed, seek, close, run }: {
   const safeEnd = Math.max(1, end);
   const meetingAt = example ? (example.returnTo ?? 0) : at;
   const shown = Math.min(Math.max(0, moving ?? meetingAt), safeEnd);
-  const pct = (shown / safeEnd) * 100;
+  const ratio = shown / safeEnd;
 
   // React's `onChange` is the DOM's `input`. This one waits for the release.
   const slider = useRef<HTMLInputElement>(null);
@@ -57,6 +67,7 @@ export function PlayerBar({ playhead, end, speed, seek, close, run }: {
   }, [seek, meetingPlaying, run]);
 
   function togglePlay() {
+    if (idle) return run(seek(shown, true));
     if (example) {
       // Resuming the meeting returns from the example clip and plays from the saved position.
       run(seek(shown, true));
@@ -75,17 +86,23 @@ export function PlayerBar({ playhead, end, speed, seek, close, run }: {
           onClick={togglePlay}
         >
           {meetingPlaying
-            ? <Pause size={18} fill="currentColor" aria-hidden="true" />
-            : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} aria-hidden="true" />}
+            ? <Pause size={18} strokeWidth={1.9} aria-hidden="true" />
+            : <Play size={18} strokeWidth={1.9} aria-hidden="true" />}
         </button>
 
         <span className="player-time">
           {example ? `Paused at ${clock(shown)}` : clock(shown)}
         </span>
 
-        <div className="scrub">
-          <i className="pos" style={{ width: `${pct.toFixed(2)}%` }} aria-hidden="true" />
-          <i className="knob" style={{ left: `${pct.toFixed(2)}%` }} aria-hidden="true" />
+        <div className="scrub" data-no-swipe="">
+          {WAVE_BARS.map((height, i) => (
+            <i
+              key={i}
+              className={i < ratio * WAVE_BARS.length ? "past" : undefined}
+              style={{ height }}
+              aria-hidden="true"
+            />
+          ))}
           <input
             ref={slider}
             type="range"
@@ -113,15 +130,18 @@ export function PlayerBar({ playhead, end, speed, seek, close, run }: {
           ))}
         </select>
 
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close player"
-          title="Close player"
-          onClick={example ? () => run(api.backToMeeting()) : close}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
+        {!idle && (
+          <button
+            type="button"
+            className="icon-btn player-close"
+            aria-label="Close player"
+            title="Close player"
+            onClick={example ? () => run(api.backToMeeting()) : close}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        )}
+        {children}
       </div>
     </div>
   );

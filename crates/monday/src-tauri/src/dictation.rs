@@ -209,6 +209,28 @@ impl Pill {
     }
 }
 
+/// The dictation under way, as Monday's own window shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct LiveDictation {
+    pub phase: LivePhase,
+    /// Command mode: what is said changes the selected text.
+    pub command: bool,
+    /// Cancelling still keeps the text out.
+    pub can_cancel: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub enum LivePhase {
+    /// The microphone is open, so it can be finished.
+    Listening,
+    /// The text is being written, or is on its way into the app.
+    Writing,
+}
+
 /// How pasting went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -387,6 +409,32 @@ impl Dictation {
         } else {
             Some(self.stop())
         }
+    }
+
+    /// The dictation under way, or `None` with nothing left to show.
+    pub fn live(&self) -> Option<LiveDictation> {
+        let phase = match self.phase {
+            Phase::Idle | Phase::Cancelling => return None,
+            Phase::Listening { .. } => LivePhase::Listening,
+            Phase::Transcribing | Phase::Rewriting | Phase::Pasting => LivePhase::Writing,
+        };
+        Some(LiveDictation {
+            phase,
+            command: self.command.is_some(),
+            can_cancel: self.can_cancel(),
+        })
+    }
+
+    /// Starts a hands-free dictation from Monday's window. Unlike the key,
+    /// a second press never finishes one.
+    pub fn begin(&mut self) -> Option<Command> {
+        (self.phase == Phase::Idle).then(|| self.start(Hold::HandsFree))
+    }
+
+    /// Stops listening and writes what was said, whichever key or button
+    /// started it.
+    pub fn finish(&mut self) -> Option<Command> {
+        matches!(self.phase, Phase::Listening { .. }).then(|| self.stop())
     }
 
     /// Starts or finishes a hands-free dictation, as `monday dictate` does.
@@ -866,6 +914,36 @@ mod tests {
         ));
         assert_eq!(t.toggle(), Some(Command::StopDictation));
         assert_eq!(t.toggle(), None);
+    }
+
+    #[test]
+    fn the_window_starts_and_finishes_without_toggling() {
+        let mut d = Dictation::default();
+        assert_eq!(d.live(), None);
+        assert_eq!(d.finish(), None);
+        assert_eq!(d.begin(), Some(Command::StartDictation));
+        // Starting again must not finish it.
+        assert_eq!(d.begin(), None);
+        assert_eq!(
+            d.live(),
+            Some(LiveDictation {
+                phase: LivePhase::Listening,
+                command: false,
+                can_cancel: true,
+            })
+        );
+        assert_eq!(d.finish(), Some(Command::StopDictation));
+        assert_eq!(d.finish(), None);
+        assert_eq!(d.live().map(|live| live.phase), Some(LivePhase::Writing));
+        assert_eq!(d.cancel(), Some(Command::CancelDictation));
+        assert_eq!(d.live(), None);
+
+        // One held with the key can be finished from the window too. Letting
+        // go of the key afterwards changes nothing.
+        let mut held = Dictation::default();
+        held.press(Instant::now());
+        assert_eq!(held.finish(), Some(Command::StopDictation));
+        assert_eq!(held.release(later(5_000)), None);
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub struct FoundMeeting {
     pub meeting: u64,
     /// Transcript lines, in time order.
     pub hits: Vec<Hit>,
-    /// Snippets of matching notes, in their order.
+    /// Snippets of matching notes, in their order, then of the person's own.
     pub notes: Vec<String>,
 }
 
@@ -65,7 +65,7 @@ impl FoundMeeting {
                     at: ms(start),
                     snippet: hit.snippet,
                 }),
-                Place::Note(_) => notes.push(hit.snippet),
+                Place::Note(_) | Place::MyNotes => notes.push(hit.snippet),
             }
         }
         Self {

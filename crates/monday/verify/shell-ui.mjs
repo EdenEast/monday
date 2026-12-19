@@ -1,0 +1,488 @@
+// Runs the real App against a mocked library to check the shell: modes that
+// keep their state, notes that survive typing and undo, panels that move, a
+// phone's drawers, swipes and Back, and finding settings.
+// Uses an ephemeral port, without devices, models, or the user's data.
+// MONDAY_SHELL_SHOTS=<folder> also saves screenshots of each state.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { createServer } from "vite";
+import { launchBrowser } from "./browser.mjs";
+
+const mockApi = `
+const listeners = new Map();
+const shortcut = (keys) => ({ keys, defaultKeys: keys, error: null, capturing: false });
+const now = Date.now();
+const item = (id, title, ago, state = { kind: 'ready' }) => ({ id, title, startedAt: now - ago * 3600000, length: 2468000, state, tags: id === 1 ? ['android'] : [] });
+const today = new Date(); today.setHours(0, 0, 0, 0);
+const event = (id, title, hour, day = 0) => { const at = new Date(today); at.setDate(at.getDate() + day); at.setHours(hour); return { id, title, startMs: at.getTime(), endMs: at.getTime() + 1800000 }; };
+const events = [event('a', 'Roadmap sync', 9), event('b', 'Beta check-in', 15), event('c', 'Research debrief', 11, 1)];
+let overview = {
+  seq: 1, revision: 1, shown: 1,
+  meetings: [item(1, 'Roadmap sync', 1), item(2, 'Weekly design crit', 3), item(3, 'Product planning', 26)],
+  tags: [{ name: 'android', count: 1 }], starting: false, recording: null, processing: [], redoing: [], import: null,
+  models: { ready: true, cleanup: { name: 'Cleanup', installed: false }, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
+  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictating: null,
+  dictations: [{ id: 1, at: now - 60000, text: 'Please move the beta to the first week of March.', pasted: 'sent' }, { id: 2, at: now - 600000, text: 'Thanks, I will check.', pasted: 'windowChanged' }],
+  settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'),
+    chimes: true, consentReminder: true, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
+    notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
+    obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
+    dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
+      cleanup: false, cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off', recordInMeeting: false } }
+};
+const speakers = [
+  { id: 1, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [{ segment: 2, at: 859000, end: 865000 }] },
+  { id: 2, label: 'Speaker 2', name: 'Speaker 2', givenName: null, examples: [{ segment: 3, at: 903000, end: 909000 }] }
+];
+const words = ["Let's start with the Android beta. How did the first tests go?", 'Recording works on the emulator. We still need to try a real phone.', 'I can lend you my mid-range phone for testing.'];
+const rows = Array.from({ length: 40 }, (_, i) => ({ kind: 'line', id: i + 1, at: 852000 + i * 14000, dictation: false, text: words[i % 3],
+  voice: i % 3 === 0 ? { kind: 'me' } : { kind: 'remote', speaker: i % 3 }, name: ['Me', 'Priya Shah', 'Speaker 2'][i % 3] }));
+const notes = { author: 'Ollama', template: 'default', edited: false, sections: [
+  { kind: 'summary', heading: 'Summary', items: [{ text: 'The Android beta is ready for a small round of device testing.', sources: [] }] },
+  { kind: 'decisions', heading: 'Decisions', items: [{ text: 'Start with the internal team.', sources: [2] }, { text: 'Fix recording issues before adding features.', sources: [30] }] },
+  { kind: 'actions', heading: 'Next steps', items: [{ text: 'Test Bluetooth audio on two phones.', sources: [3] }] },
+] };
+const myNotes = { 1: 'Check how recording recovers after a call interruption.', 2: '', 3: '' };
+const given = { 1: 'Roadmap sync', 2: 'Weekly design crit', 3: 'Product planning' };
+const calls = [];
+function patch(next) {
+  overview = { ...overview, ...next, seq: overview.seq + 1 };
+  for (const handler of listeners.get('overview') ?? []) handler(overview);
+}
+window.shellTest = { calls, patch, overview: () => overview, myNotes };
+export const api = {
+  overview: async () => overview,
+  people: async () => ({ everyone: [{ name: 'Priya Shah', meetings: 1, last: now, speakers: [{ id: 1, name: 'Priya Shah' }] }], similar: [], unnamed: 1, unnamedMeetings: [1] }),
+  person: async () => [{ meeting: overview.meetings[0], talk: 420000, actions: [], lines: [{ id: 2, at: 866000, text: words[1], before: null }] }],
+  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: given[id] ?? null, paused: 0, end: 1420000,
+    speakers: id === 1 ? speakers : [], rows: id === 1 ? rows : [], notes: id === 1 ? notes : null, myNotes: myNotes[id], staleLines: 0, obsidian: null }),
+  search: async (query) => ({ terms: [{ text: query, prefix: true }], meetings: [{ meeting: 1, hits: [{ segment: 2, at: 866000, snippet: 'Recording works on the emulator.' }, { segment: 32, at: 1286000, snippet: 'Recording works on the emulator.' }], notes: [] }] }),
+  select: async (id) => {
+    calls.push(['select', id]);
+    const playhead = overview.playhead?.meeting === id ? overview.playhead : null;
+    patch({ shown: id, playhead });
+  },
+  saveMyNotes: async (id, text) => { calls.push(['saveMyNotes', id, text]); myNotes[id] = text; },
+  myNotesTyped: async (id) => { calls.push(['myNotesTyped', id]); },
+  render: async (id, format) => { calls.push(['render', id, format, myNotes[id]]); return '# ' + id; },
+  startDictation: async () => { calls.push(['startDictation']); patch({ dictating: { phase: 'listening', command: false, canCancel: true } }); },
+  finishDictation: async () => { calls.push(['finishDictation']); patch({ dictating: { phase: 'writing', command: false, canCancel: true } }); },
+  cancelDictation: async () => { calls.push(['cancelDictation']); patch({ dictating: null }); },
+  renameMeeting: async (id, title) => { calls.push(['renameMeeting', id, title]); given[id] = title; patch({ meetings: overview.meetings.map(m => m.id === id ? { ...m, title } : m), revision: overview.revision + 1 }); },
+  startRecording: async () => api.startRecordingForEvent(null),
+  startRecordingForEvent: async (title) => {
+    calls.push(['startRecording', title]); myNotes[4] = ''; given[4] = title;
+    patch({ shown: 4, revision: overview.revision + 1, meetings: [item(4, title ?? 'Meeting 4', 0, { kind: 'recording' }), ...overview.meetings],
+      recording: { meeting: 4, recorded: 0, paused: false, remind: true, calendarEventId: null } });
+  },
+  pauseRecording: async () => patch({ recording: { ...overview.recording, paused: true } }),
+  resumeRecording: async () => patch({ recording: { ...overview.recording, paused: false } }),
+  stopRecording: async () => patch({ recording: null, revision: overview.revision + 1, meetings: overview.meetings.map(m => m.id === 4 ? { ...m, state: { kind: 'ready' } } : m) }),
+  seek: async (meeting, at, playing) => { calls.push(['seek', meeting, at, playing]); patch({ playhead: { meeting, at, playing, example: null } }); },
+  pausePlayback: async () => patch({ playhead: { ...overview.playhead, playing: false } }),
+  stopPlayback: async () => patch({ playhead: null }),
+  changeSetting: async (change) => { calls.push(['changeSetting', change]); },
+  calendarEvents: async (from, to) => ({ events: events.filter(e => e.startMs >= from && e.startMs < to), updatedAt: now, error: null, eventMeetings: {}, eventNotes: {} }),
+  refreshCalendar: async () => 0,
+  openApps: async () => [],
+  ollamaModels: async () => [],
+  gpuProblem: async () => null,
+  wordRules: async () => [],
+  obsidianTemplates: async () => [],
+  templateText: async () => ({ name: 'Default', prompt: 'Write notes.' }),
+  devices: async () => ({ inputs: ['Jabra Evolve2'], outputs: ['Realtek Audio'] }),
+};
+export function on(name, handler) {
+  if (!listeners.has(name)) listeners.set(name, new Set());
+  listeners.get(name).add(handler);
+  return { ready: Promise.resolve(), stop: () => listeners.get(name).delete(handler) };
+}
+`;
+
+const root = path.resolve(import.meta.dirname, "..");
+const shots = process.env.MONDAY_SHELL_SHOTS;
+const server = await createServer({ root, configFile: false, logLevel: "error", server: { host: "127.0.0.1", port: 0 } });
+let browser;
+try {
+  await server.listen();
+  browser = await launchBrowser();
+  const open = async (options) => {
+    const page = await browser.newPage(options);
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+    await page.route("**/src/api.ts", (route) => route.fulfill({ contentType: "application/javascript", body: mockApi }));
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
+    return page;
+  };
+  const errors = [];
+  const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`), animations: "disabled" }); };
+  const mode = (page, name) => page.getByRole("tab", { name, exact: true }).click();
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  const calls = (page, name) => page.evaluate((name) => window.shellTest.calls.filter(([call]) => call === name), name);
+  const fits = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "No sideways scroll");
+
+  /* ---------- desktop ---------- */
+  const page = await open({ viewport: { width: 1280, height: 860 } });
+  const notes = page.getByRole("textbox", { name: "My notes" });
+  const transcript = page.getByRole("complementary", { name: "Transcript" });
+  const speakers = page.getByRole("complementary", { name: "Speakers" });
+  await transcript.waitFor();
+  await shot(page, "desk-light");
+
+  // Typing is stored, and a mode change, a stored copy coming back and undo all leave the text box alone.
+  await notes.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" Ask Priya.");
+  await page.waitForFunction(() => window.shellTest.calls.some(([name]) => name === "saveMyNotes"));
+  assert.equal((await calls(page, "saveMyNotes")).at(-1)[2], "Check how recording recovers after a call interruption. Ask Priya.");
+  await page.evaluate(() => window.shellTest.patch({ revision: 2 }));
+  await mode(page, "Dictation");
+  // Dictation has its own sidebar, without the meetings.
+  await page.getByRole("complementary", { name: "Recent dictations" }).getByText("Please move the beta").waitFor();
+  assert.equal(await page.getByRole("complementary", { name: "Meetings" }).count(), 0);
+  await page.getByText("does not mute you in your call app").waitFor();
+  await shot(page, "desk-dictation");
+  // Dictation starts, finishes and cancels from the window, and the cursor stays where the text will go.
+  const practice = page.getByRole("textbox", { name: "Practise here" });
+  const dictating = page.getByRole("group", { name: "Dictation controls" });
+  const startDictation = page.getByRole("button", { name: "Start dictation" });
+  await startDictation.click();
+  await dictating.getByText("Dictating").waitFor();
+  assert.ok(await focused(practice), "The cursor is in the box");
+  assert.ok(await startDictation.isDisabled(), "Only one dictation at a time");
+  await shot(page, "desk-dictating");
+  await dictating.getByRole("button", { name: "Finish" }).click();
+  await dictating.getByText("Writing your words…").waitFor();
+  assert.ok(await focused(practice), "Finish leaves the cursor in the box");
+  assert.equal(await dictating.getByRole("button", { name: "Finish" }).count(), 0);
+  await page.evaluate(() => window.shellTest.patch({ dictating: null }));
+  await startDictation.click();
+  await dictating.getByRole("button", { name: "Finish" }).focus();
+  await page.keyboard.press("Enter");
+  assert.ok(await focused(practice), "Finishing with the keyboard goes back to the box");
+  await page.evaluate(() => window.shellTest.patch({ dictating: { phase: "listening", command: false, canCancel: true } }));
+  await dictating.getByRole("button", { name: "Cancel" }).click();
+  await dictating.waitFor({ state: "detached" });
+  assert.deepEqual((await page.evaluate(() => window.shellTest.calls.map(([name]) => name))).filter((name) => /Dictation$/.test(name)),
+    ["startDictation", "finishDictation", "startDictation", "finishDictation", "cancelDictation"]);
+  await mode(page, "People"); await page.getByRole("button", { name: /^Priya Shah/ }).click(); await page.getByRole("heading", { name: "Priya Shah" }).waitFor(); await shot(page, "desk-people");
+  await mode(page, "Calendar"); await page.getByRole("heading", { level: 1 }).waitFor(); await page.getByText("Beta check-in").first().waitFor(); await shot(page, "desk-calendar");
+  await mode(page, "Meetings");
+  await notes.focus();
+  await page.keyboard.press("Control+z");
+  assert.ok(!(await notes.inputValue()).endsWith("Ask Priya."), "Undo works after leaving and coming back");
+  // A copy made straight after typing has the new words.
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" Ask Sam.");
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.waitForFunction(() => window.shellTest.calls.some(([name]) => name === "render"));
+  assert.ok((await calls(page, "render")).at(-1)[3].endsWith("Ask Sam."));
+  // Leaving the box tells Monday once. Leaving it again unchanged does not.
+  const told = (await calls(page, "myNotesTyped")).length;
+  await notes.focus();
+  await notes.blur();
+  assert.equal((await calls(page, "myNotesTyped")).length, told);
+
+  // The theme changes from the ribbon, and changes back.
+  const themed = () => page.evaluate(() => document.documentElement.dataset.theme);
+  await page.getByRole("button", { name: "Use dark theme" }).click();
+  assert.equal(await themed(), "dark");
+  await page.getByRole("button", { name: "Use light theme" }).click();
+  assert.equal(await themed(), "light");
+
+  // Panels move between the sides, and the choice is kept.
+  await page.getByRole("button", { name: "Move Transcript" }).click();
+  await page.getByRole("menuitem", { name: "Move to the left sidebar" }).click();
+  const note = await page.locator(".main-col:visible").boundingBox();
+  assert.ok((await transcript.boundingBox()).x < note.x, "Transcript is left of the note");
+  await speakers.waitFor();
+  assert.ok((await speakers.boundingBox()).x > note.x, "Speakers stays on the right");
+  await shot(page, "desk-moved");
+  await page.reload();
+  await transcript.waitFor();
+  assert.equal(await transcript.getAttribute("data-side"), "left");
+  await page.getByRole("button", { name: "Move Transcript" }).click();
+  await page.getByRole("menuitem", { name: "Reset panels" }).click();
+  await page.getByRole("button", { name: "Hide right sidebar" }).click();
+  await transcript.waitFor({ state: "hidden" });
+  // A note's source opens the transcript at its line.
+  await page.getByRole("button", { name: /^Show transcript at 0:20:58/ }).click();
+  await page.locator('.line[data-segment="30"]').waitFor();
+  assert.ok(await page.locator('.line[data-segment="30"]').evaluate((el) => {
+    const line = el.getBoundingClientRect(), box = el.closest(".transcript").getBoundingClientRect();
+    return line.top >= box.top && line.bottom <= box.bottom;
+  }), "The cited line is in view");
+  await page.getByRole("button", { name: "Hide left sidebar" }).click();
+  await page.getByRole("complementary", { name: "Meetings" }).waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Show left sidebar" }).click();
+
+  // What is prepared moves into the meeting when recording starts.
+  await page.getByRole("button", { name: "New meeting" }).click();
+  await page.getByRole("textbox", { name: "Title of the next meeting" }).fill("Beta planning");
+  await page.getByRole("textbox", { name: "Notes for the next meeting" }).fill("Agenda: phones");
+  await shot(page, "desk-prepare");
+  await page.reload();
+  await page.getByRole("button", { name: "New meeting" }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Notes for the next meeting" }).inputValue(), "Agenda: phones");
+  await page.getByRole("button", { name: "Start recording", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Beta planning", exact: true }).waitFor();
+  assert.equal(await notes.inputValue(), "Agenda: phones");
+  assert.deepEqual((await calls(page, "startRecording")).at(-1), ["startRecording", "Beta planning"]);
+  // Dictating in a meeting writes into its notes, with both strips in reach.
+  await page.getByRole("button", { name: "Start dictation" }).click();
+  assert.ok(await focused(notes));
+  assert.equal(await notes.evaluate((el) => el.selectionStart), "Agenda: phones".length);
+  await page.getByRole("group", { name: "Recording controls" }).getByRole("button", { name: "Pause" }).waitFor();
+  await shot(page, "desk-recording");
+  await dictating.getByRole("button", { name: "Cancel" }).click();
+  // The recording can be paused from any mode, and dictation stays available.
+  await mode(page, "Dictation");
+  const strip = page.getByRole("group", { name: "Recording controls" });
+  await strip.getByRole("button", { name: "Pause" }).click();
+  await strip.getByText(/Paused/).waitFor();
+  await strip.getByRole("button", { name: "Resume" }).click();
+  await strip.getByRole("button", { name: "Stop" }).click();
+  await strip.waitFor({ state: "detached" });
+
+  // Settings: Appearance offers only Match system, Dark and Light (no legacy theme cards or editor).
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog");
+  await settings.getByRole("heading", { name: "Appearance", exact: true }).waitFor();
+  assert.deepEqual(
+    await settings.getByRole("group", { name: "Theme" }).getByRole("button").allInnerTexts(),
+    ["Match system", "Dark", "Light"],
+  );
+  assert.equal(await settings.getByRole("button", { name: /^(Duplicate|New|Import)/ }).count(), 0);
+  await shot(page, "desk-settings");
+  await settings.getByRole("textbox", { name: "Search settings" }).fill("overlay");
+  assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Dictation\nShow the overlay"]);
+  await settings.getByRole("button", { name: "Dictation", exact: true }).click();
+  await settings.getByRole("heading", { name: "Dictation", exact: true }).waitFor();
+  await shot(page, "desk-settings-dictation");
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "detached" });
+
+  // A narrow window shows one area at a time.
+  await mode(page, "Meetings");
+  await page.getByRole("option", { name: /Roadmap sync/ }).click();
+  await page.setViewportSize({ width: 820, height: 800 });
+  await page.getByRole("group", { name: "Areas" }).getByRole("button", { name: "Transcript" }).click();
+  await transcript.waitFor();
+  assert.equal(await notes.isVisible(), false);
+  await fits(page);
+  await shot(page, "compact-transcript");
+  await page.getByRole("group", { name: "Areas" }).getByRole("button", { name: "Note" }).click();
+  await notes.waitFor();
+  await shot(page, "compact-note");
+  // A desktop window as narrow as a phone keeps the calendar usable.
+  await page.setViewportSize({ width: 420, height: 800 });
+  await mode(page, "Calendar");
+  for (const view of ["Week", "Month", "Day"]) {
+    await page.getByRole("group", { name: "Calendar view" }).getByRole("button", { name: view }).click();
+    await fits(page);
+    await shot(page, `narrow-${view.toLowerCase()}`);
+  }
+  // Without a calendar, the days show the meetings recorded on them.
+  await page.evaluate(() => {
+    const { settings } = window.shellTest.overview();
+    window.shellTest.patch({ settings: { ...settings, calendar: { ...settings.calendar, configured: false, choice: "off" } } });
+  });
+  await page.getByRole("button", { name: "Connect a calendar" }).waitFor();
+  await fits(page);
+  await mode(page, "Meetings");
+  await page.evaluate(() => window.shellTest.patch({ shown: 1 }));
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.getByRole("button", { name: "Use dark theme" }).click();
+  await shot(page, "desk-dark");
+  await page.close();
+
+  /* ---------- phone ---------- */
+  const context = await browser.newContext({ viewport: { width: 390, height: 820 }, hasTouch: true, isMobile: true, colorScheme: "dark" });
+  const phone = await context.newPage();
+  phone.setDefaultTimeout(5000);
+  phone.on("pageerror", (error) => errors.push(error.message));
+  await phone.route("**/src/api.ts", (route) => route.fulfill({ contentType: "application/javascript",
+    body: mockApi.replace("mobile: false", "mobile: true").replace("shortcuts: 'own'", "shortcuts: 'external'")
+      .replace("choice: 'file', configured: true", "choice: 'off', configured: false") }));
+  await phone.goto(server.resolvedUrls.local[0]);
+  await phone.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
+  const touch = await context.newCDPSession(phone);
+  const swipe = async (from, to, y = 400, dy = 0) => {
+    const at = (x, y) => [{ x, y }];
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from, y) });
+    for (let step = 1; step <= 6; step++) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(from + ((to - from) * step) / 6, y + (dy * step) / 6) });
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const back = () => phone.evaluate(() => window.__mondayBack());
+  const list = phone.getByRole("complementary", { name: "Meetings" });
+  const said = phone.getByRole("complementary", { name: "Transcript" });
+  const myNotes = phone.getByRole("textbox", { name: "My notes" });
+  await shot(phone, "phone-note");
+  await fits(phone);
+
+  // Swiping right opens the left drawer, and left the right one. Up and down only scrolls.
+  await swipe(120, 320);
+  await list.waitFor();
+  assert.ok(await focused(phone.getByRole("button", { name: "Close Meetings" })));
+  await shot(phone, "phone-drawer");
+  // The drawer carries the logo and the theme, which the phone's ribbon has no room for.
+  await list.getByText("Monday", { exact: true }).waitFor();
+  await list.getByRole("button", { name: "Use light theme" }).click();
+  assert.equal(await phone.evaluate(() => document.documentElement.dataset.theme), "light");
+  await list.getByRole("button", { name: "Use dark theme" }).click();
+  await swipe(300, 80);
+  await list.waitFor({ state: "hidden" });
+  await swipe(300, 80);
+  await said.waitFor();
+  await shot(phone, "phone-transcript");
+  assert.equal(await back(), true);
+  await said.waitFor({ state: "hidden" });
+  await swipe(200, 260, 200, 300);
+  assert.equal(await list.isVisible(), false);
+
+  // Back from a link restores the meeting, open panel, and playback position paused.
+  await phone.evaluate(() => window.shellTest.patch({ playhead: { meeting: 1, at: 895000, playing: true, example: null } }));
+  await phone.locator(".mh-people-btn").click();
+  const phoneSpeakers = phone.getByRole("complementary", { name: "Speakers" });
+  await phoneSpeakers.waitFor();
+  await phoneSpeakers.getByRole("button", { name: "Examples for Priya Shah" }).click();
+  await phoneSpeakers.getByRole("button", { name: /Meetings labelled Priya Shah/ }).click();
+  await phone.getByRole("heading", { name: "Priya Shah", exact: true }).waitFor();
+  assert.equal(await back(), true);
+  await phone.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
+  await phoneSpeakers.waitFor();
+  assert.deepEqual((await calls(phone, "seek")).at(-1), ["seek", 1, 895000, false]);
+  assert.equal(await back(), true);
+  await phoneSpeakers.waitFor({ state: "hidden" });
+
+  // Swiping on the playback slider or participant row does not open a drawer.
+  const scrub = await phone.locator(".player-bar .scrub").boundingBox();
+  await swipe(scrub.x + 10, scrub.x + scrub.width - 10, scrub.y + scrub.height / 2);
+  assert.equal(await list.isVisible(), false);
+  const peopleRow = await phone.locator(".mh-people").boundingBox();
+  await swipe(peopleRow.x + 10, peopleRow.x + 180, peopleRow.y + peopleRow.height / 2);
+  assert.equal(await list.isVisible(), false);
+  await phone.evaluate(() => window.shellTest.patch({ playhead: null }));
+
+  // Back from a meeting's source returns to the same place in the note.
+  const scroll = phone.locator(".note-scroll:visible");
+  await scroll.evaluate((el) => { el.scrollTop = 120; });
+  const before = await scroll.evaluate((el) => el.scrollTop);
+  await phone.getByRole("button", { name: "Show Meetings" }).click();
+  await list.waitFor();
+  await phone.locator(".scrim").click({ position: { x: 375, y: 400 } });
+  await list.waitFor({ state: "hidden" });
+  assert.equal(await scroll.evaluate((el) => el.scrollTop), before);
+
+  // The transcript can sit below the note, which then stays usable.
+  await phone.locator(".main-col:visible").getByRole("button", { name: /Transcript/ }).click();
+  await phone.getByRole("button", { name: "Show below the note" }).click();
+  const [above, below] = [await scroll.boundingBox(), await said.boundingBox()];
+  assert.ok(below.y >= above.y + above.height - 1, "The transcript is below the note");
+  await shot(phone, "phone-below");
+  await phone.getByRole("button", { name: "Show beside the note" }).click();
+  await back();
+
+  // Typing swaps the modes for formatting, swipes are left to the text, and formatting can be undone.
+  await myNotes.click();
+  const tools = phone.getByRole("toolbar", { name: "Formatting" });
+  await tools.waitFor();
+  assert.equal(await phone.getByRole("tablist", { name: "Modes" }).isVisible(), false);
+  await shot(phone, "phone-typing");
+  await swipe(120, 320, 300);
+  assert.equal(await list.isVisible(), false);
+  const text = await myNotes.inputValue();
+  await tools.getByRole("button", { name: "Task" }).click();
+  assert.equal(await myNotes.inputValue(), `- [ ] ${text}`);
+  assert.ok(await focused(myNotes));
+  await phone.keyboard.press("Control+z");
+  assert.equal(await myNotes.inputValue(), text);
+  await tools.getByRole("button", { name: "Done" }).click();
+  await tools.waitFor({ state: "hidden" });
+
+  // Every control in the bars is big enough to touch.
+  for (const button of await phone.locator(".mainbar button:visible, .ribbon button:visible, .note-acts button:visible").all()) {
+    const size = await button.boundingBox();
+    assert.ok(size.width >= 44 && size.height >= 44, `${await button.innerText()} is ${size.width}×${size.height}`);
+  }
+
+  // Settings: the list, a category, and Back one step at a time.
+  await phone.getByRole("button", { name: "Show Meetings" }).click();
+  await list.getByRole("button", { name: "Settings" }).click();
+  const options = phone.getByRole("dialog");
+  await options.getByRole("button", { name: "Reading", exact: true }).waitFor();
+  await shot(phone, "phone-settings");
+  await options.getByRole("button", { name: "Reading", exact: true }).click();
+  await options.getByRole("heading", { name: "Reading", exact: true }).waitFor();
+  await shot(phone, "phone-settings-reading");
+  assert.equal(await back(), true);
+  await options.getByRole("textbox", { name: "Search settings" }).waitFor();
+  assert.ok(await focused(options.getByRole("button", { name: "Reading", exact: true })));
+  await options.getByRole("button", { name: "Recording", exact: true }).click();
+  await options.getByRole("heading", { name: "Recording", exact: true }).waitFor();
+  await swipe(120, 320);
+  await options.getByRole("textbox", { name: "Search settings" }).waitFor();
+  assert.equal(await back(), true);
+  await options.waitFor({ state: "detached" });
+  if (await list.isVisible()) await back();
+  assert.equal(await back(), false);
+
+  for (const name of ["Dictation", "People", "Calendar"]) { await mode(phone, name); await fits(phone); await shot(phone, `phone-${name.toLowerCase()}`); }
+  // A phone has no calendar feed, so its days list the meetings recorded on them.
+  const yesterday = phone.getByRole("button", { name: "Previous day" });
+  for (let day = 0; day < 3 && !(await phone.getByRole("button", { name: /Product planning/ }).isVisible()); day++) await yesterday.click();
+  await phone.getByRole("button", { name: /Product planning/ }).click();
+  await phone.getByRole("heading", { name: "Product planning", exact: true }).waitFor();
+  assert.equal(await back(), true);
+  await phone.getByRole("button", { name: "Previous day" }).waitFor();
+  await mode(phone, "Dictation");
+  assert.equal(await phone.getByRole("button", { name: "Start dictation" }).count(), 0, "A phone does not offer dictation");
+  await phone.getByRole("button", { name: "Show Recent dictations" }).click();
+  await phone.getByRole("complementary", { name: "Recent dictations" }).getByText("needs Monday on a computer").waitFor();
+  assert.equal(await phone.getByRole("complementary", { name: "Recent dictations" }).getByRole("button", { name: "Clear" }).count(), 0);
+  await back();
+  await mode(phone, "Meetings");
+  await phone.evaluate(() => window.shellTest.patch({ shown: 1 }));
+  await phone.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
+
+  // The recording can be paused over an open drawer and in Settings.
+  await phone.evaluate(() => window.shellTest.patch({ recording: { meeting: 2, recorded: 724000, paused: false, remind: false, calendarEventId: null } }));
+  await phone.getByRole("button", { name: "Show Meetings" }).click();
+  const phoneStrip = phone.locator(".recstrip");
+  await phoneStrip.getByRole("button", { name: "Pause" }).click();
+  await phoneStrip.getByRole("button", { name: "Resume" }).waitFor();
+  await phone.setViewportSize({ width: 320, height: 700 });
+  const stop = await phoneStrip.getByRole("button", { name: "Stop" }).boundingBox();
+  assert.ok(stop.x + stop.width <= 320, "Stop fits on the smallest phone");
+  await shot(phone, "phone-recording");
+  await fits(phone);
+  await phone.setViewportSize({ width: 390, height: 820 });
+  await list.getByRole("button", { name: "Settings" }).click();
+  await options.getByRole("button", { name: "Resume" }).click();
+  await options.getByText(/Recording · 0:12:/).waitFor();
+  await shot(phone, "phone-recording-settings");
+  await options.getByRole("button", { name: "Close", exact: true }).click();
+  await phone.evaluate(() => window.shellTest.patch({ recording: null }));
+  if (await list.isVisible()) await back();
+
+  // Sideways, the transcript opens beside the note and covers none of it.
+  await phone.setViewportSize({ width: 820, height: 390 });
+  await phone.locator(".main-col:visible").getByRole("button", { name: /Transcript/ }).click();
+  await said.waitFor();
+  const [left, right] = [await scroll.boundingBox(), await said.boundingBox()];
+  assert.ok(right.x >= left.x + left.width - 1, "The transcript is beside the note");
+  await fits(phone);
+  await shot(phone, "phone-sideways");
+  await context.close();
+
+  assert.deepEqual(errors, []);
+  console.log("Shell UI passed: modes kept, notes with undo, prepared draft, panels moved and kept, settings search, compact areas, and the phone's drawers, swipes, Back, formatting and settings.");
+} finally {
+  await browser?.close();
+  await server.close();
+}

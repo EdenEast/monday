@@ -325,6 +325,10 @@ pub enum Command {
         note: NoteId,
         text: String,
     },
+    /// The person finished typing their own notes, which the store already
+    /// has. Saving each pause in typing sends nothing; this one lets the
+    /// meeting's Obsidian note follow.
+    MyNotesTyped(MeetingId),
     /// Listens to the microphone for dictation. Works while a meeting
     /// records too (#64). Its outcome arrives as [`Event::Dictation`].
     StartDictation,
@@ -1164,6 +1168,10 @@ impl EngineThread {
             }
             Command::EditNote { note, text } => {
                 let meeting = self.store.edit_note(note, &text)?;
+                self.emit(Event::MeetingChanged { meeting });
+                Ok(())
+            }
+            Command::MyNotesTyped(meeting) => {
                 self.emit(Event::MeetingChanged { meeting });
                 Ok(())
             }

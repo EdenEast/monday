@@ -1,5 +1,5 @@
 //! Search: which meetings a [`Query`] finds, and where its words are in
-//! their transcripts and notes.
+//! their transcripts, notes and the person's own notes.
 
 use std::time::Duration;
 
@@ -14,7 +14,8 @@ use crate::search::Query;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub meeting: MeetingId,
-    /// Transcript lines in time order, then notes in their order.
+    /// Transcript lines in time order, then notes in their order, then the
+    /// person's own notes.
     pub hits: Vec<SearchHit>,
 }
 
@@ -30,6 +31,8 @@ pub struct SearchHit {
 pub enum Place {
     Line { segment: SegmentId, start: Duration },
     Note(NoteId),
+    /// What the person typed about the meeting.
+    MyNotes,
 }
 
 /// SQL conditions on meetings `m`, with their values in order.
@@ -91,9 +94,9 @@ impl Store {
     ///
     /// Without words to find, every meeting its filters keep matches,
     /// newest first. With them, a meeting matches if its title holds every
-    /// term or a line or note does. Meetings found by title come first,
-    /// newest first, then the rest by their best match. Reads at most
-    /// `limit` lines and `limit` notes.
+    /// term, or a line, a note or the person's own notes do. Meetings found
+    /// by title come first, newest first, then the rest by their best match.
+    /// Reads at most `limit` of each kind.
     pub fn find(&self, query: &Query, limit: usize) -> Result<Vec<Found>> {
         let mut meetings = Filter::meetings(query);
         let mut lines = Filter::meetings(query);
@@ -155,13 +158,15 @@ impl Store {
             entry.hits.sort_by_key(|hit| match hit.place {
                 Place::Line { start, segment } => (0, start, segment.get()),
                 Place::Note(note) => (1, Duration::ZERO, note.get()),
+                Place::MyNotes => (2, Duration::ZERO, 0),
             });
         }
         Ok(found)
     }
 
-    /// Lines that `lines` keeps and notes, best first, with their BM25
-    /// rank (lowest best) and meeting. At most `limit` of each.
+    /// Lines that `lines` keeps, notes and the person's own notes, best
+    /// first, with their BM25 rank (lowest best) and meeting. At most
+    /// `limit` of each.
     fn ranked_hits(
         &self,
         query: &Query,
@@ -170,7 +175,7 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<(f64, MeetingId, SearchHit)>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        // Ranks from both tables are BM25 scores, lowest best.
+        // Ranks from every table are BM25 scores, lowest best.
         let mut ranked = Vec::new();
         let values = |filter: &Filter| {
             let mut values = vec![Value::from(fts.to_owned())];
@@ -202,7 +207,8 @@ impl Store {
             ))
         })?;
         ranked.extend(collect(rows)?);
-        // Notes have no speaker, so a speaker filter leaves them out.
+        // Neither kind of note has a speaker, so a speaker filter leaves
+        // both out.
         if query.speaker.is_none() {
             let notes = Filter::meetings(query);
             let mut stmt = self.conn.prepare(&format!(
@@ -222,6 +228,25 @@ impl Store {
                     SearchHit {
                         place: Place::Note(row.get(2)?),
                         snippet: row.get(3)?,
+                    },
+                ))
+            })?;
+            ranked.extend(collect(rows)?);
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT rank, m.id, snippet(my_notes_fts, 0, '[', ']', '…', 12)
+                 FROM my_notes_fts
+                 JOIN meetings m ON m.id = my_notes_fts.rowid
+                 WHERE my_notes_fts MATCH ? AND {}
+                 ORDER BY rank LIMIT ?",
+                notes.sql
+            ))?;
+            let rows = stmt.query_map(params_from_iter(values(&notes)), |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    SearchHit {
+                        place: Place::MyNotes,
+                        snippet: row.get(2)?,
                     },
                 ))
             })?;

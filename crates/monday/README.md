@@ -26,9 +26,12 @@ npm.cmd run tauri -- dev
 - **Settings → Recording** turns on a chime when a recording starts and stops, and the reminder to let people know you're recording. The chime plays before capture starts and after it stops, so the recording leaves it out.
 - `Ctrl+Alt+R` starts and stops a recording and `Ctrl+Alt+P` pauses it. Change them in Settings.
 - Choose Ollama, Claude or Codex in **Settings → Meeting notes**. Open a completed meeting to write a summary, decisions and action items from its transcript. Ollama running on this device can also write notes automatically.
-- Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one in a meeting's notes panel.
+- Edit the prompts in **Settings → Note templates**, or add your own. Pick the default there, or another one under a meeting's notes.
 - Press ▶ on a line to listen from there. The line being heard is highlighted and the transcript follows. That opens the player below, which pauses, seeks and sets the playback speed. The speed is remembered. ✕ closes the player.
-- Use **Show notes** or **Hide notes** in the meeting header to toggle the right panel. Drag its left edge or focus the divider and use the arrow keys to resize it.
+- **New** prepares a meeting: give it a title and write down what to bring. Both move into the meeting when you start recording.
+- **My notes** are yours to type before, during and after a meeting. They are saved as you type, and writing notes with a model never changes them. Search, full exports and Obsidian include them; Copy recap leaves them out.
+- The buttons at the top corners hide the sidebars. Drag the right one's left edge, or focus the divider and use the arrow keys, to resize it. Drag **Transcript** or **Speakers** by its header, or use its **⋯** menu, to move it to the other side.
+- On a phone, swipe right for the list and left for the transcript, or use the buttons.
 - On a phone, a meeting's **⋯** menu shares it through Android's share sheet: **Share notes and transcript** sends one Markdown file, and **Share with recordings** adds the recording, as `<meeting> mic.opus`. Send them to mail, chat, a cloud drive or another app.
 - Search finds titles, transcripts and notes. A word matches words that start with it, and `"a phrase"` matches whole words in order. Filter with `tag:acme`, `speaker:ada` (`me` is you), `from:2026-03` and `to:2026-03-31`. Matches are marked in the transcript and the notes.
 - Tag a meeting with a project or client under its title, or right-click it in the list (long-press on a phone). Tags appear under the search field; pick one to show only its meetings, as with a folder. It combines with a search.
@@ -40,7 +43,7 @@ npm.cmd run tauri -- dev
 - Linux app detection uses `hyprctl` on Hyprland, `swaymsg` on Sway, `niri` on Niri and `kdotool` on KDE. These tools must be on Monday's PATH. Builds made in the Nix development shell retain the full path to `kdotool`, so KDE detection also works when launched outside that shell. Desktops that hide the focused app, including stock GNOME Wayland, use the default paste mode. Missing tools, failed queries and queries that take longer than 500 ms also use the default.
 - **Settings → Models** downloads, switches and deletes every model in one place: the speech models and S1-mini.
 - **Settings → Words** fixes names and jargon the model gets wrong, such as "cube ernetes" for Kubernetes, in meetings and dictation. Snippets, below them, turn a phrase such as "insert my address" into longer text when you dictate. A meeting transcribed before a word was added offers **Update transcript**.
-- The **Dictation** tab at the top lists your last 10 dictations, in memory only, with Copy. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
+- The **Dictation** mode lists your last 10 dictations, in memory only, with Copy. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
 - Windows does not let Monday paste into an app run as administrator. The text then stays on the clipboard, and the overlay says so.
 
 ## Run it without your meetings
@@ -79,6 +82,7 @@ It is not a member of the root Cargo workspace, so building the rest of Monday n
 ```powershell
 npm.cmd run build        # type-checks the page
 npm.cmd run test:import  # UI import lifecycle checks, using Edge or Playwright Chromium
+npm.cmd run test:shell   # modes, notes, panels, phone drawers and Settings
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

@@ -41,6 +41,10 @@ export const api = {
     invoke<string>("save_template", { template, name, prompt }),
   deleteTemplate: (template: string) => invoke<void>("delete_template", { template }),
   renameMeeting: (meeting: number, title: string) => invoke<void>("rename_meeting", { meeting, title }),
+  /** Saves what the person typed about a meeting. Resolves once it is stored. */
+  saveMyNotes: (meeting: number, text: string) => invoke<void>("save_my_notes", { meeting, text }),
+  /** The person left their notes after typing, so the meeting's Obsidian note can follow. */
+  myNotesTyped: (meeting: number) => invoke<void>("my_notes_typed", { meeting }),
   tagMeeting: (meeting: number, tag: string) => invoke<void>("tag_meeting", { meeting, tag }),
   untagMeeting: (meeting: number, tag: string) => invoke<void>("untag_meeting", { meeting, tag }),
   renameSpeaker: (speaker: number, name: string) => invoke<void>("rename_speaker", { speaker, name }),
@@ -82,6 +86,12 @@ export const api = {
   retryImport: () => invoke<void>("retry_import"),
   dismissImport: () => invoke<void>("dismiss_import"),
   dismissProblems: () => invoke<void>("dismiss_problems"),
+  /** Starts a hands-free dictation. Its text is typed where the cursor is. Desktop only. */
+  startDictation: () => invoke<void>("start_dictation"),
+  /** Stops listening and types what was said. */
+  finishDictation: () => invoke<void>("finish_dictation"),
+  /** Stops a dictation or command and types nothing. */
+  cancelDictation: () => invoke<void>("cancel_dictation"),
   /** Forgets the recent dictations. */
   clearDictations: () => invoke<void>("clear_dictations"),
   /** Applications with open windows, to suggest for per-app paste overrides. */
@@ -114,13 +124,13 @@ export const api = {
   chooseExportFolder: () => invoke<void>("choose_export_folder"),
   chooseCalendarFile: () => invoke<void>("choose_calendar_file"),
   refreshCalendar: () => invoke<number>("refresh_calendar"),
-  /** Lists expanded calendar events overlapping `startMs..endMs` (UTC ms). */
   /** Makes the event's Obsidian note, or opens it. The outcome arrives as an overview. */
   prepObsidianNote: (eventId: string) => invoke<void>("prep_obsidian_note", { eventId }),
   /** Writes the meeting into its Obsidian note and opens it. */
   sendToObsidian: (meeting: number) => invoke<void>("send_to_obsidian", { meeting }),
   /** The Obsidian vault's templates, for Settings. */
   obsidianTemplates: () => invoke<string[]>("obsidian_templates"),
+  /** Lists expanded calendar events overlapping `startMs..endMs` (UTC ms). */
   calendarEvents: (startMs: number, endMs: number) =>
     invoke<CalendarListing>("calendar_events", { startMs, endMs }),
   captureShortcut: (which: ShortcutName | null) => invoke<void>("capture_shortcut", { which }),

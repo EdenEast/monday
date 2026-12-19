@@ -602,6 +602,7 @@ mod tests {
             speakers: &speakers,
             pauses: &[],
             notes: None,
+            my_notes: "",
         };
         assert_eq!(
             expand(

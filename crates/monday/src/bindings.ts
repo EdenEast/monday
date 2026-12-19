@@ -92,6 +92,10 @@ givenTitle: string | null, paused: number,
  */
 end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, 
 /**
+ * What the person typed, apart from the written notes.
+ */
+myNotes: string, 
+/**
  * Lines the word list would now write differently, because it changed
  * since they were stored.
  */
@@ -159,7 +163,7 @@ export type FoundMeeting = { meeting: number,
  */
 hits: Array<Hit>, 
 /**
- * Snippets of matching notes, in their order.
+ * Snippets of matching notes, in their order, then of the person's own.
  */
 notes: Array<string>, };
 
@@ -217,6 +221,21 @@ export type ImportState = { "kind": "transcribing", progress: number, } | { "kin
 export type Labelled = { id: number, name: string, };
 
 export type LineVoice = { "kind": "me" } | { "kind": "remote", speaker: number | null, };
+
+/**
+ * The dictation under way, as Monday's own window shows it.
+ */
+export type LiveDictation = { phase: LivePhase, 
+/**
+ * Command mode: what is said changes the selected text.
+ */
+command: boolean, 
+/**
+ * Cancelling still keeps the text out.
+ */
+canCancel: boolean, };
+
+export type LivePhase = "listening" | "writing";
 
 export type MeetingItem = { id: number, title: string, 
 /**
@@ -408,7 +427,11 @@ playhead: Playhead | null, settings: Settings, writingNotes: number[], notesFail
 /**
  * Recent dictations, newest first. Kept in memory only.
  */
-dictations: Array<Dictated>, };
+dictations: Array<Dictated>, 
+/**
+ * The dictation or command under way.
+ */
+dictating: LiveDictation | null, };
 
 /**
  * What downloads as one: a speech model with the files every speech model

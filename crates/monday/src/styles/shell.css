@@ -1,0 +1,475 @@
+/* ---------- the shell: ribbon, modes, sidebars and panels (V13) ----------
+   `App.tsx` picks the layout. `data-layout` is wide, compact or phone, and
+   `data-pane` is the one area a compact or phone window shows. */
+.shell {
+  height: 100dvh;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg2);
+}
+.sp { flex: 1; }
+.ribbon {
+  flex: none;
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 4px 10px;
+  background: var(--rib);
+  border-right: 1px solid var(--ln);
+  color: var(--t2);
+}
+.ribbon > [data-toggles] {
+  margin-bottom: 9px;
+  position: relative;
+}
+.ribbon > [data-toggles]::after {
+  content: "";
+  position: absolute;
+  bottom: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 23px;
+  border-bottom: 1px solid var(--ln);
+}
+.modes { display: flex; flex-direction: column; gap: 5px; }
+.mode-tab {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rc);
+  background: transparent;
+  color: var(--t2);
+}
+.mode-tab:hover { background: var(--sunk); color: var(--t); }
+.mode-tab[aria-selected="true"] { background: var(--acs); color: var(--ac); }
+.mode-icon { display: grid; place-items: center; }
+.ribbon .mark { width: 22px; height: 22px; margin-top: 6px; }
+
+.stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Library | main | right panel. A left panel takes the library's lower half. */
+.mode {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+}
+.library {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  width: clamp(232px, 23vw, 300px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+  border-right: 1px solid var(--ln);
+}
+.mode:not([data-left]) > .library { display: none; }
+.mode[data-left-panel] > .library { grid-row: 1 / 3; }
+.mainbar { grid-column: 2; grid-row: 1; }
+.main-col {
+  grid-column: 2;
+  grid-row: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg2);
+}
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--side);
+}
+.panel[data-side="left"] {
+  grid-column: 1;
+  grid-row: 3;
+  width: clamp(232px, 23vw, 300px);
+  border-top: 1px solid var(--ln);
+  border-right: 1px solid var(--ln);
+}
+.panel[data-side="right"] {
+  grid-column: 3;
+  grid-row: 1 / -1;
+  width: var(--right);
+  border-left: 1px solid var(--ln);
+}
+
+/* ---------- bars and headings (V13 strip & context header) ---------- */
+.mainbar, .side-head, .panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  min-width: 0;
+  padding: 0 8px 0 16px;
+}
+.mainbar { border-bottom: 1px solid var(--ln); background: var(--bg2); }
+.mainbar .btn { height: 30px; font-size: 13px; padding: 0 8px; }
+.mainbar .btn.idle { color: var(--t2); }
+.mainbar .btn.idle:hover:not(:disabled) { color: var(--t); }
+.mainbar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--t2);
+}
+.back-btn { margin-left: -8px; padding: 0 10px 0 4px; gap: 3px; min-width: 0; color: var(--ac); }
+.rdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rec);
+  flex: none;
+}
+.btn.primary .rdot { width: 10px; height: 10px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85); }
+.side-head { height: 46px; }
+.side-head h2 { font: 600 15px/1.3 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-head .btn.ghost { height: 32px; padding: 0 8px; gap: 6px; font-size: 13.5px; }
+.side-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 53px;
+  padding: 0 10px 0 16px;
+  border-top: 1px solid var(--ln);
+  font-size: 13px;
+  color: var(--t2);
+}
+.side-foot span { min-width: 0; overflow-wrap: anywhere; }
+.side-foot .btn { height: 30px; padding: 0 8px; font-size: 13px; }
+
+.drawer-foot { flex: none; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 4px 8px 4px 16px; border-top: 1px solid var(--ln); font-size: 14px; }
+.drawer-foot .mark { width: 22px; height: 22px; }
+
+.panel-head {
+  padding: 4px 6px 0;
+  height: 44px;
+  border-bottom: 1px solid var(--ln);
+  background: var(--side);
+}
+.panel-head[data-drag] { cursor: grab; touch-action: none; user-select: none; }
+.panel-head[data-drag]:active { cursor: grabbing; }
+.panel-tab {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: var(--t2);
+  font: 500 13.5px var(--sans);
+  white-space: nowrap;
+}
+.panel-tab:hover { color: var(--t); background: var(--sunk); }
+.panel-tab[aria-pressed="true"] {
+  background: var(--bg2);
+  color: var(--t);
+  box-shadow: inset 0 2px var(--ac);
+}
+.panel-tab .n { font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.panel-about {
+  flex: none;
+  padding: 12px 16px 2px;
+  font-size: 13px;
+  color: var(--t2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 53px;
+  padding: 0 16px;
+  border-top: 1px solid var(--ln);
+  font-size: 13px;
+  color: var(--t2);
+}
+.panel-resizer {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panel-resizer::before { content: ""; position: absolute; inset: 0 auto 0 3px; width: 2px; }
+.panel-resizer:hover::before, .panel-resizer:focus-visible::before { background: var(--ac); }
+/* Where a dragged panel will land. */
+.drop-side {
+  position: fixed;
+  z-index: 30;
+  inset: 0 auto 0 0;
+  width: 50vw;
+  border: 2px dashed var(--ac);
+  background: color-mix(in srgb, var(--acs) 75%, transparent);
+  pointer-events: none;
+}
+.drop-side[data-side="right"] { inset: 0 0 0 auto; }
+
+/* ---------- the note (V13 calm document layout) ---------- */
+.note-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.note-doc {
+  width: min(100%, 800px);
+  margin: 0 auto;
+  padding: 36px clamp(24px, 4vw, 64px) 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.note-doc h2 { font: 600 19px/1.3 var(--sans); color: var(--t); }
+.doc-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.doc-head h1 { font: 600 30px/1.2 var(--sans); letter-spacing: -.02em; }
+.lead { font-size: 15.5px; line-height: 1.6; color: var(--t2); }
+.my-notes { display: grid; gap: 6px; margin-top: 4px; }
+.my-notes-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.my-notes-head .my-notes-edit { width: 28px; height: 28px; color: var(--t2); }
+.my-notes-head .btn { height: 30px; font-size: 13px; margin-left: auto; }
+.note-box {
+  display: block;
+  width: calc(100% + 12px);
+  min-height: 75px;
+  margin: 0;
+  margin-inline: -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--t);
+  font: var(--read-size)/var(--read-leading) var(--read-font);
+  max-width: calc(var(--read-measure) + 12px);
+  field-sizing: content;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+}
+.note-box:hover { background: var(--side); }
+.note-box:focus { background: transparent; box-shadow: inset 0 0 0 1px var(--ac); }
+.note-box::placeholder, .title::placeholder { color: var(--t2); opacity: 1; }
+.format-bar { display: none; }
+.note-acts { flex: none; display: flex; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--ln); }
+
+/* ---------- preparing a meeting ---------- */
+.prepare-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.btn.big { height: 40px; padding: 0 16px; font-size: 14.5px; font-weight: 500; }
+.prepare-keys { font-size: 13px; color: var(--t2); }
+.checks { display: grid; border-top: 1px solid var(--ln); }
+.check {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 54px;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--ln);
+  background: transparent;
+  color: var(--t);
+  text-align: left;
+  border-radius: 0;
+}
+.check:hover { background: var(--side); }
+.check strong, .check small { display: block; }
+.check strong { font-weight: 600; }
+.check small { font-size: 13px; color: var(--t2); overflow-wrap: anywhere; }
+.check em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--t2); }
+.check em.ok { color: var(--ok); }
+
+.swipe-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 12px 0 20px;
+  background: transparent;
+  color: var(--t2);
+  font-size: 13.5px;
+}
+
+/* ---------- compact: one area at a time ---------- */
+.shell[data-layout="compact"] .mode { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.shell[data-layout="compact"] .mode > * { grid-column: 1; grid-row: 2; }
+.shell[data-layout="compact"] .mode > .mainbar { grid-row: 1; }
+.shell[data-layout="compact"] .library { width: auto; border: 0; }
+.shell[data-layout="compact"]:not([data-pane="list"]) .library,
+.shell[data-layout="compact"]:not([data-pane="main"]) .main-col { display: none; }
+.shell[data-layout="compact"][data-pane="list"] .library { display: flex; }
+.shell[data-layout="compact"] .mainbar { padding-left: 8px; }
+.shell[data-layout="compact"] .panel-head { display: none; }
+.areas { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+
+/* ---------- phone: modes along the bottom, sidebars as drawers (V13) ---------- */
+.shell[data-layout="phone"] {
+  flex-direction: column-reverse;
+  .stage, .stage :is(.note-scroll, .library-scroll, .transcript, .spks, .person-scroll, .cal-agenda-scroll, .cal-side) { touch-action: pan-y pinch-zoom; }
+  .more { display: none; }
+
+  .ribbon {
+    width: auto;
+    height: 56px;
+    padding: 0 4px;
+    border: 0;
+    border-top: 1px solid var(--ln);
+    background: var(--bg2);
+  }
+  .modes { flex: 1; width: 100%; padding: 0; gap: 0; flex-direction: row; border: 0; }
+  .mode-tab {
+    flex: 1;
+    width: auto;
+    height: 100%;
+    align-content: center;
+    gap: 2px;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .mode-tab[aria-selected="true"] { background: transparent; color: var(--ac); font-weight: 600; }
+  .mode-tab[aria-selected="true"] .mode-icon { background: var(--acs); }
+  .mode-icon { width: 46px; height: 26px; border-radius: 13px; }
+
+  .mode { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .mainbar, .main-col { grid-column: 1; }
+  .main-col { grid-row: 2; }
+  .mainbar { height: 48px; padding: 0 4px; border-bottom: 0; }
+  .mainbar-title { font-size: 14px; }
+  .side-head, .panel-head { height: 52px; padding: 0 4px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .mainbar .btn, .side-head .btn, .side-foot .btn { height: 44px; }
+  .mainbar .btn.idle { width: 44px; padding: 0; border-color: transparent; }
+  .mainbar .btn.idle .rdot { width: 12px; height: 12px; }
+  .back-btn { margin: 0; }
+  .panel-tab { height: 44px; }
+  .panel-about, .panel-foot { display: none; }
+
+  .library, .panel { position: fixed; z-index: 10; inset: 0 auto 0 0; border: 0; box-shadow: 4px 0 24px rgba(0, 0, 0, .4); }
+  .library {
+    display: flex;
+    width: min(340px, 87vw);
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition: transform 160ms ease, visibility 0s 160ms;
+  }
+  &[data-pane="list"] .library { visibility: visible; transform: none; transition: transform 160ms ease; }
+  .panel { inset: 0 0 0 auto; width: min(340px, 92vw); box-shadow: -4px 0 24px rgba(0, 0, 0, .4); animation: drawer-in 160ms ease; }
+  /* The recording controls stay in reach above an open drawer. */
+  .recstrip { position: relative; z-index: 11; }
+  .stage:has(.recstrip) :is(.library, .panel) { position: absolute; }
+  .scrim { position: fixed; inset: 0; z-index: 9; background: rgba(0, 0, 0, .55); }
+
+  .panel[data-below] {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    grid-column: 1;
+    grid-row: 3;
+    width: auto;
+    height: 46dvh;
+    border-top: 1px solid var(--ln);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, .25);
+    animation: none;
+  }
+
+  .note-doc { padding: 10px 20px 32px; gap: 16px; }
+  .note-acts { padding: 6px 12px; }
+  .note-acts .btn { flex: 1; height: 44px; border-radius: 22px; background: var(--side); border: 0; }
+  .doc-head h1 { font-size: 27px; }
+  .meeting, .live-link, .person-row { min-height: 46px; }
+  .search { height: 44px; }
+  .tag-chip { min-height: 36px; padding-inline: 11px; }
+  .checks .check { min-height: 60px; }
+  .tag-filter { max-height: 124px; }
+
+  /* Typing: the formatting bar takes the place of the modes. */
+  &:has(.note-box:focus) .ribbon, &:has(.note-box:focus) :is(.note-acts, .player-shell) { display: none; }
+  &:has(.note-box:focus) .stage { padding-bottom: 52px; }
+  .note-box:focus + .format-bar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 12;
+    height: 52px;
+    display: flex;
+    background: var(--bg2);
+    border-top: 1px solid var(--ln);
+  }
+  .format-bar button {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 1px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--t);
+    font-size: 12px;
+  }
+  .format-bar .done { color: var(--ac); font-size: 14px; font-weight: 600; }
+}
+@keyframes drawer-in { from { transform: translateX(100%); } }
+
+/* Sideways there is little height, and room for a panel beside the note. */
+.shell[data-sideways] {
+  .ribbon { height: 44px; }
+  .mode-tab { display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .mode-icon { width: 34px; }
+  .mode { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+  .mainbar, .side-head, .panel-head { height: 44px; }
+  .panel-tab { height: 40px; }
+  .panel {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    grid-column: 2;
+    grid-row: 1 / -1;
+    width: 46vw;
+    border-left: 1px solid var(--ln);
+    box-shadow: none;
+    animation: none;
+  }
+  .stage:has(.recstrip) .panel { position: relative; }
+  .note-doc { padding-top: 12px; }
+  .player-bar { display: flex; gap: 8px; padding: 2px 12px; }
+  .player-bar .scrub { margin: 0; }
+  .player-end { display: none; }
+}
+
+.mode-label {
+  .shell:not([data-layout="phone"]) & {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

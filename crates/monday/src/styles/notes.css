@@ -1,153 +1,23 @@
-/* ---------- notes side panel (Ledger side surface) ---------- */
-.notes-dock {
-  flex: none;
-  display: flex;
-  min-height: 0;
-  background: var(--side);
-}
-.notes-dock[hidden] { display: none; }
-.side-dock-inner, .side-tab-content {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--side);
-}
-.side-tabs {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 16px 14px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  border-bottom: 1px solid var(--ln);
-}
-.side-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  padding: 6px 12px;
-  border-radius: var(--rc);
-  font: 500 14px var(--sans);
-  color: var(--t2);
-  white-space: nowrap;
-}
-.side-tab .n {
-  font-size: 12px;
-  color: var(--t2);
-  font-variant-numeric: tabular-nums;
-}
-.notes-resizer {
-  flex: none;
-  cursor: col-resize;
-  position: relative;
-  touch-action: none;
-  background: var(--side);
-}
-.notes-resizer::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 1px;
-  background: var(--ln);
-}
-.notes-resizer:hover::before,
-.notes-resizer:focus-visible::before {
-  width: 2px;
-  background: var(--ac);
-}
-.notes-panel {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--side);
-}
-.notes-tab-view {
-  flex: 1;
-  min-height: 0;
-  background: var(--side);
-}
-.notes-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 20px 16px 28px;
-  scrollbar-width: thin;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.notes-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.notes-head h2 {
-  font: 600 18px var(--serif);
-  color: var(--t);
-}
-.notes-head .sp { flex: 1; }
+/* ---------- written notes (V13 calm prose) ---------- */
+.written { display: grid; gap: 14px; }
 .notes-select {
-  height: 32px;
+  height: 28px;
   max-width: 150px;
   padding: 0 8px;
-  border: 1px solid var(--ctl);
+  border: 1px solid var(--ln);
   border-radius: var(--rc);
-  background: var(--bg2);
+  background: var(--side);
   color: var(--t);
-  font-size: 13px;
-}
-
-.ptabs-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--ln);
-  padding-bottom: 10px;
-}
-.ptabs {
-  display: flex;
-  gap: 4px;
-  flex: 1;
-}
-.ptabs button {
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--rc);
-  background: transparent;
-  color: var(--t2);
-  font: 500 13.5px var(--sans);
-}
-.ptabs button[aria-selected="true"] {
-  background: var(--bg2);
-  color: var(--t);
-  box-shadow: 0 0 0 1px var(--ln);
-}
-.ptabs b {
-  font-weight: 600;
-  color: var(--t2);
-  margin-left: 4px;
-  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
 }
 
 .notes-src {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
   color: var(--t2);
 }
-.notes-src .recap-copy { flex: none; margin-left: auto; }
-.notes-intro h3 { margin-bottom: 6px; font: 600 21px/1.2 var(--serif); }
-.notes-intro p { color: var(--t2); line-height: 1.6; }
 .notes-empty {
   font-size: 14px;
   color: var(--t2);
@@ -155,16 +25,16 @@
 .notes-tools {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .notes-tools-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px 10px;
   align-items: center;
 }
 .notes-tools p {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--t2);
 }
 .notes-error {
@@ -175,20 +45,12 @@
 .notes-content {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
-.notes-content section h3 {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font: 600 17px var(--serif);
+.notes-content section h2 {
+  font: 600 19px/1.3 var(--sans);
   color: var(--t);
-  margin-bottom: 6px;
-}
-.notes-content section h3 .n {
-  font: 500 12px var(--sans);
-  color: var(--t2);
-  font-variant-numeric: tabular-nums;
+  margin-bottom: 8px;
 }
 .notes-content p {
   font: var(--read-size)/var(--read-leading) var(--read-font);
@@ -196,64 +58,62 @@
   overflow-wrap: anywhere;
   color: var(--t);
 }
+.notes-content .summary-lead {
+  margin-top: 4px;
+}
 .notes-content ul {
   margin: 0;
-  padding-left: 18px;
+  padding-left: 22px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   font: var(--read-size)/var(--read-leading) var(--read-font);
   max-width: var(--read-measure);
   overflow-wrap: anywhere;
   color: var(--t);
 }
-.notes-content li.todo {
-  list-style: none;
-  margin-left: -18px;
-  padding-left: 24px;
-  position: relative;
+.notes-content li {
+  padding-left: 3px;
 }
-.notes-content li.todo::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 5px;
-  width: 15px;
-  height: 15px;
-  border: 1.5px solid var(--t2);
-  border-radius: 3px;
+.notes-content li::marker {
+  color: var(--t2);
 }
 .note-meta {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 4px;
-  font: 400 12px var(--sans);
-  color: var(--t2);
+  gap: 6px;
+  margin-left: 7px;
+  vertical-align: baseline;
 }
 .note-cite {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-}
-.note-owner {
-  font-weight: 600;
 }
 .note-source {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
-  padding: 1px 6px;
-  border: 1px solid var(--ln);
-  border-radius: var(--rc);
-  background: var(--bg2);
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   color: var(--ac);
-  font: 500 12px var(--sans);
+  font: 500 13.5px/1.3 var(--sans);
   font-variant-numeric: tabular-nums;
 }
+:root[data-colour-speaker-names="true"] .note-source-name {
+  color: var(--speaker-name, inherit);
+}
+.note-source-time {
+  font-size: 12px;
+  color: var(--t2);
+}
 .note-source:hover, .note-source.on {
-  border-color: var(--ac);
   background: var(--acs);
+}
+.note-source.on .note-source-time,
+.note-source:hover .note-source-time {
+  color: var(--ac);
 }
 
 /* ---------- search matches in side panel ---------- */
@@ -284,4 +144,7 @@
   display: block;
   font-weight: 600;
   margin-bottom: 2px;
+}
+:root[data-colour-speaker-names="true"] .hit-speaker {
+  color: var(--speaker-name, inherit);
 }

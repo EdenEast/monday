@@ -19,9 +19,11 @@ const meetings = [
 let overview = {
   seq: 1, revision: 1, shown: null, meetings, tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
-  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [],
+  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 100,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
+    obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandProvider: 'off' } }
 };
 const person = (name, count, last, speakers) => ({ name, meetings: count, last, speakers });
@@ -68,7 +70,7 @@ export const api = {
   detail: async (id) => ({ meeting: meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 2400000,
     speakers: [{ id: 12, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [] }],
     rows: [{ kind: 'line', id: 101, at: 859000, voice: { kind: 'remote', speaker: 12 }, name: 'Priya Shah', text: 'Recording works.', dictation: false }],
-    notes: null, staleLines: 0 }),
+    notes: null, myNotes: '', staleLines: 0 }),
   search: async () => ({ terms: [], meetings: [] }),
   select: async (meeting) => { calls.push(['select', meeting]); patch({ shown: meeting }); },
   stopPlayback: async () => {},
@@ -180,7 +182,7 @@ try {
   await page.getByRole("tab", { name: "Meetings", selected: true }).waitFor();
 
   // A named speaker in the meeting's Speakers panel links back to their People page.
-  await page.getByRole("tab", { name: /^Speakers/ }).click();
+  await page.getByRole("complementary", { name: "Transcript" }).getByRole("button", { name: /^Speakers/ }).click();
   await page.getByRole("button", { name: "Examples for Priya Shah" }).click();
   await page.getByRole("button", { name: "Meetings labelled Priya Shah (3)" }).click();
   await page.getByRole("tab", { name: "People", selected: true }).waitFor();
@@ -195,7 +197,7 @@ try {
   await page.getByRole("button", { name: /Speakers to name/ }).click();
   assert.equal(await page.locator(".meeting-list .meeting").count(), 5);
 
-  // Phone width: the list and a person take turns, with no sideways scroll.
+  // Phone width: the person, with the list in a drawer and no sideways scroll.
   await page.getByRole("tab", { name: "People" }).click();
   await page.setViewportSize({ width: 380, height: 760 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

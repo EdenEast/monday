@@ -1218,3 +1218,107 @@ fn rename_meeting_if_untitled_sets_once_and_keeps_manual_title() {
         Some("Weekly Standup")
     );
 }
+
+#[test]
+fn my_notes_survive_reopening_and_writing_the_notes_again() {
+    let (_dir, data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+    assert_eq!(store.my_notes(id).unwrap(), "");
+
+    store.set_my_notes(id, "- Ask about launch\n").unwrap();
+    store.set_my_notes(id, "- Ask about launch\n").unwrap();
+    drop(store);
+
+    let store = Store::open(&data).unwrap();
+    assert_eq!(store.my_notes(id).unwrap(), "- Ask about launch\n");
+
+    store.set_my_notes(id, " \n").unwrap();
+    assert_eq!(store.my_notes(id).unwrap(), "");
+    assert!(store.set_my_notes(MeetingId::new(999), "lost").is_err());
+}
+
+#[test]
+fn search_finds_my_notes_as_they_change() {
+    let (_dir, _data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+    store.set_my_notes(id, "Ask about the café").unwrap();
+    assert_eq!(search(&store, "cafe"), [(id, vec![Place::MyNotes])]);
+    assert_eq!(search(&store, "cafe speaker:me"), []);
+
+    store.set_my_notes(id, "Ask about the launch").unwrap();
+    assert_eq!(search(&store, "cafe"), []);
+    assert_eq!(search(&store, "launch"), [(id, vec![Place::MyNotes])]);
+
+    store.set_my_notes(id, "").unwrap();
+    assert_eq!(search(&store, "launch"), []);
+
+    store.set_my_notes(id, "Ask about the launch").unwrap();
+    store.delete_meeting(id).unwrap();
+    assert_eq!(search(&store, "launch"), []);
+}
+
+/// Takes a database back to the schema before my notes (`typed` false) or
+/// before searching them (`typed` true), as those builds left it.
+fn age_database(data: &DataDir, typed: bool) {
+    let conn = rusqlite::Connection::open(data.database()).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    conn.execute_batch(
+        "DROP TRIGGER my_notes_ai; DROP TRIGGER my_notes_ad; DROP TRIGGER my_notes_au;
+         DROP TABLE my_notes_fts;",
+    )
+    .unwrap();
+    if !typed {
+        conn.execute_batch("ALTER TABLE meetings DROP COLUMN my_notes;")
+            .unwrap();
+    }
+    conn.pragma_update(None, "user_version", version - if typed { 1 } else { 2 })
+        .unwrap();
+}
+
+#[test]
+fn an_older_database_gains_my_notes_and_keeps_its_meetings() {
+    for typed in [false, true] {
+        let (_dir, data, store) = open();
+        let id = store.create_meeting(at(1)).unwrap();
+        store.rename_meeting(id, Some("Standup")).unwrap();
+        store
+            .insert_segment(id, Source::Mic, Span::between(secs(0.0), secs(1.0)), "Budget.", &[])
+            .unwrap();
+        if typed {
+            store.set_my_notes(id, "Ask about launch").unwrap();
+        }
+        drop(store);
+        age_database(&data, typed);
+
+        let store = Store::open(&data).unwrap();
+        let meeting = store.meeting(id).unwrap().unwrap();
+        assert_eq!(meeting.title.as_deref(), Some("Standup"));
+        assert_eq!(store.transcript(id).unwrap().len(), 1);
+        assert_eq!(search(&store, "budget").len(), 1);
+        assert_eq!(search(&store, "launch").len(), usize::from(typed));
+
+        store.set_my_notes(id, "Ask about hiring").unwrap();
+        assert_eq!(search(&store, "hiring"), [(id, vec![Place::MyNotes])]);
+        assert_eq!(search(&store, "launch"), []);
+    }
+}
+
+#[test]
+fn a_database_from_a_newer_monday_is_refused_and_left_alone() {
+    let (_dir, data, store) = open();
+    store.create_meeting(at(1)).unwrap();
+    drop(store);
+    let conn = rusqlite::Connection::open(data.database()).unwrap();
+    conn.pragma_update(None, "user_version", 10_000).unwrap();
+    assert!(matches!(Store::open(&data), Err(StoreError::Invalid(_))));
+    let (version, meetings): (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version), count(*) FROM meetings",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((version, meetings), (10_000, 1));
+}

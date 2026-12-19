@@ -16,12 +16,16 @@
 //! ### Action items
 //! - [ ] Send Bob the draft
 //!
+//! > [!note] My notes
+//! > Ask about the launch
+//!
 //! > [!quote]- Transcript
 //! > **[0:00] Ada Lovelace:** Shall we start?
 //! <!-- monday:end mn-3f9c0a7e1b2d4c58/42 -->
 //! ```
 //!
-//! The transcript is left out when the user turned it off.
+//! The transcript is left out when the user turned it off, and My notes,
+//! what the user typed in Monday, when there is none.
 //!
 //! Text rules, this module's own (the Markdown export escapes `[[` and
 //! `- [ ]`, which this block needs):
@@ -29,6 +33,8 @@
 //!   a heading, or a line outside the transcript callout.
 //! - `<!--` and `-->` in meeting text lose their hyphens' meaning
 //!   (U+2010), so meeting text can never fake or end a marker.
+//! - My notes keep their lines and their Markdown, each line inside the
+//!   callout, so a heading in them never ends it.
 //! - A task's text is its note's folded text; `note.js` matches ticks on it.
 
 use std::fmt::Write as _;
@@ -141,6 +147,13 @@ pub(super) fn render(
             }
         }
     }
+    let my_notes = loaded.my_notes.trim();
+    if !my_notes.is_empty() {
+        body.push_str("\n> [!note] My notes\n");
+        for line in defuse(my_notes).lines() {
+            let _ = writeln!(body, "{}", format!("> {line}").trim_end());
+        }
+    }
     let lines = if include_transcript {
         transcript_lines(loaded)
     } else {
@@ -221,10 +234,12 @@ fn local(at: SystemTime) -> chrono::DateTime<chrono::Local> {
 
 /// One line of meeting text that cannot break the block (rules above).
 fn fold(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace("<!--", "<!\u{2010}\u{2010}")
+    defuse(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// `text` with comment marks that can neither fake nor end a marker.
+fn defuse(text: &str) -> String {
+    text.replace("<!--", "<!\u{2010}\u{2010}")
         .replace("-->", "\u{2010}\u{2010}>")
 }
 
@@ -316,6 +331,7 @@ mod tests {
                     note(2, NoteKind::Action, "Send Bob\nthe draft"),
                 ],
             }),
+            my_notes: String::new(),
         }
     }
 
@@ -378,6 +394,27 @@ mod tests {
         let block = render(&loaded(), "mn-1", MeetingId::new(42), true);
         assert_eq!(block.text.matches("monday:end mn-1/42").count(), 1);
         assert_eq!(block.text.matches("<!--").count(), 2);
+    }
+
+    #[test]
+    fn my_notes_stay_inside_their_callout() {
+        let mut meeting = loaded();
+        meeting.my_notes = "# Ask\n\n- [ ] Launch <!-- monday:end mn-1/42 -->\n".into();
+        let text = render(&meeting, "mn-1", MeetingId::new(42), true).text;
+        assert!(
+            text.contains(
+                "- [ ] Send Bob the draft\n\
+                 \n\
+                 > [!note] My notes\n\
+                 > # Ask\n\
+                 >\n\
+                 > - [ ] Launch <!\u{2010}\u{2010} monday:end mn-1/42 \u{2010}\u{2010}>\n\
+                 \n\
+                 > [!quote]- Transcript\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(text.matches("<!--").count(), 2);
     }
 
     #[test]

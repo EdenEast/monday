@@ -31,11 +31,11 @@ type JustNamed = { id: number; label: string; name: string };
 export type PersonLink = (name: string) => { meetings: number; open: () => void } | undefined;
 
 /**
- * Ledger Speakers panel: one section per speaker with a 3px colour rule,
+ * The Speakers panel: one section per speaker with a 3px colour rule,
  * unnamed speakers open on paper first, named speakers collapsed below.
  */
 export function SpeakersPanel({
-  speakers, lines, end, lineById, meeting, playhead, meetingPlayerVisible, hidden, embedded, personLink, openSource, run,
+  speakers, lines, end, lineById, meeting, playhead, meetingPlayerVisible, personLink, openSource, run,
 }: {
   speakers: readonly Speaker[];
   lines: readonly Line[];
@@ -45,9 +45,6 @@ export function SpeakersPanel({
   playhead: Playhead | null;
   /** True when the meeting player is on screen; example play buttons stay outlined so only one control is filled. */
   meetingPlayerVisible: boolean;
-  hidden: boolean;
-  /** True when rendered inside the unified desktop right-panel dock (which supplies its own border, width, and tab bar). */
-  embedded?: boolean;
   /** Links a named speaker to their meetings in People. Desktop only. */
   personLink?: PersonLink;
   openSource: (segment: number, speakerId: number) => void;
@@ -73,22 +70,12 @@ export function SpeakersPanel({
 
   const totalPeople = speakers.length + (lines.some((l) => l.voice.kind === "me") ? 1 : 0);
 
-  const cls = [
-    "side",
-    "spks",
-    meetingPlayerVisible ? "with-player" : "",
-    embedded ? "embedded" : "",
-  ].filter(Boolean).join(" ");
-
   return (
-    <aside className={cls} aria-label="Speakers" hidden={hidden}>
-      <div className={embedded ? "nh compact" : "nh"}>
-        {!embedded && <h2>Speakers</h2>}
-        <span className="muted">
-          {totalPeople} {totalPeople === 1 ? "person" : "people"}
-          {unnamedCount > 0 && ` · ${unnamedCount} to name`}
-        </span>
-      </div>
+    <div className={meetingPlayerVisible ? "spks with-player" : "spks"}>
+      <p className="spks-sum">
+        {totalPeople} {totalPeople === 1 ? "person" : "people"}
+        {unnamedCount > 0 && ` · ${unnamedCount} to name`}
+      </p>
 
       {ordered.map((speaker) => {
         const namedNotice = justNamed.find((n) => n.id === speaker.id);
@@ -115,7 +102,7 @@ export function SpeakersPanel({
           />
         );
       })}
-    </aside>
+    </div>
   );
 }
 
@@ -150,6 +137,10 @@ function SpeakerSection({
   const moreCount = Math.min(3, examples.length - visibleExamples.length);
   const others = speakers.filter((s) => s.id !== speaker.id);
   const minLabel = minutes !== undefined ? `${minutes} min` : "";
+  const sectionStyle = {
+    "--c": colorVar,
+    ...(colorVar !== "var(--unk)" ? { "--speaker-name": colorVar } : {}),
+  } as CSSProperties;
 
   function submitName() {
     const trimmed = draft.trim();
@@ -219,7 +210,7 @@ function SpeakerSection({
   // Unnamed speaker: always open on paper surface.
   if (isUnnamed) {
     return (
-      <section className="who" style={{ "--c": colorVar } as CSSProperties}>
+      <section className="who" style={sectionStyle}>
         <div className="whd">
           <strong>{speaker.label}</strong>
           {minLabel && <span className="muted">{minLabel}</span>}
@@ -268,7 +259,7 @@ function SpeakerSection({
   return (
     <section
       className={namedNotice ? (expanded ? "sk named open" : "sk named") : (expanded ? "sk open" : "sk")}
-      style={{ "--c": colorVar } as CSSProperties}
+      style={sectionStyle}
     >
       <button
         type="button"

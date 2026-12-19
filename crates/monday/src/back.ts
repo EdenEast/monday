@@ -1,11 +1,8 @@
 // Android's back gesture reaches the page through `window.__mondayBack`
-// (MainActivity.kt, #52). It closes open overlays first, then returns from a
-// meeting to the list at phone width, and otherwise lets Android leave the app.
+// (MainActivity.kt). It closes open overlays first, then a drawer, then goes
+// back along the links followed, and otherwise lets Android leave the app.
 
 const OVERLAY_SELECTOR = '[role="alertdialog"], [role="dialog"], [role="menu"]';
-
-/** Matches the phone-width list/meeting breakpoint in styles/responsive.css. */
-const PHONE_WIDTH = "(max-width: 640px)";
 
 declare global {
   interface Window {
@@ -21,18 +18,11 @@ function isVisible(element: Element): boolean {
 
 /**
  * Handles one Android back gesture. Returns `true` when the page consumed it,
- * or `false` when Android should handle it (leaving the app from the list).
+ * or `false` when Android should handle it (leaving the app).
  */
-export function handleBack(canReturnToList: boolean, returnToList: () => void): boolean {
+export function handleBack(stepBack: () => boolean): boolean {
   const hasOverlay = Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(isVisible);
   const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   (document.activeElement ?? document).dispatchEvent(escape);
-  if (hasOverlay || escape.defaultPrevented) {
-    return true;
-  }
-  if (canReturnToList && window.matchMedia(PHONE_WIDTH).matches) {
-    returnToList();
-    return true;
-  }
-  return false;
+  return hasOverlay || escape.defaultPrevented || stepBack();
 }

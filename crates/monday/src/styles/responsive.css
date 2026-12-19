@@ -1,175 +1,20 @@
-/* ---------- responsive (Ledger phone & tablet) ---------- */
-@media (max-width: 960px) {
-  .livepanel { width: 300px; padding: 16px; }
-  .side.spks { width: 340px; }
-}
-@media (max-width: 820px) {
-  .app { grid-template-columns: 248px minmax(0, 1fr); }
-}
-@media (max-width: 820px), (max-height: 590px) {
-  .dialog.settings {
-    grid-template-columns: minmax(0, 1fr) 56px;
-    grid-template-rows: auto minmax(0, 1fr);
-    background: var(--side);
-    max-height: calc(100dvh - 24px);
-    height: min(760px, calc(100dvh - 24px));
-  }
-  .dnav {
-    border-right: 0;
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 5px 10px 16px;
-  }
-  .dnav h2 { padding: 0; font-size: 19px; }
-  .dnav button { display: none; }
-  .dnav select { display: block; max-width: 320px; flex: 1; height: 44px; min-width: 0; font-weight: 600; }
-  .dbody { grid-column: 1 / -1; grid-row: 2; padding: 24px; border-top: 1px solid var(--ln); }
-  .dialog.settings .dialog-close {
-    position: static;
-    grid-column: 2;
-    grid-row: 1;
-    align-self: center;
-    width: 44px;
-    height: 44px;
-  }
-}
-@media (max-width: 820px) {
-  .field:not(:has(.toggle)) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .field > select { width: 100%; }
+/* ---------- responsive adjustments (V13) ---------- */
+@media (pointer: coarse) {
+  .line-menu { width: 38px; height: 38px; top: 4px; right: 4px; }
+  .line:has(.line-menu) .line-meta { min-height: 28px; padding-right: 36px; }
 }
 
-/* Repeats the main column's recording controls only where that column is hidden. */
-@media (min-width: 641px) {
-  .dock[data-redundant] { display: none; }
-}
-
-@media (max-width: 640px) {
-  .topbar { gap: 8px; padding: 0 10px; }
-  .topbar .top-brand { gap: 6px; font-size: 14px; }
-  .topbar .tab { padding: 6px 8px; font-size: 13px; }
-  .topbar .btn.idle { padding: 0 10px; }
-  .topbar .btn.idle kbd { display: none; }
-  /* Three areas must fit beside Record: the tabs scroll rather than widen the page. */
-  .topbar .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .topbar .tab { flex: none; }
-  .app { grid-template-columns: minmax(0, 1fr); }
-  .app[data-view="list"] { grid-template-rows: auto minmax(0, 1fr); }
-  .app[data-view="list"] .main-col { display: contents; }
-  .app[data-view="list"] .main-col > :not(.banners) { display: none; }
-  .app[data-view="list"] .banners { order: -1; }
-  .app[data-view="main"] .library { display: none; }
-
-  .ptop { display: flex; }
-  .mh-actions { display: none; }
-  .proc { margin: 10px 16px 0; }
-  .findbar { padding: 10px 16px; }
-}
-
-@media (max-width: 480px) {
-  /* The tabs name the area, so the brand gives way to them. */
-  .topbar .top-brand { display: none; }
-}
-
-/* The notes divider can narrow the meeting even on a wide window. */
-@container meeting (max-width: 500px) {
-  .mh { padding: 14px 16px 12px; gap: 6px; flex-wrap: wrap; }
-  .mh-left { flex-basis: 210px; }
-  .title { font-size: 24px; }
-  .mh-actions { gap: 4px; }
-  .mh:has(.title-form) .mh-left { flex-basis: 100%; }
-}
-@container meeting (max-width: 395px) {
-  /* Copy is also available from Meeting actions. */
+.copy-button { height: 32px; padding: 0 8px; }
+[data-layout="phone"] {
+  .title { font-size: 27px; }
+  .title-row { gap: 4px; }
+  .mh-actions { gap: 0; margin: -4px -8px 0 0; }
+  /* Copy is also in Meeting actions. */
   .copy-button { display: none; }
-}
-@container transcript (max-width: 520px) {
-  .transcript { padding: 8px 16px 24px; }
-  /* Compact transcript line: single column, name + time above text, 3px left rule, 8px gap. */
-  .line {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-    margin: 8px 0;
-    padding: 4px 8px 4px 12px;
-    border-left: 3px solid var(--c);
-  }
-  .line-body:has(.line-menu) { padding-right: 0; position: static; }
-  .line-menu { top: -2px; right: 2px; }
-  @media (pointer: coarse) {
-    .line-menu { width: 40px; height: 40px; top: -6px; }
-    .line:has(.line-menu) .line-meta { min-height: 30px; padding-right: 40px; }
-  }
-  .line.unk { border-left-style: dashed; }
-  .line[data-current] { box-shadow: none; }
-  .line[data-highlighted="true"] { outline-offset: 4px; }
-  .line-meta {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    text-align: left;
-    border-right: 0;
-    padding: 0 34px 0 0;
-  }
-  .speaker-name { text-align: left; }
-}
-
-@media (max-width: 640px) {
-  /* Full-width side panels on phone tabs */
-  .side.spks {
-    width: 100%;
-    border-left: 0;
-    flex: 1;
-  }
-  .side-dock { display: none; }
-  .spks .nh { display: none; }
-  .spks section { padding: 14px 16px 14px 13px; }
   .spks .who-field, .spks .ask .btn { height: 44px; }
-  /* 44px touch targets for phone links without extra layout space */
-  .spks .link-btn {
-    display: inline-block;
-    padding: 12px 0;
-    margin: -12px 0;
-    line-height: 20px;
-  }
+  /* 44px touch targets for links without extra space in the layout. */
+  .spks .link-btn { display: inline-block; padding: 12px 0; margin: -12px 0; line-height: 20px; }
   .spks .merge-link { margin: -6px 0 4px; }
-
-  .livepanel {
-    width: 100%;
-    border-left: 0;
-    padding: 16px;
-  }
-  .notes-tab-view .notes-body { padding: 16px 16px 28px; }
-
-  /* Scrolled-away button sits in its own strip above the player on phone so it never covers text. */
-  .back-to-line {
-    position: static;
-    padding: 8px 16px;
-    background: var(--bg2);
-    border-top: 1px solid var(--ln);
-    pointer-events: auto;
-  }
-  .back-to-line .btn {
-    width: 100%;
-    height: 44px;
-    box-shadow: none;
-  }
-
-  .dialog.settings { width: calc(100vw - 16px); }
-  .dbody { padding: 20px 16px; }
-  .dbody-head h3 { font-size: 24px; }
-  .words-head { align-items: start; flex-direction: column; gap: 8px; }
-  .dbody .seg button { flex: 1; min-height: 36px; }
-  .field select { height: 42px; }
-  .field > .btn { justify-self: start; }
   .tag-remove, .tag-add { min-height: 32px; }
-  .welcome-back { display: inline-flex; }
-  .welcome-settings { display: grid; }
-}
-@media (max-width: 520px) {
-  .topbar .top-brand { display: none; }
-  .topbar { gap: 4px; padding-inline: 6px; }
-  .topbar .tab { padding-inline: 6px; }
-  .topbar .btn.idle { padding-inline: 7px; }
-  .topbar:has(.status-badge) { height: auto; flex-wrap: wrap; padding-block: 6px; }
-  .topbar .status-badge { order: 1; flex: 1 0 100%; justify-content: center; }
+  .findbar .btn { min-height: 40px; }
 }

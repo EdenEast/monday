@@ -7,8 +7,12 @@ export function findBrowserExecutable() {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH && existsSync(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)) {
     return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   }
-  const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-  if (existsSync(edge)) return edge;
+  for (const bin of [
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  ]) {
+    if (existsSync(bin)) return bin;
+  }
   for (const bin of ["chromium", "chromium-browser", "google-chrome"]) {
     try {
       const found = execFileSync("which", [bin], { encoding: "utf8" }).trim();

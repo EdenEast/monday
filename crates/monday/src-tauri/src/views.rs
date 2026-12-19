@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::dictation::{Dictated, Pill};
+use crate::dictation::{Dictated, LiveDictation, Pill};
 use crate::hotkeys::ShortcutsMode;
 use crate::library;
 use crate::settings::{
@@ -71,6 +71,8 @@ pub struct Overview {
     pub notes_failure: Option<NotesFailure>,
     /// Recent dictations, newest first. Kept in memory only.
     pub dictations: Vec<Dictated>,
+    /// The dictation or command under way.
+    pub dictating: Option<LiveDictation>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -745,6 +747,8 @@ pub struct Detail {
     pub speakers: Vec<Speaker>,
     pub rows: Vec<TranscriptRow>,
     pub notes: Option<MeetingNotes>,
+    /// What the person typed, apart from the written notes.
+    pub my_notes: String,
     /// Lines the word list would now write differently, because it changed
     /// since they were stored.
     pub stale_lines: u32,
@@ -1298,6 +1302,7 @@ impl Overview {
             }),
             settings: Settings::new(state),
             dictations: state.dictation.recent.iter().cloned().collect(),
+            dictating: state.dictation.live(),
         }
     }
 }
@@ -1459,6 +1464,7 @@ impl Detail {
                     })
                     .collect(),
             }),
+            my_notes: detail.my_notes.clone(),
             paused,
             speakers: detail
                 .speakers

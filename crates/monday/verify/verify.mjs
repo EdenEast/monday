@@ -176,10 +176,12 @@ const settings = () => JSON.parse(fs.readFileSync(path.join(data, "settings.json
 const vault = () => (fs.existsSync(file("vault")) ? fs.readdirSync(file("vault")) : []);
 const idle = () => until("processing to finish", async () => !(await app.has("Processing")), 60);
 const closedDialog = () => until("the dialog to close", async () => (await app.evaluate(`[...document.querySelectorAll(".dialog")].filter((d) => d.getClientRects().length).length`)) === 0);
-/** Whether something matching `selector` is laid out on screen. */
-const onScreen = (selector) => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.getClientRects().length > 0)`);
+/** Whether something matching `selector` is laid out and visible on screen. */
+const onScreen = (selector) => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.checkVisibility({ visibilityProperty: true }))`);
 /** Presses one option of a Reading setting. */
 const pickReading = (group, option) => app.press(`.seg[aria-label='${group}'] button`, option);
+/** Presses one option of the Appearance Theme picker. */
+const pickTheme = (option) => app.press(`.theme-choices[aria-label='Theme'] button`, option);
 /** The theme, the reading variables, and how the Reading preview and the transcript's text look. */
 const readingLooks = () => app.evaluate(`(() => {
   const root = document.documentElement;
@@ -196,7 +198,7 @@ const readingLooks = () => app.evaluate(`(() => {
 })()`);
 /** Opens Settings on one of its pages. */
 async function openSettings(page) {
-  await app.press("[aria-label='Settings']");
+  await app.press(".ribbon [aria-label='Settings']");
   if (page) await app.press(".dnav button", page);
 }
 async function closeSettings() {
@@ -218,57 +220,63 @@ const searchFocused = () => app.evaluate(`document.activeElement?.getAttribute("
 const run = { exe: options.exe, data, mic: file("mic.wav"), system: file("system.wav") };
 let app = await launch(run);
 
-await check("an empty library says how to begin", async () => {
-  await app.shows("Ready when you are", ".welcome-pane");
-  // The list has the Settings button at this width.
-  same(await onScreen(".welcome-settings"), false);
+await check("an empty library prepares a new meeting", async () => {
+  await app.shows("Nothing is recorded until you start", ".prepare");
+  same(await onScreen(".prepare-acts .btn.primary"), true);
 });
-await check("a phone-sized window shows the welcome and its Start recording button", () => narrow(async () => {
-  await app.shows("Start recording", ".welcome-pane");
-  same(await onScreen(".welcome-pane .rec-btn"), true);
+await check("a phone-sized window hides the drawer and keeps Start recording and Settings in reach", () => narrow(async () => {
+  await app.shows("Start recording", ".prepare");
+  same(await onScreen(".prepare-acts .btn.primary"), true);
   same(await onScreen(".library"), false);
-  // Settings stay in reach without the list.
-  await app.press(".welcome-settings");
+  // Settings live in the left drawer at phone width.
+  await app.press(".mainbar [aria-label='Show Meetings']");
+  await until("the drawer", () => onScreen(".library"));
+  await app.press(".library [aria-label='Settings']");
   same(await onScreen(".dialog.settings"), true);
   await closeSettings();
+  await app.press("[aria-label='Close Meetings']");
 }));
-await check("a recording shows its transcript live", async () => {
-  await app.press(".welcome-pane .rec-btn", "Start recording");
+await check("a recording shows its transcript live and keeps prepared notes", async () => {
+  await app.type("[aria-label='Notes for the next meeting']", "Agenda: check pilot");
+  await app.press(".prepare-acts .btn.primary", "Start recording");
+  await app.shows("Recording", ".recstrip");
   await app.shows("Recording", ".livepanel");
-  // The live panel has the controls, so the sidebar does not repeat them.
-  same(await onScreen(".dock"), false);
   await app.shows("launch budget", ".transcript", 40);
+  same(await app.evaluate(`document.querySelector("[aria-label='My notes']")?.value`), "Agenda: check pilot");
   await app.shot(file("live.png"));
 });
 await check("pausing stops the clock and marks the transcript", async () => {
-  await app.press(".livepanel button", "Pause");
-  await app.shows("nothing is being recorded", ".livepanel");
-  await app.shows("Not recording while paused", ".livepanel");
+  await app.press(".recstrip button", "Pause");
+  await app.shows("Paused", ".recstrip");
+  await app.shows("Paused", ".livepanel");
   await app.shows("Paused here", ".transcript");
-  const before = await app.text(".lp-time");
+  const before = await app.text(".recstrip [aria-label='Elapsed time']");
   await sleep(2200);
-  same(await app.text(".lp-time"), before);
-  await app.press(".livepanel button", "Resume");
+  same(await app.text(".recstrip [aria-label='Elapsed time']"), before);
+  await app.press(".recstrip button", "Resume");
   await app.shows("Paused for 00:0", ".transcript");
 });
 await check("the second remote voice appears live", () => app.shows("customer interviews", ".transcript", 40));
 await check("stopping processes the meeting into named voices", async () => {
   await app.shows("meeting notes", ".transcript", 40);
   await app.shows("kickoff", ".transcript", 40);
-  await app.press(".livepanel button", "Stop");
-  await app.shows("Start recording", ".dock");
+  await app.press(".recstrip button", "Stop");
+  await until("the recording strip to clear", async () => !(await onScreen(".recstrip")));
+  await app.shows("Record", ".mainbar");
   await idle();
   await app.shows("Speaker 1", ".transcript");
   await app.shows("Speaker 2", ".transcript");
   await app.shot(file("ready.png"));
 });
-await check("a ready meeting is saved into the export folder", () => until("the export", () => vault().some((name) => name.endsWith("Meeting 1.md"))));
+await check("a ready meeting is saved into the export folder with My notes", () => until("the export", () => vault().some((name) => {
+  if (!name.endsWith("Meeting 1.md")) return false;
+  const text = fs.readFileSync(path.join(file("vault"), name), "utf8");
+  return text.includes("## My notes") && text.includes("Agenda: check pilot");
+})));
 
-await check("a meeting can be renamed", async () => {
-  await app.press("[aria-label='Meeting actions']");
-  await app.press("[role='menuitem']", "Rename");
-  await app.type(".title-field", "Budget review");
-  await app.press(".title-form .btn", "Save");
+await check("a meeting can be renamed in place", async () => {
+  await app.type("[aria-label='Meeting title']", "Budget review");
+  await app.key("Enter");
   await app.shows("Budget review", "h1");
   await app.shows("Budget review", ".library");
 });
@@ -283,34 +291,34 @@ await check("a line can move to another speaker and back", async () => {
   await until("the line to move back", async () => (await named()) === before);
 });
 await check("a speaker can be named, then merged", async () => {
-  await app.press(".speakers-button");
+  await app.press(".mh-people-btn");
   await app.type("[aria-label='Name of Speaker 1']", "Ada Lovelace");
   await app.key("Enter");
   await app.shot(file("speakers.png"));
-  await app.press(".tab", "Transcript");
+  await app.press("#panel-speakers .panel-tab", "Transcript");
   await app.shows("Ada Lovelace", ".transcript");
-  await app.press(".speakers-button");
+  await app.press(".mh-people-btn");
   await app.evaluate(`(() => { const s = document.querySelector("[aria-label='Merge Speaker 2 into']");
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, s.options[1].value); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await until("the merge", () => app.evaluate(`!document.querySelector("[aria-label='Merge Speaker 2 into']")`));
-  await app.press(".tab", "Transcript");
+  await app.press("#panel-speakers .panel-tab", "Transcript");
   await until("the merge in the transcript", async () => !(await app.has("Speaker 2", ".transcript")));
 });
 
-await check("the transcript copies with names and times", async () => {
+await check("the transcript copies with names, times, and My notes", async () => {
   await app.evaluate(`navigator.clipboard.writeText = async (text) => { window.copied = text; }`);
   await app.press(".copy-button");
   await until("the copy", () => app.evaluate("window.copied"));
   const copied = await app.evaluate("window.copied");
-  if (!copied.includes("Ada Lovelace: ") || !copied.startsWith("Budget review")) throw new Error(copied);
-  await app.press(".btn", "Export");
+  if (!copied.includes("Ada Lovelace: ") || !copied.startsWith("Budget review") || !copied.includes("Agenda: check pilot")) throw new Error(copied);
+  await app.press("[aria-label='Meeting actions']");
   await app.press("[role='menuitem']", "Copy as Markdown");
   await until("the Markdown", () => app.evaluate(`window.copied.startsWith("# Budget review")`));
 });
 await check("the transcript saves as plain text through the file dialog", async () => {
   const saved = file("saved.txt");
   fs.rmSync(saved, { force: true });
-  await app.press(".btn", "Export");
+  await app.press("[aria-label='Meeting actions']");
   await app.press("[role='menuitem']", "Save as");
   await choose(app.pid, "Save the transcript", saved);
   await until("the file", () => fs.existsSync(saved));
@@ -328,7 +336,7 @@ await check("notes can be configured, retried, and written into the meeting and 
     await closeSettings();
     await app.shows(`Send to ${provider}`, ".notes-tools");
     await app.shows(`Sends this transcript to ${recipient}.`, ".notes-tools");
-    await openSettings();
+    await openSettings("Meeting notes");
   }
   await app.press(".choice-head", "Ollama");
   await until("the Ollama model list", () => app.count("[aria-label='Ollama model'] option[value='test-notes']"));
@@ -341,22 +349,24 @@ await check("notes can be configured, retried, and written into the meeting and 
   await app.shows("Writing notes", ".notes-tools");
   await app.shows("Test provider unavailable", ".notes-tools");
   await app.press(".notes-tools button", "Write notes");
-  await app.shows("The team reviewed the launch budget.", ".notes-panel");
-  await app.shows("The pilot starts Monday.", ".notes-panel");
-  await app.shows("Send the meeting notes.", ".notes-panel");
-  await app.shows("test-notes (Ollama)", ".notes-panel");
+  await app.shows("The team reviewed the launch budget.", ".written");
+  await app.shows("The pilot starts Monday.", ".written");
+  await app.shows("Send the meeting notes.", ".written");
+  await app.shows("test-notes (Ollama)", ".written");
   await app.shows("Rewrite notes", ".notes-tools");
   await app.press(".recap-copy", "Copy recap");
   await until("the recap", () => app.evaluate(`window.copied.includes("The pilot starts Monday.")`));
   const recap = await app.evaluate("window.copied");
-  if (!recap.startsWith("Budget review\n") || recap.includes("Ada Lovelace:") || recap.includes("test-notes")) throw new Error(recap);
+  if (!recap.startsWith("Budget review\n") || recap.includes("Ada Lovelace:") || recap.includes("test-notes") || recap.includes("Agenda: check pilot")) {
+    throw new Error(recap);
+  }
   same(notesRequests.map(({ model }) => model), ["test-notes", "test-notes"]);
   const { transcript } = notesRequests[1];
   if (!transcript.includes("Ada Lovelace:") || !/launch budget/i.test(transcript)) throw new Error("missing labelled transcript");
   await until("the export to include the notes", () => vault().some((name) =>
     fs.readFileSync(path.join(file("vault"), name), "utf8").includes("The pilot starts Monday.")));
 
-  await openSettings();
+  await openSettings("Meeting notes");
   await app.press("[role='switch'][aria-label='Write notes automatically']");
   await until("automatic notes to be saved", () => settings().auto_notes);
   await closeSettings();
@@ -425,16 +435,16 @@ await check("note templates can be added, edited, restored, picked for a meeting
   await app.press("[role='alertdialog'] .danger", "Delete template");
   await listed(builtIn);
   await closeSettings();
-  await app.shows("The pilot starts Monday.", ".notes-panel");
+  await app.shows("The pilot starts Monday.", ".written");
   same(await app.evaluate(`document.querySelector("[aria-label='Notes template']").value`), "general");
 });
-await check("meeting notes dock on the right, resize, and reopen at the new width", async () => {
+await check("the transcript panel docks on the right, resizes, and reopens at the new width", async () => {
   const width = (selector) => app.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`);
-  const separator = "[aria-label='Resize meeting notes']";
-  const initial = await width(".notes-panel");
-  const transcriptWidth = await width(".transcript-pane");
-  same(await app.evaluate(`document.querySelector(".transcript-pane").getBoundingClientRect().right <
-    document.querySelector(".notes-panel").getBoundingClientRect().left &&
+  const separator = "[aria-label='Resize the right sidebar']";
+  const initial = await width("#panel-transcript");
+  const mainWidth = await width(".main-col");
+  same(await app.evaluate(`document.querySelector(".main-col").getBoundingClientRect().right <=
+    document.querySelector("#panel-transcript").getBoundingClientRect().left + 1 &&
     !document.querySelector(".transcript").textContent.includes("The pilot starts Monday.")`), true);
 
   const { x, y } = await app.evaluate(`(() => {
@@ -444,33 +454,31 @@ await check("meeting notes dock on the right, resize, and reopen at the new widt
   await app.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
   await app.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x - 60, y, button: "left", buttons: 1 });
   await app.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x - 60, y, button: "left", clickCount: 1 });
-  await until("the notes panel to grow by 60 pixels", async () => await width(".notes-panel") === initial + 60);
-  same(await width(".transcript-pane"), transcriptWidth - 60);
+  await until("the right panel to grow by 60 pixels", async () => Math.round(await width("#panel-transcript")) === Math.round(initial + 60));
+  same(Math.round(await width(".main-col")), Math.round(mainWidth - 60));
   await app.key("ArrowRight", { keyCode: 39 });
-  same(await width(".notes-panel"), initial + 40);
+  same(Math.round(await width("#panel-transcript")), Math.round(initial + 40));
 
-  await app.press("[aria-label='Close meeting notes']");
-  same(await width(".notes-panel"), 0);
-  same(await app.evaluate(`document.activeElement.matches(".notes-toggle")`), true);
-  same(await width(".transcript-pane") > transcriptWidth, true);
-  await app.press(".notes-toggle", "Show notes");
-  same(await width(".notes-panel"), initial + 40);
-  await app.shows("The pilot starts Monday.", ".notes-panel");
-  // Escape inside them closes them too, and focus goes back the same way.
-  await app.evaluate(`document.querySelector(".notes-panel .note-source").focus()`);
-  same(await app.evaluate(`!document.querySelector(".notes-dock").hidden && document.activeElement.matches(".notes-panel .note-source")`), true);
+  await app.press("[aria-label='Close Transcript']");
+  same(await width("#panel-transcript"), 0);
+  same(await app.evaluate(`document.activeElement?.matches("[data-toggles='right']")`), true);
+  same(await width(".main-col") > mainWidth, true);
+  await app.press("[data-toggles='right']");
+  same(Math.round(await width("#panel-transcript")), Math.round(initial + 40));
+  await app.shows("launch budget", ".transcript");
+  // Escape inside the panel closes it too, and focus goes back to its toggle.
+  await app.evaluate(`document.querySelector("#panel-transcript .transcript").focus()`);
+  same(await app.evaluate(`!document.querySelector("#panel-transcript").hidden`), true);
   await app.key("Escape");
-  same(await app.evaluate(`document.querySelector(".notes-dock").hidden`), true);
-  same(await app.evaluate(`document.activeElement.matches(".notes-toggle")`), true);
-  await app.press(".notes-toggle", "Show notes");
+  same(await app.evaluate(`document.querySelector("#panel-transcript").hidden`), true);
+  same(await app.evaluate(`document.activeElement?.matches("[data-toggles='right']")`), true);
+  await app.press("[data-toggles='right']");
 
   await app.press(separator);
   await app.key("End", { keyCode: 35 });
-  const availableWidth = (await width(".meeting-pane")) - (await width(separator));
-  same(Math.round(await width(".notes-panel")), Math.floor(availableWidth));
   same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
   await app.key("Home", { keyCode: 36 });
-  same(await width(".transcript-pane") > transcriptWidth, true);
+  same(await width(".main-col") > mainWidth, true);
 });
 await check("a note can open each of its transcript sources", async () => {
   const summary = ".notes-content section:first-of-type";
@@ -481,11 +489,10 @@ await check("a note can open each of its transcript sources", async () => {
   await app.press(`${summary} .note-cite:last-child .note-source`);
   await app.shows("kickoff", ".line[data-active='true']");
   same(await app.count(".play[data-playing='true']"), 0);
-  same(await app.evaluate(`document.querySelector(".transcript-pane").inert`), false);
-  // From the Speakers tab, a source brings the transcript back at its line.
-  await app.press(".speakers-button");
+  // From the Speakers panel, a source brings the transcript back at its line.
+  await app.press("#panel-transcript .panel-tab", "Speakers");
   await app.press(`${summary} .note-cite:first-child .note-source`);
-  same(await app.evaluate(`document.querySelector(".tab[aria-selected='true']").innerText.startsWith("Transcript")`), true);
+  same(await app.evaluate(`!document.querySelector("#panel-transcript").hidden`), true);
   await app.shows("pilot program", ".line[data-active='true']");
   same(await app.evaluate(`(() => {
     const row = document.querySelector(".line[data-active='true']").getBoundingClientRect();
@@ -494,7 +501,7 @@ await check("a note can open each of its transcript sources", async () => {
   })()`), true);
 });
 await check("an audio file imports through the file dialog", async () => {
-  await app.press(".import-btn", "Import");
+  await app.press("[aria-label='Import']");
   await choose(app.pid, "Import an audio file", file("Warehouse memo.wav"));
   await app.shows("Warehouse memo", ".library", 60);
   await idle();
@@ -505,7 +512,7 @@ await check("an audio file imports through the file dialog", async () => {
   await app.shows("cardboard", ".transcript");
 });
 await check("Ollama writes notes automatically after import", async () => {
-  await app.shows("Warehouse inventory reviewed.", ".notes-panel");
+  await app.shows("Warehouse inventory reviewed.", ".written");
   same(notesRequests.length, 4);
 });
 
@@ -521,10 +528,11 @@ await check("search finds a quote and opens its line", async () => {
   same(await app.evaluate(`document.querySelector(".snippet mark")?.innerText`), "pilot");
   await app.press(".meeting", "Budget review");
   await app.shows("Budget review", "h1");
-  // The side panel opens on the matches, and the notes are a tab away.
-  await app.shows("pilot program", ".notes-panel .hits");
-  await app.press(".notes-panel [role='tab']", "Notes");
-  await app.shows("The team reviewed the launch budget.", ".notes-panel");
+  // The transcript opens on the match bar, with its expandable match list.
+  await app.shows("pilot prog", ".findbar");
+  await app.press(".findbar .btn", "List");
+  await app.shows("pilot program", ".match-list .hits");
+  await app.shows("The team reviewed the launch budget.", ".written");
   await until("the line", () => app.evaluate(`document.querySelector(".line[data-active='true']")?.innerText.includes("pilot program")`));
   await app.shot(file("search.png"));
 });
@@ -580,15 +588,17 @@ await check("the export folder can be turned off", async () => {
   await until("the setting", () => settings().export_folder === null);
   await closeSettings();
 });
-await check("reading preferences restyle the preview and the transcript", async () => {
-  await openSettings("Reading");
-  for (const [group, option] of [["Theme", "Light"], ["Font", "Atkinson"], ["Text size", "20 px"], ["Line spacing", "Loose"], ["Line width", "Wide"]]) {
+await check("reading and appearance preferences restyle the preview and the transcript", async () => {
+  await openSettings("Appearance");
+  await pickTheme("Light");
+  await app.press(".dnav button", "Reading");
+  for (const [group, option] of [["Font", "Atkinson"], ["Text size", "20 px"], ["Line spacing", "Loose"], ["Line width", "Wide"]]) {
     await pickReading(group, option);
   }
   const wide = await readingLooks();
   await pickReading("Line width", "Narrow");
   const narrowLook = await readingLooks();
-  same(narrowLook.theme, ["light", "rgb(245, 243, 238)", "#f5f3ee"]);
+  same(narrowLook.theme, ["light", "rgb(255, 255, 255)", "#f6f6f6"]);
   same(narrowLook.vars, ["20px", "2", "50ch"]);
   // Both the Settings preview and the transcript behind it follow the choices.
   for (const text of [narrowLook.preview, narrowLook.line]) same([text.size, text.leading, text.atkinson], ["20px", "40px", true]);
@@ -616,16 +626,17 @@ await check("the new global shortcut records with the window hidden", async () =
 await check("a click on the tray icon brings the window back", async () => {
   powershell(`${win32} [void][W]::PostMessage([W]::Find(${app.pid}, 'tray_icon_app', '', $false), 6002, [IntPtr]::Zero, [IntPtr]0x202)`);
   await until("the window", () => windowShown(app.pid));
-  await app.shows("Recording", ".livepanel");
+  await app.shows("Recording", ".recstrip");
 });
 await check("a past meeting can be read while recording", async () => {
   await app.press(".meeting", "Budget review");
   await app.shows("Budget review", "h1");
-  // Away from the live meeting, the sidebar has the controls.
-  await app.shows("Stop", ".dock");
+  // Away from the live meeting, the strip stays in reach with Stop and Open meeting.
+  await app.shows("Stop", ".recstrip");
+  await app.shows("Open meeting", ".recstrip");
   await app.press(".live-link");
   await app.shows("Recording", ".livepanel");
-  same(await onScreen(".dock"), false);
+  same(await onScreen(".recstrip .btn.ghost"), false);
 });
 await check("a search keeps the live recording in reach", async () => {
   await app.type("[aria-label='Search meetings']", "budget");
@@ -653,19 +664,21 @@ await check("a crash keeps the recording, which can be finalised", async () => {
   await app.shows("launch budget", ".transcript");
   // The page must show the work, not the old offer to finalise.
   await app.evaluate(`new MutationObserver(() => {
-    if (document.querySelector(".state-pill[data-state='processing']") && !document.querySelector(".callout")) window.sawProcessing = true;
+    if (document.querySelector(".proc") && !document.querySelector(".callout")) window.sawProcessing = true;
   }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })`);
   await app.press(".callout .btn", "Finalise");
   await idle();
   same(await app.evaluate("window.sawProcessing"), true);
   await until("the meeting", async () => !(await app.has("Interrupted")));
 });
-await check("reading preferences survive a restart", async () => {
+await check("reading and appearance preferences survive a restart", async () => {
   const look = await readingLooks();
   same([look.theme[0], look.vars, look.line.size, look.line.atkinson], ["light", ["20px", "2", "50ch"], "20px", true]);
   // Back to the defaults for the checks that follow.
-  await openSettings("Reading");
-  for (const [group, option] of [["Theme", "System"], ["Font", "Inter"], ["Text size", "16 px"], ["Line spacing", "Relaxed"], ["Line width", "Medium"]]) {
+  await openSettings("Appearance");
+  await pickTheme("Match system");
+  await app.press(".dnav button", "Reading");
+  for (const [group, option] of [["Font", "Inter"], ["Text size", "16 px"], ["Line spacing", "Relaxed"], ["Line width", "Medium"]]) {
     await pickReading(group, option);
   }
   same((await readingLooks()).vars, ["16px", "1.75", "64ch"]);
@@ -687,13 +700,10 @@ await check("a meeting is deleted only after asking", async () => {
   await app.shows("Budget review", "h1");
 });
 await check("the layout holds in a narrow window", () => narrow(async () => {
-  // The meeting fills the window; the list is a step back, and notes live in a tab.
+  // The note fills the window; the list is a drawer, and transcript opens as a right drawer.
   same(await onScreen(".library"), false);
-  same(await onScreen(".notes-toggle"), false);
-  same(await onScreen(".notes-dock"), false);
-  await app.press(".notes-tab", "Notes");
-  await app.shows("The pilot starts Monday.", ".notes-panel");
-  await until("notes tab to sit over the transcript", () => app.evaluate(`document.querySelector(".transcript-view").inert`));
+  same(await onScreen("#panel-transcript"), false);
+  await app.shows("The pilot starts Monday.", ".written");
   same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
   await app.shot(file("narrow.png"));
   await app.press(".notes-content section:nth-of-type(2) .note-source");
@@ -702,41 +712,40 @@ await check("the layout holds in a narrow window", () => narrow(async () => {
     const row = document.activeElement;
     const target = row.getBoundingClientRect();
     const transcript = document.querySelector(".transcript").getBoundingClientRect();
-    return !document.querySelector(".notes-tab-view") && !document.querySelector(".transcript-view").inert &&
+    return document.querySelector(".main-col").inert &&
       row.matches(".line[data-active='true']") &&
       target.top < transcript.bottom && target.bottom > transcript.top;
   })()`), true);
+  await app.press("[aria-label='Close Transcript']");
 }));
 await check("a narrow window keeps banners and the search shortcut with the list", () => narrow(async () => {
   await app.evaluate(`navigator.clipboard.writeText = async (text) => { window.copied = text; }`);
-  await app.press(".btn", "Export");
+  await app.press("[aria-label='Meeting actions']");
   await app.press("[role='menuitem']", "Copy as Markdown");
   await app.shows("Copied as Markdown.", ".banners");
-  await app.press(".mobile-back");
-  same(await onScreen(".library"), true);
-  same(await onScreen(".meeting-pane"), false);
+  await app.press(".mainbar [aria-label='Show Meetings']");
+  await until("the drawer", () => onScreen(".library"));
   same(await onScreen(".banner"), true);
   await app.press(".meeting", "Budget review");
-  same(await onScreen(".meeting-pane"), true);
+  await until("the drawer to close", async () => !(await onScreen(".library")));
   await ctrlK();
-  same(await onScreen(".library"), true);
+  await until("the drawer from Ctrl+K", () => onScreen(".library"));
   same(await searchFocused(), true);
+  await app.press("[aria-label='Close Meetings']");
 }));
-await check("a narrow window keeps the recording controls with the list", () => narrow(async () => {
-  if (!(await onScreen(".library"))) await app.press(".mobile-back");
-  await app.press(".dock .rec-btn", "Start recording");
-  await app.shows("Recording", ".livepanel");
-  await app.press(".mobile-back");
-  same(await onScreen(".library"), true);
-  await app.shows("Stop", ".dock");
-  await app.press(".dock button", "Stop");
-  // The stopped meeting opens in place of the list.
-  await until("the recording to stop", async () => !(await onScreen(".livepanel")) && (await onScreen(".meeting-pane")));
+await check("a narrow window keeps the recording controls across drawers", () => narrow(async () => {
+  await app.press(".mainbar [aria-label='Record']");
+  await app.shows("Recording", ".recstrip");
+  await app.press(".mainbar [aria-label='Show Meetings']");
+  await until("the drawer", () => onScreen(".library"));
+  await app.shows("Stop", ".recstrip");
+  await app.press(".recstrip button", "Stop");
+  await until("the recording to stop", async () => !(await onScreen(".recstrip")));
   await idle();
 }));
 await check("quitting from the tray while recording keeps the meeting", async () => {
-  await app.press(".dock .rec-btn", "Start recording");
-  await app.shows("Recording", ".livepanel");
+  await app.press(".mainbar [aria-label='Record']");
+  await app.shows("Recording", ".recstrip");
   await sleep(1500);
   // Opens the tray menu, then sends its keys to the menu's own window.
   powershell(`${win32}

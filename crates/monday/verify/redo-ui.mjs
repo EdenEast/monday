@@ -26,9 +26,11 @@ let overview = {
   seq: 1, revision: 1, shown: 1, meetings: [meeting],
   tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
-  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [],
+  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 100,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
+    obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandProvider: 'off' } }
 };
 const calls = [];
@@ -41,7 +43,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async () => ({ meeting: overview.meetings[0], givenTitle: 'Budget review', paused: 0, end: 30000, speakers, rows, notes: null, staleLines: 0 }),
+  detail: async () => ({ meeting: overview.meetings[0], givenTitle: 'Budget review', paused: 0, end: 30000, speakers, rows, notes: null, myNotes: '', staleLines: 0 }),
   select: async () => {},
   search: async () => ({ terms: [], meetings: [] }),
   redo: async (meeting, redo, lines) => { calls.push(['redo', meeting, redo, lines]); },

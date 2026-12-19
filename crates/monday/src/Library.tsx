@@ -3,15 +3,15 @@ import { Listbox, ListboxGroup, ListboxGroupLabel, ListboxItem } from "@ui-sdk/r
 import {
   Menu, MenuCheckboxItem, MenuContent, MenuContextTrigger, MenuItem, MenuItemIndicator, MenuSeparator,
 } from "@ui-sdk/react/menu";
-import { ArrowDownRight, Check, Download, Hash, Pause, Search, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
-import appIcon from "../src-tauri/icons/icon.svg";
+import { ArrowDownRight, Check, Download, FileText, Hash, Pause, Plus, Search, Sparkles, X } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { api } from "./api";
 import { Confirm } from "./Confirm";
 import { libraryLabel, openBestMatch, searchLabel } from "./agent";
 import type { Hit, MeetingItem, Overview } from "./bindings";
 import { isImportRunning } from "./Import";
-import { LiveTimer, SidebarDock } from "./Recording";
+import { LiveTimer } from "./Recording";
+import { DrawerFoot, SideHead } from "./shell";
 import { hasTag, NewTagDialog } from "./Tags";
 import { dateGroup, durationLabel, listWhen, relativeDay, Snippet, stateLabel, time, type DateBucket } from "./text";
 
@@ -34,14 +34,10 @@ type Props = {
   resultsFor: string;
   open: (meeting: number) => void;
   openLive: () => void;
-  openSettings: () => void;
+  /** Closes the meeting, to prepare the next one. */
+  prepare: () => void;
   importFile: () => void;
   run: (request: Promise<unknown>) => void;
-  started: () => void;
-  /** The main column shows its own recording controls. */
-  dockRedundant: boolean;
-  /** A top bar above names the app and holds Settings, so the list is headed "Meetings". */
-  topBar: boolean;
 };
 
 const bucketOrder: readonly DateBucket[] = ["Today", "Yesterday", "Previous 7 days", "Earlier"];
@@ -51,8 +47,7 @@ const searchKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl 
 
 export function Library({
   overview, query, setQuery, searchRef, tag, setTag, toName, clearToName, results, resultsFor,
-  open, openLive, openSettings,
-  importFile, run, started, dockRedundant, topBar,
+  open, openLive, prepare, importFile, run,
 }: Props) {
   const live = overview.recording?.meeting;
   const isLive = live !== undefined && overview.shown === live;
@@ -83,35 +78,24 @@ export function Library({
 
   return (
     <aside className="library" aria-label="Meetings">
-      <div className="brand">
-        {topBar ? <h2 className="brand-name">Meetings</h2> : (
-          <span className="brand-name">
-            <img className="mark" src={appIcon} alt="" />
-            Monday
-          </span>
-        )}
-        <span className="sp" />
+      <SideHead title="Meetings">
         {!overview.settings.mobile && (
-          <button type="button" className="btn ghost import-btn" disabled={!overview.models.ready || isImportRunning(overview.import)}
-            onClick={importFile} title="Import an audio file">
-            <Download size={15} aria-hidden="true" /> Import
+          <button type="button" className="icon-btn" disabled={!overview.models.ready || isImportRunning(overview.import)}
+            onClick={importFile} aria-label="Import" title="Import an audio file">
+            <Download size={16} aria-hidden="true" />
           </button>
         )}
-        {!topBar && (
-          <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={openSettings}>
-            <SettingsIcon size={16} aria-hidden="true" />
-          </button>
-        )}
-      </div>
+        <button type="button" className="btn ghost" aria-label="New meeting" title="Prepare a new meeting" onClick={prepare}>
+          <Plus size={16} aria-hidden="true" /> New
+        </button>
+      </SideHead>
 
       <div className="search-row">
         <InputGroup className="search">
           <Search size={15} aria-hidden="true" />
           <Input ref={searchRef} aria-label={searchLabel} placeholder="Search meetings" value={query} onValueChange={setQuery}
-            title={'Words, "exact phrases", tag:name, speaker:name, from:2026-03 and to:2026-03-31'} />
-          {query
-            ? <InputClear aria-label="Clear search" className="clear"><X size={14} /></InputClear>
-            : !overview.settings.mobile && <span className="kbd" aria-hidden="true">{searchKeys}</span>}
+            title={`Search (${searchKeys}): words, "exact phrases", tag:name, speaker:name, from:2026-03 and to:2026-03-31`} />
+          {query && <InputClear aria-label="Clear search" className="clear"><X size={14} /></InputClear>}
         </InputGroup>
       </div>
 
@@ -229,8 +213,7 @@ export function Library({
 
         {trimmed && <BestMatch query={trimmed} />}
       </div>
-
-      {!topBar && <SidebarDock overview={overview} run={run} started={started} redundant={dockRedundant} />}
+      <DrawerFoot />
     </aside>
   );
 }
@@ -251,7 +234,10 @@ function MeetingRow({ entry: { meeting, hits, notes }, overview, searching, sele
       onKeyDown={({ key }) => { if (selected && (key === "Enter" || key === " ")) open(meeting.id); }}>
       {/* Right-click or a long press tags or deletes it. */}
       <MenuContextTrigger payload={meeting.id} className="meeting-area">
-        <div className="t"><span>{meeting.title}</span></div>
+        <div className="t">
+          <FileText size={16} className="meeting-ico" aria-hidden="true" />
+          <span>{meeting.title}</span>
+        </div>
         <div className="m">
           {/* Without date headings a search result names its day. */}
           <span>{searching ? relativeDay(meeting.startedAt) : listWhen(meeting.startedAt)}</span>

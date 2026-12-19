@@ -25,11 +25,11 @@ export function TagEditor({ meeting, tags, run }: {
   return (
     <div className="tag-row" role="group" aria-label="Tags">
       {meeting.tags.map((tag) => (
-        <span key={tag} className="tag-chip">
-          {tag}
+        <span key={tag} className="tag-chip tag-inline">
+          #{tag}
           <button type="button" className="tag-remove" aria-label={`Remove tag ${tag}`} title="Remove tag"
             onClick={() => run(api.untagMeeting(meeting.id, tag))}>
-            <X size={12} aria-hidden="true" />
+            <X size={11} aria-hidden="true" />
           </button>
         </span>
       ))}
@@ -38,7 +38,7 @@ export function TagEditor({ meeting, tags, run }: {
           add={(tag) => run(api.tagMeeting(meeting.id, tag))} />
       ) : (
         <button type="button" className="tag-add" onClick={() => setAdding(true)}>
-          <Plus size={13} aria-hidden="true" /> {meeting.tags.length ? "Tag" : "Add tag"}
+          <Plus size={12} aria-hidden="true" /> {meeting.tags.length ? "Tag" : "Add tag"}
         </button>
       )}
     </div>

@@ -1,7 +1,8 @@
-import { ChevronLeft, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "./api";
 import type { People, PersonItem, PersonLine, PersonMeetingView, SimilarName } from "./bindings";
+import { DrawerFoot, SideHead, useShell } from "./shell";
 import { clock, dateGroup, day, durationLabel, relativeDay, time } from "./text";
 
 /**
@@ -115,12 +116,13 @@ type Props = {
   record: (() => void) | undefined;
   revision: number;
   run: (request: Promise<unknown>) => void;
+  /** The bar above the main area. */
+  bar: ReactNode;
 };
 
-export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersToName, record, revision, run }: Props) {
+export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersToName, record, revision, run, bar }: Props) {
+  const { setPane, covered } = useShell();
   const [filter, setFilter] = useState("");
-  // At narrow widths the list and a person take turns on screen.
-  const [browsing, setBrowsing] = useState(chosen === null);
   // The last rename, which can be undone until the user leaves its page.
   const [renamed, setRenamed] = useState<Renamed>();
   const [apart, setApart] = useState(loadApart);
@@ -137,7 +139,7 @@ export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersTo
     return map;
   }, [people, apart]);
 
-  if (!people) return null;
+  if (!people) return bar;
 
   const footer = people.unnamed > 0 && (
     <div className="people-foot">
@@ -147,9 +149,9 @@ export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersTo
   );
 
   return (
-    <div className="app people" data-view={browsing || !person ? "list" : "main"}>
+    <>
       <aside className="library" aria-label="People">
-        <div className="brand"><h2 className="brand-name">People</h2></div>
+        <SideHead title="People" />
         {list.length > 0 && (
           <div className="search-row">
             <label className="search">
@@ -175,7 +177,7 @@ export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersTo
                   onClick={() => {
                     if (item !== person) setRenamed(undefined);
                     choose(item.name);
-                    setBrowsing(false);
+                    setPane("main");
                   }}>
                   <span className="t">{item.name}</span>
                   <span className="m">
@@ -188,15 +190,17 @@ export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersTo
           {list.length > 0 && shownList.length === 0 && <p className="no-results">No one is called that.</p>}
         </div>
         {footer}
+        <DrawerFoot />
       </aside>
 
-      <div className="main-col">
+      {bar}
+      <div className="main-col" inert={covered}>
         {person ? (
           <PersonPage key={personKey(person.name)} person={person} people={people} choose={choose}
             renamed={renamed} setRenamed={setRenamed} apart={apart} setApart={setApart}
-            back={() => setBrowsing(true)} openMeeting={openMeeting} revision={revision} run={run} />
+            openMeeting={openMeeting} revision={revision} run={run} />
         ) : (
-          <main className="welcome-pane">
+          <main className="note-scroll">
             <div className="people-empty">
               <h1>No people yet</h1>
               <p>Name a speaker in a meeting and they appear here, with every meeting where that name was used.</p>
@@ -207,11 +211,11 @@ export function PeopleArea({ people, chosen, choose, openMeeting, findSpeakersTo
           </main>
         )}
       </div>
-    </div>
+    </>
   );
 }
 
-function PersonPage({ person, people, choose, renamed, setRenamed, apart, setApart, back, openMeeting, revision, run }: {
+function PersonPage({ person, people, choose, renamed, setRenamed, apart, setApart, openMeeting, revision, run }: {
   person: PersonItem;
   people: People;
   choose: (name: string | null) => void;
@@ -220,7 +224,6 @@ function PersonPage({ person, people, choose, renamed, setRenamed, apart, setApa
   /** Pairs the user said are not the same person. */
   apart: ReadonlySet<string>;
   setApart: (apart: ReadonlySet<string>) => void;
-  back: () => void;
   openMeeting: (meeting: number, segment?: number) => void;
   revision: number;
   run: (request: Promise<unknown>) => void;
@@ -299,9 +302,6 @@ function PersonPage({ person, people, choose, renamed, setRenamed, apart, setApa
       <main className="person-main">
         <div className="mh person-head">
           <div className="mh-left">
-            <button type="button" className="link-btn people-back" onClick={back}>
-              <ChevronLeft size={16} aria-hidden="true" /> People
-            </button>
             <h1 className="title">{name}</h1>
             <div className="mh-sub"><span>{plural(total, "meeting")} labelled {name}{span}</span></div>
           </div>

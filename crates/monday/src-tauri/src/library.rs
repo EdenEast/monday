@@ -18,6 +18,8 @@ pub struct Detail {
     pub tracks: Vec<Track>,
     pub pauses: Vec<Pause>,
     pub notes: Option<Notes>,
+    /// What the person typed.
+    pub my_notes: String,
     /// Lines the word list would now write differently.
     pub stale_lines: usize,
     /// Its Obsidian note, if it has one.
@@ -100,6 +102,7 @@ impl Library {
             tracks: self.store.tracks(id)?,
             pauses: self.store.pauses(id)?,
             notes: self.store.notes(id)?,
+            my_notes: self.store.my_notes(id)?,
             stale_lines: self.store.stale_lines(id)?,
             note: self.store.note_link(id)?,
             meeting,
