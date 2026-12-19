@@ -16,10 +16,10 @@ use std::time::Duration;
 use global_hotkey::hotkey::HotKey;
 use monday_core::calendar::{CalendarSource, url_host};
 use monday_core::capture::cpal::CpalSource;
-use monday_core::cleanup::Style;
 #[cfg(test)]
 use monday_core::cleanup::Styling;
-use monday_core::models::SpeechModel;
+use monday_core::cleanup::{Cleanup, Style};
+use monday_core::models::{CleanupModel, SpeechModel};
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, ProviderKind, TemplateId};
 use monday_core::obsidian::{NamePattern, ObsidianSetup, VaultFolder, VaultName};
 
@@ -423,6 +423,7 @@ pub enum SettingsChange {
     UnloadSpeechModel(Option<u16>),
     SpeechModel(SpeechModel),
     Cleanup(bool),
+    CleanupModel(CleanupModel),
     CleanupStyle(Style),
     RecordDictationInMeeting(bool),
 }
@@ -512,9 +513,11 @@ pub struct Settings {
     /// The speech-to-text model, by id. Text, so a model this version does
     /// not know is kept.
     pub speech_model: String,
-    /// Tidies dictations with S1-mini, once it is downloaded.
+    /// Tidies dictations, once the cleanup model is downloaded.
     pub cleanup: bool,
-    /// How S1-mini tidies them. A style a later version wrote, which this
+    /// The cleanup model, by id. Text, as `speech_model` is.
+    pub cleanup_model: String,
+    /// How it tidies them. A style a later version wrote, which this
     /// one does not know, is the default.
     #[serde(deserialize_with = "or_default")]
     pub cleanup_style: Style,
@@ -572,6 +575,7 @@ impl Default for Settings {
             unload_speech_model: Some(30),
             speech_model: SpeechModel::default().id().to_owned(),
             cleanup: false,
+            cleanup_model: CleanupModel::default().id().to_owned(),
             cleanup_style: Style::default(),
             record_dictation_in_meeting: false,
         }
@@ -610,15 +614,28 @@ impl Settings {
         }
     }
 
-    /// The speech model to run. One this version does not know is the
-    /// default.
+    /// The speech model to run. One this version does not know, or cannot
+    /// run on this device, is the default.
     pub fn speech_model(&self) -> SpeechModel {
-        self.speech_model.parse().unwrap_or_default()
+        self.speech_model
+            .parse()
+            .ok()
+            .filter(|speech: &SpeechModel| speech.is_available())
+            .unwrap_or_default()
     }
 
-    /// The style dictations are tidied in; `None` while cleanup is off.
-    pub fn cleanup(&self) -> Option<Style> {
-        self.cleanup.then_some(self.cleanup_style)
+    /// The cleanup model to run. One this version does not know is the
+    /// default.
+    pub fn cleanup_model(&self) -> CleanupModel {
+        self.cleanup_model.parse().unwrap_or_default()
+    }
+
+    /// What tidies dictations, and how; `None` while cleanup is off.
+    pub fn cleanup(&self) -> Option<Cleanup> {
+        self.cleanup.then(|| Cleanup {
+            model: self.cleanup_model(),
+            style: self.cleanup_style,
+        })
     }
 
     /// Adds or updates a per-app paste override. Blank names are ignored.
@@ -951,14 +968,16 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_speech_model_runs_the_default_but_is_kept() {
+    fn an_unknown_model_runs_the_default_but_is_kept() {
         let settings: Settings = serde_json::from_str(
-            r#"{"speech_model": "whisper-9", "cleanup_style": {"styling": "pirate"}}"#,
+            r#"{"speech_model": "whisper-9", "cleanup_model": "s9", "cleanup_style": {"styling": "pirate"}}"#,
         )
         .unwrap();
         assert_eq!(settings.cleanup_style, Style::default());
         assert_eq!(settings.speech_model(), SpeechModel::ParakeetUltra);
         assert_eq!(settings.speech_model, "whisper-9");
+        assert_eq!(settings.cleanup_model(), CleanupModel::S1Mini);
+        assert_eq!(settings.cleanup_model, "s9");
         let chosen: Settings = serde_json::from_str(r#"{"speech_model": "parakeet-v2"}"#).unwrap();
         assert_eq!(chosen.speech_model(), SpeechModel::ParakeetV2);
     }
@@ -1047,6 +1066,7 @@ mod tests {
             unload_speech_model: Some(5),
             speech_model: "orukeet".to_owned(),
             cleanup: true,
+            cleanup_model: "qwen2b".to_owned(),
             cleanup_style: Style {
                 styling: Styling::Casual,
                 ..Style::default()

@@ -9,7 +9,7 @@ use monday_core::meeting::{
 };
 use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind, TemplateId};
 use monday_core::search::Query;
-use monday_core::store::{Place, Processed, Relabel, Store, StoreError};
+use monday_core::store::{Place, Processed, Relabel, Store, StoreError, join_words};
 use monday_core::word_list::{NewRule, RuleKind};
 
 fn secs(s: f64) -> Duration {
@@ -1348,4 +1348,15 @@ fn moments_are_stored_ordered_and_deleted() {
         store.add_moment(meeting, secs(5.0)),
         Err(StoreError::NotFound("meeting"))
     ));
+}
+
+#[test]
+fn words_are_joined_as_their_language_is_written() {
+    let joined = |texts: &[&str]| {
+        let words: Vec<Word> = texts.iter().map(|text| word(text, 0.0, 1.0)).collect();
+        join_words(&words)
+    };
+    assert_eq!(joined(&["Hello,", "world."]), "Hello, world.");
+    assert_eq!(joined(&["今日", "は", "晴れ。"]), "今日は晴れ。");
+    assert_eq!(joined(&["用", "Monday", "开会"]), "用 Monday 开会");
 }

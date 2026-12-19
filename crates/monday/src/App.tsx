@@ -22,7 +22,7 @@ import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { MainBar, ShellContext, ThemeButton, useDrawerFocus, useFrame, useSwipe, useSwipeHint, type Mode, type Pane, type Panel } from "./shell";
 import type { Panels } from "./SidePanel";
-import { megabytes, percent, speechModel } from "./text";
+import { fileSize, percent, speechModel } from "./text";
 
 const noHits: readonly Hit[] = [];
 const noNotes: readonly string[] = [];
@@ -783,7 +783,7 @@ function ModelBanner({ models, download }: { models: Models; download: (speech: 
     return (
       <div className="banner">
         <span>
-          Downloading {inUse.name}: {megabytes(running.done)} of {megabytes(running.total)} MB.
+          Downloading {inUse.name}: {fileSize(running.done)} of {fileSize(running.total)}.
           <small> This happens once. Transcription runs on this device.</small>
         </span>
         <progress value={running.done} max={running.total} aria-label="Model download">

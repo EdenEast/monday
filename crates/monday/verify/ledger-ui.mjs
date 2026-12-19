@@ -15,7 +15,7 @@ let overview = {
   meetings: [meeting(1, 'Roadmap sync'), meeting(2, 'Weekly design crit', { kind: 'processing' })],
   tags: [{ name: 'android', count: 2 }], starting: false, recording: null,
   processing: [{ meeting: 2, progress: 0.62 }], redoing: [], import: null,
-  models: { ready: true, cleanup: { name: 'Cleanup', installed: false }, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
+  models: { ready: true, cleanup: [{ id: 's1-mini', name: 'S1-mini', installed: false }], inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
   problems: [], notice: null, playhead: { meeting: 1, at: 903000, playing: true, example: null },
   writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, mark: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut,
@@ -24,7 +24,7 @@ let overview = {
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
-      cleanup: false, cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off',
+      cleanup: false, cleanupModel: 's1-mini', cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off',
       recordInMeeting: false } }
 };
 const speakers = [

@@ -84,9 +84,10 @@ export function percent(fraction: number) {
   return `${Math.round(fraction * 100)}%`;
 }
 
-/** Bytes as whole megabytes. */
-export function megabytes(bytes: number) {
-  return Math.round(bytes / 1_000_000);
+/** A file size: "670 MB", or "1.4 GB" from a gigabyte up. */
+export function fileSize(bytes: number) {
+  const megabytes = Math.round(bytes / 1_000_000);
+  return megabytes < 1000 ? `${megabytes} MB` : `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
 /** The name a voice is shown under. The microphone's "Me" reads as "You". */

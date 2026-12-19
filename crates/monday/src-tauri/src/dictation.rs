@@ -114,7 +114,7 @@ pub enum Pill {
         loading: bool,
     },
     Transcribing,
-    /// S1-mini is tidying the text.
+    /// The cleanup model is tidying the text.
     Cleaning,
     /// A model is rewriting the selection.
     #[serde(rename_all = "camelCase")]

@@ -57,22 +57,26 @@ sourceSeq: number,
 linksSeq: number, };
 
 /**
- * The cleanup model's id.
+ * A cleanup model's id. Mirrors `monday_core::models::CleanupModel`.
  */
-export type CleanupModel = "s1-mini";
+export type CleanupModel = "s1-mini" | "cleanup1" | "qwen2b" | "qwen4b";
 
 /**
- * The dictation cleanup model. Its licence asks that it is always named
- * "S1-mini" by "Superwhisper".
+ * A dictation cleanup model. The licence of S1-mini asks that it is always
+ * named "S1-mini" by "Superwhisper".
  */
-export type CleanupModelInfo = { id: Pack, name: string, credit: string, 
+export type CleanupModelInfo = { id: CleanupModel, name: string, languages: string, about: string, 
+/**
+ * Licence and credit.
+ */
+credit: string, 
 /**
  * Bytes on disk.
  */
 size: number, installed: boolean, };
 
 /**
- * How S1-mini tidies a dictation. Mirrors `monday_core::cleanup::Style`,
+ * How a dictation is tidied. Mirrors `monday_core::cleanup::Style`,
  * whose values serialize the same.
  */
 export type CleanupStyle = { styling: "casual" | "semi-casual" | "semi-formal" | "formal", structure: "prose" | "lists", context: "general" | "email", };
@@ -133,9 +137,13 @@ export type DictationSettings = { pasteWith: PasteWith, pasteApps: Array<PasteAp
  */
 unloadSpeechModel: number | null, 
 /**
- * Tidies dictations with S1-mini, once it is downloaded.
+ * Tidies dictations, once the cleanup model is downloaded.
  */
-cleanup: boolean, cleanupStyle: CleanupStyle, 
+cleanup: boolean, 
+/**
+ * The cleanup model in use, whether or not it is installed.
+ */
+cleanupModel: CleanupModel, cleanupStyle: CleanupStyle, 
 /**
  * Who rewrites selected text in command mode.
  */
@@ -301,7 +309,7 @@ export type ModelFailure = { pack: Pack, error: string, };
  */
 export type Models = { 
 /**
- * The model in use, whether or not it is installed.
+ * The speech model in use, whether or not it is installed.
  */
 inUse: SpeechModel, 
 /**
@@ -309,13 +317,14 @@ inUse: SpeechModel,
  */
 ready: boolean, 
 /**
- * Every model Monday offers, in order.
+ * Every speech model Monday offers here, in order.
  */
 speech: Array<SpeechModelInfo>, 
 /**
- * The dictation cleanup model.
+ * Every dictation cleanup model, in order. The settings say which one
+ * is in use.
  */
-cleanup: CleanupModelInfo, download: ModelDownload | null, failed: ModelFailure | null, };
+cleanup: Array<CleanupModelInfo>, download: ModelDownload | null, failed: ModelFailure | null, };
 
 /**
  * One marked moment in a meeting (#108).
@@ -444,8 +453,8 @@ dictating: LiveDictation | null, };
 
 /**
  * What downloads as one: a speech model with the files every speech model
- * shares, or the cleanup model. Mirrors `monday_core::models::Pack` by its
- * id, so the window sees one string: a speech model's id, or "s1-mini".
+ * shares, or a cleanup model. Mirrors `monday_core::models::Pack` by its
+ * id, so the window sees one string: the model's id.
  */
 export type Pack = SpeechModel | CleanupModel;
 
@@ -599,7 +608,7 @@ progress: number, };
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandProvider", choice: NotesChoice, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "cleanup", on: boolean, } | { "kind": "cleanupModel", model: CleanupModel, } | { "kind": "cleanupStyle", style: CleanupStyle, } | { "kind": "recordDictationInMeeting", on: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -684,7 +693,7 @@ export type SpeakerExample = { segment: number, at: number, end: number, };
  * A speech model's id. Mirrors `monday_core::models::SpeechModel`, which
  * has no TypeScript type of its own.
  */
-export type SpeechModel = "parakeet-ultra" | "parakeet-v3" | "parakeet-v2" | "orukeet";
+export type SpeechModel = "parakeet-ultra" | "parakeet-v3" | "parakeet-v2" | "orukeet" | "cohere-v2" | "cohere-v2-nano" | "parakeet-110m" | "moonshine-base" | "whisper-large-v3-turbo" | "whisper-large-v3" | "whisper-small" | "whisper-base";
 
 export type SpeechModelInfo = { id: SpeechModel, name: string, languages: string, about: string, 
 /**

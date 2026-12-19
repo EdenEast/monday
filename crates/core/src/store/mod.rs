@@ -1408,11 +1408,24 @@ fn meeting_state(conn: &Connection, meeting: MeetingId) -> Result<Option<String>
         .optional()?)
 }
 
-/// Joins words that already carry their punctuation.
+/// Whether `c` belongs to Chinese or Japanese, which are written without
+/// spaces between words.
+pub(crate) fn unspaced(c: char) -> bool {
+    // Punctuation and kana, characters, and full-width forms.
+    matches!(
+        u32::from(c),
+        0x3000..=0x30ff | 0x3400..=0x9fff | 0xff00..=0xffef
+    )
+}
+
+/// Joins words that already carry their punctuation. Chinese and Japanese
+/// are written without spaces, so none goes between their characters.
 pub fn join_words(words: &[Word]) -> String {
     let mut text = String::new();
     for word in words {
-        if !text.is_empty() {
+        let joined = text.chars().next_back().is_some_and(unspaced)
+            && word.text.chars().next().is_some_and(unspaced);
+        if !text.is_empty() && !joined {
             text.push(' ');
         }
         text.push_str(&word.text);

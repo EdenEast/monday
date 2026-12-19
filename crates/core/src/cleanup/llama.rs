@@ -1,5 +1,5 @@
-//! S1-mini through llama.cpp, with the `llama-cpp-2` crate. CPU only for
-//! now; about 0.6 s to load and 0.5 s per dictation.
+//! The cleanup models through llama.cpp, with the `llama-cpp-2` crate. CPU
+//! only for now. S1-mini takes about 0.4 s to load and 0.2 s per dictation.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -7,16 +7,20 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use llama_cpp_2::LogOptions;
+use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
+use llama_cpp_2::context::session::{LlamaStateSeqFlags, SeqState};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
 use llama_cpp_2::sampling::LlamaSampler;
+use llama_cpp_2::token::LlamaToken;
 
-use super::{Cleaner, SYSTEM_PROMPT, Style};
+use super::{Cleaner, Prompt, Style};
 use crate::BoxError;
 use crate::memory::{self, Tracked};
+use crate::models::{CleanupModel, CleanupPrompt};
 
 /// Maximum room for the prompt and the reply. Dictations are short, so each
 /// call sizes its context to what it actually needs up to this ceiling.
@@ -64,6 +68,16 @@ struct Loaded {
 /// may be loaded at once. Dictation keeps at most one.
 pub struct Llama {
     loaded: Tracked<Loaded>,
+    format: CleanupPrompt,
+    ready: Option<Ready>,
+}
+
+/// The part of the prompt before the dictation, already read. It is the same
+/// for every dictation in one style. For a general model it is hundreds of
+/// tokens, which take several times longer to read than the dictation.
+struct Ready {
+    tokens: Vec<LlamaToken>,
+    state: SeqState,
 }
 
 struct LogMessage {
@@ -164,52 +178,93 @@ fn install_llama_logging() {
 }
 
 impl Llama {
-    pub fn load(path: &Path) -> Result<Self, CleanupError> {
+    /// Loads `model` from the models folder.
+    pub fn load(models_dir: &Path, model: CleanupModel) -> Result<Self, CleanupError> {
+        let spec = model.spec();
+        let path = spec.file.local_path(models_dir);
         install_llama_logging();
         let loaded = Tracked::load("cleanup model load", "cleanup model unload", || {
             let backend = LlamaBackend::init().map_err(fail)?;
-            let model = LlamaModel::load_from_file(&backend, path, &LlamaModelParams::default())
+            let model = LlamaModel::load_from_file(&backend, &path, &LlamaModelParams::default())
                 .map_err(fail)?;
             Ok(Loaded { model, backend })
         })?;
-        Ok(Self { loaded })
+        Ok(Self {
+            loaded,
+            format: spec.prompt,
+            ready: None,
+        })
     }
 
-    /// The cleaned text. Greedy decoding, so the same input gives the same output.
-    pub fn clean(&self, text: &str, style: Style) -> Result<String, CleanupError> {
-        let before = memory::snapshot_if(log::Level::Info);
-        let prompt = self.prompt(&style.message(text))?;
+    /// Reads the part of the prompt before the dictation, unless it is
+    /// `ready` from an earlier one, and returns the tokens of the rest.
+    fn prepare(&mut self, text: &str, style: Style) -> Result<Vec<LlamaToken>, CleanupError> {
+        let (fixed, rest) = self.prompt(super::prompt(self.format, style, text))?;
         let vocab = self.loaded.model.vocab();
-        let tokens = vocab.tokenize(prompt.as_bytes(), false, true);
-        let prompt_len = i32::try_from(tokens.len()).map_err(fail)?;
-        // The reply should be about as long as the input; allow plenty more.
-        let max_reply = prompt_len.saturating_mul(2).saturating_add(64);
+        let tokens = vocab.tokenize(fixed.as_bytes(), false, true);
+        let rest = vocab.tokenize(rest.as_bytes(), false, true);
+        if self
+            .ready
+            .as_ref()
+            .is_none_or(|ready| ready.tokens != tokens)
+        {
+            self.ready = None;
+            let len = i32::try_from(tokens.len()).map_err(fail)?;
+            let mut context = self.context(len, 0, tokens.len())?;
+            read(&mut context, &tokens, 0)?;
+            let state = context
+                .state_seq_get(0, LlamaStateSeqFlags::empty())
+                .map_err(fail)?;
+            drop(context);
+            self.ready = Some(Ready { tokens, state });
+        }
+        Ok(rest)
+    }
+
+    /// A context with room for `prompt_len` tokens and a reply, which reads
+    /// up to `batch` tokens at once.
+    fn context(
+        &self,
+        prompt_len: i32,
+        max_reply: i32,
+        batch: usize,
+    ) -> Result<LlamaContext<'_>, CleanupError> {
         let Some(n_ctx) = context_tokens_for(prompt_len, max_reply) else {
             return Err(CleanupError("the dictation is too long".into()));
         };
-        let batch_size = u32::try_from(tokens.len().max(1)).map_err(fail)?;
-        let micro_batch = batch_size.min(MAX_UBATCH_TOKENS);
-        let context_params = LlamaContextParams::default()
+        let batch = u32::try_from(batch.max(1)).map_err(fail)?;
+        let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(n_ctx))
-            .with_n_batch(batch_size)
-            .with_n_ubatch(micro_batch)
+            .with_n_batch(batch)
+            .with_n_ubatch(batch.min(MAX_UBATCH_TOKENS))
             .with_n_seq_max(1)
+            .with_n_threads(crate::ggml_threads())
+            .with_n_threads_batch(crate::ggml_threads())
             .with_type_k(KvCacheType::Q8_0)
             .with_type_v(KvCacheType::Q8_0);
-        let mut context = self
-            .loaded
+        self.loaded
             .model
-            .new_context(&self.loaded.backend, context_params)
-            .map_err(fail)?;
-        memory::log_delta(log::Level::Debug, "cleanup context allocated", before);
+            .new_context(&self.loaded.backend, params)
+            .map_err(fail)
+    }
 
-        let mut batch = LlamaBatch::new(tokens.len().max(1), 1);
-        for (pos, &token) in (0..).zip(&tokens) {
-            batch
-                .add(token, pos, &[0], pos == prompt_len - 1)
-                .map_err(fail)?;
-        }
-        context.decode(&mut batch).map_err(fail)?;
+    /// The cleaned text. Greedy decoding, so the same input gives the same output.
+    pub fn clean(&mut self, text: &str, style: Style) -> Result<String, CleanupError> {
+        let before = memory::snapshot_if(log::Level::Info);
+        let rest = self.prepare(text, style)?;
+        let Some(ready) = &self.ready else {
+            return Err(CleanupError("the instructions were not read".into()));
+        };
+        let vocab = self.loaded.model.vocab();
+        let fixed_len = i32::try_from(ready.tokens.len()).map_err(fail)?;
+        let rest_len = i32::try_from(rest.len()).map_err(fail)?;
+        let prompt_len = fixed_len.saturating_add(rest_len);
+        // The reply should be about as long as the input; allow plenty more.
+        let max_reply = rest_len.saturating_mul(2).saturating_add(64);
+        let mut context = self.context(prompt_len, max_reply, rest.len())?;
+        memory::log_delta(log::Level::Debug, "cleanup context allocated", before);
+        context.state_seq_set(&ready.state, 0).map_err(fail)?;
+        let mut batch = read(&mut context, &rest, fixed_len)?;
 
         let mut sampler = LlamaSampler::greedy();
         let mut reply = Vec::new();
@@ -245,15 +300,30 @@ impl Llama {
         Ok(answer.trim().to_owned())
     }
 
-    /// The chat prompt, in the template stored in the model file.
-    fn prompt(&self, message: &str) -> Result<String, CleanupError> {
+    /// The prompt: the part before the dictation, which stays the same, and
+    /// the rest. A chat is put in the template stored in the model file.
+    fn prompt(&self, asked: Prompt) -> Result<(String, String), CleanupError> {
+        let (system, examples, user) = match asked {
+            Prompt::Chat {
+                system,
+                examples,
+                user,
+            } => (system, examples, user),
+            Prompt::Plain { fixed, rest } => return Ok((fixed, rest)),
+        };
         let model = &self.loaded.model;
         let template = model.chat_template(None).map_err(fail)?;
         let thinks = template.as_c_str().to_string_lossy().contains("<think>");
-        let chat = [
-            LlamaChatMessage::new("system".into(), SYSTEM_PROMPT.into()).map_err(fail)?,
-            LlamaChatMessage::new("user".into(), message.to_owned()).map_err(fail)?,
-        ];
+        let mut turns = vec![("system", system)];
+        for (message, reply) in examples {
+            turns.extend([("user", message), ("assistant", reply)]);
+        }
+        turns.push(("user", user.clone()));
+        let chat = turns
+            .into_iter()
+            .map(|(role, text)| LlamaChatMessage::new(role.into(), text))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(fail)?;
         let mut prompt = model
             .apply_chat_template(&template, &chat, true)
             .map_err(fail)?;
@@ -262,13 +332,44 @@ impl Llama {
         if thinks {
             prompt.push_str("<think>\n\n</think>\n\n");
         }
-        Ok(prompt)
+        let Some(at) = prompt.rfind(&user) else {
+            return Err(CleanupError("the chat template changed the text".into()));
+        };
+        let rest = prompt.split_off(at);
+        Ok((prompt, rest))
     }
 }
 
+/// Reads `tokens` into `context` from position `start`. The batch returned
+/// ends with the last of them, to sample the reply from.
+fn read(
+    context: &mut LlamaContext<'_>,
+    tokens: &[LlamaToken],
+    start: i32,
+) -> Result<LlamaBatch<'static>, CleanupError> {
+    let mut batch = LlamaBatch::new(tokens.len().max(1), 1);
+    for (n, (pos, &token)) in (start..).zip(tokens).enumerate() {
+        batch
+            .add(token, pos, &[0], n + 1 == tokens.len())
+            .map_err(fail)?;
+    }
+    context.decode(&mut batch).map_err(fail)?;
+    Ok(batch)
+}
+
 impl Cleaner for Llama {
+    fn prepare(&mut self, style: Style) -> Result<(), BoxError> {
+        Llama::prepare(self, "", style)?;
+        Ok(())
+    }
+
     fn clean(&mut self, text: &str, style: Style) -> Result<String, BoxError> {
-        Ok(Llama::clean(self, text, style)?)
+        let tidied = Llama::clean(self, text, style)?;
+        if super::keeps_the_words(text, &tidied) {
+            Ok(tidied)
+        } else {
+            Err("the reply was not the dictation, tidied".into())
+        }
     }
 }
 

@@ -18,7 +18,7 @@ crates/
 ```
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
-- Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux. Speech models run on ONNX Runtime through `parakeet-rs`: Silero VAD, a Parakeet TDT 0.6B int8 speech model (Ultra by default; v3, v2 and Orukeet are a download away), and Sortformer for diarization.
+- Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux. Models run on ONNX Runtime through `parakeet-rs`: Silero VAD, a Parakeet TDT 0.6B int8 speech model (Ultra by default; v3, v2 and Orukeet are a download away), and Sortformer for diarization. On the desktop, Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper run on transcribe.cpp instead.
 
 ## Build
 
@@ -26,7 +26,7 @@ You need:
 
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
-- CMake, to build libopus (the Opus encoder) and, for dictation cleanup, llama.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
+- CMake, to build libopus (the Opus encoder) and, for dictation cleanup and the Cohere, Parakeet 110M, Moonshine and Whisper speech models, llama.cpp and transcribe.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
 - On Linux, the libraries in `flake.nix`: PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator, which are in the flake, and Node.js, which is not.
 
 On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`. With direnv, allow it once and it loads whenever you enter the folder:
@@ -46,7 +46,7 @@ This builds the core and CLI. To build the Tauri app, run `just build` or follow
 Everything lives in one per-user folder: `%LOCALAPPDATA%\Monday` on Windows, and `~/.local/share/Monday` (the XDG data folder) on Linux.
 
 - `monday.db`: meetings, transcripts and speakers (SQLite).
-- `models/`: the downloaded models, about 1.1 GB, plus about 0.7 GB for each extra speech model.
+- `models/`: the downloaded models, about 1.1 GB, plus 0.1 to 1.7 GB for each extra speech model.
 - `audio/<meeting>/mic.opus` and `system.opus`: the recorded tracks.
 - `logs/monday.log`: rotating log files written by the Tauri app, including panics and startup errors.
 
@@ -68,7 +68,14 @@ cargo run --release -p monday-cli -- models download parakeet-v2
 cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
 ```
 
-S1-mini, the dictation cleanup model, is 0.5 GB more. Try it from the command line with the `cleanup` feature:
+Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper need the `transcribe` feature:
+
+```sh
+cargo run --release -p monday-cli --features transcribe -- models download cohere-v2-nano
+cargo run --release -p monday-cli --features transcribe -- --speech cohere-v2-nano transcribe call.wav
+```
+
+S1-mini, the default dictation cleanup model, is 0.5 GB more. `cleanup1` (0.6 GB) tidies seven languages. `qwen2b` (1.3 GB) and `qwen4b` (2.7 GB) know more; pick one with `--model`. Try it from the command line with the `cleanup` feature:
 
 ```sh
 cargo run --release -p monday-cli -- models download s1-mini
@@ -173,7 +180,7 @@ The Tauri app has separate Rust, frontend and Windows UI checks. See [its check 
 
 ## Deployment
 
-There is no installer yet. A Windows install must ship `DirectML.dll` next to the exe and the VC++ runtime; see "Deployment" in the architecture document.
+There is no installer yet. A Windows install must ship `DirectML.dll` and transcribe.cpp's DLLs next to the exe, and the VC++ runtime; see "Deployment" in the architecture document.
 
 ## Licence
 
@@ -184,5 +191,11 @@ The models are downloaded separately and keep their own licences:
 - Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream: CC-BY-4.0.
 - Parakeet TDT 0.6B v3 and v2 by NVIDIA, ONNX exports by Ivan Stupakov: CC-BY-4.0.
 - Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA: CC-BY-SA-4.0.
+- Cohere Transcribe 2 and Cohere Transcribe 2 Nano by Cohere Labs: Apache-2.0.
+- Parakeet TDT-CTC 110M by NVIDIA: CC-BY-4.0.
+- Moonshine Base by Useful Sensors: MIT.
+- Whisper by OpenAI: Apache-2.0, and MIT for Large v3 Turbo.
+- Cleanup 1 by Spokenly, from Qwen3-0.6B by Alibaba Cloud: Apache-2.0.
+- Qwen3.5 2B and 4B by Alibaba Cloud: Apache-2.0.
 - Streaming Sortformer v3 by NVIDIA: OpenMDW-1.1.
 - Silero VAD: MIT.

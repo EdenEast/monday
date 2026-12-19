@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
-use monday_core::models::{self, DownloadError, ModelFile, Pack, Progress, SpeechModel};
+use monday_core::models::{
+    self, CleanupModel, DownloadError, ModelFile, Pack, Progress, SpeechEngine, SpeechModel,
+};
 use sha2::{Digest, Sha256};
 
 /// How the server answers one request.
@@ -190,14 +192,21 @@ fn a_complete_part_is_verified_without_downloading() {
 #[test]
 fn the_manifest_pins_every_file() {
     let packs = SpeechModel::ALL.map(Pack::from);
-    for pack in packs.into_iter().chain([Pack::Cleanup]) {
+    let cleanup = CleanupModel::ALL.map(Pack::from);
+    for pack in packs.into_iter().chain(cleanup) {
         for file in pack.files() {
             assert_eq!(file.sha256.len(), 64, "{}", file.path);
             assert!(file.url.starts_with("https://"), "{}", file.path);
             assert!(file.url.contains("/resolve/") || file.url.contains("/v6.2.3/"));
         }
         let dir = tempfile::tempdir().unwrap();
-        let expected = if pack == Pack::Cleanup { 1 } else { 5 };
+        // Parakeet is three files and a GGUF model one; both need the two
+        // shared ones.
+        let expected = match pack {
+            Pack::Speech(speech) if speech.spec().engine == SpeechEngine::Onnx => 5,
+            Pack::Speech(_) => 3,
+            Pack::Cleanup(_) => 1,
+        };
         assert_eq!(models::missing(dir.path(), pack).len(), expected, "{pack}");
     }
 }
@@ -224,6 +233,21 @@ fn speech_model_ids_match_settings_and_the_command_line() {
         assert_eq!(speech.id().parse::<SpeechModel>(), Ok(speech));
     }
     assert!("whisper".parse::<SpeechModel>().is_err());
+    for cleanup in CleanupModel::ALL {
+        let json = serde_json::to_string(&cleanup).unwrap();
+        assert_eq!(json, format!("\"{}\"", cleanup.id()));
+        assert_eq!(cleanup.id().parse::<Pack>(), Ok(Pack::Cleanup(cleanup)));
+    }
+}
+
+#[test]
+fn only_models_this_build_can_run_are_offered() {
+    let offered: Vec<_> = SpeechModel::available().collect();
+    assert!(offered.contains(&SpeechModel::default()));
+    assert_eq!(
+        offered.contains(&SpeechModel::CohereV2),
+        cfg!(feature = "transcribe")
+    );
 }
 
 #[test]
@@ -260,8 +284,8 @@ fn deleting_a_pack_removes_its_own_files_and_tolerates_absence() {
     let dir = tempfile::tempdir().unwrap();
     let models = dir.path();
     let speech = SpeechModel::ParakeetV2;
-    let [encoder, ..] = speech.files();
-    let cleanup = models::CLEANUP.local_path(models);
+    let encoder = speech.files()[0];
+    let cleanup = CleanupModel::S1Mini.file().local_path(models);
     let shared = models::VAD.local_path(models);
     for file in [&encoder.local_path(models), &cleanup, &shared] {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -269,7 +293,7 @@ fn deleting_a_pack_removes_its_own_files_and_tolerates_absence() {
     }
     std::fs::write(cleanup.with_extension("gguf.part"), "x").unwrap();
 
-    for pack in [Pack::Speech(speech), Pack::Cleanup] {
+    for pack in [Pack::Speech(speech), CleanupModel::S1Mini.into()] {
         pack.delete(models).unwrap();
         pack.delete(models).unwrap();
     }

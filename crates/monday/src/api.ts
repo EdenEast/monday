@@ -80,10 +80,10 @@ export const api = {
   /** Leaves the meeting being listened to. */
   stopPlayback: () => invoke<void>("stop_playback"),
 
-  /** Downloads what this speech model, or the cleanup model, still needs. One download runs at a time. */
+  /** Downloads what this speech or cleanup model still needs. One download runs at a time. */
   downloadModels: (pack: Pack) => invoke<void>("download_models", { pack }),
   cancelModelDownload: () => invoke<void>("cancel_model_download"),
-  /** Not the speech model in use, nor the cleanup model while cleanup is on; ask the user first. */
+  /** Not the speech model in use, nor the cleanup model in use while cleanup is on; ask the user first. */
   deleteModels: (pack: Pack) => invoke<void>("delete_models", { pack }),
   chooseImport: () => invoke<void>("choose_import"),
   cancelImport: () => invoke<void>("cancel_import"),

@@ -20,7 +20,7 @@ let overview = {
   seq: 1, revision: 1, shown: 1,
   meetings: [item(1, 'Roadmap sync', 1), item(2, 'Weekly design crit', 3), item(3, 'Product planning', 26)],
   tags: [{ name: 'android', count: 1 }], starting: false, recording: null, processing: [], redoing: [], import: null,
-  models: { ready: true, cleanup: { name: 'Cleanup', installed: false }, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
+  models: { ready: true, cleanup: [{ id: 's1-mini', name: 'S1-mini', installed: false }], inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictating: null,
   dictations: [{ id: 1, at: now - 60000, text: 'Please move the beta to the first week of March.', pasted: 'sent' }, { id: 2, at: now - 600000, text: 'Thanks, I will check.', pasted: 'windowChanged' }],
   settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'),
@@ -29,7 +29,7 @@ let overview = {
     calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
-      cleanup: false, cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off', recordInMeeting: false } }
+      cleanup: false, cleanupModel: 's1-mini', cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off', recordInMeeting: false } }
 };
 const speakers = [
   { id: 1, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [{ segment: 2, at: 859000, end: 865000 }] },
@@ -401,6 +401,43 @@ try {
   await settings.getByRole("button", { name: "Dictation", exact: true }).click();
   await settings.getByRole("heading", { name: "Dictation", exact: true }).waitFor();
   await shot(page, "desk-settings-dictation");
+
+  // With several cleanup models, Models and Dictation both pick the one in use.
+  await page.evaluate(() => {
+    const { models, settings } = window.shellTest.overview();
+    const about = "When to pick this model.";
+    const cleanup = [["s1-mini", "S1-mini", true], ["qwen2b", "Qwen 3.5 2B", true], ["qwen4b", "Qwen 3.5 4B", false]]
+      .map(([id, name, installed]) => ({ id, name, installed, about, languages: "English", credit: "", size: id === "qwen4b" ? 2_740_937_888 : 484_219_808 }));
+    window.shellTest.patch({
+      models: { ...models, cleanup },
+      settings: { ...settings, dictation: { ...settings.dictation, cleanup: true } },
+    });
+  });
+  const pick = settings.getByRole("combobox", { name: "Cleanup model" });
+  assert.deepEqual(await pick.getByRole("option").allInnerTexts(), ["S1-mini", "Qwen 3.5 2B", "Manage models…"]);
+  await pick.selectOption("qwen2b");
+  await settings.getByRole("textbox", { name: "Search settings" }).fill("");
+  await settings.getByRole("button", { name: "Models", exact: true }).click();
+  const row = (name) => settings.locator(".choice.model").filter({ hasText: name });
+  await row("S1-mini").getByText("In use").waitFor();
+  assert.equal(await row("S1-mini").getByRole("button", { name: "Delete" }).count(), 0);
+  // Every model shows its size, in use or not.
+  await row("S1-mini").getByText("484 MB", { exact: true }).waitFor();
+  await row("Qwen 3.5 4B").getByText("2.7 GB", { exact: true }).waitFor();
+  await row("Qwen 3.5 4B").getByRole("button", { name: "Download", exact: true }).waitFor();
+  // A model is picked by clicking its card, once it is downloaded.
+  const radio = (name) => row(name).getByRole("radio", { name });
+  assert.equal(await radio("S1-mini").isChecked(), true);
+  assert.equal(await radio("Qwen 3.5 4B").isDisabled(), true);
+  await row("Qwen 3.5 4B").click({ position: { x: 200, y: 40 } });
+  await row("Qwen 3.5 2B").getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await row("Qwen 3.5 2B").click({ position: { x: 200, y: 40 } });
+  assert.deepEqual(
+    await page.evaluate(() => window.shellTest.calls.filter(([name, change]) => name === "changeSetting" && change.kind === "cleanupModel")),
+    Array(2).fill(["changeSetting", { kind: "cleanupModel", model: "qwen2b" }]),
+  );
+  await shot(page, "desk-settings-models");
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
 
