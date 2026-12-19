@@ -45,7 +45,7 @@ use monday_core::obsidian::ObsidianEvent;
 use monday_core::rewrite::RewriteEvent;
 
 use monday_core::meeting::{MeetingId, MeetingState};
-use monday_core::models::{self, Pack, SpeechModel};
+use monday_core::models::{self, Pack};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
 use tauri::{AppHandle, Emitter, Manager};
@@ -160,10 +160,7 @@ impl Shell {
         };
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
-        let installed = SpeechModel::ALL
-            .map(Pack::from)
-            .into_iter()
-            .chain([Pack::Cleanup])
+        let installed = Pack::available()
             .filter(|pack| engine.missing_models(*pack).is_empty())
             .collect();
         let mut state = AppState::new(installed, library, settings, templates);

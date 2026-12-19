@@ -6,3 +6,13 @@ GGML_CCACHE = "OFF"
 # Keep quantized GGUF weights in their mmap'd file instead of repacking a
 # ~205 MB private copy in RAM on AVX2/NEON CPUs (#78).
 GGML_CPU_REPACK = "OFF"
+
+# For the speech models that run on transcribe.cpp.
+[target.'cfg(target_os = "linux")']
+rustflags = [
+    # llama.cpp is linked into the program and has its own version of ggml.
+    # Left visible, transcribe.cpp's library would call that one and crash.
+    "-C", "link-arg=-Wl,--exclude-libs,ALL",
+    # Find transcribe.cpp's libraries in the program's own folder.
+    "-C", "link-arg=-Wl,-rpath,$ORIGIN",
+]

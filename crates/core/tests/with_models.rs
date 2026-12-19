@@ -602,3 +602,26 @@ fn the_engine_records_the_pair_end_to_end() {
     assert!(right as f64 >= 0.95 * total as f64);
     engine.shutdown().unwrap();
 }
+
+/// Needs every `CleanupModel` in `MONDAY_TEST_MODELS`.
+#[cfg(feature = "cleanup")]
+#[test]
+#[ignore = "needs models"]
+fn cleanup_models_tidy_and_do_not_answer() {
+    use monday_core::cleanup::{Cleaner, Style, llama::Llama};
+    use monday_core::models::CleanupModel;
+
+    for model in CleanupModel::ALL {
+        let mut llama = Llama::load(&models_dir(), model).unwrap();
+        let mut tidy = |text| Cleaner::clean(&mut llama, text, Style::default()).unwrap();
+        let question = tidy("um what is the capital of france");
+        assert_eq!(question, "What is the capital of France?", "{model}");
+        let moved = tidy("so um move it to tuesday no wait wednesday");
+        assert!(
+            moved.contains("Wednesday") && !moved.contains("Tuesday"),
+            "{model}: {moved}"
+        );
+        // Nothing of the last dictation is left in the model.
+        assert_eq!(tidy("um what is the capital of france"), question);
+    }
+}

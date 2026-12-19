@@ -13,18 +13,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use monday_core::Compute;
-use monday_core::asr::{Parakeet, Transcriber};
+use monday_core::audio::timeline::frames_to_duration;
 use monday_core::audio::wav::Wav;
 use monday_core::audio::{opus_file, playback};
 use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
-use monday_core::cleanup::Style;
+use monday_core::cleanup::{Cleanup, Style};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
-use monday_core::models::{self, Pack, Progress, SpeechModel};
+use monday_core::models::{self, CleanupModel, Pack, Progress, SpeechEngine, SpeechModel};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::redo::Redo;
@@ -38,7 +38,9 @@ const USAGE: &str = "\
 Usage: monday-cli [--data-dir DIR] [--gpu] [--speech MODEL] <command>
 
 --speech picks the speech model: parakeet-ultra (the default), parakeet-v3,
-parakeet-v2 or orukeet.
+parakeet-v2 or orukeet. A build with --features transcribe also has cohere-v2,
+cohere-v2-nano, parakeet-110m, moonshine-base, whisper-large-v3-turbo,
+whisper-large-v3, whisper-small and whisper-base.
 
 Commands:
   record [options]        Record the default mic and system audio, print live
@@ -57,10 +59,11 @@ Commands:
                           remote speakers
   models status           Show each model and the shared model files
   models download [MODEL] Download what MODEL (or --speech, or the default)
-                          still needs: about 1.1 GB the first time, 0.7 GB
-                          for each speech model after. MODEL s1-mini is the
-                          dictation cleanup model (0.5 GB)
-  models delete MODEL     Delete a speech model's files, or s1-mini
+                          still needs. The first speech model also brings
+                          0.4 GB that they all share. The dictation cleanup
+                          models are s1-mini, cleanup1, qwen2b and
+                          qwen4b
+  models delete MODEL     Delete a speech or cleanup model's files
   meetings                List meetings
   tags                    List tags and how many meetings have each
   tag ID TAG              Tag a meeting, such as with a project or client
@@ -97,13 +100,15 @@ Commands:
                           speaker:NAME (me is the microphone), from:DATE
                           and to:DATE (2026, 2026-03 or 2026-03-15). Quote
                           a value with spaces: speaker:\"Ada Lovelace\"
-  cleanup TEXT [--styling S] [--structure S] [--context C]
-                          Tidy dictated TEXT with S1-mini, as dictation
-                          cleanup does. Styling: casual, semi-casual,
-                          semi-formal (default) or formal. Structure: prose
-                          or lists (default). Context: general (default) or
-                          email. Needs `models download s1-mini` and a build
-                          with --features cleanup
+  cleanup TEXT [--model M] [--styling S] [--structure S] [--context C]
+                          Tidy dictated TEXT as dictation cleanup does.
+                          Model: s1-mini (default), cleanup1, qwen2b or
+                          qwen4b.
+                          Styling: casual, semi-casual, semi-formal
+                          (default) or formal. Structure: prose or lists
+                          (default). Context: general (default) or email.
+                          Needs `models download MODEL` and a build with
+                          --features cleanup
   devices                 List audio devices
   play FILE [--device NAME]
                           Play a WAV or Opus file, for example into a
@@ -147,68 +152,67 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let style = match cleanup_style(&mut args) {
-        Ok(style) => style,
+    let tidy = match cleanup_options(&mut args) {
+        Ok(tidy) => tidy,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::from(2);
         }
     };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match words.as_slice() {
-        ["record", rest @ ..] => record(&data_dir, speech, compute, rest),
-        ["import", file] => import(&data_dir, speech, compute, Path::new(file)),
-        ["transcribe", wav] => transcribe(&data_dir, speech, compute, Path::new(wav), false),
-        ["transcribe", wav, "--diarize"] => {
-            transcribe(&data_dir, speech, compute, Path::new(wav), true)
-        }
-        ["models", "status"] => {
-            models_status(&data_dir);
-            Ok(())
-        }
-        ["models", "download"] => models_download(&data_dir, speech.into()),
-        ["models", "download", model] => model
-            .parse()
-            .map_err(Into::into)
-            .and_then(|m| models_download(&data_dir, m)),
-        ["models", "delete", model] => model.parse().map_err(Into::into).and_then(|m: Pack| {
-            m.delete(&data_dir.models())?;
-            println!("Deleted {m}");
-            Ok(())
-        }),
-        ["meetings"] => meetings(&data_dir),
-        ["tags"] => tags(&data_dir),
-        ["tag", id, tag @ ..] if !tag.is_empty() => {
-            parse_id(id).and_then(|id| Ok(Store::open(&data_dir)?.tag_meeting(id, &tag.join(" "))?))
-        }
-        ["untag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
-            .and_then(|id| Ok(Store::open(&data_dir)?.untag_meeting(id, &tag.join(" "))?)),
-        ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
-        ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
-        ["notes", id, provider, rest @ ..] => {
-            parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
-        }
-        ["rewrite", provider, rest @ ..] => rewrite(provider, rest),
-        ["finalise" | "finalize", id] => {
-            parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
-        }
-        [redo @ ("retranscribe" | "detect-speakers"), id, range @ ..] => {
-            parse_id(id).and_then(|id| redo_meeting(&data_dir, speech, compute, id, redo, range))
-        }
-        ["search", query @ ..] => search(&data_dir, &query.join(" ")),
-        ["cleanup", text @ ..] if !text.is_empty() => cleanup(&data_dir, &text.join(" "), style),
-        ["devices"] => devices(),
-        ["play", file] => play(Path::new(file), None),
-        ["play", file, "--device", device] => play(Path::new(file), Some(device)),
-        [] | ["help" | "-h" | "--help"] => {
-            println!("{USAGE}");
-            Ok(())
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
-    };
+    let result =
+        match words.as_slice() {
+            ["record", rest @ ..] => record(&data_dir, speech, compute, rest),
+            ["import", file] => import(&data_dir, speech, compute, Path::new(file)),
+            ["transcribe", wav] => transcribe(&data_dir, speech, compute, Path::new(wav), false),
+            ["transcribe", wav, "--diarize"] => {
+                transcribe(&data_dir, speech, compute, Path::new(wav), true)
+            }
+            ["models", "status"] => {
+                models_status(&data_dir);
+                Ok(())
+            }
+            ["models", "download"] => models_download(&data_dir, speech.into()),
+            ["models", "download", model] => model
+                .parse()
+                .map_err(Into::into)
+                .and_then(|m| models_download(&data_dir, m)),
+            ["models", "delete", model] => model.parse().map_err(Into::into).and_then(|m: Pack| {
+                m.delete(&data_dir.models())?;
+                println!("Deleted {m}");
+                Ok(())
+            }),
+            ["meetings"] => meetings(&data_dir),
+            ["tags"] => tags(&data_dir),
+            ["tag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
+                .and_then(|id| Ok(Store::open(&data_dir)?.tag_meeting(id, &tag.join(" "))?)),
+            ["untag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
+                .and_then(|id| Ok(Store::open(&data_dir)?.untag_meeting(id, &tag.join(" "))?)),
+            ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
+            ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
+            ["notes", id, provider, rest @ ..] => {
+                parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
+            }
+            ["rewrite", provider, rest @ ..] => rewrite(provider, rest),
+            ["finalise" | "finalize", id] => {
+                parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
+            }
+            [redo @ ("retranscribe" | "detect-speakers"), id, range @ ..] => parse_id(id)
+                .and_then(|id| redo_meeting(&data_dir, speech, compute, id, redo, range)),
+            ["search", query @ ..] => search(&data_dir, &query.join(" ")),
+            ["cleanup", text @ ..] if !text.is_empty() => cleanup(&data_dir, &text.join(" "), tidy),
+            ["devices"] => devices(),
+            ["play", file] => play(Path::new(file), None),
+            ["play", file, "--device", device] => play(Path::new(file), Some(device)),
+            [] | ["help" | "-h" | "--help"] => {
+                println!("{USAGE}");
+                Ok(())
+            }
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -519,24 +523,31 @@ fn transcribe(
     let mut chunker = models.vad(monday_core::meeting::Source::System)?;
     let mut chunks = chunker.feed(&audio)?;
     chunks.extend(chunker.flush()?);
-    let mut transcriber = Parakeet::load(&models.dir, speech, compute)?;
+    let mut transcriber = models.transcriber(speech, compute)?;
     eprintln!("Speech model: {speech}");
     let started = Instant::now();
     let mut segments = Vec::new();
-    for (n, chunk) in chunks.iter().enumerate() {
+    for chunk in &chunks {
         let transcript = transcriber.transcribe(chunk)?;
         if transcript.text.is_empty() {
             continue;
         }
-        let span = match (transcript.words.first(), transcript.words.last()) {
-            (Some(a), Some(b)) => Span::between(a.span.start, b.span.end()),
-            _ => Span::between(chunk.start, chunk.start),
+        let span = if let [first, ..] = &transcript.words[..] {
+            let last = transcript.words.last().unwrap_or(first);
+            Span::between(first.span.start, last.span.end())
+        } else {
+            // A model without word times: the whole chunk.
+            Span {
+                start: chunk.start,
+                len: frames_to_duration(chunk.samples.len() as u64, vad::RATE),
+            }
         };
         if !diarize {
             println!("[{}] {}", clock(span.start), transcript.text);
         }
         segments.push(WordedSegment {
-            id: SegmentId::new(n as u64),
+            // Its place in the list, which the speakers are matched by.
+            id: SegmentId::new(segments.len() as u64),
             span,
             text: transcript.text,
             words: transcript.words,
@@ -546,7 +557,10 @@ fn transcribe(
     #[expect(clippy::cast_precision_loss, reason = "a ratio")]
     let seconds = audio.len() as f64 / f64::from(vad::RATE);
     // A model that fails to load on the GPU says so in the log.
-    let on = if compute == Compute::Gpu && monday_core::gpu_ready().is_ok() {
+    let on = if speech.spec().engine == SpeechEngine::Onnx
+        && compute == Compute::Gpu
+        && monday_core::gpu_ready().is_ok()
+    {
         "GPU"
     } else {
         "CPU"
@@ -597,19 +611,30 @@ fn speaker_label(speaker: Option<std::num::NonZeroU32>) -> String {
     speaker.map_or_else(|| "Unknown".into(), |n| format!("Speaker {n}"))
 }
 
+/// "670 MB", or "1.4 GB" from a gigabyte up.
+fn file_size(bytes: u64) -> String {
+    #[expect(clippy::cast_precision_loss, reason = "for display")]
+    let megabytes = (bytes as f64 / 1_000_000.0).round();
+    if megabytes < 1000.0 {
+        format!("{megabytes} MB")
+    } else {
+        format!("{:.1} GB", megabytes / 1000.0)
+    }
+}
+
 fn models_status(data_dir: &DataDir) {
     let dir = data_dir.models();
     let state = |installed: bool| if installed { "installed" } else { "missing" };
     println!("Models folder: {}", dir.display());
     println!("Speech models:");
-    for speech in SpeechModel::ALL {
+    for speech in SpeechModel::available() {
         let installed = speech.files().iter().all(|f| f.is_installed(&dir));
         println!(
-            "  {:9} {:15} {:>4} MB  {:21}  ({})",
+            "  {:9} {:22} {:>6}  {:21}  ({})",
             state(installed),
             speech.id(),
-            speech.size() / 1_000_000,
-            speech.languages(),
+            file_size(speech.size()),
+            speech.spec().languages,
             speech.files()[0].credit
         );
     }
@@ -623,15 +648,18 @@ fn models_status(data_dir: &DataDir) {
             file.credit
         );
     }
-    let cleanup = models::CLEANUP;
     println!("Dictation cleanup:");
-    println!(
-        "  {:9} {:15} {:>4} MB  ({})",
-        state(cleanup.is_installed(&dir)),
-        Pack::CLEANUP_ID,
-        cleanup.size / 1_000_000,
-        cleanup.credit
-    );
+    for cleanup in CleanupModel::ALL {
+        let file = cleanup.file();
+        println!(
+            "  {:9} {:22} {:>6}  {:21}  ({})",
+            state(file.is_installed(&dir)),
+            cleanup.id(),
+            file_size(file.size),
+            cleanup.spec().languages,
+            file.credit
+        );
+    }
 }
 
 fn models_download(data_dir: &DataDir, pack: Pack) -> Result {
@@ -642,8 +670,6 @@ fn models_download(data_dir: &DataDir, pack: Pack) -> Result {
         return Ok(());
     }
     let mut last = Instant::now();
-    #[expect(clippy::cast_precision_loss, reason = "megabytes for display")]
-    let mb = |bytes: u64| bytes as f64 / 1_000_000.0;
     models::download(
         &dir,
         &missing,
@@ -652,9 +678,10 @@ fn models_download(data_dir: &DataDir, pack: Pack) -> Result {
             if last.elapsed() >= Duration::from_millis(500) || p.done == p.total {
                 last = Instant::now();
                 eprint!(
-                    "\rDownloading {pack}: {:.0} / {:.0} MB ({:.0}%)",
-                    mb(p.done),
-                    mb(p.total),
+                    // Spaces, to cover a longer line before it.
+                    "\rDownloading {pack}: {} / {} ({:.0}%)  ",
+                    file_size(p.done),
+                    file_size(p.total),
                     p.fraction() * 100.0
                 );
                 let _ = io::stderr().flush();
@@ -984,7 +1011,14 @@ fn devices() -> Result {
 }
 
 /// The style the cleanup flags pick, from the default.
-fn cleanup_style(args: &mut Vec<String>) -> std::result::Result<Style, String> {
+fn cleanup_options(args: &mut Vec<String>) -> std::result::Result<Cleanup, String> {
+    let mut model = CleanupModel::default();
+    // `notes` and `rewrite` have a `--model` of their own.
+    if args.first().is_some_and(|command| command == "cleanup")
+        && let Some(value) = take_value(args, "--model")
+    {
+        model = value.parse()?;
+    }
     let mut style = Style::default();
     if let Some(value) = take_value(args, "--styling") {
         style.styling = value.parse()?;
@@ -995,20 +1029,26 @@ fn cleanup_style(args: &mut Vec<String>) -> std::result::Result<Style, String> {
     if let Some(value) = take_value(args, "--context") {
         style.context = value.parse()?;
     }
-    Ok(style)
+    Ok(Cleanup { model, style })
 }
 
-/// Loads S1-mini, then cleans `text` and says how long each step took.
-fn cleanup(data_dir: &DataDir, text: &str, style: Style) -> Result {
+/// Loads the model, then cleans `text` and says how long each step took.
+fn cleanup(data_dir: &DataDir, text: &str, Cleanup { model, style }: Cleanup) -> Result {
     let models = LocalModels {
         dir: data_dir.models(),
     };
-    if !models.missing(Pack::Cleanup).is_empty() {
-        return Err("S1-mini is missing; run `monday-cli models download s1-mini` first".into());
+    if !models.missing(model.into()).is_empty() {
+        let id = model.id();
+        return Err(
+            format!("{model} is missing; run `monday-cli models download {id}` first").into(),
+        );
     }
     let started = Instant::now();
-    let mut cleaner = models.cleaner()?;
+    let mut cleaner = models.cleaner(model)?;
     eprintln!("loaded in {:.2?}", started.elapsed());
+    let started = Instant::now();
+    cleaner.prepare(style)?;
+    eprintln!("ready in {:.2?}", started.elapsed());
     let started = Instant::now();
     let tidied = cleaner.clean(text, style)?;
     eprintln!("cleaned in {:.2?}", started.elapsed());

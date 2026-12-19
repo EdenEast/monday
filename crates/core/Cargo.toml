@@ -33,8 +33,19 @@ llama-cpp-2 = { version = "=0.1.161", optional = true }
 # Bridges llama.cpp's tracing events into Monday's `log` backend at debug level.
 tracing-core = { version = "=0.1.36", optional = true }
 
+# Speech models in GGUF files, through transcribe.cpp. Opt in with the
+# `transcribe` feature; it compiles transcribe.cpp from C++ source with CMake.
+#
+# `dynamic-backends` is not optional here. llama.cpp and transcribe.cpp each
+# contain their own version of ggml, under the same names. Linked statically,
+# one would silently run on the other's. As shared libraries transcribe.cpp
+# keeps its own, and it also ships code for each kind of processor and picks
+# one at run time.
+transcribe-cpp = { version = "=0.6.0", default-features = false, features = ["dynamic-backends"], optional = true }
+
 [features]
 cleanup = ["dep:llama-cpp-2", "dep:tracing-core"]
+transcribe = ["dep:transcribe-cpp"]
 
 # DirectML runs the models on any graphics card (#34). The prebuilt ONNX
 # Runtime already contains it; this exposes `ort`'s DirectML provider, which

@@ -985,6 +985,9 @@ impl AppState {
             SettingsChange::UnloadSpeechModel(minutes) => new.unload_speech_model = minutes,
             SettingsChange::SpeechModel(speech) => speech.id().clone_into(&mut new.speech_model),
             SettingsChange::Cleanup(on) => new.cleanup = on,
+            SettingsChange::CleanupModel(model) => {
+                model.id().clone_into(&mut new.cleanup_model);
+            }
             SettingsChange::CleanupStyle(style) => new.cleanup_style = style,
             SettingsChange::RecordDictationInMeeting(on) => new.record_dictation_in_meeting = on,
         }
@@ -1122,9 +1125,9 @@ pub fn clock(seconds: u64) -> String {
 mod tests {
     use std::time::Duration;
 
-    use monday_core::cleanup::Style;
+    use monday_core::cleanup::{Cleanup, Style};
     use monday_core::meeting::Source;
-    use monday_core::models::SpeechModel;
+    use monday_core::models::{CleanupModel, SpeechModel};
 
     use super::*;
     use crate::dictation::Pill;
@@ -1382,10 +1385,10 @@ mod tests {
 
         // A cancelled download is no longer running, and nothing failed.
         state.apply(&Event::ModelDownload {
-            pack: Pack::Cleanup,
+            pack: CleanupModel::S1Mini.into(),
             progress: Progress { done: 1, total: 2 },
         });
-        state.apply(&Event::DownloadCancelled(Pack::Cleanup));
+        state.apply(&Event::DownloadCancelled(CleanupModel::S1Mini.into()));
         assert_eq!(state.models.download, None);
         assert_eq!(state.models.failed, None);
     }
@@ -1647,15 +1650,26 @@ mod tests {
             context: monday_core::cleanup::Context::Email,
             ..Style::default()
         };
-        // Off, a new style changes nothing the engine uses.
+        let mut expected = Cleanup {
+            model: CleanupModel::Qwen2b,
+            style: email,
+        };
+        // Off, a new model or style changes nothing the engine uses.
         assert_eq!(change(SettingsChange::CleanupStyle(email)), []);
+        assert_eq!(change(SettingsChange::CleanupModel(expected.model)), []);
         assert_eq!(
             change(SettingsChange::Cleanup(true)),
-            [Command::UseCleanup(Some(email))]
+            [Command::UseCleanup(Some(expected))]
         );
+        expected.style = Style::default();
         assert_eq!(
-            change(SettingsChange::CleanupStyle(Style::default())),
-            [Command::UseCleanup(Some(Style::default()))]
+            change(SettingsChange::CleanupStyle(expected.style)),
+            [Command::UseCleanup(Some(expected))]
+        );
+        expected.model = CleanupModel::S1Mini;
+        assert_eq!(
+            change(SettingsChange::CleanupModel(expected.model)),
+            [Command::UseCleanup(Some(expected))]
         );
         assert_eq!(
             change(SettingsChange::Cleanup(false)),

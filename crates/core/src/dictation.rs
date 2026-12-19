@@ -36,11 +36,11 @@ use crate::Compute;
 use crate::asr::Transcriber;
 use crate::audio::resample::Resampler;
 use crate::capture::{self, Buffer, Capture, CaptureSource, Feed, Notice, Sinks};
-use crate::cleanup::{Cleaner, Style};
+use crate::cleanup::{Cleaner, Cleanup};
 use crate::engine::Event;
 use crate::meeting::Source;
 use crate::memory;
-use crate::models::SpeechModel;
+use crate::models::{CleanupModel, SpeechModel};
 use crate::pipeline::{self, Models, SpeechPath, TranscribeJob};
 use crate::store::Store;
 use crate::vad::SpeechChunk;
@@ -52,7 +52,8 @@ const LEVEL_EVERY: Duration = Duration::from_millis(50);
 const POLL: Duration = Duration::from_millis(20);
 /// How long the cleanup model stays loaded when unused. S1-mini reloads in
 /// about 0.3 s, so unloading it sooner than the speech model frees its RAM
-/// without noticeable delay (#78).
+/// without noticeable delay (#78). Qwen 3.5 4B needs about 5 s, which pass
+/// while the user talks.
 const CLEANER_IDLE: Duration = Duration::from_mins(5);
 
 /// What a dictation is doing, in the order it happens.
@@ -126,8 +127,9 @@ pub(crate) enum Request {
         compute: Compute,
         /// Reuses the active recording's transcriber thread when present (#64).
         transcriber: Option<Sender<TranscribeJob>>,
-        /// Tidies the text in this style; `None` leaves it as heard.
-        cleanup: Option<Style>,
+        /// Tidies the text with this model and style; `None` leaves it as
+        /// heard.
+        cleanup: Option<Cleanup>,
         /// Which rules of the word list apply.
         words: Use,
     },
@@ -208,8 +210,8 @@ struct Worker {
     last_used: Option<Instant>,
     /// The loaded model, which one it is and where it runs.
     model: Option<(SpeechModel, Compute, Box<dyn Transcriber>)>,
-    /// The loaded cleanup model.
-    cleaner: Option<Box<dyn Cleaner>>,
+    /// The loaded cleanup model, and which one it is.
+    cleaner: Option<(CleanupModel, Box<dyn Cleaner>)>,
 }
 
 impl Worker {
@@ -347,7 +349,7 @@ impl Worker {
         speech_model: SpeechModel,
         compute: Compute,
         transcriber: Option<&Sender<TranscribeJob>>,
-        cleanup: Option<Style>,
+        cleanup: Option<Cleanup>,
         words: Use,
     ) -> Result<String, End> {
         if transcriber.is_none()
@@ -379,13 +381,23 @@ impl Worker {
             );
             self.model = Some((speech_model, compute, model));
         }
-        if cleanup.is_none() {
+        // Only one may be loaded at a time, so another model goes first.
+        if self.cleaner.as_ref().map(|(model, _)| *model) != cleanup.map(|c| c.model) {
             self.cleaner = None;
-        } else if self.cleaner.is_none() {
-            self.load_cleaner();
+        }
+        if let Some(cleanup) = cleanup
+            && self.cleaner.is_none()
+        {
+            self.load_cleaner(cleanup.model);
         }
         if loading {
             self.emit(DictationEvent::Listening { loading: false });
+        }
+        // The microphone is open, and its audio waits in the queue meanwhile.
+        if let (Some(cleanup), Some((_, cleaner))) = (cleanup, &mut self.cleaner)
+            && let Err(error) = cleaner.prepare(cleanup.style)
+        {
+            log::warn!("dictation: the cleanup model could not get ready: {error}");
         }
 
         let mut texts = Vec::new();
@@ -448,25 +460,25 @@ impl Worker {
 
     /// Loads the cleanup model. If it cannot load, dictation goes on without
     /// it, and the next dictation tries again.
-    fn load_cleaner(&mut self) {
+    fn load_cleaner(&mut self, model: CleanupModel) {
         let started = Instant::now();
-        match self.models.cleaner() {
+        match self.models.cleaner(model) {
             Ok(cleaner) => {
                 log::info!(
-                    "dictation: cleanup model loaded in {:.1} s",
+                    "dictation: {model} loaded in {:.1} s",
                     started.elapsed().as_secs_f64()
                 );
-                self.cleaner = Some(cleaner);
+                self.cleaner = Some((model, cleaner));
             }
             Err(error) => log::warn!("dictation: no cleanup, the model did not load: {error}"),
         }
     }
 
-    /// `text` tidied in `style`. Text that cannot be tidied is kept as it
-    /// was heard, so cleanup never loses a dictation. Empty if it was only
+    /// `text` tidied as `cleanup` says. Text that cannot be tidied is kept as
+    /// it was heard, so cleanup never loses a dictation. Empty if it was only
     /// filler, such as "um".
-    fn clean(&mut self, text: String, style: Option<Style>) -> String {
-        let (Some(style), Some(cleaner)) = (style, &mut self.cleaner) else {
+    fn clean(&mut self, text: String, cleanup: Option<Cleanup>) -> String {
+        let (Some(cleanup), Some((_, cleaner))) = (cleanup, &mut self.cleaner) else {
             return text;
         };
         if text.is_empty() {
@@ -474,7 +486,7 @@ impl Worker {
         }
         let _ = self.events.send(Event::Dictation(DictationEvent::Cleaning));
         let started = Instant::now();
-        match cleaner.clean(&text, style) {
+        match cleaner.clean(&text, cleanup.style) {
             Ok(tidied) => {
                 log::info!(
                     "dictation: cleaned up in {:.2} s",
@@ -496,8 +508,9 @@ impl Worker {
                 Ok(Request::Stop) => return Ok(true),
                 Ok(Request::Cancel) => return Err(End::Cancelled),
                 Ok(Request::Keep(keep)) => self.keep = keep,
-                // Cleanup turned off mid-dictation: this one is pasted as
-                // heard, and the model's file is free to delete.
+                // Cleanup turned off, or another model picked, mid-dictation:
+                // this one is pasted as heard, and the model's file is free
+                // to delete.
                 Ok(Request::UnloadCleaner) => self.cleaner = None,
                 // One dictation at a time; a recording cancels first.
                 Ok(Request::Start { .. } | Request::Unload) => {}
@@ -574,7 +587,7 @@ impl Mic {
     fn open(input: AudioInput) -> Result<Self, String> {
         match input {
             AudioInput::Capture(source) => {
-                let (mic, buffers) = mpsc::sync_channel(capture::QUEUE);
+                let (mic, buffers) = mpsc::sync_channel(capture::DICTATION_QUEUE);
                 let (system, ignored) = mpsc::sync_channel(capture::QUEUE);
                 let (notices, notice_inbox) = mpsc::channel();
                 // A source that cannot leave the system track out sends it audio
@@ -745,7 +758,7 @@ mod tests {
 
     struct DummyCleaner;
     impl Cleaner for DummyCleaner {
-        fn clean(&mut self, text: &str, _style: Style) -> Result<String, BoxError> {
+        fn clean(&mut self, text: &str, _style: crate::cleanup::Style) -> Result<String, BoxError> {
             Ok(text.to_owned())
         }
     }
@@ -771,7 +784,7 @@ mod tests {
         ) -> Result<Box<dyn crate::diarize::Diarizer>, BoxError> {
             unreachable!()
         }
-        fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+        fn cleaner(&self, _model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
             unreachable!()
         }
     }
@@ -795,7 +808,7 @@ mod tests {
                 Compute::Cpu,
                 Box::new(DummyTranscriber),
             )),
-            cleaner: Some(Box::new(DummyCleaner)),
+            cleaner: Some((CleanupModel::default(), Box::new(DummyCleaner))),
         };
 
         // Next unload is the 5-minute cleaner deadline, not the 30-minute speech deadline.
@@ -823,7 +836,7 @@ mod tests {
             Compute::Cpu,
             Box::new(DummyTranscriber),
         ));
-        worker.cleaner = Some(Box::new(DummyCleaner));
+        worker.cleaner = Some((CleanupModel::default(), Box::new(DummyCleaner)));
         assert_eq!(worker.next_unload(t0), Some(Duration::from_mins(5)));
         worker.unload_expired(t0 + Duration::from_mins(5));
         assert!(worker.cleaner.is_none());

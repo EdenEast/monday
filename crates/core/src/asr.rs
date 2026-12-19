@@ -1,9 +1,15 @@
-//! Speech-to-text (D5, D8): a Parakeet TDT 0.6B int8 export, the one the
-//! user picked ([`SpeechModel`]), through `parakeet-rs`.
+//! Speech-to-text (D5, D8) with the model the user picked ([`SpeechModel`]).
+//!
+//! [`Transcriber`] is all the rest of Monday knows about a speech model. Two
+//! engines implement it: [`Parakeet`], through `parakeet-rs` on ONNX
+//! Runtime, and `ggml`, through transcribe.cpp.
 //!
 //! One transcriber thread with one model serves both tracks (spike S3), so
 //! the model is loaded once per recording. Chunks are always short (see
 //! [`crate::vad`]): whole-file input fails above about 4.4 minutes.
+
+#[cfg(feature = "transcribe")]
+pub mod ggml;
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,7 +23,9 @@ use crate::models::SpeechModel;
 use crate::onnx::{self, Compute};
 use crate::vad::{self, SpeechChunk};
 
-/// The text of one chunk, with word timings for diarization.
+/// The text of one chunk, with word timings for diarization. `words` is
+/// empty when the model gives no word times, as Whisper does; its lines then
+/// go to one speaker each, rather than being split where the speaker changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transcript {
     pub text: String,

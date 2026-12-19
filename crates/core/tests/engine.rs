@@ -22,14 +22,14 @@ use monday_core::audio::opus_file;
 use monday_core::capture::cpal::CpalSource;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
-use monday_core::cleanup::{Cleaner, Style, Styling};
+use monday_core::cleanup::{Cleaner, Cleanup, Style, Styling};
 use monday_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
 
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Segment, Source, Span, Voice, Word};
-use monday_core::models::{ModelFile, Pack, SpeechModel};
+use monday_core::models::{CleanupModel, ModelFile, Pack, SpeechModel};
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
 use monday_core::pipeline::Models;
 use monday_core::redo::Redo;
@@ -168,6 +168,8 @@ struct FakeModels {
     cleanup_fails: bool,
     /// The style and text of each cleanup, in order.
     cleanups: Arc<Mutex<Vec<(Style, String)>>>,
+    /// Which cleanup model each cleaner was, in order.
+    cleaners: Arc<Mutex<Vec<CleanupModel>>>,
 }
 
 /// Cleans up by ending the text with a full stop.
@@ -190,7 +192,7 @@ impl Models for FakeModels {
     fn missing(&self, pack: Pack) -> Vec<ModelFile> {
         let missing = match pack {
             Pack::Speech(_) => self.missing,
-            Pack::Cleanup => self.missing || self.cleanup_missing,
+            Pack::Cleanup(_) => self.missing || self.cleanup_missing,
         };
         if missing { pack.files() } else { vec![] }
     }
@@ -225,7 +227,8 @@ impl Models for FakeModels {
         }))
     }
 
-    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+    fn cleaner(&self, model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
+        self.cleaners.lock().unwrap().push(model);
         Ok(Box::new(FakeCleaner {
             fails: self.cleanup_fails,
             seen: self.cleanups.clone(),
@@ -2338,7 +2341,10 @@ fn cleanup_tidies_a_dictation_in_the_chosen_style() {
         styling: Styling::Casual,
         ..Style::default()
     };
-    let config = config(&setup, models).with_cleanup(Some(style));
+    let config = config(&setup, models).with_cleanup(Some(Cleanup {
+        style,
+        ..Cleanup::default()
+    }));
     let (engine, events) = Engine::start(config).unwrap();
 
     engine.send(Command::StartDictation).unwrap();
@@ -2380,7 +2386,7 @@ fn a_dictation_is_kept_as_heard_when_cleanup_fails_or_is_not_downloaded() {
             ..FakeModels::default()
         },
     ] {
-        let config = config(&setup, models).with_cleanup(Some(Style::default()));
+        let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
         let (engine, events) = Engine::start(config).unwrap();
         engine.send(Command::StartDictation).unwrap();
         assert_eq!(
@@ -2399,7 +2405,7 @@ fn cleanup_runs_before_the_word_list_so_snippets_are_never_rewritten() {
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
-    let config = config(&setup, models).with_cleanup(Some(Style::default()));
+    let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
     let (engine, events) = Engine::start(config).unwrap();
     engine
         .store()
@@ -2426,24 +2432,61 @@ fn cleanup_runs_before_the_word_list_so_snippets_are_never_rewritten() {
 }
 
 #[test]
-fn the_cleanup_model_is_not_deleted_while_cleanup_is_on() {
+fn the_cleanup_model_in_use_is_not_deleted_while_cleanup_is_on() {
     let setup = setup();
-    let config = config(&setup, FakeModels::default()).with_cleanup(Some(Style::default()));
+    let config = config(&setup, FakeModels::default()).with_cleanup(Some(Cleanup::default()));
     let (engine, events) = Engine::start(config).unwrap();
-    engine.send(Command::DeleteModels(Pack::Cleanup)).unwrap();
+    let s1 = Pack::Cleanup(CleanupModel::S1Mini);
+    engine.send(Command::DeleteModels(s1)).unwrap();
     let refused = until(&events, |_| true);
     assert!(
         matches!(&refused[..], [Event::Error(EngineError::NotAllowed(_))]),
         "{refused:?}"
     );
 
+    // One that is not in use can go.
+    let qwen = Pack::Cleanup(CleanupModel::Qwen2b);
+    engine.send(Command::DeleteModels(qwen)).unwrap();
+    assert_eq!(until(&events, |_| true), [Event::ModelsDeleted(qwen)]);
+
     engine.send(Command::UseCleanup(None)).unwrap();
-    engine.send(Command::DeleteModels(Pack::Cleanup)).unwrap();
-    assert_eq!(
-        until(&events, |_| true),
-        [Event::ModelsDeleted(Pack::Cleanup)]
-    );
+    engine.send(Command::DeleteModels(s1)).unwrap();
+    assert_eq!(until(&events, |_| true), [Event::ModelsDeleted(s1)]);
     engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_new_cleanup_model_is_loaded_for_the_next_dictation() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let (cleaners, cleanups) = (models.cleaners.clone(), models.cleanups.clone());
+    let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
+    let (engine, events) = Engine::start(config).unwrap();
+    let dictate = || {
+        engine.send(Command::StartDictation).unwrap();
+        dictation(&events);
+    };
+    let casual = Style {
+        styling: Styling::Casual,
+        ..Style::default()
+    };
+    dictate();
+    // A new style keeps the model loaded; a new model replaces it.
+    for model in [CleanupModel::S1Mini, CleanupModel::Qwen2b] {
+        let cleanup = Cleanup {
+            model,
+            style: casual,
+        };
+        engine.send(Command::UseCleanup(Some(cleanup))).unwrap();
+        dictate();
+    }
+    engine.shutdown().unwrap();
+    assert_eq!(
+        *cleaners.lock().unwrap(),
+        [CleanupModel::S1Mini, CleanupModel::Qwen2b]
+    );
+    let styles: Vec<Style> = cleanups.lock().unwrap().iter().map(|(s, _)| *s).collect();
+    assert_eq!(styles, [Style::default(), casual, casual]);
 }
 
 #[test]
@@ -2615,7 +2658,7 @@ fn an_instruction_gets_fixes_but_no_snippets_or_cleanup() {
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
-    let config = config(&setup, models).with_cleanup(Some(Style::default()));
+    let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
     let (engine, events) = Engine::start(config).unwrap();
     let rule = |kind, heard: &str, write: &str| NewRule {
         kind,

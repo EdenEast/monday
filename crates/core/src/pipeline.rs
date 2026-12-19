@@ -46,7 +46,7 @@ use crate::dedupe;
 use crate::diarize::{self, Diarizer, Sortformer};
 use crate::engine::{EngineError, Event};
 use crate::meeting::{MeetingId, MeetingState, Source, Span};
-use crate::models::{self, ModelFile, Pack, SpeechModel};
+use crate::models::{self, CleanupModel, ModelFile, Pack, SpeechEngine, SpeechModel};
 use crate::store::{NewSegment, Processed, Store};
 use crate::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
@@ -65,8 +65,8 @@ pub trait Models: Send + Sync {
     ) -> Result<Box<dyn Transcriber>, BoxError>;
     /// Diarization, run on `compute`.
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError>;
-    /// The dictation cleanup model.
-    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError>;
+    /// The dictation cleanup model `model`.
+    fn cleaner(&self, model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError>;
 }
 
 /// The downloaded models in a models folder.
@@ -94,7 +94,10 @@ impl Models for LocalModels {
         speech: SpeechModel,
         compute: Compute,
     ) -> Result<Box<dyn Transcriber>, BoxError> {
-        Ok(Box::new(Parakeet::load(&self.dir, speech, compute)?))
+        match speech.spec().engine {
+            SpeechEngine::Onnx => Ok(Box::new(Parakeet::load(&self.dir, speech, compute)?)),
+            SpeechEngine::Ggml => self.ggml(speech),
+        }
     }
 
     fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
@@ -102,14 +105,32 @@ impl Models for LocalModels {
     }
 
     #[cfg(feature = "cleanup")]
-    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
-        let path = models::CLEANUP.local_path(&self.dir);
-        Ok(Box::new(crate::cleanup::llama::Llama::load(&path)?))
+    fn cleaner(&self, model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
+        Ok(Box::new(crate::cleanup::llama::Llama::load(
+            &self.dir, model,
+        )?))
     }
 
     #[cfg(not(feature = "cleanup"))]
-    fn cleaner(&self) -> Result<Box<dyn Cleaner>, BoxError> {
+    fn cleaner(&self, _model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
         Err("this build of Monday cannot clean up dictations".into())
+    }
+}
+
+impl LocalModels {
+    #[cfg(feature = "transcribe")]
+    fn ggml(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
+        let [file] = speech.files() else {
+            return Err(format!("{speech} is not a single file").into());
+        };
+        let path = file.local_path(&self.dir);
+        Ok(Box::new(crate::asr::ggml::Ggml::load(&path)?))
+    }
+
+    #[cfg(not(feature = "transcribe"))]
+    #[expect(clippy::unused_self, reason = "as with the `transcribe` feature")]
+    fn ggml(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
+        Err(format!("this build of Monday cannot run {speech}").into())
     }
 }
 
@@ -190,17 +211,9 @@ impl TrackWorker {
         let mut recording_dictation = false;
 
         loop {
-            self.drain_control(
-                &mut dictation_tap,
-                &mut recording_dictation,
-                &mut speech,
-            );
+            self.drain_control(&mut dictation_tap, &mut recording_dictation, &mut speech);
             let received = self.buffers.recv_timeout(Duration::from_millis(50));
-            self.drain_control(
-                &mut dictation_tap,
-                &mut recording_dictation,
-                &mut speech,
-            );
+            self.drain_control(&mut dictation_tap, &mut recording_dictation, &mut speech);
             let now = self.clock.now();
             match received {
                 Ok(Feed::Audio(buffer)) => {

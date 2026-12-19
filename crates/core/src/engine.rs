@@ -55,7 +55,7 @@ use crate::calendar::{
 };
 use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
-use crate::cleanup::Style;
+use crate::cleanup::Cleanup;
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
 use crate::dictation::{self, AudioInput, Dictation, DictationError, DictationEvent};
@@ -99,9 +99,9 @@ pub struct Config {
     /// How long dictation keeps its speech model loaded when unused;
     /// `None`, the default, keeps it loaded.
     pub keep_speech_model: Option<Duration>,
-    /// Tidies dictations in this style once the cleanup model is
+    /// Tidies dictations with this model and style, once the model is
     /// downloaded. `None`, the default, pastes them as heard.
-    pub cleanup: Option<Style>,
+    pub cleanup: Option<Cleanup>,
     /// Whether dictation during a meeting is also recorded into the meeting's
     /// mic track (labeled as dictation). `false`, the default, mutes the
     /// meeting's mic track while dictating (#64).
@@ -179,7 +179,7 @@ impl Config {
     }
 
     #[must_use]
-    pub fn with_cleanup(mut self, cleanup: Option<Style>) -> Self {
+    pub fn with_cleanup(mut self, cleanup: Option<Cleanup>) -> Self {
         self.cleanup = cleanup;
         self
     }
@@ -257,7 +257,7 @@ pub enum Command {
     /// dictation on. A recording in progress keeps its model.
     UseSpeechModel(SpeechModel),
     /// Deletes a pack's own files. Not the speech model in use, nor the
-    /// cleanup model while cleanup is on, nor one downloading.
+    /// cleanup model in use while cleanup is on, nor one downloading.
     DeleteModels(Pack),
     RenameMeeting {
         meeting: MeetingId,
@@ -369,7 +369,7 @@ pub enum Command {
     /// Tidies dictations in this style from the next one on; `None` pastes
     /// them as heard. Without the cleanup model, dictations are pasted as
     /// heard either way.
-    UseCleanup(Option<Style>),
+    UseCleanup(Option<Cleanup>),
     /// Controls whether dictation during a meeting is recorded into the
     /// meeting's mic track (labeled as dictation) or muted from it (#64).
     RecordDictationInMeeting(bool),
@@ -1267,7 +1267,7 @@ impl EngineThread {
             let input = if session.clock.paused_at().is_some() {
                 AudioInput::Capture(self.config.capture.clone())
             } else {
-                let (tap_tx, tap_rx) = mpsc::sync_channel(capture::QUEUE);
+                let (tap_tx, tap_rx) = mpsc::sync_channel(capture::DICTATION_QUEUE);
                 if session
                     .mic_control
                     .send(MicControl::StartDictation { sink: tap_tx })
@@ -1295,8 +1295,9 @@ impl EngineThread {
             speech: self.config.speech,
             compute: self.config.compute,
             transcriber,
-            cleanup: self.config.cleanup.filter(|_| {
-                words == Use::Dictation && self.config.models.missing(Pack::Cleanup).is_empty()
+            cleanup: self.config.cleanup.filter(|cleanup| {
+                words == Use::Dictation
+                    && self.config.models.missing(cleanup.model.into()).is_empty()
             }),
             words,
         });
@@ -1343,8 +1344,8 @@ impl EngineThread {
         }
     }
 
-    fn use_cleanup(&mut self, cleanup: Option<Style>) {
-        if cleanup.is_none() {
+    fn use_cleanup(&mut self, cleanup: Option<Cleanup>) {
+        if cleanup.map(|c| c.model) != self.config.cleanup.map(|c| c.model) {
             // Frees its memory, and its file for deleting.
             self.dictate(dictation::Request::UnloadCleaner);
         }
@@ -1900,14 +1901,16 @@ impl EngineThread {
     fn delete_models(&self, pack: Pack) -> Result<(), EngineError> {
         let in_use = match pack {
             Pack::Speech(speech) => speech == self.config.speech,
-            Pack::Cleanup => self.config.cleanup.is_some(),
+            Pack::Cleanup(model) => self.config.cleanup.is_some_and(|c| c.model == model),
         };
         if in_use {
             return Err(EngineError::NotAllowed(match pack {
                 Pack::Speech(_) => {
                     format!("{pack} is in use; pick another model before deleting it")
                 }
-                Pack::Cleanup => format!("{pack} is in use; turn cleanup off before deleting it"),
+                Pack::Cleanup(_) => format!(
+                    "{pack} is in use; pick another model or turn cleanup off before deleting it"
+                ),
             }));
         }
         if self

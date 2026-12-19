@@ -548,29 +548,46 @@
 }
 
 /* ---------- speech models ---------- */
-.choice.model {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+.model-top, .model-foot {
+  display: flex;
+  justify-content: space-between;
   gap: 8px 16px;
 }
+.choice.model { padding-left: 44px; }
+.model-top { align-items: baseline; margin-bottom: 3px; }
+/* The radio's label covers the card, so a click anywhere picks the model. */
+.model-pick .radio { position: absolute; left: 14px; top: 12px; }
+.model-pick:has(input:enabled)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
+.model-pick:has(input:disabled) .radio { opacity: 0.4; }
+.model-foot { align-items: flex-end; flex-wrap: wrap; margin-top: 4px; }
 .model-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-  margin-bottom: 3px;
+  min-width: 0;
 }
 .choice .model-title strong { display: inline; }
+.model-size {
+  flex: none;
+  font-size: 13px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
 .badge.lang { background: var(--s4-bg); color: var(--s4); }
-.choice small.model-credit { margin-top: 4px; font-size: 12px; }
+.choice small.model-credit { flex: 1 1 200px; font-size: 12px; }
 .model-acts {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  min-width: 150px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+  margin-left: auto;
 }
+/* Above the label that covers the card. */
+.model-acts .btn { position: relative; z-index: 1; }
+.btn.model-delete:hover:not(:disabled) { background: var(--rec-soft); color: var(--rec-ink); }
 .model-acts progress { width: 150px; accent-color: var(--accent); }
 .model-progress { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .model-using {
@@ -582,11 +599,6 @@
   color: var(--accent-ink);
 }
 .models-note { margin-top: 14px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
-
-@container page (max-width: 560px) {
-  .choice.model { grid-template-columns: minmax(0, 1fr); }
-  .model-acts { flex-direction: row; flex-wrap: wrap; align-items: center; min-width: 0; }
-}
 
 /* ---------- Appearance page (V13 calm 2-theme switcher) ---------- */
 .theme-choices {
