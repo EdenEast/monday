@@ -11,7 +11,7 @@ use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
 use std::time::Duration;
 
 use monday_core::Command;
-use monday_core::meeting::{MeetingId, SegmentId, Span, SpeakerId};
+use monday_core::meeting::{MeetingId, MomentId, SegmentId, Span, SpeakerId};
 use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
 use monday_core::search::Query;
 use monday_core::transcript::{Format, Loaded};
@@ -122,6 +122,28 @@ pub fn pause_recording(shell: State<'_, Shell>) {
 #[tauri::command(async)]
 pub fn resume_recording(shell: State<'_, Shell>) {
     shell.send(Command::ResumeRecording);
+}
+
+/// Marks the current moment in the active recording (#108).
+#[tauri::command(async)]
+pub fn mark_moment(shell: State<'_, Shell>) {
+    shell.mark_moment();
+}
+
+/// Marks a moment at `at` ms on a meeting's clock (#108), e.g. from a
+/// transcript section after recording or import.
+#[tauri::command(async)]
+pub fn add_moment(shell: State<'_, Shell>, meeting: u64, at: u64) {
+    shell.send(Command::AddMoment {
+        meeting: MeetingId::new(meeting),
+        at: Duration::from_millis(at),
+    });
+}
+
+/// Removes one marked moment from its meeting (#108).
+#[tauri::command(async)]
+pub fn delete_moment(shell: State<'_, Shell>, id: u64) {
+    shell.send(Command::DeleteMoment(MomentId::new(id)));
 }
 
 /// Finalises an interrupted meeting or retries a failed one.

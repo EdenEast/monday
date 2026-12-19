@@ -1265,7 +1265,8 @@ fn age_database(data: &DataDir, typed: bool) {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     conn.execute_batch(
-        "DROP TRIGGER my_notes_ai; DROP TRIGGER my_notes_ad; DROP TRIGGER my_notes_au;
+        "DROP TABLE moments;
+         DROP TRIGGER my_notes_ai; DROP TRIGGER my_notes_ad; DROP TRIGGER my_notes_au;
          DROP TABLE my_notes_fts;",
     )
     .unwrap();
@@ -1273,7 +1274,7 @@ fn age_database(data: &DataDir, typed: bool) {
         conn.execute_batch("ALTER TABLE meetings DROP COLUMN my_notes;")
             .unwrap();
     }
-    conn.pragma_update(None, "user_version", version - if typed { 1 } else { 2 })
+    conn.pragma_update(None, "user_version", version - if typed { 2 } else { 3 })
         .unwrap();
 }
 
@@ -1321,4 +1322,30 @@ fn a_database_from_a_newer_monday_is_refused_and_left_alone() {
         )
         .unwrap();
     assert_eq!((version, meetings), (10_000, 1));
+}
+
+#[test]
+fn moments_are_stored_ordered_and_deleted() {
+    let (_dir, _data, store) = open();
+    let meeting = store.create_meeting(at(1)).unwrap();
+    assert!(store.moments(meeting).unwrap().is_empty());
+
+    let late = store.add_moment(meeting, secs(45.5)).unwrap();
+    let early = store.add_moment(meeting, secs(12.0)).unwrap();
+    let dup = store.add_moment(meeting, secs(12.0)).unwrap();
+    assert_eq!(store.moments(meeting).unwrap(), [early, dup, late]);
+
+    assert_eq!(store.delete_moment(dup.id).unwrap(), meeting);
+    assert_eq!(store.moments(meeting).unwrap(), [early, late]);
+    assert!(matches!(
+        store.delete_moment(dup.id),
+        Err(StoreError::NotFound("moment"))
+    ));
+
+    store.delete_meeting(meeting).unwrap();
+    assert!(store.moments(meeting).unwrap().is_empty());
+    assert!(matches!(
+        store.add_moment(meeting, secs(5.0)),
+        Err(StoreError::NotFound("meeting"))
+    ));
 }

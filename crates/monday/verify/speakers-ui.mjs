@@ -45,7 +45,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async () => ({meeting,givenTitle:null,paused:0,end:60000,speakers,rows,notes: null, myNotes: '', staleLines: 0}),
+  detail: async () => ({meeting,givenTitle:null,paused:0,end:60000,speakers,moments:[],rows,notes: null, myNotes: '', staleLines: 0}),
   search: async () => ({terms:[],meetings:[]}),
   playExample: async (meeting,segment,at=null,playing=true) => {
     calls.push(['playExample',meeting,segment,at,playing]);

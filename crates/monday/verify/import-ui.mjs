@@ -34,7 +34,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 60000, speakers: [], rows: [], notes: null, myNotes: '', staleLines: 0 }),
+  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 60000, speakers: [], moments: [], rows: [], notes: null, myNotes: '', staleLines: 0 }),
   select: async (id) => { calls.push(['select', id]); patch({ shown: id }); },
   search: async () => ({ terms: [], meetings: [] }),
   chooseImport: async () => { calls.push(['chooseImport']); },

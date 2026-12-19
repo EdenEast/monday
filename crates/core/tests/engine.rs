@@ -3125,3 +3125,70 @@ mod obsidian {
         engine.shutdown().unwrap();
     }
 }
+
+#[test]
+fn moments_are_marked_while_recording_and_can_be_deleted() {
+    let setup = setup();
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+
+    // Marking outside a recording fails cleanly.
+    engine.send(Command::MarkMoment).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::Error(_)));
+    assert!(matches!(
+        seen.last(),
+        Some(Event::Error(EngineError::NotRecording))
+    ));
+
+    engine.send(Command::StartRecording).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
+    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
+        unreachable!()
+    };
+
+    engine.send(Command::MarkMoment).unwrap();
+    let seen = until(&events, |e| matches!(e, Event::MomentMarked { .. }));
+    let Some(Event::MomentMarked {
+        meeting: marked_meeting,
+        moment,
+    }) = seen.last().cloned()
+    else {
+        unreachable!()
+    };
+    assert_eq!(marked_meeting, meeting);
+    assert_eq!(engine.store().moments(meeting).unwrap(), [moment]);
+
+    engine.send(Command::StopRecording).unwrap();
+    until(
+        &events,
+        |e| matches!(e, Event::MeetingReady { meeting: id } if *id == meeting),
+    );
+    assert_eq!(engine.store().moments(meeting).unwrap(), [moment]);
+
+    engine.send(Command::DeleteMoment(moment.id)).unwrap();
+    until(
+        &events,
+        |e| matches!(e, Event::MeetingChanged { meeting: id } if *id == meeting),
+    );
+    assert!(engine.store().moments(meeting).unwrap().is_empty());
+
+    // Moments can also be added after the fact (e.g. on an imported or ready meeting).
+    engine
+        .send(Command::AddMoment {
+            meeting,
+            at: Duration::from_secs(15),
+        })
+        .unwrap();
+    let seen = until(
+        &events,
+        |e| matches!(e, Event::MeetingChanged { meeting: id } if *id == meeting),
+    );
+    assert!(
+        !seen.iter().any(|e| matches!(e, Event::MomentMarked { .. })),
+        "adding a moment after the fact should not trigger the live overlay event"
+    );
+    let stored = engine.store().moments(meeting).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].at, Duration::from_secs(15));
+
+    engine.shutdown().unwrap();
+}

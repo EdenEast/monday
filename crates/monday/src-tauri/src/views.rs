@@ -444,6 +444,7 @@ pub struct Settings {
     pub mobile: bool,
     pub record: ShortcutSetting,
     pub pause: ShortcutSetting,
+    pub mark: ShortcutSetting,
     pub dictate: ShortcutSetting,
     pub paste_last: ShortcutSetting,
     /// Rewrites the selected text as a spoken instruction asks (#82).
@@ -745,6 +746,8 @@ pub struct Detail {
     #[ts(type = "number")]
     pub end: u64,
     pub speakers: Vec<Speaker>,
+    /// Marked moments on the meeting clock, in time order (#108).
+    pub moments: Vec<Moment>,
     pub rows: Vec<TranscriptRow>,
     pub notes: Option<MeetingNotes>,
     /// What the person typed, apart from the written notes.
@@ -905,6 +908,22 @@ pub enum TranscriptRow {
         #[ts(type = "number | null")]
         length: Option<u64>,
     },
+    Moment {
+        #[ts(type = "number")]
+        id: u64,
+        #[ts(type = "number")]
+        at: u64,
+    },
+}
+
+/// One marked moment in a meeting (#108).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+pub struct Moment {
+    #[ts(type = "number")]
+    pub id: u64,
+    #[ts(type = "number")]
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -978,6 +997,7 @@ impl From<mic_test::Reading> for MicReading {
 pub enum ShortcutName {
     Record,
     Pause,
+    Mark,
     Dictate,
     PasteLast,
     Command,
@@ -1111,6 +1131,7 @@ impl From<ShortcutName> for Shortcut {
         match name {
             ShortcutName::Record => Self::Record,
             ShortcutName::Pause => Self::Pause,
+            ShortcutName::Mark => Self::Mark,
             ShortcutName::Dictate => Self::Dictate,
             ShortcutName::PasteLast => Self::PasteLast,
             ShortcutName::Command => Self::Command,
@@ -1371,6 +1392,7 @@ impl Settings {
             mobile: cfg!(mobile),
             record: shortcut(Shortcut::Record),
             pause: shortcut(Shortcut::Pause),
+            mark: shortcut(Shortcut::Mark),
             dictate: shortcut(Shortcut::Dictate),
             paste_last: shortcut(Shortcut::PasteLast),
             command: shortcut(Shortcut::Command),
@@ -1484,30 +1506,59 @@ impl Detail {
                     .collect(),
                 })
                 .collect(),
-            rows: transcript::rows(&detail.segments, &detail.pauses)
-                .into_iter()
-                .map(|row| match row {
-                    Row::Line(line) => TranscriptRow::Line {
-                        id: line.id.get(),
-                        at: ms(line.span.start),
-                        text: line.text.clone(),
-                        voice: match line.voice {
-                            Voice::Me => LineVoice::Me,
-                            Voice::Remote(speaker) => LineVoice::Remote {
-                                speaker: speaker.map(meeting::SpeakerId::get),
-                            },
-                        },
-                        name: detail.voice_name(line.voice),
-                        dictation: line.dictation,
-                    },
-                    Row::Pause(pause) => TranscriptRow::Pause {
-                        at: ms(pause.at),
-                        length: pause.length.map(ms),
-                    },
+            moments: detail
+                .moments
+                .iter()
+                .map(|moment| Moment {
+                    id: moment.id.get(),
+                    at: ms(moment.at),
                 })
                 .collect(),
+            rows: transcript_rows(detail),
         }
     }
+}
+
+fn transcript_rows(detail: &library::Detail) -> Vec<TranscriptRow> {
+    let mut rows =
+        Vec::with_capacity(detail.segments.len() + detail.pauses.len() + detail.moments.len());
+    let mut moments = detail.moments.iter().peekable();
+    for row in transcript::rows(&detail.segments, &detail.pauses) {
+        let row_at = match row {
+            Row::Line(line) => line.span.start,
+            Row::Pause(pause) => pause.at,
+        };
+        while let Some(moment) = moments.next_if(|m| m.at <= row_at) {
+            rows.push(TranscriptRow::Moment {
+                id: moment.id.get(),
+                at: ms(moment.at),
+            });
+        }
+        rows.push(match row {
+            Row::Line(line) => TranscriptRow::Line {
+                id: line.id.get(),
+                at: ms(line.span.start),
+                text: line.text.clone(),
+                voice: match line.voice {
+                    Voice::Me => LineVoice::Me,
+                    Voice::Remote(speaker) => LineVoice::Remote {
+                        speaker: speaker.map(meeting::SpeakerId::get),
+                    },
+                },
+                name: detail.voice_name(line.voice),
+                dictation: line.dictation,
+            },
+            Row::Pause(pause) => TranscriptRow::Pause {
+                at: ms(pause.at),
+                length: pause.length.map(ms),
+            },
+        });
+    }
+    rows.extend(moments.map(|moment| TranscriptRow::Moment {
+        id: moment.id.get(),
+        at: ms(moment.at),
+    }));
+    rows
 }
 
 pub fn ms(duration: Duration) -> u64 {
@@ -1718,6 +1769,7 @@ mod tests {
             .map(|row| match row {
                 TranscriptRow::Line { at, text, name, .. } => format!("{at} {name}: {text}"),
                 TranscriptRow::Pause { at, length } => format!("{at} paused {length:?}"),
+                TranscriptRow::Moment { id, at } => format!("{at} moment {id}"),
             })
             .collect();
         assert_eq!(
@@ -1878,6 +1930,7 @@ mod tests {
                 shortcuts: PerShortcut {
                     record: "Ctrl+Alt+R".to_owned(),
                     pause: "Ctrl+Alt+P".to_owned(),
+                    mark: "Ctrl+Alt+M".to_owned(),
                     dictate: "Ctrl+Alt+D".to_owned(),
                     paste_last: "Meta+Alt+V".to_owned(),
                     command: "Ctrl+Alt+E".to_owned(),
@@ -1900,5 +1953,66 @@ mod tests {
         assert!(!cleared.can_configure_shortcuts);
         assert_eq!(cleared.shortcuts_error, None);
         assert_eq!(cleared.cancel.keys, "");
+    }
+
+    #[test]
+    fn moments_interleave_with_lines_and_pauses_in_meeting_order() {
+        let (_dir, store, mut state) = setup();
+        let meeting = store.create_meeting(SystemTime::UNIX_EPOCH).unwrap();
+        store
+            .insert_segment(
+                meeting,
+                Source::Mic,
+                Span::between(at(5), at(8)),
+                "First line",
+                &[],
+            )
+            .unwrap();
+        store
+            .insert_segment(
+                meeting,
+                Source::Mic,
+                Span::between(at(20), at(25)),
+                "Second line",
+                &[],
+            )
+            .unwrap();
+        store.start_pause(meeting, at(15)).unwrap();
+        store.end_pause(meeting, at(3)).unwrap();
+        let m1 = store.add_moment(meeting, at(2)).unwrap();
+        let m2 = store.add_moment(meeting, at(12)).unwrap();
+        let m3 = store.add_moment(meeting, at(30)).unwrap();
+
+        state.library.reload().unwrap();
+        let loaded = state.library.load(meeting).unwrap().unwrap();
+        let detail = Detail::new(&loaded);
+        assert_eq!(
+            detail
+                .moments
+                .iter()
+                .map(|m| (m.id, m.at))
+                .collect::<Vec<_>>(),
+            [(m1.id.get(), 2_000), (m2.id.get(), 12_000), (m3.id.get(), 30_000)]
+        );
+        let kinds: Vec<_> = detail
+            .rows
+            .iter()
+            .map(|row| match row {
+                TranscriptRow::Moment { at, .. } => format!("moment@{at}"),
+                TranscriptRow::Line { at, .. } => format!("line@{at}"),
+                TranscriptRow::Pause { at, .. } => format!("pause@{at}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "moment@2000",
+                "line@5000",
+                "moment@12000",
+                "pause@15000",
+                "line@20000",
+                "moment@30000",
+            ]
+        );
     }
 }

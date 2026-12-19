@@ -1,8 +1,8 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator } from "@ui-sdk/react/menu";
-import { ChevronDown, ChevronUp, Mic, Pause, Play, Search } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronUp, Mic, Pause, Play, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import type { Detail, Hit, Overview, Playhead, Redo, Term } from "./bindings";
+import type { Detail, Hit, Moment, Overview, Playhead, Redo, Term } from "./bindings";
 import { MeetingHeader } from "./MeetingHeader";
 import { Matches, MeetingNotes } from "./MeetingNotes";
 import { StartDictation } from "./Dictation";
@@ -15,7 +15,7 @@ import { SwipeHint, useShell, type Panel } from "./shell";
 import { SidePanel, type Panels } from "./SidePanel";
 import { SpeakersPanel, type PersonLink } from "./SpeakersPanel";
 import { clock, displayName, percent, shortClock, speakerNameColor } from "./text";
-import { PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
+import { MomentMark, PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
 
 const exactly = (at: number) => at;
 
@@ -62,7 +62,7 @@ export function MeetingPane({
   run, say, openSettings, close, panels, personLink,
 }: Props) {
   const { layout, covered } = useShell();
-  const { meeting, speakers, rows } = detail;
+  const { meeting, speakers, moments, rows } = detail;
   const isLive = overview.recording?.meeting === meeting.id;
   const lines = useMemo(() => rows.filter((row): row is Line => row.kind === "line"), [rows]);
   const lineById = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
@@ -83,6 +83,7 @@ export function MeetingPane({
     }
     return list;
   }, [speakers, lines, personLink, panels]);
+  const momentAt = useMemo(() => new Map(moments.map((moment) => [moment.at, moment])), [moments]);
 
   // Line ringed in speaker colour via "Show in transcript", plus the speaker to return to.
   const [highlighted, setHighlighted] = useState<{ segment: number; speakerId: number }>();
@@ -91,12 +92,14 @@ export function MeetingPane({
   const [picking, setPicking] = useState<Picking>();
   const [lineMenuFor, setLineMenuFor] = useState<number>();
   const [editing, setEditing] = useState<number>();
+  const [activeMoment, setActiveMoment] = useState<number>();
   const [showDictation, setShowDictation] = useState(true);
   const stopEditing = useCallback(() => setEditing(undefined), []);
   useEffect(() => {
     setPicking(undefined);
     setEditing(undefined);
     setHighlighted(undefined);
+    setActiveMoment(undefined);
     setShowDictation(true);
   }, [meeting.id]);
 
@@ -189,6 +192,19 @@ export function MeetingPane({
 
   useLayoutEffect(() => {
     const element = pane.current;
+    if (!element || activeMoment === undefined || transcriptHidden) return;
+    const row = element.querySelector<HTMLElement>(`[data-moment="${activeMoment}"]`);
+    if (!row) return;
+    ownScroll.current = true;
+    scrollToRow(element, row);
+    if (focusSource.current) {
+      focusSource.current = false;
+      row.focus({ preventScroll: true });
+    }
+  }, [activeMoment, transcriptHidden]);
+
+  useLayoutEffect(() => {
+    const element = pane.current;
     if (element && isLive && following.current) element.scrollTop = element.scrollHeight;
   }, [rows, isLive, transcriptHidden]);
 
@@ -243,10 +259,50 @@ export function MeetingPane({
 
   function jumpTo(segment: number) {
     ownScroll.current = true;
+    setActiveMoment(undefined);
     setActive(segment);
     const row = pane.current?.querySelector(`[data-segment="${segment}"]`);
     if (pane.current && row) scrollToRow(pane.current, row);
   }
+
+  /** Jumps to a marked moment in the transcript and moves the playhead without auto-playing (#108). */
+  function jumpToMoment(moment: Moment) {
+    reading.current = false;
+    setActive(undefined);
+    setActiveMoment(moment.id);
+    if (transcriptHidden) {
+      asked.current = true;
+      focusSource.current = true;
+      panels.show("transcript");
+    } else {
+      ownScroll.current = true;
+      const row = pane.current?.querySelector(`[data-moment="${moment.id}"]`);
+      if (pane.current && row) scrollToRow(pane.current, row);
+    }
+    if (!isLive && meeting.state.kind === "ready" && detail.end > 0) {
+      const keepPlaying = Boolean(playhead && !playhead.example && playhead.playing);
+      run(api.seek(meeting.id, moment.at, keepPlaying));
+    }
+  }
+
+  function removeMoment(id: number) {
+    if (activeMoment === id) setActiveMoment(undefined);
+    run(api.deleteMoment(id));
+  }
+
+  /** Marks or unmarks a transcript line's start timestamp as a moment (#108). */
+  const toggleLineMoment = useCallback((line: Line) => {
+    const existing = momentAt.get(line.at);
+    if (existing) {
+      if (activeMoment === existing.id) setActiveMoment(undefined);
+      run(api.deleteMoment(existing.id));
+    } else {
+      run(api.addMoment(meeting.id, line.at));
+    }
+  }, [momentAt, activeMoment, meeting.id, run]);
+
+  const lineMenuLine = lineMenuFor === undefined ? undefined : lineById.get(lineMenuFor);
+  const lineMenuMarked = lineMenuLine !== undefined && momentAt.has(lineMenuLine.at);
 
   /** Shows a line in the transcript, opening it first if it is hidden. */
   function openSource(segment: number) {
@@ -358,6 +414,38 @@ export function MeetingPane({
                 run={run}
               />
             )}
+            {moments.length > 0 && (
+              <section className="moments-bar" aria-label="Marked moments">
+                <div className="moments-head">
+                  <Bookmark size={14} aria-hidden="true" />
+                  <span>Marked moments</span>
+                  <small>{moments.length}</small>
+                </div>
+                <div className="moments-list">
+                  {moments.map((moment) => (
+                    <span key={moment.id} className="moment-chip" data-active={activeMoment === moment.id || undefined}>
+                      <button
+                        type="button"
+                        className="moment-chip-jump"
+                        aria-label={`Jump to marked moment at ${clock(moment.at)}`}
+                        onClick={() => jumpToMoment(moment)}
+                      >
+                        {clock(moment.at)}
+                      </button>
+                      <button
+                        type="button"
+                        className="moment-chip-del"
+                        aria-label={`Remove mark at ${clock(moment.at)}`}
+                        title="Remove mark"
+                        onClick={() => removeMoment(moment.id)}
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
             <MyNotes key={meeting.id} meeting={meeting.id} saved={detail.myNotes} people={mentionPeople}
               action={isLive && !overview.settings.mobile
                 ? (box) => <StartDictation overview={overview} box={box} run={run} /> : undefined} />
@@ -378,6 +466,8 @@ export function MeetingPane({
             idle={idle}
             end={detail.end}
             speed={overview.settings.playbackSpeed}
+            moments={moments}
+            onSelectMoment={jumpToMoment}
             seek={seek}
             close={closePlayer}
             run={run}
@@ -471,6 +561,10 @@ export function MeetingPane({
               onPayloadChange={(payload) => setLineMenuFor(typeof payload === "number" ? payload : undefined)}
               onAction={(value) => {
                 if (lineMenuFor === undefined) return;
+                if (value === "mark") {
+                  const line = lineById.get(lineMenuFor);
+                  if (line) toggleLineMoment(line);
+                }
                 if (value === "edit") setEditing(lineMenuFor);
                 if (value === "again") run(api.redo(meeting.id, "transcript", [lineMenuFor, lineMenuFor]));
                 if (value === "from-here") setPicking({ redo: "transcript", first: lineMenuFor });
@@ -478,6 +572,15 @@ export function MeetingPane({
               }}>
               {visibleRows.map((row) => row.kind === "pause" ? (
                 <PauseMark key={`pause-${row.at}`} at={row.at} length={row.length} live={isLive} />
+              ) : row.kind === "moment" ? (
+                <MomentMark
+                  key={`moment-${row.id}`}
+                  id={row.id}
+                  at={row.at}
+                  active={activeMoment === row.id}
+                  onSelect={() => jumpToMoment({ id: row.id, at: row.at })}
+                  onDelete={() => removeMoment(row.id)}
+                />
               ) : (
                 <TranscriptLine
                   key={row.id}
@@ -495,6 +598,8 @@ export function MeetingPane({
                   pick={picking ? pickLine : undefined}
                   picked={pickedIds.has(row.id)}
                   hasMenu={lineActions}
+                  marked={momentAt.has(row.at)}
+                  toggleMoment={picking ? undefined : toggleLineMoment}
                   editing={editing === row.id}
                   stopEditing={stopEditing}
                   play={play}
@@ -503,6 +608,7 @@ export function MeetingPane({
                 />
               ))}
               <MenuContent className="menu">
+                <MenuItem value="mark">{lineMenuMarked ? "Remove moment" : "Mark moment"}</MenuItem>
                 <MenuItem value="edit">Edit text</MenuItem>
                 <MenuSeparator />
                 <MenuItem value="again" disabled={!overview.models.ready}>Transcribe this line again</MenuItem>

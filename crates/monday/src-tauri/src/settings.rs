@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
 /// The pause shortcut until the user picks another.
 pub const DEFAULT_PAUSE_HOTKEY: &str = "Ctrl+Alt+P";
+/// The mark-moment shortcut until the user picks another (#108).
+pub const DEFAULT_MARK_HOTKEY: &str = "Ctrl+Alt+M";
 /// The dictation shortcut until the user picks another.
 pub const DEFAULT_DICTATE_HOTKEY: &str = "Ctrl+Alt+D";
 /// The command-mode shortcut until the user picks another (#82): E for edit.
@@ -55,6 +57,8 @@ pub enum Shortcut {
     Record,
     /// Pauses and resumes a recording (#15).
     Pause,
+    /// Marks a moment in the active recording (#108).
+    Mark,
     /// Dictates into any app: hold to talk, or tap to talk
     /// hands-free.
     Dictate,
@@ -66,9 +70,10 @@ pub enum Shortcut {
 }
 
 impl Shortcut {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Record,
         Self::Pause,
+        Self::Mark,
         Self::Dictate,
         Self::PasteLast,
         Self::Command,
@@ -78,6 +83,7 @@ impl Shortcut {
         match self {
             Self::Record => DEFAULT_HOTKEY,
             Self::Pause => DEFAULT_PAUSE_HOTKEY,
+            Self::Mark => DEFAULT_MARK_HOTKEY,
             Self::Dictate => DEFAULT_DICTATE_HOTKEY,
             Self::PasteLast => DEFAULT_PASTE_LAST_HOTKEY,
             Self::Command => DEFAULT_COMMAND_HOTKEY,
@@ -89,6 +95,7 @@ impl Shortcut {
         match self {
             Self::Record => "recording shortcut",
             Self::Pause => "pause shortcut",
+            Self::Mark => "mark moment shortcut",
             Self::Dictate => "dictation shortcut",
             Self::PasteLast => "paste-last shortcut",
             Self::Command => "command shortcut",
@@ -101,6 +108,7 @@ impl Shortcut {
 pub struct PerShortcut<T> {
     pub record: T,
     pub pause: T,
+    pub mark: T,
     pub dictate: T,
     pub paste_last: T,
     pub command: T,
@@ -111,6 +119,7 @@ impl<T> PerShortcut<T> {
         match which {
             Shortcut::Record => &self.record,
             Shortcut::Pause => &self.pause,
+            Shortcut::Mark => &self.mark,
             Shortcut::Dictate => &self.dictate,
             Shortcut::PasteLast => &self.paste_last,
             Shortcut::Command => &self.command,
@@ -121,6 +130,7 @@ impl<T> PerShortcut<T> {
         match which {
             Shortcut::Record => &mut self.record,
             Shortcut::Pause => &mut self.pause,
+            Shortcut::Mark => &mut self.mark,
             Shortcut::Dictate => &mut self.dictate,
             Shortcut::PasteLast => &mut self.paste_last,
             Shortcut::Command => &mut self.command,
@@ -434,6 +444,8 @@ pub struct Settings {
     pub hotkey: String,
     /// The global shortcut that pauses and resumes a recording.
     pub pause_hotkey: String,
+    /// The global shortcut that marks a moment during a recording (#108).
+    pub mark_hotkey: String,
     /// The global shortcut that dictates into any app.
     pub dictate_hotkey: String,
     /// The global shortcut that pastes the last dictation again.
@@ -528,6 +540,7 @@ impl Default for Settings {
             output: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
             pause_hotkey: DEFAULT_PAUSE_HOTKEY.to_owned(),
+            mark_hotkey: DEFAULT_MARK_HOTKEY.to_owned(),
             dictate_hotkey: DEFAULT_DICTATE_HOTKEY.to_owned(),
             paste_last_hotkey: DEFAULT_PASTE_LAST_HOTKEY.to_owned(),
             command_hotkey: DEFAULT_COMMAND_HOTKEY.to_owned(),
@@ -579,6 +592,7 @@ impl Settings {
         match which {
             Shortcut::Record => &self.hotkey,
             Shortcut::Pause => &self.pause_hotkey,
+            Shortcut::Mark => &self.mark_hotkey,
             Shortcut::Dictate => &self.dictate_hotkey,
             Shortcut::PasteLast => &self.paste_last_hotkey,
             Shortcut::Command => &self.command_hotkey,
@@ -589,6 +603,7 @@ impl Settings {
         match which {
             Shortcut::Record => &mut self.hotkey,
             Shortcut::Pause => &mut self.pause_hotkey,
+            Shortcut::Mark => &mut self.mark_hotkey,
             Shortcut::Dictate => &mut self.dictate_hotkey,
             Shortcut::PasteLast => &mut self.paste_last_hotkey,
             Shortcut::Command => &mut self.command_hotkey,
@@ -984,6 +999,7 @@ mod tests {
             output: Some("Speakers".to_owned()),
             hotkey: "Ctrl+Shift+F9".to_owned(),
             pause_hotkey: "Alt+Super+P".to_owned(),
+            mark_hotkey: "Alt+Super+M".to_owned(),
             dictate_hotkey: "Ctrl+Super+D".to_owned(),
             paste_last_hotkey: "Ctrl+Super+L".to_owned(),
             command_hotkey: "Ctrl+Super+E".to_owned(),

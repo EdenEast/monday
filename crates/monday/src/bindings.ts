@@ -90,7 +90,11 @@ givenTitle: string | null, paused: number,
  * Where its audio ends on the meeting clock, or its last line while it
  * is being recorded.
  */
-end: number, speakers: Array<Speaker>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, 
+end: number, speakers: Array<Speaker>, 
+/**
+ * Marked moments on the meeting clock, in time order (#108).
+ */
+moments: Array<Moment>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, 
 /**
  * What the person typed, apart from the written notes.
  */
@@ -313,6 +317,11 @@ speech: Array<SpeechModelInfo>,
  */
 cleanup: CleanupModelInfo, download: ModelDownload | null, failed: ModelFailure | null, };
 
+/**
+ * One marked moment in a meeting (#108).
+ */
+export type Moment = { id: number, at: number, };
+
 export type NoteItem = { text: string, sources: number[], };
 
 /**
@@ -524,7 +533,7 @@ actions: Array<PersonAction>, };
 /**
  * What the overlay shows.
  */
-export type Pill = { "kind": "listening", handsFree: boolean, loading: boolean, } | { "kind": "transcribing" } | { "kind": "cleaning" } | { "kind": "rewriting", to: Recipient, } | { "kind": "pasted", words: number, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "noSelection" } | { "kind": "selectionUnreadable", why: Pasted, } | { "kind": "noCommandProvider" } | { "kind": "rewriteFailed" } | { "kind": "windowChanged" } | { "kind": "unknownWindow" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" };
+export type Pill = { "kind": "listening", handsFree: boolean, loading: boolean, } | { "kind": "transcribing" } | { "kind": "cleaning" } | { "kind": "rewriting", to: Recipient, } | { "kind": "pasted", words: number, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "noSelection" } | { "kind": "selectionUnreadable", why: Pasted, } | { "kind": "noCommandProvider" } | { "kind": "rewriteFailed" } | { "kind": "windowChanged" } | { "kind": "unknownWindow" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" } | { "kind": "marked", at: number, };
 
 /**
  * Text in a prompt that is replaced when notes are written.
@@ -609,7 +618,7 @@ shortcutsError: string | null,
  * The Android app: no system audio, shortcuts, file dialogs or
  * command-line notes providers (ARCHITECTURE D6).
  */
-mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, dictate: ShortcutSetting, pasteLast: ShortcutSetting, 
+mobile: boolean, record: ShortcutSetting, pause: ShortcutSetting, mark: ShortcutSetting, dictate: ShortcutSetting, pasteLast: ShortcutSetting, 
 /**
  * Rewrites the selected text as a spoken instruction asks (#82).
  */
@@ -631,7 +640,7 @@ chimes: boolean,
  */
 consentReminder: boolean, };
 
-export type ShortcutName = "record" | "pause" | "dictate" | "pasteLast" | "command";
+export type ShortcutName = "record" | "pause" | "mark" | "dictate" | "pasteLast" | "command";
 
 export type ShortcutSetting = { keys: string, defaultKeys: string, 
 /**
@@ -726,7 +735,7 @@ dictation: boolean, } | { "kind": "pause", at: number,
 /**
  * `null` while still paused, or if the app stopped during it.
  */
-length: number | null, };
+length: number | null, } | { "kind": "moment", id: number, at: number, };
 
 /**
  * A fix corrects words in meetings and dictation. A snippet expands a

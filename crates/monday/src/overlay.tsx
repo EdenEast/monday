@@ -5,10 +5,11 @@ import "@fontsource-variable/inter";
 import "./styles/overlay.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { AudioLines, Check, Clipboard, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
+import { AudioLines, Bookmark, Check, Clipboard, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
 import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { OverlayView, Pasted, Pill, Recipient } from "./bindings";
+import { clock } from "./text";
 
 const BARS = 7;
 /** Each bar's share of the level, so they do not move as one. */
@@ -118,6 +119,9 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
     case "pasted":
       return <Shell tone="ok" icon={<Check size={17} aria-hidden="true" />}
         label={`Paste sent · ${pill.words} ${pill.words === 1 ? "word" : "words"}`} />;
+    case "marked":
+      return <Shell tone="ok" icon={<Bookmark size={16} aria-hidden="true" />}
+        label={`Marked · ${clock(pill.at)}`} />;
     case "copied":
       return <Shell tone="ok" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied" hint="Paste it where you want it" />;
     case "blocked":

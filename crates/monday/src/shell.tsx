@@ -202,7 +202,8 @@ export function useSwipe(enabled: boolean, swiped: (direction: "left" | "right")
     onTouchEnd(event: TouchEvent<HTMLElement>) {
       const from = start.current;
       cancel();
-      if (!from?.sideways || !document.getSelection()?.isCollapsed) return;
+      const sel = document.getSelection();
+      if (!from?.sideways || (sel && !sel.isCollapsed && sel.toString() !== "")) return;
       const dx = event.changedTouches[0].clientX - from.x;
       const dy = event.changedTouches[0].clientY - from.y;
       if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.5) swiped(dx > 0 ? "right" : "left");

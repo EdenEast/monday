@@ -18,7 +18,7 @@ let overview = {
   models: { ready: true, cleanup: { name: 'Cleanup', installed: false }, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
   problems: [], notice: null, playhead: { meeting: 1, at: 903000, playing: true, example: null },
   writingNotes: [], notesFailure: null, dictations: [], dictating: null,
-  settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut,
+  settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, mark: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut,
     chimes: true, consentReminder: false, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
@@ -61,7 +61,7 @@ export const api = {
     givenTitle: null, paused: 0, end: 2468000,
     speakers: id === 1 ? speakers : [],
     rows: id === 1 ? rows : [{ kind: 'line', id: 10, at: 12000, voice: { kind: 'remote', speaker: null }, name: 'Others', text: 'Working on it.' }],
-    notes: id === 1 ? notes : null, myNotes: '', staleLines: 0
+    notes: id === 1 ? notes : null, moments: [], myNotes: '', staleLines: 0
   }),
   changeSetting: async (change) => {
     if (change.kind !== 'recordDictationInMeeting') throw new Error('Unexpected setting: ' + change.kind);

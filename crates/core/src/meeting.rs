@@ -48,6 +48,10 @@ id_type!(
     /// Identifies one item of a meeting's notes.
     NoteId
 );
+id_type!(
+    /// Identifies one marked moment within a meeting (#108).
+    MomentId
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {
@@ -213,6 +217,14 @@ pub struct Pause {
     /// How long it stayed paused, in wall-clock time. `None` while it is
     /// still paused, or if the app stopped during the pause (D14).
     pub length: Option<Duration>,
+}
+
+/// A moment the user marked during a recording (#108), on the meeting clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moment {
+    pub id: MomentId,
+    /// Where on the meeting clock the moment was marked.
+    pub at: Duration,
 }
 
 /// A remote speaker found by diarization. Speakers are per meeting (D7).

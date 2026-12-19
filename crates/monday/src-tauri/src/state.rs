@@ -481,6 +481,11 @@ impl AppState {
                     live.paused_for += *paused_for;
                 }
             }
+            Event::MomentMarked { moment, .. } => {
+                self.dictation.notify_idle(crate::dictation::Pill::Marked {
+                    at: crate::views::ms(moment.at),
+                });
+            }
             Event::RecordingStopped { meeting } => {
                 if let Some(live) = self.recording.take_if(|l| l.meeting == *meeting) {
                     self.last = Some(live.meeting);
@@ -816,6 +821,16 @@ impl AppState {
         } else {
             Command::PauseRecording
         })
+    }
+
+    /// Marks the current moment in the active recording (#108). Without a
+    /// recording there is nothing to mark.
+    pub fn mark_moment(&self) -> Option<Command> {
+        if !self.is_recording() {
+            log::info!("nothing to mark: not recording");
+            return None;
+        }
+        Some(Command::MarkMoment)
     }
 
     /// Saves a meeting that just became ready into the export folder, if

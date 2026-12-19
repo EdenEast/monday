@@ -502,6 +502,7 @@ impl Shell {
             Event::Segment(_)
                 | Event::RecordingPaused { .. }
                 | Event::RecordingResumed { .. }
+                | Event::MomentMarked { .. }
                 | Event::NotesReady { .. }
                 // A meeting's note status, or an event's note, changed.
                 | Event::Obsidian(
@@ -567,6 +568,14 @@ impl Shell {
         }
     }
 
+    /// Marks the current moment in the active recording (#108). Without a
+    /// recording there is nothing to mark.
+    pub fn mark_moment(&self) {
+        if let Some(command) = self.read(AppState::mark_moment) {
+            self.send(command);
+        }
+    }
+
     /// A shortcut's keys went down (`pressed`) or came up.
     /// `at` is when the key moved, not when the main thread got to it, so
     /// a tap stays a tap while the main thread is busy.
@@ -584,6 +593,7 @@ impl Shell {
         match (which, pressed) {
             (Shortcut::Record, true) => self.toggle_recording(),
             (Shortcut::Pause, true) => self.toggle_pause(),
+            (Shortcut::Mark, true) => self.mark_moment(),
             (Shortcut::Dictate, true) => self.dictate(|d| d.press(at)),
             (Shortcut::Dictate, false) => self.dictate(|d| d.release(at)),
             (Shortcut::Command, true) => {
@@ -598,7 +608,7 @@ impl Shell {
             // Under the Wayland portal, `paste.rs` cannot poll physical key
             // state, so trigger Paste Last on release after modifiers clear.
             (Shortcut::PasteLast, pressed) if pressed != paste_on_release => self.paste_last(),
-            (Shortcut::Record | Shortcut::Pause | Shortcut::PasteLast, _) => {}
+            (Shortcut::Record | Shortcut::Pause | Shortcut::Mark | Shortcut::PasteLast, _) => {}
         }
     }
 
@@ -831,7 +841,7 @@ impl Shell {
     ) {
         #[cfg(desktop)]
         {
-            let shown = pill.filter(|pill| overlay_on || pill.is_problem());
+            let shown = pill.filter(|pill| overlay_on || pill.always_shows());
             if let Some(pill) = shown
                 && let Err(error) =
                     self.app

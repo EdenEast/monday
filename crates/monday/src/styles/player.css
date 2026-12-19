@@ -75,6 +75,40 @@
   outline: 1px solid var(--ac);
   border-radius: 4px;
 }
+.scrub-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.scrub-tick {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 8px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.scrub-tick::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 50%;
+  width: 2.5px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--ac);
+  box-shadow: 0 0 0 1px var(--bg2);
+}
+.scrub-tick:hover::after,
+.scrub-tick:focus-visible::after {
+  width: 4px;
+}
 .player-speed {
   height: 30px;
   padding: 0 6px;

@@ -43,6 +43,8 @@ const DONE_FOR: Duration = Duration::from_secs(5);
 const NOT_PASTED_FOR: Duration = Duration::from_secs(10);
 /// How long the pill stays after a cancel.
 const CANCELLED_FOR: Duration = Duration::from_secs(2);
+/// How long the pill stays after marking a moment (#108).
+const MARKED_FOR: Duration = Duration::from_millis(2500);
 
 /// How many dictations are kept.
 pub const RECENT: usize = 10;
@@ -161,6 +163,11 @@ pub enum Pill {
     Cancelled,
     ModelsMissing,
     MeetingRecording,
+    /// A moment was marked in the active recording (#108).
+    Marked {
+        #[ts(type = "number")]
+        at: u64,
+    },
 }
 
 impl Pill {
@@ -176,7 +183,13 @@ impl Pill {
                 | Self::Pasted { .. }
                 | Self::Copied
                 | Self::Cancelled
+                | Self::Marked { .. }
         )
+    }
+
+    /// Shown even when the dictation overlay setting is turned off.
+    pub fn always_shows(self) -> bool {
+        self.is_problem() || matches!(self, Self::Marked { .. })
     }
 
     /// How long it stays. `None` stays until the dictation moves on.
@@ -187,6 +200,7 @@ impl Pill {
             | Self::Cleaning
             | Self::Rewriting { .. } => None,
             Self::Cancelled => Some(CANCELLED_FOR),
+            Self::Marked { .. } => Some(MARKED_FOR),
             Self::Blocked
             | Self::NoPasteTool
             | Self::NotPasted
@@ -783,6 +797,15 @@ impl Dictation {
         self.show(Some(pill));
     }
 
+    /// Shows a brief pill when no dictation is active, so an in-progress
+    /// dictation pill is never overwritten.
+    pub fn notify_idle(&mut self, pill: Pill) {
+        if self.phase == Phase::Idle {
+            self.pill = Some(pill);
+            self.pill_seq += 1;
+        }
+    }
+
     fn show(&mut self, pill: Option<Pill>) {
         if self.pill != pill {
             self.pill = pill;
@@ -1229,5 +1252,26 @@ mod tests {
         assert_eq!(d.pill, Some(Pill::Cancelled));
         d.expire(d.pill_seq);
         assert_eq!(d.pill, None);
+    }
+
+    #[test]
+    fn marked_moment_pill_shows_when_idle_and_does_not_clobber_dictation() {
+        let mut d = Dictation::default();
+        assert!(!Pill::Marked { at: 12_000 }.is_problem());
+        assert!(Pill::Marked { at: 12_000 }.always_shows());
+        assert_eq!(Pill::Marked { at: 12_000 }.lasts(), Some(MARKED_FOR));
+
+        d.notify_idle(Pill::Marked { at: 12_000 });
+        assert_eq!(d.pill, Some(Pill::Marked { at: 12_000 }));
+        let first_seq = d.pill_seq;
+        // Marking the same timestamp twice bumps the sequence to reset the timer.
+        d.notify_idle(Pill::Marked { at: 12_000 });
+        assert_eq!(d.pill_seq, first_seq + 1);
+
+        // Active dictation keeps its own pill.
+        d.toggle();
+        assert!(matches!(d.pill, Some(Pill::Listening { .. })));
+        d.notify_idle(Pill::Marked { at: 20_000 });
+        assert!(matches!(d.pill, Some(Pill::Listening { .. })));
     }
 }

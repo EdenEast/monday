@@ -1351,6 +1351,7 @@ function ShortcutsPage({ settings, change, run }: {
 }) {
   const capturing: ShortcutName | null = settings.record.capturing ? "record"
     : settings.pause.capturing ? "pause"
+    : settings.mark.capturing ? "mark"
     : settings.dictate.capturing ? "dictate"
     : settings.pasteLast.capturing ? "pasteLast"
     : settings.command.capturing ? "command"
@@ -1429,6 +1430,16 @@ function ShortcutsPage({ settings, change, run }: {
         <ShortcutControl which="pause" name="pause" setting={settings.pause} mode={mode}
           canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="pause"
           command="pause" problem={capturing === "pause" ? problem : undefined} run={run} change={change} />
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Mark moment</strong>
+          <small>Saves the current recording timestamp without switching windows.</small>
+        </div>
+        <ShortcutControl which="mark" name="mark moment" setting={settings.mark} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="mark"
+          command="mark" problem={capturing === "mark" ? problem : undefined} run={run} change={change} />
       </div>
 
       <div className="settings-group">Dictation</div>
