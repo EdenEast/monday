@@ -238,22 +238,28 @@ export function App() {
 
   const isViewingLive = overview !== undefined && overview.recording !== null && shown === overview.recording.meeting;
 
+  // Only the desktop app dictates or reads calendars.
+  const desktop = !overview?.settings.mobile;
+  const visibleModes = desktop ? modes : modes.filter(({ id }) => id !== "dictation");
+  const activeMode: Mode = !desktop && mode === "dictation" ? "meetings" : mode;
+  useEffect(() => {
+    if (overview?.settings.mobile && mode === "dictation") setMode("meetings");
+  }, [overview?.settings.mobile, mode]);
+
   // A recording that starts while the next meeting is being prepared takes its title and notes.
   const recordingMeeting = overview?.recording?.meeting ?? null;
   const before = useRef<{ recording: number | null; preparing: boolean } | null>(null);
   useEffect(() => {
     if (!overview) return;
     const was = before.current;
-    before.current = { recording: recordingMeeting, preparing: shown === null && mode === "meetings" };
+    before.current = { recording: recordingMeeting, preparing: shown === null && activeMode === "meetings" };
     if (was?.preparing && was.recording === null && recordingMeeting !== null) run(giveDraftTo(recordingMeeting));
-  }, [overview, recordingMeeting, shown, mode, run]);
+  }, [overview, recordingMeeting, shown, activeMode, run]);
 
-  // Only the desktop app dictates or reads calendars.
-  const desktop = !overview?.settings.mobile;
   const cal = useCalendar({
     overview,
     desktop,
-    active: desktop && mode === "calendar",
+    active: desktop && activeMode === "calendar",
     onShowCalendar: () => follow("calendar"),
     onShowMeetings: () => {
       setActive(undefined);
@@ -285,11 +291,12 @@ export function App() {
 
   /** Goes to a mode through a link, which Back undoes. */
   function follow(to: Mode, at: Pane = "main") {
-    if (to !== mode) {
-      const playAt = mode === "meetings" && shown !== null && playAtRef.current?.meeting === shown
+    if (!desktop && to === "dictation") return;
+    if (to !== activeMode) {
+      const playAt = activeMode === "meetings" && shown !== null && playAtRef.current?.meeting === shown
         ? playAtRef.current.at
         : null;
-      setTrail((places) => [...places.slice(-9), { mode, pane: pane === "list" ? "main" : pane, meeting: shown, playAt }]);
+      setTrail((places) => [...places.slice(-9), { mode: activeMode, pane: pane === "list" ? "main" : pane, meeting: shown, playAt }]);
     }
     setMode(to);
     setPane(at);
@@ -366,7 +373,7 @@ export function App() {
   }, []);
 
   const detailShown = detail !== undefined && detail.meeting.id === shown;
-  const hasPanels = mode === "meetings" && detailShown;
+  const hasPanels = activeMode === "meetings" && detailShown;
   // On a phone, swiping moves along a row: the sidebar, the main area, then the panels.
   const swipe = useSwipe(layout === "phone", (direction) => {
     hideHint();
@@ -455,8 +462,8 @@ export function App() {
     openMeeting: openImportedMeeting,
   } : null;
 
-  const preparing = mode === "meetings" && shown === null;
-  const onLive = mode === "meetings" && isViewingLive;
+  const preparing = activeMode === "meetings" && shown === null;
+  const onLive = activeMode === "meetings" && isViewingLive;
   const canRecord = overview.models.ready && !overview.starting;
   const recordKeys = shownKeys(overview.settings, "record");
 
@@ -492,7 +499,7 @@ export function App() {
       <span className="more">Record</span>
     </button>
   );
-  const upNext = cal.configured && mode !== "calendar" && !preparing && layout !== "phone" && (
+  const upNext = cal.configured && activeMode !== "calendar" && !preparing && layout !== "phone" && (
     <UpNextButton
       events={cal.todayEvents}
       todayIso={cal.todayIso}
@@ -519,7 +526,7 @@ export function App() {
   return (
     <ShellContext value={{ ...frame, pane, setPane, covered, openSettings, dark, switchTheme, swipeHint: hint, hideSwipeHint: hideHint }}>
       <Tabs className="shell" data-layout={layout} data-sideways={frame.sideways || undefined} data-pane={pane}
-        orientation={layout === "phone" ? "horizontal" : "vertical"} value={mode}
+        orientation={layout === "phone" ? "horizontal" : "vertical"} value={activeMode}
         onValueChange={(value) => {
           if (!value) return;
           setMode(value);
@@ -536,7 +543,7 @@ export function App() {
             </button>
           )}
           <TabsList className="modes" aria-label="Modes">
-            {modes.map(({ id, label, icon }) => (
+            {visibleModes.map(({ id, label, icon }) => (
               <TabsTab key={id} className="mode-tab" value={id} title={layout === "phone" ? undefined : label}>
                 <span className="mode-icon">{icon}</span>
                 <span className="mode-label">{label}</span>
@@ -559,7 +566,7 @@ export function App() {
           {overview.recording && (
             <RecordingStrip overview={overview} recording={overview.recording} run={run} open={onLive ? undefined : openLive} />
           )}
-          {overview.dictating && <DictationStrip live={overview.dictating} run={run} />}
+          {desktop && overview.dictating && <DictationStrip live={overview.dictating} run={run} />}
           {banners}
 
           {/* Every mode stays on the page, so coming back finds it as it was, with undo intact. */}
@@ -644,15 +651,17 @@ export function App() {
             ) : <main className="main-col" />}
           </TabsPanel>
 
-          <TabsPanel value="dictation" className="mode" keepMounted {...left}>
-            <DictationArea overview={overview} run={run} bar={(
-              <MainBar title="Dictation" back={back}
-                areas={[{ pane: "list", label: "Recent dictations" }, { pane: "main", label: "Dictation" }]}>
-                {upNext}
-                {recordButton}
-              </MainBar>
-            )} />
-          </TabsPanel>
+          {desktop && (
+            <TabsPanel value="dictation" className="mode" keepMounted {...left}>
+              <DictationArea overview={overview} run={run} bar={(
+                <MainBar title="Dictation" back={back}
+                  areas={[{ pane: "list", label: "Recent dictations" }, { pane: "main", label: "Dictation" }]}>
+                  {upNext}
+                  {recordButton}
+                </MainBar>
+              )} />
+            </TabsPanel>
+          )}
 
           <TabsPanel value="people" className="mode" keepMounted {...left}>
             <PeopleArea

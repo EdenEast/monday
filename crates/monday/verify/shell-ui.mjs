@@ -432,7 +432,11 @@ try {
   if (await list.isVisible()) await back();
   assert.equal(await back(), false);
 
-  for (const name of ["Dictation", "People", "Calendar"]) { await mode(phone, name); await fits(phone); await shot(phone, `phone-${name.toLowerCase()}`); }
+  // A phone hides the Dictation mode, leaving Meetings, People and Calendar.
+  const phoneModes = phone.getByRole("tablist", { name: "Modes" }).getByRole("tab");
+  assert.deepEqual(await phoneModes.allInnerTexts(), ["Meetings", "People", "Calendar"]);
+  assert.equal(await phone.getByRole("tab", { name: "Dictation" }).count(), 0, "A phone hides the Dictation tab");
+  for (const name of ["People", "Calendar"]) { await mode(phone, name); await fits(phone); await shot(phone, `phone-${name.toLowerCase()}`); }
   // A phone has no calendar feed, so its days list the meetings recorded on them.
   const yesterday = phone.getByRole("button", { name: "Previous day" });
   for (let day = 0; day < 3 && !(await phone.getByRole("button", { name: /Product planning/ }).isVisible()); day++) await yesterday.click();
@@ -440,12 +444,6 @@ try {
   await phone.getByRole("heading", { name: "Product planning", exact: true }).waitFor();
   assert.equal(await back(), true);
   await phone.getByRole("button", { name: "Previous day" }).waitFor();
-  await mode(phone, "Dictation");
-  assert.equal(await phone.getByRole("button", { name: "Start dictation" }).count(), 0, "A phone does not offer dictation");
-  await phone.getByRole("button", { name: "Show Recent dictations" }).click();
-  await phone.getByRole("complementary", { name: "Recent dictations" }).getByText("needs Monday on a computer").waitFor();
-  assert.equal(await phone.getByRole("complementary", { name: "Recent dictations" }).getByRole("button", { name: "Clear" }).count(), 0);
-  await back();
   await mode(phone, "Meetings");
   await phone.evaluate(() => window.shellTest.patch({ shown: 1 }));
   await phone.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
@@ -478,6 +476,13 @@ try {
   assert.ok(right.x >= left.x + left.width - 1, "The transcript is beside the note");
   await fits(phone);
   await shot(phone, "phone-sideways");
+
+  // A saved desktop mode of "dictation" falls back to Meetings on mobile.
+  await phone.evaluate(() => localStorage.setItem("monday.area", "dictation"));
+  await phone.reload();
+  await phone.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
+  assert.equal(await phone.getByRole("tab", { name: "Meetings" }).getAttribute("aria-selected"), "true");
+  assert.equal(await phone.getByRole("tab", { name: "Dictation" }).count(), 0);
   await context.close();
 
   assert.deepEqual(errors, []);

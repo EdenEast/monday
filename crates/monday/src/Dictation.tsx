@@ -95,9 +95,7 @@ export function DictationArea({ overview, run, bar }: {
       <aside className="library" aria-label="Recent dictations">
         <SideHead title="Recent dictations" />
         <div className="library-scroll">
-          {settings.mobile ? (
-            <p className="no-results">Dictating into other apps needs Monday on a computer.</p>
-          ) : dictations.length === 0 ? (
+          {dictations.length === 0 ? (
             <p className="no-results">Nothing yet. Your last 10 dictations appear here, so you can copy one again.</p>
           ) : (
             <ul className="recent">
@@ -105,15 +103,13 @@ export function DictationArea({ overview, run, bar }: {
             </ul>
           )}
         </div>
-        {!settings.mobile && (
-          <div className="side-foot">
-            <span>Text only. Cleared when Monday quits.</span>
-            <button type="button" className="btn ghost" disabled={dictations.length === 0}
-              onClick={() => run(api.clearDictations())}>
-              Clear
-            </button>
-          </div>
-        )}
+        <div className="side-foot">
+          <span>Text only. Cleared when Monday quits.</span>
+          <button type="button" className="btn ghost" disabled={dictations.length === 0}
+            onClick={() => run(api.clearDictations())}>
+            Clear
+          </button>
+        </div>
         <DrawerFoot />
       </aside>
       {bar}
@@ -123,16 +119,10 @@ export function DictationArea({ overview, run, bar }: {
         <div className="note-doc">
         <div className="doc-head">
           <h1>Dictation</h1>
-          {!settings.mobile && (
-            <button type="button" className="btn ghost" onClick={() => openSettings("dictation")}>
-              <SettingsIcon size={15} aria-hidden="true" /> Dictation settings
-            </button>
-          )}
+          <button type="button" className="btn ghost" onClick={() => openSettings("dictation")}>
+            <SettingsIcon size={15} aria-hidden="true" /> Dictation settings
+          </button>
         </div>
-        {settings.mobile ? (
-          <p className="notes-empty">Dictating into other apps needs Monday on a computer. Here, you can record and review meetings.</p>
-        ) : (
-        <>
         <p className="lead">{hasKey
           ? <>Hold <kbd>{dictateKeys}</kbd> in any app and talk. Monday types what you say.</>
           : "Set a Dictate shortcut to talk instead of typing, in any app."}</p>
@@ -166,8 +156,6 @@ export function DictationArea({ overview, run, bar }: {
           <Lock size={13} aria-hidden="true" />
           <span>Monday turns your speech into text on this device.</span>
         </p>
-        </>
-        )}
         </div>
         </div>
       </main>
