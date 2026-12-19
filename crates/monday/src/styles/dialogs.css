@@ -1,13 +1,13 @@
-/* ---------- menus & dialogs ---------- */
+/* ---------- menus & dialogs (V13 calm Obsidian chrome) ---------- */
 .menu {
   min-width: 196px;
-  padding: 5px;
-  background: var(--surface);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-card);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  padding: 6px;
+  background: var(--bg2);
+  border: 1px solid var(--ln);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
   font-size: 13.5px;
-  color: var(--ink);
+  color: var(--t);
   outline: none;
   z-index: 30;
 }
@@ -23,21 +23,20 @@
 .menu [role="menuitem"]:hover,
 .menu [role="menuitemcheckbox"]:hover,
 .menu [data-highlighted] {
-  background: var(--sunken);
+  background: var(--sunk);
 }
-.menu [data-destructive] { color: var(--rec-ink); }
+.menu [data-destructive] { color: var(--rec); }
 .menu [aria-disabled="true"] { opacity: .45; cursor: default; }
-.menu [role="separator"] { height: 1px; margin: 5px 0; background: var(--line); }
+.menu [role="separator"] { height: 1px; margin: 5px 0; background: var(--ln); }
 /* Keeps checked and unchecked tags lined up. */
 .menu [role="menuitemcheckbox"] { padding-left: 32px; position: relative; }
-.menu-check { position: absolute; left: 10px; display: inline-flex; color: var(--accent); }
+.menu-check { position: absolute; left: 10px; display: inline-flex; color: var(--ac); }
 
 .backdrop {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: rgba(26, 22, 14, .5);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, .48);
 }
 .dialog {
   position: fixed;
@@ -49,31 +48,31 @@
   max-height: calc(100dvh - 48px);
   overflow: auto;
   padding: 24px;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .42);
+  color: var(--t);
+  background: var(--bg2);
+  border: 1px solid var(--ln);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
 }
 .dialog::backdrop { background: transparent; }
 .dialog.small { width: min(420px, calc(100vw - 32px)); }
-.dialog h2 { font-size: 18px; font-weight: 620; letter-spacing: -.01em; }
-.dialog h2 + p { margin-top: 6px; color: var(--ink-3); font-size: 13.5px; line-height: 1.5; }
+.dialog h2 { font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.dialog h2 + p { margin-top: 6px; color: var(--t2); font-size: 13.5px; line-height: 1.5; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
 .dialog-close {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 7px;
+  right: 10px;
 }
 .dialog select,
 .dialog input:not([type="radio"]):not([type="checkbox"]),
 .template-editor textarea {
   font: inherit;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-ctl);
-  padding: 6px 10px;
+  color: var(--t);
+  background: var(--sunk);
+  border: 1px solid var(--ln);
+  border-radius: var(--rc);
+  padding: 7px 10px;
 }
 /* Native GTK select padding clips the text in our compact controls. */
 .dialog select {
@@ -84,4 +83,3 @@
   background-repeat: no-repeat;
   background-position: right 10px center;
 }
-

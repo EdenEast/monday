@@ -602,6 +602,19 @@ impl Shell {
         }
     }
 
+    /// Starts a hands-free dictation from Monday's window. Its text goes
+    /// where the cursor is, as with the key.
+    #[cfg(desktop)]
+    pub fn start_dictation(&self) {
+        self.dictate(Dictation::begin);
+    }
+
+    /// Stops listening and writes what was said.
+    #[cfg(desktop)]
+    pub fn finish_dictation(&self) {
+        self.dictate(Dictation::finish);
+    }
+
     /// Starts or finishes a hands-free dictation, as `monday dictate` does.
     pub fn toggle_dictation(&self) {
         self.dictate(Dictation::toggle);

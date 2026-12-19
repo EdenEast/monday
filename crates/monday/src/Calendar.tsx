@@ -1,15 +1,17 @@
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { Overview, Recording } from "./bindings";
+import type { MeetingItem, Overview, Recording } from "./bindings";
 import {
   addDays, addMonths, dateInVisibleRange, dowHeaders, fmtDayCompact, fmtDayFull, fmtDayLong,
   fmtDayShort, fmtDurationHms, fmtMonthHeading, fmtMonthShortDay, fmtRelativeUpdated, fmtWeekRange,
   isWeekendIso, monthGridBounds, parseIso, pickDefaultTodayEvent, remainingToday, startOfWeek,
-  statusWord,
+  statusWord, toLocalIso,
   type CalendarViewMode, type EventStatus, type ResolvedEvent,
 } from "./calendarModel";
 import { LiveTimer } from "./Recording";
 import { api } from "./api";
+import { DrawerFoot, SideHead, useShell } from "./shell";
+import { durationLabel, stateLabel, time } from "./text";
 import type { CalendarController, SideMode } from "./useCalendar";
 
 export type { SideMode };
@@ -36,7 +38,139 @@ function useNarrowDesktop() {
   return narrow;
 }
 
-/** Main Calendar tab area: Day, Week, and Month views with a collapsible Side detail panel. */
+/** Recorded meetings by the local day they started, oldest first. */
+function meetingsByDay(overview: Overview): Map<string, MeetingItem[]> {
+  const days = new Map<string, MeetingItem[]>();
+  for (const meeting of overview.meetings) {
+    const iso = toLocalIso(meeting.startedAt);
+    days.set(iso, [meeting, ...(days.get(iso) ?? [])]);
+  }
+  return days;
+}
+
+/**
+ * The month to the left of the calendar. Choosing a day shows it. Days with
+ * events have a dot, or days with meetings while no calendar is connected.
+ */
+export function CalendarSidebar({ overview, calendar, connect }: {
+  overview: Overview;
+  calendar: CalendarController;
+  connect: () => void;
+}) {
+  const { setPane } = useShell();
+  const { configured, todayIso, weekStart, focusDate, byDate, showDay } = calendar;
+  const { start, weeks, month } = monthGridBounds(focusDate, weekStart);
+  const source = overview.settings.calendar.sourceLabel ?? "Calendar";
+  const recorded = useMemo(() => meetingsByDay(overview), [overview.meetings]);
+  const days: ReadonlyMap<string, readonly unknown[]> = configured ? byDate : recorded;
+  const what = configured ? "event" : "meeting";
+  const go = (iso: string) => { showDay(iso); setPane("main"); };
+  return (
+    <aside className="library" aria-label="Month">
+      <SideHead title="Calendar" />
+      <div className="library-scroll">
+        <div className="mini-month">
+          <div className="mini-head">
+            <strong aria-live="polite">{fmtMonthHeading(focusDate)}</strong>
+            <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => calendar.setFocusDate(addMonths(focusDate, -1))}>
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-btn" aria-label="Next month" onClick={() => calendar.setFocusDate(addMonths(focusDate, 1))}>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="mini-grid">
+            {dowHeaders(weekStart).map((name) => <span key={name} aria-hidden="true">{name.slice(0, 1)}</span>)}
+            {Array.from({ length: weeks * 7 }, (_, i) => {
+              const iso = addDays(start, i);
+              const date = parseIso(iso);
+              const count = days.get(iso)?.length ?? 0;
+              return (
+                <button key={iso} type="button" className={date.getMonth() === month ? "mini-day" : "mini-day out"}
+                  aria-label={`${fmtDayFull(iso)}${count > 0 ? `, ${count} ${count === 1 ? what : `${what}s`}` : ""}`}
+                  aria-current={iso === todayIso ? "date" : undefined} aria-pressed={iso === focusDate}
+                  onClick={() => go(iso)}>
+                  {date.getDate()}
+                  {count > 0 && <i aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" className="btn" onClick={() => go(todayIso)}>Go to today</button>
+        </div>
+      </div>
+      {!overview.settings.mobile && (
+        <div className="side-foot">
+          <span>{configured ? source : "Monday reads a calendar file on this device."}</span>
+          <button type="button" className="btn ghost" onClick={connect}>{configured ? "Change" : "Connect"}</button>
+        </div>
+      )}
+      <DrawerFoot />
+    </aside>
+  );
+}
+
+/** The main area while no calendar is connected: the meetings recorded on one day. */
+export function RecordedDay({ overview, calendar, openMeeting, connect }: {
+  overview: Overview;
+  calendar: CalendarController;
+  openMeeting: (meeting: number) => void;
+  connect: () => void;
+}) {
+  const { covered } = useShell();
+  const { focusDate, todayIso, showDay } = calendar;
+  const meetings = useMemo(() => meetingsByDay(overview), [overview.meetings]).get(focusDate) ?? [];
+  const { mobile } = overview.settings;
+  return (
+    <main className="main-col" inert={covered}>
+      <div className="note-scroll">
+        <div className="note-doc">
+          <div className="doc-head">
+            <h1>{focusDate === todayIso ? "Today" : fmtDayLong(focusDate)}</h1>
+            <div className="day-step">
+              <button type="button" className="icon-btn" aria-label="Previous day" onClick={() => showDay(addDays(focusDate, -1))}>
+                <ChevronLeft size={18} aria-hidden="true" />
+              </button>
+              <button type="button" className="btn ghost" disabled={focusDate === todayIso} onClick={() => showDay(todayIso)}>Today</button>
+              <button type="button" className="icon-btn" aria-label="Next day" onClick={() => showDay(addDays(focusDate, 1))}>
+                <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          {meetings.length === 0 ? <p className="notes-empty">No meetings were recorded on this day.</p> : (
+            <ul className="day-meetings">
+              {meetings.map((meeting) => (
+                <li key={meeting.id}>
+                  <button type="button" onClick={() => openMeeting(meeting.id)}>
+                    <time dateTime={new Date(meeting.startedAt).toISOString()}>{time(meeting.startedAt)}</time>
+                    <span>
+                      <strong>{meeting.title}</strong>
+                      <small>
+                        {[meeting.length !== null && durationLabel(meeting.length), stateLabel(meeting, overview.processing, overview.redoing)]
+                          .filter(Boolean).join(" · ")}
+                      </small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {mobile ? (
+            <p className="lead">These are the meetings you recorded. Upcoming events from a calendar need Monday on a computer.</p>
+          ) : (
+            <section className="policy">
+              <h2>Upcoming meetings</h2>
+              <p>Connect a calendar to see what is next, and to start a recording with its title filled in.</p>
+              <div><button type="button" className="btn" onClick={connect}>Connect a calendar</button></div>
+            </section>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/** The calendar's main area: Day, Week and Month, with the chosen event's details beside it. */
 export function CalendarArea({
   overview, calendar, onOpenMeeting, onOpenLive, onOpenSettings,
 }: {
@@ -47,6 +181,7 @@ export function CalendarArea({
   onOpenSettings: () => void;
 }) {
   const isNarrow = useNarrowDesktop();
+  const { covered } = useShell();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const sideHeadingRef = useRef<HTMLHeadingElement>(null);
   const [liveMessage, setLiveMessage] = useState("");
@@ -150,8 +285,8 @@ export function CalendarArea({
   const canStart = models.ready && !starting;
 
   return (
-    <div className={sideOpen ? "cal-body" : "cal-body one"}>
-      <main className="cal-pane">
+    <main className={sideOpen ? "main-col cal-body" : "main-col cal-body one"} inert={covered}>
+      <div className="cal-pane">
         <div className="cal-hd">
           <div className="cal-hd-top">
             <div className="cal-nav-grp">
@@ -181,6 +316,10 @@ export function CalendarArea({
             <span>{countLabel}</span>
             <div className="cal-hd-meta-r">
               <span>{sourceLabel} · {freshness}</span>
+              <button type="button" className="btn cal-btn-xs" aria-expanded={sideOpen} aria-controls="calendar-side-panel"
+                onClick={() => setSideOpen((open) => !open)}>
+                {sideOpen ? "Hide details" : "Show details"}
+              </button>
               {!error && (
                 <button type="button" className="btn cal-btn-xs" disabled={loading} onClick={handleRefresh}>
                   <RefreshCw size={13} aria-hidden="true" />Refresh
@@ -250,7 +389,7 @@ export function CalendarArea({
         )}
 
         <div className="sr-only" aria-live="polite" aria-atomic="true">{liveMessage}</div>
-      </main>
+      </div>
       {sideOpen && (
         <CalendarSidePanel
           headingRef={sideHeadingRef}
@@ -273,7 +412,7 @@ export function CalendarArea({
           onOpenLive={onOpenLive}
         />
       )}
-    </div>
+    </main>
   );
 }
 
@@ -388,7 +527,7 @@ function WeekView({
   const wkndHasEvents = days.some((d) => isWeekendIso(d.iso) && d.list.length > 0);
   const slimClass = !wkndHasEvents ? (weekStart === 0 ? " slim-wknd-sun" : " slim-wknd-mon") : "";
   return (
-    <div className={`cal-week-grid${slimClass}`}>
+    <div className={`cal-week-grid${slimClass}`} data-no-swipe="">
       {days.map((day, idx) => {
         const isToday = day.iso === todayIso;
         const isWknd = isWeekendIso(day.iso);
@@ -721,7 +860,7 @@ function CalendarSidePanel({
   );
 }
 
-/** Compact top-bar "Up next" button and floating popover. */
+/** The "Up next" button above a mode's main area, and its popover. */
 export function UpNextButton({
   events, todayIso, sourceLabel, isRecording, onLive, canStart,
   onStartEvent, onJumpEvent, onOpenCalendar, onOpenLive,
@@ -868,7 +1007,7 @@ export function UpNextButton({
   );
 }
 
-/** Today's remaining schedule section shown on the idle Home (WelcomeView) screen. */
+/** What is left of today, shown while preparing the next meeting. */
 export function HomeCalendarSection({
   events, todayIso, canStart, onStartEvent, onJumpEvent, onOpenCalendar,
 }: {

@@ -1,55 +1,57 @@
-/* Ledger design language tokens.
-   Default values are Paper (light) and Night (dark); `theme.ts` overrides the
-   colour tokens on `:root` when the user picks or edits a theme. */
+/* Authoritative V13 colour tokens: default Light and default Dark schemes.
+   `:root` is Light; `:root[data-theme="dark"]` is Dark. */
 :root {
-  /* Ledger surfaces */
-  --bg2: #fdfcf9;
-  --desk: #ebe8e0;
-  --side: #f2f0ea;
-  --sunk: #ebe8e0;
+  /* V13 surfaces */
+  --bg2: #ffffff;
+  --desk: #f6f6f6;
+  --side: #f6f6f6;
+  --rib: color-mix(in srgb, var(--side) 80%, var(--ln));
+  --sunk: #eaeaea;
 
-  /* Ledger text & chrome */
-  --t: #1b1a17;
-  --t2: #5b574e;
-  --ln: #c9c4b8;
-  --ctl: #8a857a;
+  /* V13 text & chrome */
+  --t: #282828;
+  --t2: #666666;
+  --ln: #e3e3e3;
+  --ctl: #909090;
 
-  /* Ledger accent & state */
-  --ac: #2b4c7e;
+  /* V13 accent & state */
+  --ac: #6842c7;
   --aci: #ffffff;
-  --acs: #e3e8f0;
-  --rec: #b8321f;
+  --acs: #eee9fc;
+  --btn-primary: #7149cb;
+  --btn-primary-hover: #8158dc;
+  --rec: #ad3232;
   --reci: #ffffff;
+  --wait: #855608;
   --ok: #2b6142;
-  --unk: #7a766c;
+  --unk: #737373;
 
-  /* Ledger speaker colours (sp0 is always You) */
+  /* Speaker accent colours (used in Speakers panel & participant cues) */
   --sp0: #4f5e00;
   --sp1: #8a4b12;
-  --sp2: #634596;
-  --sp3: #a3243f;
+  --sp2: #1f5575;
+  --sp3: #99246b;
   --sp4: #185e58;
   --sp5: #2d6a3e;
 
   /* Typography & geometry */
   --rc: 6px;
-  --serif: "Newsreader Variable", Georgia, serif;
-  --sans: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --sans: "Inter Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   --read-font: "Inter Variable", system-ui, -apple-system, sans-serif;
   --read-size: 16px;
   --read-leading: 1.7;
   --read-measure: 64ch;
 
-  /* Search & warning highlights (derived from Ledger tokens) */
+  /* Search & warning highlights */
   --hl: #f4e3a6;
   --hl-ink: inherit;
   --hl-strong: #e0a526;
   --hl-strong-ink: #1b1a17;
   --hl-row: color-mix(in srgb, #f4e3a6 45%, transparent);
-  --warn: #8a5614;
+  --warn: var(--wait);
   --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--bg2));
 
-  /* Aliases for components still migrating to Ledger token names */
+  /* Aliases shared across components */
   --bg: var(--desk);
   --surface: var(--bg2);
   --sunken: var(--sunk);
@@ -65,44 +67,48 @@
   --accent-line: var(--ac);
   --rec-soft: color-mix(in srgb, var(--rec) 12%, var(--bg2));
   --rec-ink: var(--rec);
-  --strong: var(--ac);
-  --on-strong: var(--aci);
-  --strong-line: var(--ac);
-  --kbd-on-strong: var(--aci);
-  --kbd-on-strong-line: color-mix(in srgb, var(--aci) 45%, transparent);
+  --strong: var(--btn-primary);
+  --on-strong: #ffffff;
+  --strong-line: var(--btn-primary);
+  --kbd-on-strong: #ffffff;
+  --kbd-on-strong-line: rgba(255, 255, 255, .45);
   --s1: var(--sp0); --s1-bg: color-mix(in srgb, var(--sp0) 14%, var(--bg2));
   --s2: var(--sp1); --s2-bg: color-mix(in srgb, var(--sp1) 14%, var(--bg2));
   --s3: var(--sp2); --s3-bg: color-mix(in srgb, var(--sp2) 14%, var(--bg2));
   --s4: var(--sp3); --s4-bg: color-mix(in srgb, var(--sp3) 14%, var(--bg2));
   --s5: var(--sp4); --s5-bg: color-mix(in srgb, var(--sp4) 14%, var(--bg2));
   --s6: var(--sp5); --s6-bg: color-mix(in srgb, var(--sp5) 14%, var(--bg2));
-  --shadow: 0 8px 24px -10px rgba(0, 0, 0, .24);
+  --shadow: 0 5px 22px rgba(0, 0, 0, .18);
   --r-card: 9px;
   --r-ctl: var(--rc);
 
+  accent-color: #8965e5;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg2: #1f1e1b;
-  --desk: #121110;
-  --side: #1a1917;
-  --sunk: #2c2a26;
-  --t: #ece8df;
-  --t2: #aaa69a;
-  --ln: #3d3a34;
-  --ctl: #77736a;
-  --ac: #9db7e0;
+  --bg2: #1e1e1e;
+  --desk: #262626;
+  --side: #262626;
+  --sunk: #333333;
+  --t: #e0e0e0;
+  --t2: #aaaaaa;
+  --ln: #373737;
+  --ctl: #777777;
+  --ac: #b6a0ff;
   --aci: #181715;
-  --acs: #26303f;
-  --rec: #f07d65;
+  --acs: #383246;
+  --btn-primary: #7149cb;
+  --btn-primary-hover: #8158dc;
+  --rec: #fa918c;
   --reci: #181715;
+  --wait: #edbd68;
   --ok: #8cc9a4;
-  --unk: #8f8a7e;
+  --unk: #8f8f8f;
   --sp0: #c5dc6c;
   --sp1: #e5b47c;
-  --sp2: #c3a8ef;
-  --sp3: #e59ab4;
+  --sp2: #8fc4f0;
+  --sp3: #f0a0cf;
   --sp4: #7fd1c8;
   --sp5: #96d4a3;
 
@@ -111,9 +117,9 @@
   --hl-strong: #e8b439;
   --hl-strong-ink: #1d1910;
   --hl-row: #332c19;
-  --warn: #e5b47c;
+  --warn: var(--wait);
   --warn-soft: color-mix(in srgb, var(--warn) 14%, var(--bg2));
-  --shadow: 0 12px 32px -12px rgba(0, 0, 0, .55);
+  --shadow: 0 8px 28px rgba(0, 0, 0, .42);
 
   color-scheme: dark;
 }

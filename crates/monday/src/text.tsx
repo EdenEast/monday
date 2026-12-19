@@ -153,6 +153,12 @@ export function speakerColorById(speakerId: number, speakers: readonly Speaker[]
   return `var(--sp${(index + 1) % 6})`;
 }
 
+/** CSS colour token for a known speaker's name, or `undefined` for unknown speakers so text stays neutral. */
+export function speakerNameColor(voice: LineVoice, speakers: readonly Speaker[]): string | undefined {
+  const color = speakerColor(voice, speakers);
+  return color === "var(--unk)" ? undefined : color;
+}
+
 const tones = ["lilac", "sand", "sky", "rose", "olive"];
 
 export function tone(voice: LineVoice, speakers: readonly Speaker[]) {

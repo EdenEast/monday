@@ -35,6 +35,8 @@ export type CalendarController = {
   sideOpen: boolean;
   setSideOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   openToday: () => void;
+  /** Shows one day in the calendar, from the sidebar's month. */
+  showDay: (iso: string) => void;
   jumpToEvent: (ev: ResolvedEvent) => void;
   startRecordingForEvent: (ev: ResolvedEvent) => void;
   refresh: () => void;
@@ -72,7 +74,7 @@ export function useCalendar({
   const todayIso = toLocalIso(nowMs);
   const ttlBucket = Math.floor(nowMs / 300_000);
 
-  const [view, setView] = useState<CalendarViewMode>("month");
+  const [view, setView] = useState<CalendarViewMode>("day");
   const [focusDate, setFocusDate] = useState(todayIso);
   const [selectedDay, setSelectedDay] = useState(todayIso);
   const [selectedEvId, setSelectedEvId] = useState<string | null>(null);
@@ -143,11 +145,11 @@ export function useCalendar({
     return () => { current = false; };
   }, [active, configured, linksSeq, refreshTick, settingsUpdatedAt, sourceSeq, todayIso, ttlBucket]);
 
-  // Query 2: Calendar tab's visible window (only when the Calendar tab is active).
+  // Query 2: the whole month in view, which the sidebar always shows and which holds any day or week of it.
   const visBounds = useMemo(() => {
-    const vis = visibleDateBounds(view, focusDate, weekStart);
+    const vis = visibleDateBounds("month", focusDate, weekStart);
     return { startMs: dayStartMs(vis.start), endMs: dayEndMs(vis.end) };
-  }, [focusDate, view, weekStart]);
+  }, [focusDate, weekStart]);
 
   useEffect(() => {
     if (!configured || !active) return;
@@ -240,6 +242,16 @@ export function useCalendar({
     onShowCalendar();
   }
 
+  function showDay(iso: string) {
+    setFocusDate(iso);
+    setSelectedDay(iso);
+    const first = iso === todayIso ? pickDefaultTodayEvent(events, iso) : (byDate.get(iso) ?? [])[0];
+    setSelectedEvId(first ? first.id : null);
+    setSideMode("event");
+    setView("day");
+    initializedRef.current = true;
+  }
+
   function jumpToEvent(ev: ResolvedEvent) {
     setFocusDate(ev.dateIso);
     setSelectedDay(ev.dateIso);
@@ -293,6 +305,7 @@ export function useCalendar({
     sideOpen,
     setSideOpen,
     openToday,
+    showDay,
     jumpToEvent,
     startRecordingForEvent,
     refresh,

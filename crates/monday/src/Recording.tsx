@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Overview, Recording } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
-import { clock, percent } from "./text";
+import { clock } from "./text";
 import type { Line } from "./TranscriptLine";
 
 type Run = (request: Promise<unknown>) => void;
@@ -22,8 +22,8 @@ export function LiveTimer({ recording, className }: { recording: Recording; clas
   return <span className={className} aria-label="Elapsed time">{clock(recording.recorded + elapsed)}</span>;
 }
 
-/** Pause or Resume, then Stop. In Ledger, Stop is outlined (filled red is only for "recording now"). */
-export function RecordingControls({ recording, run, iconSize }: { recording: Recording; run: Run; iconSize: number }) {
+/** Pause or Resume, then Stop. Stop is outlined: filled red only means "recording now". */
+function RecordingControls({ recording, run, iconSize }: { recording: Recording; run: Run; iconSize: number }) {
   const { paused } = recording;
   return (
     <>
@@ -42,84 +42,34 @@ export function RecordingControls({ recording, run, iconSize }: { recording: Rec
 }
 
 /**
- * A recording kept in view outside the Meetings area, with Pause and Stop.
- * `open` shows the live meeting.
+ * The recording, on every screen until it stops, with Pause and Stop. This is
+ * the only place that controls it. `open` shows the live meeting, and is left
+ * out while that is already on screen.
  */
 export function RecordingStrip({ overview, recording, run, open }: {
   overview: Overview;
   recording: Recording;
   run: Run;
-  open: () => void;
+  open?: () => void;
 }) {
   const title = overview.meetings.find(({ id }) => id === recording.meeting)?.title ?? "Untitled meeting";
   return (
-    <div className="recstrip" role="group" aria-label="Recording controls">
-      {recording.paused ? <Pause size={14} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}
-      <b>{recording.paused ? "Paused" : "Recording"} · <LiveTimer recording={recording} /></b>
+    <div className="recstrip" role="group" aria-label="Recording controls" data-paused={recording.paused || undefined}>
+      <span className={recording.paused ? "status-badge paused" : "status-badge"}>
+        {recording.paused ? <Pause size={12} strokeWidth={2.5} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}
+        {recording.paused ? "Paused" : "Recording"} · <LiveTimer recording={recording} />
+      </span>
       <span className="recstrip-title">{title}</span>
       <span className="sp" />
-      <button type="button" className="btn ghost" onClick={open}>Open meeting</button>
+      {open && <button type="button" className="btn ghost" onClick={open}>Open<span className="more"> meeting</span></button>}
       <RecordingControls recording={recording} run={run} iconSize={13} />
     </div>
   );
 }
 
 /** The latest capture notice, such as a device switch. */
-function CaptureNotice({ notice, className }: { notice: string | null; className: string }) {
-  return notice === null ? null : <p className={className} role="status">{notice}</p>;
-}
-
-/**
- * Compact dock at the bottom of the sidebar. `redundant` when the main column
- * shows the same controls; it is then hidden, except at phone width, where
- * the list and the main column take turns on screen.
- */
-export function SidebarDock({ overview, run, started, redundant }: {
-  overview: Overview;
-  run: Run;
-  started: () => void;
-  redundant: boolean;
-}) {
-  const { recording, models, processing, settings } = overview;
-
-  if (recording) {
-    return (
-      <div className="dock live" role="group" aria-label="Recording controls" data-redundant={redundant || undefined}>
-        <div className="dock-live-top">
-          {recording.paused ? <Pause size={14} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}
-          <span className={recording.paused ? "lbl paused" : "lbl"}>
-            {recording.paused ? "Paused" : "Recording"}
-          </span>
-          <LiveTimer recording={recording} className="tm" />
-        </div>
-        <CaptureNotice notice={overview.notice} className="dock-notice" />
-        <div className="dock-live-acts">
-          <RecordingControls recording={recording} run={run} iconSize={13} />
-        </div>
-      </div>
-    );
-  }
-
-  const hintText = processing[0]
-    ? `Processing · ${percent(processing[0].progress)}`
-    : !models.ready
-      ? "Waiting for the speech model"
-      : null;
-
-  return (
-    <div className="dock" role="group" aria-label="Recording controls" data-redundant={redundant || undefined}>
-      <button type="button" className="rec-btn" disabled={!models.ready || overview.starting}
-        onClick={() => { started(); run(api.startRecording()); }}>
-        <span className="r" aria-hidden="true" />
-        Start recording
-      </button>
-      {hintText !== null && (
-        <div className="hint">
-          <span>{hintText}</span>
-        </div>
-      )}
-    </div>
-  );
+function CaptureNotice({ notice }: { notice: string | null }) {
+  return notice === null ? null : <p className="capture-notice" role="status">{notice}</p>;
 }
 
 /** Formats how recently a source produced words, factually (no audio level meters). */
@@ -162,8 +112,8 @@ function ConsentReminder({ run }: { run: Run }) {
   );
 }
 
-/** Ledger right-hand panel shown while viewing a live or paused meeting (also Sources tab on phone). */
-export function LivePanel({ overview, recording, lines = [], run, openNotesSettings }: {
+/** What is being recorded, whether dictation joins it, and what happens to the notes. Under a live meeting's own notes. */
+export function RecordingDetails({ overview, recording, lines = [], run, openNotesSettings }: {
   overview: Overview;
   recording: Recording;
   lines?: readonly Line[];
@@ -179,10 +129,8 @@ export function LivePanel({ overview, recording, lines = [], run, openNotesSetti
   const remoteStatus = sourceFreshness(paused, lastRemote, recording.recorded);
 
   return (
-    <aside className="livepanel" aria-label="Recording sources">
-      <div className="nh">
-        <h2>{paused ? "Paused" : "Recording"}</h2>
-      </div>
+    <section className="livepanel" aria-label="Recording sources">
+      <h2>{paused ? "Paused" : "Recording"}</h2>
 
       {recording.remind && <ConsentReminder run={run} />}
 
@@ -201,7 +149,7 @@ export function LivePanel({ overview, recording, lines = [], run, openNotesSetti
             status={remoteStatus}
           />
         )}
-        <CaptureNotice notice={overview.notice} className="capture-notice" />
+        <CaptureNotice notice={overview.notice} />
       </div>
 
       {!settings.mobile && (
@@ -246,6 +194,6 @@ export function LivePanel({ overview, recording, lines = [], run, openNotesSetti
           </p>
         )}
       </div>
-    </aside>
+    </section>
   );
 }

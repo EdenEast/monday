@@ -671,6 +671,29 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// What the person typed about a meeting; empty if nothing.
+    pub fn my_notes(&self, meeting: MeetingId) -> Result<String> {
+        let text: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT my_notes FROM meetings WHERE id = ?1",
+                params![meeting],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(text.flatten().unwrap_or_default())
+    }
+
+    /// Replaces what the person typed about a meeting. Safe to repeat.
+    pub fn set_my_notes(&self, meeting: MeetingId, text: &str) -> Result<()> {
+        let text = (!text.trim().is_empty()).then_some(text);
+        let changed = self.conn.execute(
+            "UPDATE meetings SET my_notes = ?2 WHERE id = ?1",
+            params![meeting, text],
+        )?;
+        found(changed, "meeting")
+    }
+
     /// Adds a tag to a meeting, trimmed. A tag that differs from one in use
     /// only by case is that tag. Adding a tag it has does nothing.
     pub fn tag_meeting(&self, meeting: MeetingId, tag: &str) -> Result<()> {

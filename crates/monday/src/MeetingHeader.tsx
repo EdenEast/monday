@@ -1,15 +1,14 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, ChevronLeft, Copy, Ellipsis, Mic, Monitor, Pause, Pencil, Play, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Check, Copy, Ellipsis, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { api } from "./api";
 import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
-import { LiveTimer } from "./Recording";
 import { Confirm } from "./Confirm";
+import { storeNotes } from "./myNotes";
+import { fit } from "./NoteEditor";
 import { TagEditor } from "./Tags";
-import { clock, durationLabel, meetingDateTime, speakerColorById, speechModel, time } from "./text";
+import { clock, durationLabel, meetingDateTime, speechModel, time } from "./text";
 import type { Line } from "./TranscriptLine";
-
-export type MeetingTab = "transcript" | "notes" | "speakers" | "sources";
 
 type Props = {
   overview: Overview;
@@ -17,15 +16,14 @@ type Props = {
   lines: readonly Line[];
   isLive: boolean;
   openSpeakers: () => void;
-  browse: () => void;
   close: () => void;
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
 };
 
-/** Ledger meeting header: title, time/participants metadata, and quiet actions. */
+/** The top of a meeting's note: its title, when it was, who spoke, its tags and quiet actions. */
 export function MeetingHeader({
-  overview, detail, lines, isLive, openSpeakers, browse, close,
+  overview, detail, lines, isLive, openSpeakers, close,
   run, say,
 }: Props) {
   const { meeting, speakers } = detail;
@@ -33,16 +31,18 @@ export function MeetingHeader({
   const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing" && !busy;
   const canRedo = meeting.state.kind === "ready" && !busy && overview.models.ready;
   const [asking, setAsking] = useState<Redo>();
-  const canExport = lines.some((l) => !l.dictation);
+  const canExport = lines.some((l) => !l.dictation) || detail.myNotes.trim() !== "";
   const obsidian = overview.settings.obsidian.on && !overview.settings.mobile;
   const note = detail.obsidian;
-  const [renaming, setRenaming] = useState(false);
+  const title = useRef<HTMLTextAreaElement>(null);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
+  // What was just typed belongs in what leaves Monday, so it is stored first.
   async function copy(format: ExportFormat) {
+    await storeNotes(meeting.id);
     await navigator.clipboard.writeText(await api.render(meeting.id, format));
     if (format === "text") {
       setCopied(true);
@@ -54,21 +54,21 @@ export function MeetingHeader({
   }
 
   async function save() {
+    await storeNotes(meeting.id);
     const path = await api.saveMeeting(meeting.id);
     if (path !== null) say(`Saved to ${path}.`);
   }
 
-  const recording = isLive ? overview.recording : null;
-  const paused = recording?.paused ?? false;
   const hasMe = lines.some((l) => l.voice.kind === "me" && !l.dictation);
-  const showSources = isLive || meeting.state.kind === "processing";
+  // Until the speakers are found, the transcript only tells you from others.
+  const settled = !isLive && meeting.state.kind !== "processing";
 
   // Build ordered participant list: You (if present) followed by remote speakers in first-spoken order.
-  const participants: { key: string; name: string; color: string }[] = [];
-  if (!showSources) {
-    if (hasMe) participants.push({ key: "me", name: "You", color: "var(--sp0)" });
+  const participants: { key: string; name: string }[] = [];
+  if (settled) {
+    if (hasMe) participants.push({ key: "me", name: "You" });
     for (const s of speakers) {
-      participants.push({ key: `sp-${s.id}`, name: s.name, color: speakerColorById(s.id, speakers) });
+      participants.push({ key: `sp-${s.id}`, name: s.name });
     }
   }
   const visibleParticipants = participants.slice(0, 6);
@@ -76,97 +76,65 @@ export function MeetingHeader({
 
   return (
     <header className="head">
-      {/* Phone-only top navigation bar */}
-      <div className={recording ? (paused ? "ptop paused" : "ptop rec") : "ptop"}>
-        <button type="button" className="ptop-back" aria-label="All meetings" onClick={browse}>
-          <ChevronLeft size={16} aria-hidden="true" /> Meetings
-        </button>
-        <span className="sp" />
-        {recording ? (
-          <span className={paused ? "status-badge paused" : "status-badge"}>
-            {paused
-              ? <><Pause size={11} strokeWidth={2.5} aria-hidden="true" /> Paused · <LiveTimer recording={recording} /></>
-              : <><span className="dot" aria-hidden="true" /> Recording · <LiveTimer recording={recording} /></>}
-          </span>
-        ) : (
-          <MeetingMoreMenu
-            canExport={canExport}
-            canRedo={canRedo}
-            deletable={deletable}
-            mobile={overview.settings.mobile}
-            onCopy={(fmt) => run(copy(fmt))}
-            onSave={() => run(save())}
-            onShare={(audio) => run(api.shareMeeting(meeting.id, audio))}
-            obsidian={obsidian}
-            onObsidian={() => run(api.sendToObsidian(meeting.id))}
-            onRename={() => setRenaming(true)}
-            onRedo={(kind) => setAsking(kind)}
-            onClose={close}
-            onDelete={() => setDeleting(true)}
-          />
-        )}
+      <div className="title-row">
+        {/* The heading for screen readers. People see and edit the box. */}
+        <h1 className="sr-only">{meeting.title}</h1>
+        <TitleBox key={meeting.id} box={title} given={detail.givenTitle ?? ""} placeholder={meeting.title}
+          save={(text) => run(api.renameMeeting(meeting.id, text))} />
+        <div className="mh-actions">
+          {!isLive && canExport && (
+            <button type="button" className="btn ghost copy-button" onClick={() => run(copy("text"))}>
+              {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+              {copied ? "Copied" : "Copy"}
+            </button>
+          )}
+          {!isLive && (
+            <MeetingMoreMenu
+              canExport={canExport}
+              canRedo={canRedo}
+              deletable={deletable}
+              mobile={overview.settings.mobile}
+              onCopy={(fmt) => run(copy(fmt))}
+              onSave={() => run(save())}
+              onShare={(audio) => run(storeNotes(meeting.id).then(() => api.shareMeeting(meeting.id, audio)))}
+              obsidian={obsidian}
+              onObsidian={() => run(storeNotes(meeting.id).then(() => api.sendToObsidian(meeting.id)))}
+              // Once the menu has given focus back to its button.
+              onRename={() => requestAnimationFrame(() => title.current?.focus())}
+              onRedo={(kind) => setAsking(kind)}
+              onClose={close}
+              onDelete={() => setDeleting(true)}
+            />
+          )}
+          <button type="button" className="icon-btn" aria-label="Close meeting" title="Close meeting" onClick={close}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      <div className="mh">
-        <div className="mh-left">
-          <div className="title-row">
-            {renaming ? (
-              <TitleField title={detail.givenTitle ?? ""} placeholder={meeting.title} close={() => setRenaming(false)}
-                save={(text) => run(api.renameMeeting(meeting.id, text))} />
-            ) : (
-              <>
-                <h1 className="title">{meeting.title}</h1>
-                <button type="button" className="icon-btn title-edit-btn" aria-label="Rename meeting" title="Rename meeting"
-                  onClick={() => setRenaming(true)}>
-                  <Pencil size={15} aria-hidden="true" />
-                </button>
-              </>
-            )}
-          </div>
-
-          <div className="mh-sub">
-            <span>
-              {isLive
-                ? `Started at ${time(meeting.startedAt)}`
-                : (
-                  <>
-                    {meetingDateTime(meeting.startedAt)}
-                    {meeting.length !== null && ` · ${durationLabel(meeting.length)}`}
-                    {detail.paused > 0 && ` (${clock(detail.paused)} paused)`}
-                  </>
-                )}
-            </span>
-
-            {note && (
-              <span className="mh-src" title={`${note.vault}: ${note.path}`}>
-                {note.kind === "sent" ? "In Obsidian" : `Waiting for Obsidian: ${note.reason}`}
-              </span>
-            )}
-
-            {showSources && (
-              <>
-                {(isLive || hasMe) && (
-                  <span className="mh-src">
-                    <Mic size={14} aria-hidden="true" /> You · mic
-                  </span>
-                )}
-                {!overview.settings.mobile && (
-                  <span className="mh-src">
-                    <Monitor size={14} aria-hidden="true" /> Others · computer audio
-                  </span>
-                )}
-              </>
-            )}
-          </div>
+      <div className="mh-meta">
+        <div className="mh-sub">
+          <span>
+            {isLive
+              ? `Started at ${time(meeting.startedAt)}`
+              : (
+                <>
+                  {meetingDateTime(meeting.startedAt)}
+                  {meeting.length !== null && ` · ${durationLabel(meeting.length)}`}
+                  {detail.paused > 0 && ` (${clock(detail.paused)} paused)`}
+                </>
+              )}
+          </span>
 
           {participants.length > 0 && (
-            <div className="mh-people" aria-label="Participants">
+            <span className="mh-people" aria-label="Participants" data-no-swipe="">
+              <span className="mh-sep">· </span>
               {speakers.length > 0 ? (
                 <button type="button" className="mh-people-btn" onClick={openSpeakers} title="View and name speakers">
                   {visibleParticipants.map((p, idx) => (
                     <span key={p.key}>
                       {idx > 0 && <span className="mh-sep">, </span>}
-                      <span className="mh-person" style={{ color: p.color }}>{p.name}</span>
+                      <span className="mh-person">{p.name}</span>
                     </span>
                   ))}
                   {extraParticipants > 0 && <span className="mh-sep"> +{extraParticipants} more</span>}
@@ -176,57 +144,20 @@ export function MeetingHeader({
                   {visibleParticipants.map((p, idx) => (
                     <span key={p.key}>
                       {idx > 0 && <span className="mh-sep">, </span>}
-                      <span className="mh-person" style={{ color: p.color }}>{p.name}</span>
+                      <span className="mh-person">{p.name}</span>
                     </span>
                   ))}
                 </span>
               )}
-            </div>
+            </span>
           )}
 
           {!isLive && <TagEditor meeting={meeting} tags={overview.tags} run={run} />}
-        </div>
 
-        <div className="mh-actions">
-          {recording ? (
-            <>
-              <button type="button" className={paused ? "btn primary" : "btn"}
-                onClick={() => run(paused ? api.resumeRecording() : api.pauseRecording())}>
-                {paused
-                  ? <><Play size={14} fill="currentColor" aria-hidden="true" /> Resume</>
-                  : <><Pause size={14} aria-hidden="true" /> Pause</>}
-              </button>
-              <button type="button" className="btn" onClick={() => run(api.stopRecording())}>
-                <span className="stop-sq" aria-hidden="true" /> Stop
-              </button>
-            </>
-          ) : (
-            <>
-              {canExport && (
-                <button type="button" className="btn ghost copy-button" onClick={() => run(copy("text"))}>
-                  {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-                  {copied ? "Copied" : "Copy"}
-                </button>
-              )}
-              <MeetingMoreMenu
-                canExport={canExport}
-                canRedo={canRedo}
-                deletable={deletable}
-                mobile={overview.settings.mobile}
-                onCopy={(fmt) => run(copy(fmt))}
-                onSave={() => run(save())}
-            onShare={(audio) => run(api.shareMeeting(meeting.id, audio))}
-            obsidian={obsidian}
-            onObsidian={() => run(api.sendToObsidian(meeting.id))}
-                onRename={() => setRenaming(true)}
-                onRedo={(kind) => setAsking(kind)}
-                onClose={close}
-                onDelete={() => setDeleting(true)}
-              />
-              <button type="button" className="icon-btn" aria-label="Close meeting" title="Close meeting" onClick={close}>
-                <X size={16} aria-hidden="true" />
-              </button>
-            </>
+          {note && (
+            <span className="mh-src" title={`${note.vault}: ${note.path}`}>
+              · {note.kind === "sent" ? "In Obsidian" : `Waiting for Obsidian: ${note.reason}`}
+            </span>
           )}
         </div>
       </div>
@@ -331,17 +262,34 @@ function MeetingMoreMenu({
   );
 }
 
-function TitleField({ title, placeholder, save, close }: {
-  title: string; placeholder: string; save: (title: string) => void; close: () => void;
+/** The title, edited in place. It is saved on leaving the box or with Enter. Escape puts the old one back. */
+function TitleBox({ box, given, placeholder, save }: {
+  box: RefObject<HTMLTextAreaElement | null>;
+  /** The title the person gave, if any. */
+  given: string;
+  placeholder: string;
+  save: (title: string) => void;
 }) {
-  const [text, setText] = useState(title);
+  useLayoutEffect(() => {
+    const title = box.current;
+    if (title && title !== document.activeElement && title.value !== given) title.value = given;
+    if (title) fit(title);
+  }, [box, given]);
   return (
-    <form className="title-form" onSubmit={(event) => { event.preventDefault(); save(text); close(); }}>
-      <input className="title-field" aria-label="Meeting title" autoFocus value={text} placeholder={placeholder}
-        onFocus={({ currentTarget }) => currentTarget.select()} onChange={({ currentTarget }) => setText(currentTarget.value)}
-        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); close(); } }} />
-      <button className="btn primary" type="submit">Save</button>
-      <button className="btn" type="button" onClick={close}>Cancel</button>
-    </form>
+    <textarea ref={box} className="title" aria-label="Meeting title" rows={1} defaultValue={given} placeholder={placeholder}
+      onInput={({ currentTarget }) => fit(currentTarget)}
+      onBlur={({ currentTarget }) => {
+        const text = currentTarget.value.replace(/\s+/g, " ").trim();
+        currentTarget.value = text;
+        fit(currentTarget);
+        if (text !== given) save(text);
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") event.currentTarget.value = given;
+        else if (event.key !== "Enter") return;
+        event.preventDefault();
+        event.currentTarget.blur();
+      }} />
   );
 }

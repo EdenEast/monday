@@ -12,9 +12,11 @@ const meeting = { id: 1, title: 'Speaker identification', startedAt: 0, length: 
 let overview = {
   seq: 1, revision: 1, shown: 1, meetings: [meeting], tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
-  problems: [], notice: null, playhead: { meeting: 1, at: 40000, playing: false, example: null }, writingNotes: [], notesFailure: null, dictations: [],
+  problems: [], notice: null, playhead: { meeting: 1, at: 40000, playing: false, example: null }, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 175,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
+    obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandProvider: 'off' } }
 };
 const speakers = [
@@ -43,7 +45,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async () => ({meeting,givenTitle:null,paused:0,end:60000,speakers,rows,notes:null,staleLines:0}),
+  detail: async () => ({meeting,givenTitle:null,paused:0,end:60000,speakers,rows,notes: null, myNotes: '', staleLines: 0}),
   search: async () => ({terms:[],meetings:[]}),
   playExample: async (meeting,segment,at=null,playing=true) => {
     calls.push(['playExample',meeting,segment,at,playing]);
@@ -79,17 +81,18 @@ try {
   await page.route("**/src/api.ts", route => route.fulfill({ contentType: "application/javascript", body: mockApi }));
   await page.goto(server.resolvedUrls.local[0]);
   await page.getByRole("heading", { name: "Speaker identification", exact: true }).waitFor();
-  const speakers = page.locator("aside.side.spks");
+  const speakers = page.getByRole("complementary", { name: "Speakers" });
   const lastCall = () => page.evaluate(() => window.speakerTest.calls.at(-1));
 
   // Participant names appear in the meeting header.
   await page.locator(".mh-people").getByText("Speaker 1").waitFor();
 
-  // Open the Speakers tab inside the unified desktop right panel.
-  await page.locator(".side-tabs").getByRole("tab", { name: /^Speakers/ }).click();
+  // Open Speakers, which shares the right sidebar with the transcript.
+  const transcript = page.getByRole("complementary", { name: "Transcript" });
+  await transcript.getByRole("button", { name: /^Speakers/ }).click();
   await speakers.waitFor();
 
-  // Unnamed speakers open on paper with their name field and up to 3 examples visible.
+  // Unnamed speakers open with their name field and up to 3 examples visible.
   assert.equal(await speakers.getByRole("textbox", { name: "Name of Speaker 1", exact: true }).isVisible(), true);
   const firstPlay = speakers.getByRole("button", { name: "Play example of Speaker 1", exact: true }).first();
   await firstPlay.click();
@@ -102,7 +105,11 @@ try {
   await speakers.getByRole("button", { name: "Pause example of Speaker 1", exact: true }).waitFor();
   await speakers.getByText(/Playing 0:02 of 0:06/).waitFor();
 
-  // "Show in transcript" rings the line in the transcript without hiding Speakers.
+  // With the transcript on the left, "Show in transcript" rings the line there without hiding Speakers.
+  await speakers.getByRole("button", { name: /^Transcript/ }).click();
+  await page.getByRole("button", { name: "Move Transcript" }).click();
+  await page.getByRole("menuitem", { name: "Move to the left sidebar" }).click();
+  await speakers.waitFor();
   await speakers.getByRole("button", { name: "Show example of Speaker 1 in transcript at 0:00:10" }).click();
   assert.equal(await page.locator('.line[data-segment="2"]').getAttribute("data-highlighted"), "true");
   assert.equal(await speakers.isVisible(), true);
@@ -121,21 +128,18 @@ try {
   await speakers.getByRole("combobox", { name: "Merge Speaker 2 into", exact: true }).selectOption("1");
   assert.deepEqual(await lastCall(), ["merge", 2, 1]);
 
-  // Narrow / phone layout: no horizontal overflow, Speakers only visible on its own tab, and Show in transcript shows the goback strip.
+  // Phone layout: no horizontal overflow, Speakers is a drawer, and Show in transcript shows the goback strip.
   await page.setViewportSize({ width: 360, height: 740 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  // On Transcript tab, the Speakers panel must be hidden.
-  assert.equal(await speakers.isVisible(), false);
-  await page.locator(".ptabs-bar").getByRole("button", { name: "Notes" }).click();
-  assert.equal(await speakers.isVisible(), false);
-  await page.locator(".ptabs-bar").getByRole("button", { name: "Speakers" }).click();
+  await speakers.waitFor({ state: "hidden" });
+  await page.locator(".main-col:visible").getByRole("button", { name: /Transcript/ }).click();
+  await transcript.getByRole("button", { name: /^Speakers/ }).click();
   await speakers.waitFor();
-  assert.equal(await speakers.isVisible(), true);
   await speakers.getByRole("button", { name: "Show example of Speaker 1 in transcript at 0:00:10" }).click();
   await page.locator(".goback-strip").waitFor();
   assert.equal(await speakers.isVisible(), false);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.deepEqual(errors, []);
   if (process.env.MONDAY_SPEAKERS_SHOT) await page.screenshot({ path: process.env.MONDAY_SPEAKERS_SHOT, animations: "disabled" });
-  console.log("Speakers integration passed: Ledger side panel, unnamed open on paper, example playback + Paused at, Show in transcript ring, naming, merging, and phone layout.");
+  console.log("Speakers integration passed: side panel, unnamed open, example playback + Paused at, Show in transcript ring, naming, merging, and phone layout.");
 } finally { await browser?.close(); await server.close(); }

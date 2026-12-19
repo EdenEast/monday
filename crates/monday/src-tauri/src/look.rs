@@ -20,6 +20,9 @@ pub enum Look {
     Dictating,
 }
 
+#[cfg(debug_assertions)]
+const APP_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/icon-debug.png");
+#[cfg(not(debug_assertions))]
 const APP_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/icon.png");
 
 const RECORDING_RGB: [u8; 3] = [0xe5, 0x48, 0x4d];

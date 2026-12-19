@@ -1,6 +1,7 @@
 //! A meeting's transcript as people read it: speaker names, timestamps,
 //! pauses in order, and export to Markdown or plain text, with the notes
-//! above the transcript. A recap is the notes alone, as plain text.
+//! and then the person's own notes above the transcript. A recap is the
+//! written notes alone, as plain text.
 //!
 //! Every UI uses these rules, so a copied or saved transcript reads the
 //! same as the one on screen.
@@ -119,6 +120,8 @@ pub struct Transcript<'a> {
     pub speakers: &'a [Speaker],
     pub pauses: &'a [Pause],
     pub notes: Option<&'a Notes>,
+    /// What the person typed, as they typed it; empty if nothing.
+    pub my_notes: &'a str,
 }
 
 /// A meeting loaded from the store for export.
@@ -129,6 +132,7 @@ pub struct Loaded {
     pub speakers: Vec<Speaker>,
     pub pauses: Vec<Pause>,
     pub notes: Option<Notes>,
+    pub my_notes: String,
 }
 
 impl Loaded {
@@ -141,6 +145,7 @@ impl Loaded {
             speakers: store.speakers(meeting)?,
             pauses: store.pauses(meeting)?,
             notes: store.notes(meeting)?,
+            my_notes: store.my_notes(meeting)?,
         })
     }
 
@@ -151,14 +156,15 @@ impl Loaded {
             speakers: &self.speakers,
             pauses: &self.pauses,
             notes: self.notes.as_ref(),
+            my_notes: &self.my_notes,
         }
     }
 }
 
 impl Transcript<'_> {
     /// The whole meeting in `format`: a heading with the title, date,
-    /// length and speakers, the notes if there are any, then every line
-    /// with its time and speaker.
+    /// length and speakers, the notes and the person's own notes if there
+    /// are any, then every line with its time and speaker.
     pub fn render(&self, format: Format) -> String {
         let markdown = format == Format::Markdown;
         let title = meeting_title(self.meeting);
@@ -189,9 +195,17 @@ impl Transcript<'_> {
         if let Some(notes) = notes {
             out += &render_notes(notes, format);
         }
+        // Typed as Markdown, so it is not escaped. It stays its own section,
+        // apart from what a model wrote.
+        let my_notes = self.my_notes.trim();
+        if !my_notes.is_empty() {
+            out += if markdown { "## My notes\n\n" } else { "My notes\n" };
+            out += my_notes;
+            out += "\n\n";
+        }
         if markdown {
             out += "## Transcript\n\n";
-        } else if notes.is_some() {
+        } else if notes.is_some() || !my_notes.is_empty() {
             // Plain text needs the heading only to end the notes.
             out += "Transcript\n";
         }
@@ -232,7 +246,8 @@ impl Transcript<'_> {
 
     /// The notes alone as plain text, for pasting anywhere: the title and
     /// date, then each kind of note under its heading. Leaves out the
-    /// transcript and who wrote the notes. `None` when there are no notes.
+    /// transcript, who wrote the notes, and what the person typed, which may
+    /// be private. `None` when there are no notes.
     pub fn recap(&self) -> Option<String> {
         let notes = self.notes.filter(|notes| !notes.items.is_empty())?;
         let mut out = format!(
@@ -416,6 +431,7 @@ mod tests {
         speakers: Vec<Speaker>,
         pauses: Vec<Pause>,
         notes: Option<Notes>,
+        my_notes: String,
     }
 
     impl Fixture {
@@ -445,6 +461,7 @@ mod tests {
                 }],
                 pauses: vec![pause(30, Some(90))],
                 notes: None,
+                my_notes: String::new(),
             }
         }
 
@@ -455,6 +472,7 @@ mod tests {
                 speakers: &self.speakers,
                 pauses: &self.pauses,
                 notes: self.notes.as_ref(),
+                my_notes: &self.my_notes,
             }
         }
 
@@ -532,8 +550,39 @@ mod tests {
     }
 
     #[test]
-    fn a_recap_has_the_notes_without_the_transcript() {
-        let fixture = Fixture::new(Some("Standup")).with_notes();
+    fn my_notes_have_their_own_section_as_typed() {
+        let mut fixture = Fixture::new(Some("Standup")).with_notes();
+        fixture.my_notes = "- [ ] *Ask* Ada\n\nCall Bob\n".into();
+        let markdown = fixture.transcript().render(Format::Markdown);
+        assert!(
+            markdown.contains(
+                "- Ada: send the budget.\n\
+                 \n\
+                 ## My notes\n\
+                 \n\
+                 - [ ] *Ask* Ada\n\
+                 \n\
+                 Call Bob\n\
+                 \n\
+                 ## Transcript\n"
+            ),
+            "{markdown}"
+        );
+
+        fixture.notes = None;
+        let text = fixture.transcript().render(Format::Text);
+        assert!(
+            text.contains(
+                "Me, Ada\n\nMy notes\n- [ ] *Ask* Ada\n\nCall Bob\n\nTranscript\n[0:03] Me:"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_recap_has_the_notes_without_the_transcript_or_my_notes() {
+        let mut fixture = Fixture::new(Some("Standup")).with_notes();
+        fixture.my_notes = "Private".into();
         assert_eq!(
             fixture.transcript().recap().as_deref(),
             Some(

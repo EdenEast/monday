@@ -1,50 +1,114 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
-import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Palette, Play, Square, RefreshCw, Sparkles, Type, X } from "lucide-react";
+import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Play, Square, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
-import { AppearancePage, ThemeEditorView } from "./Appearance";
+import { AppearancePage } from "./Appearance";
 import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
 import type { CleanupStyle, Devices, MicReading, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
+import { DictationStrip } from "./Dictation";
+import { RecordingStrip } from "./Recording";
+import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
 import { keyLabel, megabytes, percent } from "./text";
-import { allThemesOf, NIGHT_THEME, PAPER_THEME, type AppearancePrefs, type ThemeDefinition } from "./theme";
+import type { AppearancePrefs } from "./theme";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
 export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
 
-type NavItem = { id: SettingsTab; label: string; icon: ReactNode; desktopOnly?: boolean };
-/** Where the person is going when they leave the template editor. */
-type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "tab"; tab: SettingsTab };
+type NavItem = {
+  id: SettingsTab;
+  label: string;
+  icon: ReactNode;
+  desktopOnly?: boolean;
+  /** The options on the page, for search to find. */
+  options: readonly string[];
+};
+/** Where the person is going when they leave a page with unsaved changes. `list` is a phone's list of categories. */
+type Leave = { kind: "editor" } | { kind: "dialog" } | { kind: "list" } | { kind: "tab"; tab: SettingsTab };
 
-const navItems: readonly NavItem[] = [
-  { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" /> },
-  { id: "calendar", label: "Calendar", icon: <Calendar size={16} aria-hidden="true" />, desktopOnly: true },
-  { id: "obsidian", label: "Obsidian", icon: <BookOpen size={16} aria-hidden="true" />, desktopOnly: true },
-  { id: "models", label: "Models", icon: <Boxes size={16} aria-hidden="true" /> },
-  { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true },
-  { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" /> },
-  { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" /> },
-  { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" /> },
-  { id: "appearance", label: "Appearance", icon: <Palette size={16} aria-hidden="true" /> },
-  { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" /> },
-  { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} aria-hidden="true" />, desktopOnly: true },
-  { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true },
+const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
+  {
+    title: "Personal",
+    items: [
+      { id: "appearance", label: "Appearance", icon: <Sun size={16} aria-hidden="true" />,
+        options: ["Theme", "Light", "Dark", "Match system", "Colour scheme", "Colour speaker names"] },
+      { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" />,
+        options: ["Font", "OpenDyslexic", "Atkinson", "Text size", "Line spacing", "Line width"] },
+    ],
+  },
+  {
+    title: "Capture & notes",
+    items: [
+      { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" />,
+        options: ["Microphone", "Test microphone", "System audio output", "Speech processing", "Graphics card (GPU)", "Start and stop sounds", "Recording reminder"] },
+      { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Clean up dictations", "Style", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
+      { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" />,
+        options: ["Notes provider", "Ollama", "Anthropic", "OpenAI", "Write notes automatically", "Default template"] },
+    ],
+  },
+  {
+    title: "Connections",
+    items: [
+      { id: "calendar", label: "Calendar", icon: <Calendar size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Calendar file (.ics)", "Refresh"] },
+      { id: "obsidian", label: "Obsidian", icon: <BookOpen size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Vault", "Folder", "Note name", "Template", "Include the transcript"] },
+    ],
+  },
+  {
+    title: "Tools",
+    items: [
+      { id: "models", label: "Models", icon: <Boxes size={16} aria-hidden="true" />,
+        options: ["Speech model", "Parakeet", "Language", "Cleanup model", "Download"] },
+      { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" />,
+        options: ["Names and spelling", "Replace words", "Snippets"] },
+      { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" />,
+        options: ["Notes prompts", "New template"] },
+      { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Recording shortcut", "Pause shortcut", "Dictate", "Paste last dictation", "Command", "Cancel dictation"] },
+      { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Save meetings as Markdown", "Export folder", "Where meetings are kept"] },
+    ],
+  },
 ];
 
+/** The pages a search finds, with the options that match. Every word must start a word of the page or option. */
+function findPages(query: string, mobile: boolean) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (text: string) => {
+    const said = text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+    return words.every((word) => said.some((part) => part.startsWith(word)));
+  };
+  return navGroups.flatMap(({ title, items }) => {
+    const found = items.filter(({ desktopOnly }) => !(mobile && desktopOnly)).flatMap((item) => {
+      if (words.length === 0) return [{ item, options: [] }];
+      const options = item.options.filter(matches);
+      return options.length > 0 || matches(item.label) ? [{ item, options }] : [];
+    });
+    return found.length > 0 ? [{ title, found }] : [];
+  });
+}
+
+/**
+ * Settings: search and categories on the left, the category's options on the
+ * right. On a phone each category opens its own page, with a way back.
+ */
 export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, run }: {
   open: boolean;
   setOpen: (open: boolean) => void;
-  tab: SettingsTab;
-  setTab: (tab: SettingsTab) => void;
+  /** `null` is the list of categories on a phone, and the first one elsewhere. */
+  tab: SettingsTab | null;
+  setTab: (tab: SettingsTab | null) => void;
   overview: Overview;
   appearance: AppearancePrefs;
-  updateAppearance: (next: AppearancePrefs) => void;
+  updateAppearance: (patch: Partial<AppearancePrefs>) => void;
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   run: Run;
@@ -53,7 +117,6 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   const [edited, setEdited] = useState<EditedTemplate>();
   const [dirty, setDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState<Leave>();
-  const [themeEditor, setThemeEditor] = useState<{ draft: ThemeDefinition; isNew: boolean }>();
 
   function edit(template: EditedTemplate) {
     setEditing(template);
@@ -63,7 +126,6 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
 
   function applyLeave(target: Leave) {
     setEditing(undefined);
-    setThemeEditor(undefined);
     setDirty(false);
     setPendingNav(undefined);
     if (target.kind === "dialog") {
@@ -71,6 +133,8 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
       setOpen(false);
     } else if (target.kind === "tab") {
       setTab(target.tab);
+    } else if (target.kind === "list") {
+      setTab(null);
     }
   }
 
@@ -79,102 +143,114 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
     else applyLeave(target);
   }
 
-  function saveCustomTheme(saved: ThemeDefinition) {
-    const exists = appearance.customThemes.some((t) => t.id === saved.id);
-    const customThemes = exists
-      ? appearance.customThemes.map((t) => (t.id === saved.id ? saved : t))
-      : [...appearance.customThemes, saved];
-    updateAppearance({
-      ...appearance,
-      customThemes,
-      lightTheme: saved.base === "light" ? saved.id : appearance.lightTheme,
-      darkTheme: saved.base === "dark" ? saved.id : appearance.darkTheme,
-    });
-    setThemeEditor(undefined);
-  }
+  const { layout } = useShell();
+  const phone = layout === "phone";
+  const { mobile } = overview.settings;
+  const [query, setQuery] = useState("");
+  const pages = findPages(query, mobile);
+  const allPages = findPages("", mobile).flatMap(({ found }) => found.map(({ item }) => item));
+  const page = allPages.find((item) => item.id === tab) ?? (phone ? undefined : allPages[0]);
+  const activeTab = page?.id;
 
-  function deleteCustomTheme(id: string) {
-    const customThemes = appearance.customThemes.filter((t) => t.id !== id);
-    updateAppearance({
-      ...appearance,
-      customThemes,
-      lightTheme: appearance.lightTheme === id ? PAPER_THEME.id : appearance.lightTheme,
-      darkTheme: appearance.darkTheme === id ? NIGHT_THEME.id : appearance.darkTheme,
-    });
-    setThemeEditor(undefined);
+  const dialog = useRef<HTMLDivElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  /** The category's button, the way back to the list, or the dialog itself, which shows no focus ring. */
+  function focusTarget(tab: SettingsTab | undefined) {
+    if (phone && tab) return backButton.current;
+    return dialog.current?.querySelector<HTMLElement>(`[data-page="${tab}"]`) ?? dialog.current;
   }
-
-  const visibleNav = navItems.filter((item) => !(overview.settings.mobile && item.desktopOnly));
-  const activeTab: SettingsTab = visibleNav.some((item) => item.id === tab) ? tab : "notes";
-
-  const currentSection = useRef<HTMLButtonElement>(null);
-  const sectionPicker = useRef<HTMLSelectElement>(null);
-  function sectionControl() {
-    return currentSection.current?.offsetWidth ? currentSection.current : sectionPicker.current;
-  }
-  function initialSectionFocus() {
-    const control = sectionControl();
-    if (control === sectionPicker.current && !document.activeElement?.matches(":focus-visible")) {
-      return control?.closest<HTMLElement>(".dialog");
-    }
-    return control;
-  }
-  const wasOpen = useRef(false);
+  const was = useRef<{ open: boolean; tab: SettingsTab | undefined }>({ open: false, tab: undefined });
   useEffect(() => {
-    if (wasOpen.current && open && !themeEditor) sectionControl()?.focus();
-    wasOpen.current = open;
-  }, [open, activeTab, themeEditor]);
+    // Going back to a phone's list lands on the category just left.
+    if (was.current.open && open) focusTarget(activeTab ?? (phone ? undefined : was.current.tab))?.focus();
+    if (was.current.open && open && phone && !activeTab && was.current.tab) {
+      dialog.current?.querySelector<HTMLElement>(`[data-page="${was.current.tab}"]`)?.focus();
+    }
+    was.current = { open, tab: activeTab };
+    if (!open) setQuery("");
+  }, [open, activeTab]);
+  // Turning a phone or resizing can take away the control that had focus.
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (open && !(dialog.current?.contains(focused) && focused?.checkVisibility())) focusTarget(activeTab)?.focus();
+  }, [layout]);
+
+  const backToList = () => requestLeave({ kind: "list" });
+  const swipe = useSwipe(phone && page !== undefined && editing === undefined, (direction) => {
+    if (direction === "right") backToList();
+  });
 
   return (
-    <Dialog open={open} onOpenChange={(wanted) => wanted ? setOpen(true) : requestLeave({ kind: "dialog" })}>
+    <Dialog open={open} onOpenChange={(wanted, details) => {
+      if (wanted) return setOpen(true);
+      // On a phone, Escape and Back go one step at a time.
+      if (phone && page && details.reason === "escape-key") {
+        return requestLeave({ kind: editing ? "editor" : "list" });
+      }
+      requestLeave({ kind: "dialog" });
+    }}>
       <DialogBackdrop className="backdrop" />
-      <DialogContent initialFocus={initialSectionFocus} className={themeEditor ? "dialog settings ed" : "dialog settings"} data-agent-hidden="">
-        {themeEditor ? (
-          <ThemeEditorView
-            initial={themeEditor.draft}
-            isNew={themeEditor.isNew}
-            allThemes={allThemesOf(appearance)}
-            onSave={saveCustomTheme}
-            onDelete={themeEditor.isNew ? undefined : deleteCustomTheme}
-            onCancel={() => setThemeEditor(undefined)}
-          />
-        ) : (
-          <>
-            <nav className="dnav" aria-label="Settings sections" onBlur={({ target, relatedTarget }) => {
-              // Resizing can hide the focused section button or picker.
-              if (!relatedTarget && !target.offsetWidth) sectionControl()?.focus();
-            }}>
-              <DialogTitle>Settings</DialogTitle>
-              <select ref={sectionPicker} aria-label="Settings section" value={activeTab} onChange={({ currentTarget }) => {
-                const item = visibleNav[currentTarget.selectedIndex];
-                if (item) requestLeave({ kind: "tab", tab: item.id });
-              }}>
-                {visibleNav.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-              </select>
-              {visibleNav.map((item) => (
-                <button key={item.id} type="button"
-                  ref={activeTab === item.id ? currentSection : undefined}
+      <DialogContent ref={dialog} initialFocus={() => phone ? dialog.current : focusTarget(activeTab)} tabIndex={-1}
+        className="dialog settings" data-agent-hidden=""
+        data-phone={phone ? (page ? "page" : "list") : undefined}>
+        {/* A phone's Settings cover the recording, so it comes along. */}
+        {phone && overview.recording && (
+          <RecordingStrip overview={overview} recording={overview.recording} run={run} />
+        )}
+        {phone && overview.dictating && <DictationStrip live={overview.dictating} run={run} />}
+        <nav className="dnav" aria-label="Settings sections" hidden={phone && page !== undefined}>
+          <DialogTitle>Settings</DialogTitle>
+          <label className="search">
+            <Search size={15} aria-hidden="true" />
+            <input aria-label="Search settings" placeholder="Search settings…" value={query}
+              onChange={({ currentTarget }) => setQuery(currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !query) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery("");
+              }} />
+          </label>
+          {pages.map(({ title, found }) => (
+            <div key={title} className="dnav-group" role="group" aria-label={title}>
+              <span className="group" aria-hidden="true">{title}</span>
+              {found.map(({ item, options }) => (
+                <button key={item.id} type="button" data-page={item.id} aria-label={item.label}
                   aria-current={activeTab === item.id ? "page" : undefined}
                   onClick={() => requestLeave({ kind: "tab", tab: item.id })}>
                   {item.icon}
-                  {item.label}
+                  <span>{item.label}{options.length > 0 && <small>{options.slice(0, 3).join(", ")}</small>}</span>
+                  {phone && <ChevronRight size={16} aria-hidden="true" />}
                 </button>
               ))}
-            </nav>
+            </div>
+          ))}
+          {pages.length === 0 && <p className="no-results">No settings match “{query.trim()}”.</p>}
+        </nav>
 
+        {page && (
+          <div className="dpage" {...swipe}>
+            <div className="dpage-head">
+              {phone ? (
+                <button ref={backButton} type="button" className="btn ghost back-settings" aria-label="Back to all settings" onClick={backToList}>
+                  <ChevronLeft size={18} aria-hidden="true" /> Settings
+                </button>
+              ) : (
+                <span className="dpage-crumb">Settings</span>
+              )}
+            </div>
             <div className="dbody" key={activeTab}>
               {open && (
-                editing !== undefined && activeTab === "templates" ? (
+                editing !== undefined && page.id === "templates" ? (
                   <TemplateEditor template={editing} setDirty={setDirty}
                     close={() => applyLeave({ kind: "editor" })}
                     cancel={() => requestLeave({ kind: "editor" })} />
                 ) : (
                   <SettingsPage
-                    tab={activeTab}
+                    tab={page.id}
                     overview={overview}
                     appearance={appearance}
                     updateAppearance={updateAppearance}
-                    openThemeEditor={(draft, isNew) => setThemeEditor({ draft, isNew })}
                     reading={reading}
                     updateReading={updateReading}
                     run={run}
@@ -185,10 +261,10 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
                 )
               )}
             </div>
-
-            <DialogClose className="icon-btn dialog-close" aria-label="Close"><X size={16} aria-hidden="true" /></DialogClose>
-          </>
+          </div>
         )}
+
+        <DialogClose className="icon-btn dialog-close" aria-label="Close"><X size={16} aria-hidden="true" /></DialogClose>
 
         <Confirm open={pendingNav !== undefined} setOpen={(isOpen) => { if (!isOpen) setPendingNav(undefined); }}
           title="Discard your changes?" action="Discard changes"
@@ -200,12 +276,11 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   );
 }
 
-function SettingsPage({ tab, overview, appearance, updateAppearance, openThemeEditor, reading, updateReading, run, edit, edited, openTab }: {
+function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, run, edit, edited, openTab }: {
   tab: SettingsTab;
   overview: Overview;
   appearance: AppearancePrefs;
-  updateAppearance: (next: AppearancePrefs) => void;
-  openThemeEditor: (draft: ThemeDefinition, isNew: boolean) => void;
+  updateAppearance: (patch: Partial<AppearancePrefs>) => void;
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   run: Run;
@@ -257,7 +332,6 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, openThemeEd
         appearance={appearance}
         updateAppearance={updateAppearance}
         openReading={() => openTab("reading")}
-        openEditor={openThemeEditor}
       />
     );
   }

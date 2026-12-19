@@ -1,8 +1,8 @@
 /* The app's styles, in cascade order. Later files may override earlier ones. */
 @import "./tokens.css";
 @import "./base.css";
+@import "./shell.css";
 @import "./sidebar.css";
-@import "./welcome.css";
 @import "./meeting.css";
 @import "./player.css";
 @import "./notes.css";

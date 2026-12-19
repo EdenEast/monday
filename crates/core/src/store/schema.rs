@@ -205,4 +205,32 @@ CREATE TABLE vault_blocks (
     waiting    TEXT
 ) STRICT;
 ",
+    r"
+-- What the person typed about a meeting, kept apart from the written notes
+-- so writing those again never touches it. NULL: nothing typed.
+ALTER TABLE meetings ADD COLUMN my_notes TEXT;
+",
+    r"
+-- Search over what the person typed. Only meetings with typed notes are in
+-- the index, and FTS5 must be told to delete exactly what it holds, so every
+-- statement skips NULL.
+CREATE VIRTUAL TABLE my_notes_fts USING fts5(
+    my_notes, content='meetings', content_rowid='id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER my_notes_ai AFTER INSERT ON meetings WHEN new.my_notes IS NOT NULL BEGIN
+    INSERT INTO my_notes_fts (rowid, my_notes) VALUES (new.id, new.my_notes);
+END;
+CREATE TRIGGER my_notes_ad AFTER DELETE ON meetings WHEN old.my_notes IS NOT NULL BEGIN
+    INSERT INTO my_notes_fts (my_notes_fts, rowid, my_notes) VALUES ('delete', old.id, old.my_notes);
+END;
+CREATE TRIGGER my_notes_au AFTER UPDATE OF my_notes ON meetings BEGIN
+    INSERT INTO my_notes_fts (my_notes_fts, rowid, my_notes)
+        SELECT 'delete', old.id, old.my_notes WHERE old.my_notes IS NOT NULL;
+    INSERT INTO my_notes_fts (rowid, my_notes)
+        SELECT new.id, new.my_notes WHERE new.my_notes IS NOT NULL;
+END;
+INSERT INTO my_notes_fts (rowid, my_notes)
+    SELECT id, my_notes FROM meetings WHERE my_notes IS NOT NULL;
+",
 ];

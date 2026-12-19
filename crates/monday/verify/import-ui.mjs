@@ -14,9 +14,11 @@ let overview = {
   seq: 1, revision: 1, shown: 1, meetings: [meeting(1, 'Existing meeting'), meeting(2, 'Imported meeting')],
   tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
-  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [],
+  problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 100,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
+    obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandProvider: 'off' } }
 };
 const calls = [];
@@ -32,7 +34,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 60000, speakers: [], rows: [], notes: null, staleLines: 0 }),
+  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 60000, speakers: [], rows: [], notes: null, myNotes: '', staleLines: 0 }),
   select: async (id) => { calls.push(['select', id]); patch({ shown: id }); },
   search: async () => ({ terms: [], meetings: [] }),
   chooseImport: async () => { calls.push(['chooseImport']); },
@@ -71,9 +73,8 @@ try {
   await page.getByRole("heading", { name: "Existing meeting", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "View import" }).count(), 0);
 
-  // Progress stays visible with either the meeting or the list on a narrow screen.
+  // Progress stays visible on a narrow screen.
   await page.setViewportSize({ width: 375, height: 700 });
-  await page.getByRole("button", { name: "All meetings", exact: true }).click();
   assert.equal(await strip.getByRole("button", { name: "Cancel import" }).isVisible(), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await task({ kind: "identifying", progress: null });

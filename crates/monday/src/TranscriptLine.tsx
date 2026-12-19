@@ -1,9 +1,9 @@
 import { MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, Ellipsis, Flag, Mic, Pause } from "lucide-react";
+import { Ellipsis, Mic, Pause } from "lucide-react";
 import { memo, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { LineVoice, NoteKind, Speaker, Term, TranscriptRow } from "./bindings";
-import { clock, displayName, Highlight, speakerColor } from "./text";
+import { clock, displayName, Highlight, speakerColor, speakerNameColor } from "./text";
 
 export type Line = Extract<TranscriptRow, { kind: "line" }>;
 /** The note kinds a transcript line is tagged with when a note cites it. */
@@ -58,7 +58,7 @@ const speakerOf = (voice: LineVoice) => (voice.kind === "remote" ? voice.speaker
 
 export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
   const {
-    line, speakers, terms, active, found, highlighted, heard, citation, liveTail, moving,
+    line, speakers, terms, active, found, highlighted, heard, liveTail, moving,
     pick, picked, hasMenu, editing, stopEditing, play, move, run,
   } = props;
   const canPlay = props.canPlay && !pick;
@@ -69,6 +69,7 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
   const movable = !pick && line.voice.kind === "remote" && current !== null && others.length > 0;
   const name = unknownRemote ? "Others" : displayName(line.name);
   const colorVar = speakerColor(line.voice, speakers);
+  const nameColor = speakerNameColor(line.voice, speakers);
   const paragraphs = line.text.split(/\n\n+/);
 
   return (
@@ -92,7 +93,7 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
       )}
 
       <div className="line-meta">
-        <span className="line-nm">
+        <span className="line-nm" style={nameColor ? { "--speaker-name": nameColor } as CSSProperties : undefined}>
           {movable ? (
             <button type="button" className="speaker-name" title="Move this line to another speaker"
               aria-expanded={moving} onClick={() => move(line.id)}>
@@ -125,18 +126,11 @@ export const TranscriptLine = memo(function TranscriptLine(props: LineProps) {
           </div>
         )}
 
-        {(line.dictation || citation || (hasMenu && !editing)) && (
+        {(line.dictation || (hasMenu && !editing)) && (
           <div className="line-tools">
             {line.dictation && (
               <span className="tag dictation-tag">
                 <Mic size={11} strokeWidth={2.2} aria-hidden="true" /> Dictation
-              </span>
-            )}
-            {citation && (
-              <span className="tag">
-                {citation === "decision"
-                  ? <><Flag size={11} strokeWidth={2.2} aria-hidden="true" /> Decision</>
-                  : <><Check size={11} strokeWidth={2.4} aria-hidden="true" /> Action</>}
               </span>
             )}
             {hasMenu && !editing && (

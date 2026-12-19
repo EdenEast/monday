@@ -1,23 +1,28 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { ChevronLeft, Download, Keyboard, Mic, Monitor, PanelRight, Pause, Settings as SettingsIcon } from "lucide-react";
+import { CalendarDays, FileText, Mic, PanelLeft, PanelRight, Plus, Settings as SettingsIcon, Users } from "lucide-react";
 import appIcon from "../src-tauri/icons/icon.svg";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
 import type { Detail, Found, Hit, Models, Overview, People, SpeechModel } from "./bindings";
-import { CalendarArea, HomeCalendarSection, UpNextButton } from "./Calendar";
+import { CalendarArea, CalendarSidebar, HomeCalendarSection, RecordedDay, UpNextButton } from "./Calendar";
 import { useCalendar } from "./useCalendar";
-import { DictationArea } from "./Dictation";
+import { DictationArea, DictationStrip } from "./Dictation";
 import { Confirm } from "./Confirm";
 import { ImportStrip, isImportRunning } from "./Import";
 import { Library, type Result } from "./Library";
-import { MeetingPane, type NotesLayout } from "./MeetingPane";
+import { MeetingPane, meetingPanels } from "./MeetingPane";
+import { giveDraftTo } from "./myNotes";
+import { defaultPanels, loadPanels, savePanels, viewPanels, type PanelPrefs } from "./panels";
 import { findPerson, PeopleArea } from "./People";
+import { Prepare, shownKeys } from "./Prepare";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
-import { applyTheme, loadAppearancePrefs, resolveActiveTheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
-import { LiveTimer, RecordingStrip } from "./Recording";
+import { applyTheme, loadAppearancePrefs, resolveActiveScheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
+import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
-import { megabytes, percent, shortKeys, speechModel } from "./text";
+import { MainBar, ShellContext, ThemeButton, useDrawerFocus, useFrame, useSwipe, useSwipeHint, type Mode, type Pane, type Panel } from "./shell";
+import type { Panels } from "./SidePanel";
+import { megabytes, percent, speechModel } from "./text";
 
 const noHits: readonly Hit[] = [];
 const noNotes: readonly string[] = [];
@@ -26,25 +31,39 @@ const nothingFound: Found = { terms: [], meetings: [] };
 /** A search's results, with the text and tag they are for. */
 type Search = { query: string; tag: string | null; found: Found };
 
-/** The areas of the desktop app. Android has only meetings; Calendar is hidden when off. */
-type Area = "meetings" | "calendar" | "people" | "dictation";
+const modes: readonly { id: Mode; label: string; icon: ReactNode }[] = [
+  { id: "meetings", label: "Meetings", icon: <FileText size={18} aria-hidden="true" /> },
+  { id: "dictation", label: "Dictation", icon: <Mic size={18} aria-hidden="true" /> },
+  { id: "people", label: "People", icon: <Users size={18} aria-hidden="true" /> },
+  { id: "calendar", label: "Calendar", icon: <CalendarDays size={18} aria-hidden="true" /> },
+];
+const modeLabel = (mode: Mode) => modes.find(({ id }) => id === mode)?.label ?? "";
 
-const areaKey = "monday.area";
+const modeKey = "monday.area";
 
-/** The area used last. The first time, Meetings. */
-function loadArea(): Area {
+/** The mode used last. The first time, Meetings. */
+function loadMode(): Mode {
   try {
-    const saved = localStorage.getItem(areaKey);
-    return saved === "dictation" || saved === "people" || saved === "calendar" ? saved : "meetings";
+    const saved = localStorage.getItem(modeKey);
+    return modes.find(({ id }) => id === saved)?.id ?? "meetings";
   } catch {
     return "meetings";
   }
 }
 
+/** Where a link to another mode was followed from. */
+type Place = { mode: Mode; pane: Pane; meeting: number | null; playAt: number | null };
+
+/** What takes Escape before the sidebars do. */
+const overlays = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+
 export function App() {
   const overview = useOverview();
   const [reading, setReading] = useState<ReadingPrefs>(loadReadingPrefs);
   const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearancePrefs);
+  const [dark, setDark] = useState(() => resolveActiveScheme(appearance) === "dark");
+  const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => setAppearance((prev) => ({ ...prev, ...patch })), []);
+  const switchTheme = useCallback(() => updateAppearance({ mode: dark ? "light" : "dark" }), [dark, updateAppearance]);
   const [query, setQuery] = useState("");
   // The tag the list is kept to, like a folder.
   const [tag, setTag] = useState<string | null>(null);
@@ -52,18 +71,24 @@ export function App() {
   const [detail, setDetail] = useState<Detail>();
   const [active, setActive] = useState<number>();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("notes");
-  const [area, setArea] = useState<Area>(loadArea);
-  const [notesLayout, setNotesLayout] = useState<NotesLayout>({});
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [mode, setMode] = useState<Mode>(loadMode);
+  const frame = useFrame();
+  const { layout } = frame;
+  const [pane, setPane] = useState<Pane>("main");
+  const [panelPrefs, setPanelPrefs] = useState<PanelPrefs>(loadPanels);
+  useEffect(() => savePanels(panelPrefs), [panelPrefs]);
+  const [below, setBelow] = useState(false);
+  // The places links led away from, newest last.
+  const [trail, setTrail] = useState<readonly Place[]>([]);
+  const [hint, hideHint] = useSwipeHint();
+  useDrawerFocus(layout, pane);
   // Everyone named when labelling speakers, and the person chosen in People.
   const [people, setPeople] = useState<People>();
   const [person, setPerson] = useState<string | null>(null);
   // The list is kept to meetings with speakers to name, and they open on Speakers.
   const [toName, setToName] = useState(false);
-  const sideToggleRef = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
-  // At phone width the list and a meeting take turns on screen.
-  const [browsing, setBrowsing] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [confirmCancelImport, setConfirmCancelImport] = useState(false);
   const importTask = overview?.import;
@@ -77,11 +102,11 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(areaKey, area);
+      localStorage.setItem(modeKey, mode);
     } catch {
-      // Remembering the area is a convenience.
+      // Remembering the mode is a convenience.
     }
-  }, [area]);
+  }, [mode]);
 
   const updateReading = useCallback((patch: Partial<ReadingPrefs>) => setReading((prev) => ({ ...prev, ...patch })), []);
 
@@ -92,10 +117,14 @@ export function App() {
 
   useEffect(() => {
     saveAppearancePrefs(appearance);
-    applyTheme(resolveActiveTheme(appearance));
+    const sync = () => {
+      const scheme = resolveActiveScheme(appearance);
+      applyTheme(scheme, appearance.colourSpeakerNames);
+      setDark(scheme === "dark");
+    };
+    sync();
     if (appearance.mode !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const sync = () => applyTheme(resolveActiveTheme(appearance));
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, [appearance]);
@@ -104,7 +133,7 @@ export function App() {
   // page the person is on, so an unsaved template is not lost.
   const settingsShown = useRef(false);
   useEffect(() => { settingsShown.current = settingsOpen; }, [settingsOpen]);
-  const openSettings = useCallback((tab: SettingsTab = "notes") => {
+  const openSettings = useCallback((tab: SettingsTab | null = null) => {
     if (settingsShown.current) return;
     setSettingsTab(tab);
     setSettingsOpen(true);
@@ -116,8 +145,8 @@ export function App() {
   const say = useCallback((text: string) => setMessage({ text, error: false }), []);
 
   const openImportedMeeting = useCallback((meeting: number) => {
-    setArea("meetings");
-    setBrowsing(false);
+    setMode("meetings");
+    setPane("main");
     setActive(undefined);
     run(api.select(meeting).then(() => api.dismissImport()));
   }, [run]);
@@ -129,7 +158,7 @@ export function App() {
   }, [message]);
 
   useEffect(() => {
-    const listeners = [on("drag", setDragging), on("open-settings", () => openSettings("notes"))];
+    const listeners = [on("drag", setDragging), on("open-settings", () => openSettings())];
     return () => listeners.forEach(({ stop }) => stop());
   }, [openSettings]);
 
@@ -140,18 +169,19 @@ export function App() {
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setArea("meetings");
-        setBrowsing(true);
+        setMode("meetings");
+        setPane("list");
+        setPanelPrefs((prefs) => ({ ...prefs, left: true }));
         setSearchFocus((count) => count + 1);
       } else if (event.key === ",") {
         event.preventDefault();
-        openSettings("notes");
+        openSettings();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [openSettings]);
-  // After the render that shows the list at phone width, so the field can take focus.
+  // After the render that shows the list, so the field can take focus.
   useLayoutEffect(() => {
     if (searchFocus === 0) return;
     searchRef.current?.focus();
@@ -160,15 +190,6 @@ export function App() {
 
   const shown = overview?.shown ?? null;
   const revision = overview?.revision;
-  useEffect(() => setBrowsing(false), [shown]);
-  // A stopped recording opens in place of the list, however it was stopped:
-  // the list, a shortcut or the tray. `shown` may not change, so it is watched itself.
-  const recordingMeeting = overview?.recording?.meeting ?? null;
-  const wasRecording = useRef(recordingMeeting);
-  useEffect(() => {
-    if (wasRecording.current !== null && recordingMeeting === null) setBrowsing(false);
-    wasRecording.current = recordingMeeting;
-  }, [recordingMeeting]);
   useEffect(() => {
     if (shown === null) return setDetail(undefined);
     let current = true;
@@ -184,14 +205,11 @@ export function App() {
     return () => { current = false; };
   }, [query, tag, revision, run]);
 
-  // Only the desktop app has People.
-  const mobile = overview?.settings.mobile ?? true;
   useEffect(() => {
-    if (mobile) return;
     let current = true;
     run(api.people().then((loaded) => { if (current) setPeople(loaded); }));
     return () => { current = false; };
-  }, [mobile, revision, run]);
+  }, [revision, run]);
 
   // A tag that no meeting has any more stops keeping the list to it.
   const tags = overview?.tags;
@@ -206,7 +224,6 @@ export function App() {
     : allResults, [allResults, toName, unnamedMeetings]);
   const shownResult = results.find(({ meeting }) => meeting.id === shown);
   const hits = shownResult?.hits ?? noHits;
-  const noteMatches = shownResult?.notes.length ?? 0;
   const otherMatchCount = results.filter(({ meeting, hits: mHits, notes }) =>
     meeting.id !== shown && (mHits.length > 0 || notes.length > 0)).length;
 
@@ -220,72 +237,182 @@ export function App() {
   }, [found.query, hits]);
 
   const isViewingLive = overview !== undefined && overview.recording !== null && shown === overview.recording.meeting;
-  // Welcome has its own Start recording button, as the live meeting has its own panel.
-  const mainHasControls = isViewingLive || shown === null;
-  // At phone width the main column, with the banners, or the list is on screen.
-  const view = !browsing && (detail !== undefined || shown === null) ? "main" : "list";
-  const canReturnToList = view === "main" && (shown !== null || (overview?.meetings.length ?? 0) > 0);
 
-  // Keeps Android's back gesture (#52) reading live view state without re-binding.
-  const canReturnRef = useRef(canReturnToList);
-  canReturnRef.current = canReturnToList;
-  useEffect(() => {
-    window.__mondayBack = () => handleBack(canReturnRef.current, () => setBrowsing(true));
-    return () => { delete window.__mondayBack; };
-  }, []);
-
-  // Only the desktop app dictates, so only it has areas.
+  // Only the desktop app dictates or reads calendars.
   const desktop = !overview?.settings.mobile;
+  const visibleModes = desktop ? modes : modes.filter(({ id }) => id !== "dictation");
+  const activeMode: Mode = !desktop && mode === "dictation" ? "meetings" : mode;
+  useEffect(() => {
+    if (overview?.settings.mobile && mode === "dictation") setMode("meetings");
+  }, [overview?.settings.mobile, mode]);
+
+  // A recording that starts while the next meeting is being prepared takes its title and notes.
+  const recordingMeeting = overview?.recording?.meeting ?? null;
+  const before = useRef<{ recording: number | null; preparing: boolean } | null>(null);
+  useEffect(() => {
+    if (!overview) return;
+    const was = before.current;
+    before.current = { recording: recordingMeeting, preparing: shown === null && activeMode === "meetings" };
+    if (was?.preparing && was.recording === null && recordingMeeting !== null) run(giveDraftTo(recordingMeeting));
+  }, [overview, recordingMeeting, shown, activeMode, run]);
+
   const cal = useCalendar({
     overview,
     desktop,
-    active: desktop && area === "calendar",
-    onShowCalendar: () => setArea("calendar"),
+    active: desktop && activeMode === "calendar",
+    onShowCalendar: () => follow("calendar"),
     onShowMeetings: () => {
       setActive(undefined);
-      setBrowsing(false);
-      setArea("meetings");
+      follow("meetings");
     },
     onStartRecording: (title, eventId) => {
       run(api.startRecordingForEvent(title, eventId));
     },
   });
 
-  // If the calendar is turned off while on the Calendar tab, return to Meetings.
+  // Keeps the latest playback position so Back can return to it paused.
+  const playAtRef = useRef<{ meeting: number; at: number } | null>(null);
+  const playhead = overview?.playhead ?? null;
   useEffect(() => {
-    if (overview && area === "calendar" && !cal.configured) {
-      setArea("meetings");
+    if (!playhead) {
+      playAtRef.current = null;
+      return;
     }
-  }, [area, cal.configured, overview]);
+    if (playhead.example) {
+      playAtRef.current = playhead.example.returnTo !== null
+        ? { meeting: playhead.meeting, at: playhead.example.returnTo }
+        : null;
+      return;
+    }
+    playAtRef.current = { meeting: playhead.meeting, at: playhead.at };
+    if (!playhead.playing) return;
+    return on("playhead", (moved) => { playAtRef.current = { meeting: playhead.meeting, at: moved }; }).stop;
+  }, [playhead]);
+
+  /** Goes to a mode through a link, which Back undoes. */
+  function follow(to: Mode, at: Pane = "main") {
+    if (!desktop && to === "dictation") return;
+    if (to !== activeMode) {
+      const playAt = activeMode === "meetings" && shown !== null && playAtRef.current?.meeting === shown
+        ? playAtRef.current.at
+        : null;
+      setTrail((places) => [...places.slice(-9), { mode: activeMode, pane: pane === "list" ? "main" : pane, meeting: shown, playAt }]);
+    }
+    setMode(to);
+    setPane(at);
+  }
+
+  function goBack() {
+    const place = trail.at(-1);
+    if (!place) return false;
+    setTrail(trail.slice(0, -1));
+    setMode(place.mode);
+    setPane(place.pane);
+    if (place.mode === "meetings") {
+      const restorePlayback = () => (place.meeting !== null && place.playAt !== null
+        ? api.seek(place.meeting, place.playAt, false)
+        : undefined);
+      if (place.meeting !== shown) {
+        setActive(undefined);
+        run(api.select(place.meeting).then(restorePlayback));
+      } else {
+        const restoring = restorePlayback();
+        if (restoring) run(restoring);
+      }
+    }
+    return true;
+  }
+
+  // Android's Back closes what is over a phone's main area, then goes back along the links followed.
+  const stepBack = useRef((): boolean => false);
+  stepBack.current = () => {
+    if (layout !== "phone" || pane === "main") return goBack();
+    setPane("main");
+    return true;
+  };
+  useEffect(() => {
+    window.__mondayBack = () => handleBack(() => stepBack.current());
+    return () => { delete window.__mondayBack; };
+  }, []);
+
+  /** Closes a side of a wide window, and leaves focus on the button that opens it again. */
+  function closeSide(side: "left" | "right") {
+    setPanelPrefs((prefs) => ({ ...prefs, [side]: false }));
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`.mode:not([hidden]) [data-toggles="${side}"], .ribbon [data-toggles="${side}"]`)?.focus());
+  }
+
+  // Escape closes a phone's drawer, or the panel it is pressed in.
+  const closeFrom = useRef((_: Element | null): boolean => false);
+  closeFrom.current = (focused) => {
+    if (layout === "phone") {
+      if (pane === "main") return false;
+      setPane("main");
+      return true;
+    }
+    const panel = layout === "wide" && focused?.closest<HTMLElement>(".panel");
+    if (!panel) return false;
+    closeSide(panel.dataset.side === "left" ? "left" : "right");
+    return true;
+  };
+  useEffect(() => {
+    // A dialog or menu that takes this Escape may be gone before it gets here.
+    let taken = false;
+    const look = (event: KeyboardEvent) => {
+      if (event.key === "Escape") taken = document.querySelector(overlays) !== null;
+    };
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || taken) return;
+      if (closeFrom.current(event.target instanceof Element ? event.target : null)) event.preventDefault();
+    };
+    window.addEventListener("keydown", look, true);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("keydown", look, true);
+      window.removeEventListener("keydown", close);
+    };
+  }, []);
+
+  const detailShown = detail !== undefined && detail.meeting.id === shown;
+  const hasPanels = activeMode === "meetings" && detailShown;
+  // On a phone, swiping moves along a row: the sidebar, the main area, then the panels.
+  const swipe = useSwipe(layout === "phone", (direction) => {
+    hideHint();
+    const right = pane === "transcript" || pane === "speakers";
+    if (direction === "right") setPane(right && !below ? "main" : "list");
+    else if (pane === "list") setPane("main");
+    else if (pane === "main" && hasPanels) setPane(panelPrefs.front);
+  });
 
   if (!overview) return null;
-  const hasCalendarTab = desktop && cal.configured;
-  const showing: Area = !desktop ? "meetings" : (area === "calendar" && !hasCalendarTab ? "meetings" : area);
+  const isRecording = overview.recording !== null;
 
   function open(meeting: number) {
-    setBrowsing(false);
+    const hit = results.find((result) => result.meeting.id === meeting)?.hits[0]?.segment;
+    // A search result shows its line. On a phone or in a compact window that is the transcript.
+    if (hit !== undefined) showPanel("transcript");
+    else setPane("main");
     // The meeting already open comes back where it was.
     if (meeting === shown) return;
-    setActive(results.find((result) => result.meeting.id === meeting)?.hits[0]?.segment);
+    setActive(hit);
     run(api.select(meeting));
   }
 
-  /** Opens a meeting from People, at one of its lines if given. */
+  /** Opens a meeting from another mode, at one of its lines if given. */
   function openAt(meeting: number, segment?: number) {
-    setArea("meetings");
-    setBrowsing(false);
+    follow("meetings");
     setActive(segment);
+    if (segment !== undefined) showPanel("transcript");
     if (meeting !== shown) run(api.select(meeting));
   }
 
-  function openPerson(name: string) {
-    setPerson(name);
-    setArea("people");
+  function showPanel(panel: Panel) {
+    setPanelPrefs((prefs) => ({ ...prefs, front: panel, ...(layout === "wide" ? { [prefs.side[panel]]: true } : {}) }));
+    if (layout !== "wide") setPane(panel);
   }
 
   function search(next: string) {
     setQuery(next);
-    if (next.trim()) setBrowsing(true);
+    if (next.trim()) setPane("list");
   }
 
   const banners = (
@@ -312,13 +439,19 @@ export function App() {
   const openLive = () => {
     if (!overview.recording) return;
     setActive(undefined);
-    setBrowsing(false);
+    follow("meetings");
     run(api.select(overview.recording.meeting));
   };
   const closeMeeting = () => {
     setActive(undefined);
-    setBrowsing(false);
+    setPane("main");
     run(api.select(null));
+  };
+  const startRecording = (title: string) => {
+    setActive(undefined);
+    setMode("meetings");
+    setPane("main");
+    run(title ? api.startRecordingForEvent(title, null) : api.startRecording());
   };
   const importActions = overview.import ? {
     task: overview.import,
@@ -329,197 +462,257 @@ export function App() {
     openMeeting: openImportedMeeting,
   } : null;
 
-  const isRecording = overview.recording !== null;
-  const isPaused = overview.recording?.paused === true;
-  const isHome = showing === "meetings" && shown === null && !isRecording;
-  const shellClass = isRecording ? (isPaused ? "shell paused" : "shell recording") : "shell";
-  const hasMeetingSide = showing === "meetings" && detail !== undefined && detail.meeting.id === shown && !isViewingLive;
-  const hasCalendarSide = showing === "calendar" && cal.configured;
-  const hasSidePanel = hasMeetingSide || hasCalendarSide;
-  const sideOpen = hasMeetingSide ? (notesLayout.open ?? true) : (hasCalendarSide ? cal.sideOpen : false);
-  const toggleSide = () => {
-    if (showing === "calendar") cal.setSideOpen((v) => !v);
-    else setNotesLayout((layout) => ({ ...layout, open: !(layout.open ?? true) }));
+  const preparing = activeMode === "meetings" && shown === null;
+  const onLive = activeMode === "meetings" && isViewingLive;
+  const canRecord = overview.models.ready && !overview.starting;
+  const recordKeys = shownKeys(overview.settings, "record");
+
+  // The left sidebar holds a mode's list and any panels moved there.
+  const view = viewPanels(detailShown ? meetingPanels(detail, isViewingLive) : [], panelPrefs, frame, pane);
+  const rightPanels = view.has.some((panel) => panelPrefs.side[panel] === "right");
+  const widest = Math.max(250, window.innerWidth - 48 - (panelPrefs.left ? 300 : 0) - 340);
+  const rightWidth = Math.min(widest, panelPrefs.width ?? Math.round(Math.min(360, Math.max(250, window.innerWidth * 0.28))));
+  /** A drawer is over a phone's main area. */
+  const covered = layout === "phone" && pane !== "main" && (pane === "list" || (!below && !frame.sideways && view.shown.length > 0));
+  const panels: Panels = {
+    view,
+    prefs: panelPrefs,
+    below,
+    setBelow,
+    show: showPanel,
+    hide: (panel) => (layout === "wide" ? closeSide(panelPrefs.side[panel]) : setPane("main")),
+    move: (panel, side) => setPanelPrefs((prefs) => ({ ...prefs, side: { ...prefs.side, [panel]: side }, front: panel, [side]: true })),
+    reset: () => setPanelPrefs({ ...defaultPanels, front: panelPrefs.front }),
+    width: {
+      now: rightWidth, min: 250, max: widest,
+      set: (width) => setPanelPrefs((prefs) => ({ ...prefs, width })),
+    },
   };
 
-  const meetings = showing === "meetings" && (
-    <>
-      <Library
-        overview={overview}
-        query={query}
-        setQuery={search}
-        searchRef={searchRef}
-        tag={tag}
-        setTag={setTag}
-        toName={toName}
-        clearToName={() => setToName(false)}
-        results={results}
-        resultsFor={found.query}
-        open={open}
-        openLive={openLive}
-        openSettings={() => openSettings("notes")}
-        importFile={() => run(api.chooseImport())}
-        run={run}
-        started={() => setActive(undefined)}
-        dockRedundant={mainHasControls}
-        topBar={desktop}
-      />
+  const last = trail.at(-1);
+  const back = last && { label: modeLabel(last.mode), go: goBack };
+  const recordButton = !isRecording && !preparing && (
+    <button type="button" className="btn ghost idle" aria-label="Record"
+      title={recordKeys ? `Start recording (${recordKeys})` : "Start recording"} disabled={!canRecord}
+      onClick={() => startRecording("")}>
+      <span className="rdot" aria-hidden="true" />
+      <span className="more">Record</span>
+    </button>
+  );
+  const upNext = cal.configured && activeMode !== "calendar" && !preparing && layout !== "phone" && (
+    <UpNextButton
+      events={cal.todayEvents}
+      todayIso={cal.todayIso}
+      sourceLabel={overview.settings.calendar.sourceLabel ?? "Calendar"}
+      isRecording={isRecording}
+      onLive={onLive}
+      canStart={canRecord}
+      onStartEvent={cal.startRecordingForEvent}
+      onJumpEvent={cal.jumpToEvent}
+      onOpenCalendar={cal.openToday}
+      onOpenLive={openLive}
+    />
+  );
+  const meetingState = shown === null ? "New meeting" : isViewingLive ? "Recording"
+    : !detailShown || detail.meeting.state.kind === "ready" ? "Review" : "Processing";
+  const meetingCrumb = layout === "wide" ? `Meetings / ${meetingState}` : meetingState;
+  const meetingAreas = [
+    { pane: "list" as const, label: "Meetings" },
+    { pane: "main" as const, label: "Note" },
+    ...view.has.map((panel) => ({ pane: panel, label: panel === "transcript" ? "Transcript" : "Speakers" })),
+  ];
+  const left = { "data-left": panelPrefs.left || undefined };
 
-      <div className="main-col">
-        {banners}
+  return (
+    <ShellContext value={{ ...frame, pane, setPane, covered, openSettings, dark, switchTheme, swipeHint: hint, hideSwipeHint: hideHint }}>
+      <Tabs className="shell" data-layout={layout} data-sideways={frame.sideways || undefined} data-pane={pane}
+        orientation={layout === "phone" ? "horizontal" : "vertical"} value={activeMode}
+        onValueChange={(value) => {
+          if (!value) return;
+          setMode(value);
+          setPane("main");
+          setTrail([]);
+        }}>
+        <nav className="ribbon" aria-label="Monday" inert={covered}>
+          {layout === "wide" && (
+            <button type="button" className="icon-btn" data-toggles="left" aria-expanded={panelPrefs.left}
+              aria-label={panelPrefs.left ? "Hide left sidebar" : "Show left sidebar"}
+              title={panelPrefs.left ? "Hide left sidebar" : "Show left sidebar"}
+              onClick={() => setPanelPrefs((prefs) => ({ ...prefs, left: !prefs.left }))}>
+              <PanelLeft size={18} aria-hidden="true" />
+            </button>
+          )}
+          <TabsList className="modes" aria-label="Modes">
+            {visibleModes.map(({ id, label, icon }) => (
+              <TabsTab key={id} className="mode-tab" value={id} title={layout === "phone" ? undefined : label}>
+                <span className="mode-icon">{icon}</span>
+                <span className="mode-label">{label}</span>
+              </TabsTab>
+            ))}
+          </TabsList>
+          {layout !== "phone" && (
+            <>
+              <span className="sp" />
+              <ThemeButton />
+              <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+                <SettingsIcon size={18} aria-hidden="true" />
+              </button>
+              <img className="mark" src={appIcon} alt="Monday" />
+            </>
+          )}
+        </nav>
 
-        {detail && detail.meeting.id === shown ? (
-          <MeetingPane
-            key={shown}
-            overview={overview}
-            detail={detail}
-            query={found.query}
-            terms={found.found.terms}
-            hits={hits}
-            noteMatches={noteMatches}
-            otherMatchCount={otherMatchCount}
-            active={active}
-            setActive={setActive}
-            run={run}
-            say={say}
-            openSettings={openSettings}
-            browse={() => setBrowsing(true)}
-            close={closeMeeting}
-            notesLayout={notesLayout}
-            setNotesLayout={setNotesLayout}
-            sideToggleRef={sideToggleRef}
-            startOnSpeakers={toName}
-            personLink={desktop ? (name) => {
-              const found = findPerson(people, name);
-              return found && { meetings: found.meetings, open: () => openPerson(found.name) };
-            } : undefined}
-          />
-        ) : (
-          <main className="welcome-pane">
-            {shown === null && (
-              <WelcomeView
+        <div className="stage" {...swipe}>
+          {overview.recording && (
+            <RecordingStrip overview={overview} recording={overview.recording} run={run} open={onLive ? undefined : openLive} />
+          )}
+          {desktop && overview.dictating && <DictationStrip live={overview.dictating} run={run} />}
+          {banners}
+
+          {/* Every mode stays on the page, so coming back finds it as it was, with undo intact. */}
+          <TabsPanel value="meetings" className="mode" keepMounted {...left}
+            data-left-panel={view.shown.some((panel) => panelPrefs.side[panel] === "left") || undefined}
+            data-right={(rightPanels && panelPrefs.right) || undefined}
+            style={{ "--right": `${rightWidth}px` } as CSSProperties}>
+            <Library
+              overview={overview}
+              query={query}
+              setQuery={search}
+              searchRef={searchRef}
+              tag={tag}
+              setTag={setTag}
+              toName={toName}
+              clearToName={() => setToName(false)}
+              results={results}
+              resultsFor={found.query}
+              open={open}
+              openLive={openLive}
+              prepare={closeMeeting}
+              importFile={() => run(api.chooseImport())}
+              run={run}
+            />
+            <MainBar title={meetingCrumb} areas={meetingAreas} back={back}>
+              {upNext}
+              {recordButton}
+              {layout === "phone" && !preparing && (
+                <button type="button" className="icon-btn" aria-label="New meeting" onClick={closeMeeting}>
+                  <Plus size={18} aria-hidden="true" />
+                </button>
+              )}
+              {layout === "wide" && rightPanels && (
+                <button type="button" className="icon-btn" data-toggles="right" aria-expanded={panelPrefs.right}
+                  aria-label={panelPrefs.right ? "Hide right sidebar" : "Show right sidebar"}
+                  title={panelPrefs.right ? "Hide right sidebar" : "Show right sidebar"}
+                  onClick={() => setPanelPrefs((prefs) => ({ ...prefs, right: !prefs.right }))}>
+                  <PanelRight size={18} aria-hidden="true" />
+                </button>
+              )}
+            </MainBar>
+            {detailShown ? (
+              <MeetingPane
+                key={shown}
                 overview={overview}
-                startRecording={() => { setActive(undefined); run(api.startRecording()); }}
+                detail={detail}
+                query={found.query}
+                terms={found.found.terms}
+                hits={hits}
+                otherMatchCount={otherMatchCount}
+                active={active}
+                setActive={setActive}
+                run={run}
+                say={say}
+                openSettings={openSettings}
+                close={closeMeeting}
+                panels={panels}
+                personLink={(name) => {
+                  const found = findPerson(people, name);
+                  return found && { meetings: found.meetings, open: () => { setPerson(found.name); follow("people"); } };
+                }}
+              />
+            ) : shown === null ? (
+              <Prepare
+                overview={overview}
+                start={startRecording}
                 openLive={openLive}
                 importFile={() => run(api.chooseImport())}
-                browse={overview.meetings.length > 0 ? () => setBrowsing(true) : undefined}
                 openRecordingSettings={() => openSettings("recording")}
-                openSettings={() => openSettings("notes")}
-                openDictation={desktop ? () => setArea("dictation") : undefined}
-                calendar={hasCalendarTab && !isRecording ? (
+                openDictation={desktop ? () => follow("dictation") : undefined}
+                calendar={cal.configured && !isRecording && (
                   <HomeCalendarSection
                     events={cal.todayEvents}
                     todayIso={cal.todayIso}
-                    canStart={overview.models.ready && !overview.starting}
+                    canStart={canRecord}
                     onStartEvent={cal.startRecordingForEvent}
                     onJumpEvent={cal.jumpToEvent}
                     onOpenCalendar={cal.openToday}
                   />
-                ) : undefined}
+                )}
               />
-            )}
-          </main>
-        )}
-      </div>
-    </>
-  );
+            ) : <main className="main-col" />}
+          </TabsPanel>
 
-  const content = (
-    <>
-      {desktop && (
-        <TopBar
-          area={showing}
-          overview={overview}
-          showCalendarTab={hasCalendarTab}
-          upNext={hasCalendarTab && showing !== "calendar" && !isHome ? (
-            <UpNextButton
-              events={cal.todayEvents}
-              todayIso={cal.todayIso}
-              sourceLabel={overview.settings.calendar.sourceLabel ?? "Calendar"}
-              isRecording={isRecording}
-              onLive={showing === "meetings" && isViewingLive}
-              canStart={overview.models.ready && !overview.starting}
-              onStartEvent={cal.startRecordingForEvent}
-              onJumpEvent={cal.jumpToEvent}
-              onOpenCalendar={cal.openToday}
-              onOpenLive={() => { setArea("meetings"); openLive(); }}
+          {desktop && (
+            <TabsPanel value="dictation" className="mode" keepMounted {...left}>
+              <DictationArea overview={overview} run={run} bar={(
+                <MainBar title="Dictation" back={back}
+                  areas={[{ pane: "list", label: "Recent dictations" }, { pane: "main", label: "Dictation" }]}>
+                  {upNext}
+                  {recordButton}
+                </MainBar>
+              )} />
+            </TabsPanel>
+          )}
+
+          <TabsPanel value="people" className="mode" keepMounted {...left}>
+            <PeopleArea
+              people={people}
+              chosen={person}
+              choose={setPerson}
+              openMeeting={(meeting, segment) => { setToName(false); openAt(meeting, segment); }}
+              findSpeakersToName={() => {
+                setQuery("");
+                setTag(null);
+                setToName(true);
+                follow("meetings", "list");
+                setPanelPrefs((prefs) => ({ ...prefs, left: true, front: "speakers" }));
+                // A meeting with every speaker named would sit beside a list without it.
+                if (shown !== null && !people?.unnamedMeetings.includes(shown)) run(api.select(null));
+              }}
+              record={overview.meetings.length === 0 && canRecord ? () => startRecording("") : undefined}
+              revision={revision ?? 0}
+              run={run}
+              bar={(
+                <MainBar title="People" back={back} areas={[{ pane: "list", label: "People" }, { pane: "main", label: "Person" }]}>
+                  {upNext}
+                  {recordButton}
+                </MainBar>
+              )}
             />
-          ) : undefined}
-          hideRecord={isHome}
-          hasSidePanel={hasSidePanel}
-          sideOpen={sideOpen}
-          sideControlsId={showing === "calendar" ? "calendar-side-panel" : "meeting-side-panel"}
-          toggleSide={toggleSide}
-          sideToggleRef={sideToggleRef}
-          startRecording={() => { setArea("meetings"); setActive(undefined); run(api.startRecording()); }}
-          openLive={() => { setArea("meetings"); openLive(); }}
-          openSettings={() => openSettings("notes")}
-        />
-      )}
-      {showing !== "meetings" && overview.recording && (
-        <RecordingStrip overview={overview} recording={overview.recording} run={run}
-          open={() => { setArea("meetings"); openLive(); }} />
-      )}
+          </TabsPanel>
 
-      {desktop && hasCalendarTab && (
-        <TabsPanel value="calendar" className="calendar-col" keepMounted>
-          {showing === "calendar" && (
-            <>
-              {banners}
+          <TabsPanel value="calendar" className="mode" keepMounted {...left}>
+            <CalendarSidebar overview={overview} calendar={cal} connect={() => openSettings("calendar")} />
+            <MainBar title="Calendar" back={back} areas={[{ pane: "list", label: "Month" }, { pane: "main", label: cal.configured ? "Schedule" : "Day" }]}>
+              {recordButton}
+            </MainBar>
+            {cal.configured ? (
               <CalendarArea
                 overview={overview}
                 calendar={cal}
-                onOpenMeeting={(id) => { setArea("meetings"); open(id); }}
-                onOpenLive={() => { setArea("meetings"); openLive(); }}
+                onOpenMeeting={(id) => openAt(id)}
+                onOpenLive={openLive}
                 onOpenSettings={() => openSettings("calendar")}
               />
-            </>
-          )}
-        </TabsPanel>
-      )}
-      {desktop && (
-        <TabsPanel value="dictation" className="dictation-col" keepMounted>
-          {showing === "dictation" && (
-            <>
-              {banners}
-              <DictationArea overview={overview} run={run} openSettings={openSettings} />
-            </>
-          )}
-        </TabsPanel>
-      )}
-      {desktop && (
-        <TabsPanel value="people" className="people-col" keepMounted>
-          {showing === "people" && banners}
-          {/* Stays mounted, so coming back from a meeting finds the same person, search and open rows. */}
-          <PeopleArea
-            people={people}
-            chosen={person}
-            choose={setPerson}
-            openMeeting={(meeting, segment) => { setToName(false); openAt(meeting, segment); }}
-            findSpeakersToName={() => {
-              setQuery("");
-              setTag(null);
-              setToName(true);
-              setArea("meetings");
-              setBrowsing(true);
-              // A meeting with every speaker named would sit beside a list without it.
-              if (shown !== null && !people?.unnamedMeetings.includes(shown)) closeMeeting();
-            }}
-            record={overview.meetings.length === 0 ? () => { setArea("meetings"); run(api.startRecording()); } : undefined}
-            revision={revision ?? 0}
-            run={run}
-          />
-        </TabsPanel>
-      )}
-      {desktop ? (
-        <TabsPanel value="meetings" className="app" data-view={view} keepMounted>{meetings}</TabsPanel>
-      ) : (
-        <div className="app" data-view={view}>{meetings}</div>
-      )}
+            ) : (
+              <RecordedDay overview={overview} calendar={cal} openMeeting={(id) => openAt(id)} connect={() => openSettings("calendar")} />
+            )}
+          </TabsPanel>
 
-      {importActions && (
-        <ImportStrip {...importActions} />
-      )}
+          {covered && <div className="scrim" aria-hidden="true" onClick={() => setPane("main")} />}
+
+          {importActions && <ImportStrip {...importActions} />}
+        </div>
+      </Tabs>
 
       <Confirm open={confirmCancelImport && importing} setOpen={setConfirmCancelImport}
         title="Cancel this import?" action="Cancel import" cancelLabel="Keep importing"
@@ -535,7 +728,7 @@ export function App() {
         setTab={setSettingsTab}
         overview={overview}
         appearance={appearance}
-        updateAppearance={setAppearance}
+        updateAppearance={updateAppearance}
         reading={reading}
         updateReading={updateReading}
         run={run}
@@ -553,182 +746,7 @@ export function App() {
           </div>
         </div>
       )}
-    </>
-  );
-  return desktop ? (
-    <Tabs className={shellClass} value={showing} onValueChange={(value) => { if (value) setArea(value); }}>
-      {content}
-    </Tabs>
-  ) : <div className={shellClass}>{content}</div>;
-}
-
-/** The desktop app's top bar: Meetings, Calendar, People and Dictation, recording status or idle Record, side panel toggle, and Settings. */
-function TopBar({ area, overview, showCalendarTab, upNext, hideRecord, hasSidePanel, sideOpen, sideControlsId, toggleSide, sideToggleRef, startRecording, openLive, openSettings }: {
-  area: Area;
-  overview: Overview;
-  showCalendarTab: boolean;
-  upNext?: ReactNode;
-  hideRecord: boolean;
-  hasSidePanel: boolean;
-  sideOpen: boolean;
-  sideControlsId: string;
-  toggleSide: () => void;
-  sideToggleRef: RefObject<HTMLButtonElement | null>;
-  startRecording: () => void;
-  openLive: () => void;
-  openSettings: () => void;
-}) {
-  const { recording, settings, models, starting } = overview;
-  const tab = (id: Area, label: string, extra?: ReactNode) => (
-    <TabsTab className="tab" value={id}>{label}{extra}</TabsTab>
-  );
-  const shortcut = settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null
-    ? shortKeys(settings.record.keys)
-    : null;
-  return (
-    <header className="topbar">
-      <span className="top-brand">
-        <img className="mark" src={appIcon} alt="" />
-        Monday
-      </span>
-      <TabsList className="tabs" aria-label="Areas">
-        {tab("meetings", "Meetings", recording && area !== "meetings" && <span className="tab-dot" title="A meeting is recording" />)}
-        {showCalendarTab && tab("calendar", "Calendar")}
-        {tab("people", "People")}
-        {tab("dictation", "Dictation")}
-      </TabsList>
-      <span className="sp" />
-      {upNext}
-      {recording ? (
-        <button type="button" className={recording.paused ? "status-badge paused" : "status-badge"}
-          onClick={openLive} title="Open the active recording">
-          {recording.paused
-            ? <><Pause size={12} strokeWidth={2.5} aria-hidden="true" /> Paused · <LiveTimer recording={recording} /></>
-            : <><span className="dot" aria-hidden="true" /> Recording · <LiveTimer recording={recording} /></>}
-        </button>
-      ) : !hideRecord && (
-        <button type="button" className="btn idle" disabled={!models.ready || starting} onClick={startRecording}>
-          <span className="rdot" aria-hidden="true" />
-          Record
-          {shortcut && <kbd>{shortcut}</kbd>}
-        </button>
-      )}
-      {hasSidePanel && (
-        <button
-          ref={sideToggleRef}
-          type="button"
-          className={sideOpen ? "icon-btn panel-toggle on" : "icon-btn panel-toggle"}
-          aria-label={sideOpen ? "Hide right panel" : "Show right panel"}
-          aria-controls={sideControlsId}
-          aria-expanded={sideOpen}
-          title={sideOpen ? "Hide right panel" : "Show right panel"}
-          onClick={toggleSide}
-        >
-          <PanelRight size={17} aria-hidden="true" />
-        </button>
-      )}
-      <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={openSettings}>
-        <SettingsIcon size={17} aria-hidden="true" />
-      </button>
-    </header>
-  );
-}
-
-function WelcomeView({ overview, startRecording, openLive, importFile, browse, openRecordingSettings, openSettings, openDictation, calendar }: {
-  overview: Overview;
-  startRecording: () => void;
-  openLive: () => void;
-  importFile: () => void;
-  /** Returns to the meeting list at phone width when meetings exist. */
-  browse: (() => void) | undefined;
-  openRecordingSettings: () => void;
-  openSettings: () => void;
-  /** Opens the Dictation area. Only the desktop app has one. */
-  openDictation: (() => void) | undefined;
-  calendar?: ReactNode;
-}) {
-  const { models, settings, recording } = overview;
-  const { ready } = models;
-  const inUse = speechModel(models);
-  const downloading = models.download?.pack === models.inUse ? models.download : null;
-  const recordKeys = settings.shortcuts !== "external" && settings.record.keys !== "" && settings.record.error === null
-    ? shortKeys(settings.record.keys)
-    : null;
-  const dictateKeys = settings.shortcuts !== "external" && settings.dictate.keys !== "" && settings.dictate.error === null
-    ? shortKeys(settings.dictate.keys)
-    : null;
-  return (
-    <>
-      {browse && (
-        <button type="button" className="ptop-back welcome-back" aria-label="All meetings" onClick={browse}>
-          <ChevronLeft size={16} aria-hidden="true" /> Meetings
-        </button>
-      )}
-      <button type="button" className="icon-btn welcome-settings" aria-label="Settings" title="Settings" onClick={openSettings}>
-        <SettingsIcon size={16} aria-hidden="true" />
-      </button>
-      <div className={calendar ? "welcome-in has-calendar" : "welcome-in"}>
-        <h1>{recording ? "Recording in progress" : "Ready to record"}</h1>
-        <div className="welcome-acts">
-          {recording ? (
-            <button type="button" className="bigrec" onClick={openLive}>
-              <span className="r" aria-hidden="true" />
-              Open recording
-            </button>
-          ) : (
-            <button type="button" className="bigrec" disabled={!ready || overview.starting} onClick={startRecording}>
-              <span className="r" aria-hidden="true" />
-              Start recording
-            </button>
-          )}
-          {!settings.mobile && (
-            <button type="button" className="btn" disabled={!ready || isImportRunning(overview.import)} onClick={importFile}>
-              <Download size={16} aria-hidden="true" /> Import audio
-            </button>
-          )}
-        </div>
-        {recordKeys && <p><kbd>{recordKeys}</kbd> from anywhere</p>}
-        {calendar}
-        <div className="checks">
-          <button type="button" className="check" onClick={openRecordingSettings} title="Choose microphone">
-            <Mic size={16} aria-hidden="true" />
-            <div>
-              <strong>Microphone</strong>
-              <span className="d">{settings.mic ?? "Default microphone"}</span>
-            </div>
-            <span className={ready ? "ok" : "ok warn"}>
-              {ready
-                ? "✓ Ready"
-                : downloading
-                  ? `${percent(downloading.done / Math.max(1, downloading.total))}`
-                  : `${inUse.name} needed`}
-            </span>
-          </button>
-          {!settings.mobile && (
-            <button type="button" className="check" onClick={openRecordingSettings} title="Choose computer audio">
-              <Monitor size={16} aria-hidden="true" />
-              <div>
-                <strong>Computer audio</strong>
-                <span className="d">{settings.output ?? "Default output"}</span>
-              </div>
-              <span className="ok">✓ Ready</span>
-            </button>
-          )}
-          {openDictation && (
-            <button type="button" className="check" onClick={openDictation}>
-              <Keyboard size={16} aria-hidden="true" />
-              <div>
-                <strong>Dictate into any app</strong>
-                <span className="d">
-                  {dictateKeys ? <>Hold <kbd>{dictateKeys}</kbd> and talk</> : "Set a shortcut in Settings"}
-                </span>
-              </div>
-              <span className="ok">✓ On</span>
-            </button>
-          )}
-        </div>
-      </div>
-    </>
+    </ShellContext>
   );
 }
 

@@ -251,6 +251,27 @@ pub fn rename_meeting(shell: State<'_, Shell>, meeting: u64, title: &str) {
     });
 }
 
+/// Saves what the person typed about a meeting. Answers once it is stored,
+/// so the window knows when it may forget its own copy.
+#[tauri::command(async)]
+pub fn save_my_notes(shell: State<'_, Shell>, meeting: u64, text: &str) -> Answer<()> {
+    shell.change_meetings(|state| {
+        let saved = state
+            .library
+            .store()
+            .set_my_notes(MeetingId::new(meeting), text);
+        let stored = saved.is_ok();
+        (saved.map_err(|error| error.to_string()), stored)
+    })
+}
+
+/// The person left their own notes after typing. The saves while typing only
+/// store; this lets the meeting's Obsidian note follow.
+#[tauri::command(async)]
+pub fn my_notes_typed(shell: State<'_, Shell>, meeting: u64) {
+    shell.send(Command::MyNotesTyped(MeetingId::new(meeting)));
+}
+
 #[tauri::command(async)]
 pub fn tag_meeting(shell: State<'_, Shell>, meeting: u64, tag: &str) {
     shell.send(Command::TagMeeting {
@@ -755,7 +776,27 @@ pub fn refix_meeting(shell: State<'_, Shell>, meeting: u64) -> Answer<()> {
     })
 }
 
-/// Stops a dictation and pastes nothing: the overlay's ✕.
+/// Starts a hands-free dictation. Android has none.
+#[tauri::command(async)]
+pub fn start_dictation(shell: State<'_, Shell>) {
+    #[cfg(desktop)]
+    shell.start_dictation();
+    #[cfg(mobile)]
+    let _ = shell;
+}
+
+/// Stops listening and pastes what was said. Does nothing if no microphone
+/// is open for dictation.
+#[tauri::command(async)]
+pub fn finish_dictation(shell: State<'_, Shell>) {
+    #[cfg(desktop)]
+    shell.finish_dictation();
+    #[cfg(mobile)]
+    let _ = shell;
+}
+
+/// Stops a dictation and pastes nothing: the overlay's ✕, and Cancel in the
+/// window.
 #[tauri::command(async)]
 pub fn cancel_dictation(shell: State<'_, Shell>) {
     shell.cancel_dictation();

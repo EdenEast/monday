@@ -938,6 +938,7 @@ fn search(data_dir: &DataDir, query: &str) -> Result {
             let place = match hit.place {
                 Place::Line { start, .. } => clock(start),
                 Place::Note(_) => "note".into(),
+                Place::MyNotes => "my notes".into(),
             };
             println!("  [{place}] {}", hit.snippet);
         }
