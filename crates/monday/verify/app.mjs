@@ -96,7 +96,17 @@ export async function launch({ exe, data, mic, system, port = 9377 }) {
     /** Replaces the text of a focused-by-press field. */
     async type(selector, text) {
       await app.press(selector);
-      await evaluate(`document.querySelector(${q(selector)}).select()`);
+      await evaluate(`(() => {
+        const el = document.querySelector(${q(selector)});
+        if (typeof el.select === "function") el.select();
+        else {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      })()`);
       if (text) await send("Input.insertText", { text });
       else await app.key("Delete");
       await sleep(120);

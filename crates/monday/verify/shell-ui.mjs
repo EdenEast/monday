@@ -121,6 +121,7 @@ try {
   const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`), animations: "disabled" }); };
   const mode = (page, name) => page.getByRole("tab", { name, exact: true }).click();
   const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  const noteText = (locator) => locator.evaluate((el) => el.innerText.replace(/\r/g, "").trimEnd());
   const calls = (page, name) => page.evaluate((name) => window.shellTest.calls.filter(([call]) => call === name), name);
   const fits = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "No sideways scroll");
 
@@ -173,7 +174,7 @@ try {
   await mode(page, "Meetings");
   await notes.focus();
   await page.keyboard.press("Control+z");
-  assert.ok(!(await notes.inputValue()).endsWith("Ask Priya."), "Undo works after leaving and coming back");
+  assert.ok(!(await noteText(notes)).endsWith("Ask Priya."), "Undo works after leaving and coming back");
   // A copy made straight after typing has the new words.
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" Ask Sam.");
@@ -185,6 +186,78 @@ try {
   await notes.focus();
   await notes.blur();
   assert.equal((await calls(page, "myNotesTyped")).length, told);
+
+  // Obsidian-style Live Preview hides syntax away from the cursor, reveals it on the active item,
+  // toggles task checkboxes in place, and switches cleanly to Source Mode and back.
+  const sampleMd = [
+    "## Action items ##",
+    "Check **bold**, *italic*, ~~old~~, ==key==, `cmd`, [docs](https://example.com), <https://monday.test>, and <notes@example.com>.",
+    "- Plain bullet",
+    "- [ ] Follow up with Priya",
+    "> Quoted note",
+    "```ts",
+    "const ready = true;",
+    "```",
+    "",
+    "---",
+  ].join("\n");
+  await notes.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText(sampleMd);
+  await notes.blur();
+  await page.locator(".note-box .cm-md-hr").waitFor();
+  const previewText = await noteText(notes);
+  assert.ok(!previewText.includes("##"), "Opening and closing heading syntax are hidden in Live Preview");
+  assert.ok(!previewText.includes("**"), "Bold syntax is hidden in Live Preview");
+  assert.ok(!previewText.includes("https://example.com"), "Link URL is hidden in Live Preview");
+  assert.ok(!previewText.includes("<https://monday.test>") && previewText.includes("https://monday.test"), "Angle-bracket autolink hides brackets");
+  assert.equal(await page.locator(".note-box [data-href='https://monday.test']").count(), 1, "Angle-bracket autolink exposes clean href");
+  assert.equal(await page.locator(".note-box [data-href='mailto:notes@example.com']").count(), 1, "Email autolink uses mailto href");
+  assert.ok(!previewText.includes("```"), "Fenced code markers are hidden in Live Preview");
+  assert.equal(await page.locator(".note-box .cm-md-bullet").count(), 1, "Bullet list renders bullet widget");
+  assert.equal(await page.locator(".note-box .cm-md-hr").count(), 1, "Horizontal rule renders hr widget");
+  const checkbox = page.locator(".note-box .cm-md-checkbox");
+  assert.equal(await checkbox.count(), 1, "Task list renders checkbox widget");
+  assert.equal(await checkbox.isChecked(), false);
+  await shot(page, "desk-notes-preview");
+
+  // Clicking the checkbox while blurred updates the Markdown and notifies leave-and-save.
+  const toldBeforeCheck = (await calls(page, "myNotesTyped")).length;
+  await checkbox.click();
+  assert.equal(await checkbox.isChecked(), true);
+  await page.waitForFunction((before) => {
+    const saves = window.shellTest.calls.filter(([name]) => name === "saveMyNotes");
+    const leaves = window.shellTest.calls.filter(([name]) => name === "myNotesTyped");
+    return saves.at(-1)?.[2]?.includes("- [x] Follow up with Priya") && leaves.length > before;
+  }, toldBeforeCheck);
+
+  // Moving the cursor onto the heading reveals only that line's syntax while other items stay rendered.
+  await page.locator(".note-box .cm-md-h2").click();
+  assert.ok((await noteText(notes)).includes("## Action items ##"), "Heading syntax reveals when cursor is on the line");
+  assert.ok(!(await noteText(notes)).includes("**bold**"), "Bold on another line stays rendered");
+  await shot(page, "desk-notes-cursor");
+
+  // Source Mode toggle shows all raw Markdown and switches back to Live Preview cleanly.
+  const sourceToggle = page.getByRole("button", { name: "Source" });
+  assert.equal(await sourceToggle.getAttribute("aria-pressed"), "false");
+  await sourceToggle.click();
+  assert.equal(await sourceToggle.getAttribute("aria-pressed"), "true");
+  assert.equal(await checkbox.count(), 0, "Source Mode hides preview widgets");
+  const sourceText = await noteText(notes);
+  assert.ok(sourceText.includes("## Action items ##") && sourceText.includes("**bold**") && sourceText.includes("- [x] Follow up with Priya") && sourceText.includes("https://example.com") && sourceText.includes("```ts"),
+    "Source Mode shows full raw Markdown");
+  await shot(page, "desk-notes-source");
+  await sourceToggle.click();
+  assert.equal(await sourceToggle.getAttribute("aria-pressed"), "false");
+  await notes.blur();
+  assert.equal(await checkbox.count(), 1, "Switching back restores Live Preview");
+  // An unclosed fenced code block keeps its last code line visible when blurred.
+  await notes.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText("```ts\nconst kept = 42;");
+  await notes.blur();
+  await page.locator(".note-box .cm-md-fence-collapsed").waitFor({ state: "attached" });
+  assert.ok((await noteText(notes)).includes("const kept = 42;"), "Unclosed fenced code block keeps code visible");
 
   // The theme changes from the ribbon, and changes back.
   const themed = () => page.evaluate(() => document.documentElement.dataset.theme);
@@ -222,19 +295,21 @@ try {
   // What is prepared moves into the meeting when recording starts.
   await page.getByRole("button", { name: "New meeting" }).click();
   await page.getByRole("textbox", { name: "Title of the next meeting" }).fill("Beta planning");
-  await page.getByRole("textbox", { name: "Notes for the next meeting" }).fill("Agenda: phones");
+  const prepNotes = page.getByRole("textbox", { name: "Notes for the next meeting" });
+  await prepNotes.click();
+  await page.keyboard.insertText("Agenda: phones");
   await shot(page, "desk-prepare");
   await page.reload();
   await page.getByRole("button", { name: "New meeting" }).click();
-  assert.equal(await page.getByRole("textbox", { name: "Notes for the next meeting" }).inputValue(), "Agenda: phones");
+  assert.equal(await noteText(prepNotes), "Agenda: phones");
   await page.getByRole("button", { name: "Start recording", exact: true }).first().click();
   await page.getByRole("heading", { name: "Beta planning", exact: true }).waitFor();
-  assert.equal(await notes.inputValue(), "Agenda: phones");
+  assert.equal(await noteText(notes), "Agenda: phones");
   assert.deepEqual((await calls(page, "startRecording")).at(-1), ["startRecording", "Beta planning"]);
   // Dictating in a meeting writes into its notes, with both strips in reach.
   await page.getByRole("button", { name: "Start dictation" }).click();
   assert.ok(await focused(notes));
-  assert.equal(await notes.evaluate((el) => el.selectionStart), "Agenda: phones".length);
+  assert.equal(await notes.evaluate(() => window.getSelection()?.focusOffset), "Agenda: phones".length);
   await page.getByRole("group", { name: "Recording controls" }).getByRole("button", { name: "Pause" }).waitFor();
   await shot(page, "desk-recording");
   await dictating.getByRole("button", { name: "Cancel" }).click();
@@ -396,12 +471,12 @@ try {
   await shot(phone, "phone-typing");
   await swipe(120, 320, 300);
   assert.equal(await list.isVisible(), false);
-  const text = await myNotes.inputValue();
+  const text = await noteText(myNotes);
   await tools.getByRole("button", { name: "Task" }).click();
-  assert.equal(await myNotes.inputValue(), `- [ ] ${text}`);
+  assert.equal(await noteText(myNotes), `- [ ] ${text}`);
   assert.ok(await focused(myNotes));
   await phone.keyboard.press("Control+z");
-  assert.equal(await myNotes.inputValue(), text);
+  assert.equal(await noteText(myNotes), text);
   await tools.getByRole("button", { name: "Done" }).click();
   await tools.waitFor({ state: "hidden" });
 

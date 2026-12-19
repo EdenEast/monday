@@ -2,6 +2,7 @@ import { Check, Copy, Lock, Mic, Settings as SettingsIcon, TriangleExclamationPo
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { api } from "./api";
 import type { Dictated, LiveDictation, Overview, Pasted } from "./bindings";
+import type { NoteBoxHandle } from "./NoteEditor";
 import { DrawerFoot, SideHead, SwipeHint, useShell } from "./shell";
 import { keyLabel } from "./text";
 
@@ -10,7 +11,7 @@ type Run = (request: Promise<unknown>) => void;
 /** Keeps the cursor in the text box, where the dictated text will go. */
 const keepFocus = (event: MouseEvent) => event.preventDefault();
 
-const textBoxes = "textarea, input:not([type]), input[type=text], input[type=search]";
+const textBoxes = "textarea, input:not([type]), input[type=text], input[type=search], [contenteditable='true']";
 
 /** The text box used last, so finishing with the keyboard still puts the text in it. */
 let lastBox: HTMLElement | null = null;
@@ -24,16 +25,20 @@ function returnToBox() {
 /** Puts the cursor in `box` and starts listening, as the shortcut does hands-free. */
 export function StartDictation({ overview, box, run, primary }: {
   overview: Overview;
-  box: RefObject<HTMLTextAreaElement | null>;
+  box: RefObject<HTMLTextAreaElement | NoteBoxHandle | null>;
   run: Run;
   primary?: boolean;
 }) {
   function start() {
     const text = box.current;
-    if (text && text !== document.activeElement) {
-      text.focus();
-      // A box nobody has used yet has its cursor before its text.
-      if (text.selectionEnd === 0) text.setSelectionRange(text.value.length, text.value.length);
+    if (text instanceof HTMLTextAreaElement) {
+      if (text !== document.activeElement) {
+        text.focus();
+        // A box nobody has used yet has its cursor before its text.
+        if (text.selectionEnd === 0) text.setSelectionRange(text.value.length, text.value.length);
+      }
+    } else if (text && !text.isFocused()) {
+      text.focus({ toEndIfStart: true });
     }
     run(api.startDictation());
   }

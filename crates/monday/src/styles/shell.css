@@ -250,9 +250,21 @@
 .doc-head h1 { font: 600 30px/1.2 var(--sans); letter-spacing: -.02em; }
 .lead { font-size: 15.5px; line-height: 1.6; color: var(--t2); }
 .my-notes { display: grid; gap: 6px; margin-top: 4px; }
-.my-notes-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.my-notes-head { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .my-notes-head .my-notes-edit { width: 28px; height: 28px; color: var(--t2); }
-.my-notes-head .btn { height: 30px; font-size: 13px; margin-left: auto; }
+.my-notes-head .my-notes-mode {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  color: var(--t2);
+  gap: 4px;
+}
+.my-notes-head .btn.my-notes-mode[aria-pressed="true"],
+.my-notes-head .btn.my-notes-mode[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--acs);
+  color: var(--ac);
+}
+.my-notes-head .btn:not(.my-notes-mode) { height: 30px; font-size: 13px; margin-left: auto; }
 .note-box {
   display: block;
   width: calc(100% + 12px);
@@ -266,14 +278,11 @@
   color: var(--t);
   font: var(--read-size)/var(--read-leading) var(--read-font);
   max-width: calc(var(--read-measure) + 12px);
-  field-sizing: content;
-  resize: none;
-  overflow: hidden;
-  outline: none;
+  cursor: text;
 }
 .note-box:hover { background: var(--side); }
-.note-box:focus { background: transparent; box-shadow: inset 0 0 0 1px var(--ac); }
-.note-box::placeholder, .title::placeholder { color: var(--t2); opacity: 1; }
+.note-box:focus-within { background: transparent; box-shadow: inset 0 0 0 1px var(--ac); }
+.title::placeholder { color: var(--t2); opacity: 1; }
 .format-bar { display: none; }
 .note-acts { flex: none; display: flex; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--ln); }
 
@@ -410,9 +419,9 @@
   .tag-filter { max-height: 124px; }
 
   /* Typing: the formatting bar takes the place of the modes. */
-  &:has(.note-box:focus) .ribbon, &:has(.note-box:focus) :is(.note-acts, .player-shell) { display: none; }
-  &:has(.note-box:focus) .stage { padding-bottom: 52px; }
-  .note-box:focus + .format-bar {
+  &:has(.note-box:focus-within) .ribbon, &:has(.note-box:focus-within) :is(.note-acts, .player-shell) { display: none; }
+  &:has(.note-box:focus-within) .stage { padding-bottom: 52px; }
+  .note-box:focus-within + .format-bar {
     position: fixed;
     inset: auto 0 0;
     z-index: 12;
