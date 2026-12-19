@@ -125,6 +125,7 @@ export const api = {
   ollamaModels: () => invoke<string[]>("ollama_models"),
   gpuProblem: () => invoke<string | null>("gpu_problem"),
   changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
+  dismissWelcome: () => invoke<void>("dismiss_welcome"),
   chooseExportFolder: () => invoke<void>("choose_export_folder"),
   chooseCalendarFile: () => invoke<void>("choose_calendar_file"),
   refreshCalendar: () => invoke<number>("refresh_calendar"),

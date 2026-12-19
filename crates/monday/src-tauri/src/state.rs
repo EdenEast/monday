@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use monday_core::capture::Notice;
 use monday_core::dictation::{DictationError, DictationEvent};
 use monday_core::meeting::{MeetingId, SegmentId, SpeakerId, Voice};
-use monday_core::models::{Pack, Progress};
+use monday_core::models::{Pack, Progress, SpeechModel};
 use monday_core::notes::templates::Template;
 use monday_core::obsidian::{ObsidianError, ObsidianEvent, Subject};
 use monday_core::redo::Redo;
@@ -34,6 +34,10 @@ pub struct ModelState {
     pub installed: Vec<Pack>,
     /// The download running. One runs at a time.
     pub download: Option<(Pack, Progress)>,
+    /// Additional packs waiting to download once the active one finishes.
+    pub queued: Vec<Pack>,
+    /// Speech model to activate automatically once its download finishes.
+    pub pending_speech_switch: Option<SpeechModel>,
     /// The last download that failed, and why, until that pack downloads
     /// again.
     pub failed: Option<(Pack, String)>,
@@ -209,6 +213,19 @@ impl CalendarState {
     }
 }
 
+/// How the first-run welcome guide was requested at launch.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum WelcomeLaunch {
+    /// Show only on a brand-new install (`!settings.setup_completed`).
+    #[default]
+    Auto,
+    /// Force open on launch (`--welcome` / `MONDAY_WELCOME=1`) and save choices.
+    Force,
+    /// Force open on launch (`--welcome-preview` / `MONDAY_WELCOME=preview`)
+    /// without overwriting saved settings.
+    Preview,
+}
+
 #[derive(Debug)]
 pub struct AppState {
     pub models: ModelState,
@@ -261,6 +278,10 @@ pub struct AppState {
     pub portal_error: Option<String>,
     /// Dictation into other apps.
     pub dictation: Dictation,
+    /// Whether the launch flags forced the welcome guide open.
+    pub welcome_launch: WelcomeLaunch,
+    /// Dismissed for this session (e.g. closing preview on a fresh profile).
+    pub welcome_dismissed: bool,
 }
 
 /// What the shell should do after an event, beyond re-rendering.
@@ -274,6 +295,10 @@ pub struct Reaction {
     pub chime: Option<Chime>,
     /// Dictated text to paste, or a command's rewrite to ask for.
     pub dictation: Option<Next>,
+    /// Next queued model pack to start downloading once the previous one finishes.
+    pub next_download: Option<Pack>,
+    /// Speech model to switch to now that its download finished.
+    pub activate_speech: Option<SpeechModel>,
 }
 
 impl AppState {
@@ -312,7 +337,69 @@ impl AppState {
             portal_triggers: PortalTriggers::default(),
             portal_error: None,
             dictation: Dictation::default(),
+            welcome_launch: WelcomeLaunch::Auto,
+            welcome_dismissed: false,
         }
+    }
+
+    /// Whether the first-run setup guide should show now.
+    pub fn show_welcome(&self) -> bool {
+        matches!(
+            self.welcome_launch,
+            WelcomeLaunch::Force | WelcomeLaunch::Preview
+        ) || (!self.settings.setup_completed && !self.welcome_dismissed)
+    }
+
+    /// Whether the setup guide is open in non-destructive preview mode.
+    pub fn welcome_preview(&self) -> bool {
+        self.welcome_launch == WelcomeLaunch::Preview
+    }
+
+    /// Requests a model download, queueing it if another download is active.
+    /// Returns `Some(pack)` when the engine should start downloading it now.
+    pub fn request_download(&mut self, pack: Pack) -> Option<Pack> {
+        if self.models.installed.contains(&pack) {
+            return None;
+        }
+        if self.models.download.is_some_and(|(active, _)| active == pack) {
+            return None;
+        }
+        if self.models.download.is_some() {
+            if !self.models.queued.contains(&pack) {
+                self.models.queued.push(pack);
+            }
+            return None;
+        }
+        self.models.queued.retain(|queued| *queued != pack);
+        if self.models.failed.as_ref().is_some_and(|(m, _)| *m == pack) {
+            self.models.failed = None;
+        }
+        // Mark the slot active right away so a second immediate request queues
+        // behind this one instead of racing the engine's first progress event.
+        self.models.download = Some((
+            pack,
+            Progress {
+                done: 0,
+                total: pack.files().iter().map(|f| f.size).sum(),
+            },
+        ));
+        Some(pack)
+    }
+
+    /// Drops any queued follow-up downloads (for example when the user cancels).
+    pub fn clear_download_queue(&mut self) {
+        self.models.queued.clear();
+    }
+
+    /// Pops the next queued pack that is not already installed.
+    fn take_next_download(&mut self) -> Option<Pack> {
+        while !self.models.queued.is_empty() {
+            let next = self.models.queued.remove(0);
+            if let Some(pack) = self.request_download(next) {
+                return Some(pack);
+            }
+        }
+        None
     }
 
     /// The meeting on screen: none when explicitly closed, otherwise the one
@@ -634,8 +721,18 @@ impl AppState {
                 if !self.models.installed.contains(pack) {
                     self.models.installed.push(*pack);
                 }
+                if let Pack::Speech(speech) = *pack
+                    && self.models.pending_speech_switch == Some(speech)
+                {
+                    reaction.activate_speech = Some(speech);
+                }
+                reaction.next_download = self.take_next_download();
             }
-            Event::DownloadCancelled(_) => self.models.download = None,
+            Event::DownloadCancelled(_) => {
+                self.models.download = None;
+                self.models.queued.clear();
+                self.models.pending_speech_switch = None;
+            }
             Event::ModelsDeleted(pack) => self.models.installed.retain(|m| m != pack),
             Event::Rewrite(event) => reaction.dictation = self.dictation.apply_rewrite(event),
             Event::CalendarRefreshed { events } => {
@@ -666,6 +763,8 @@ impl AppState {
             }
             Event::Error(EngineError::Download { pack, why }) => {
                 self.models.download = None;
+                self.models.queued.clear();
+                self.models.pending_speech_switch = None;
                 self.models.failed = Some((*pack, why.clone()));
                 reaction.show_window = true;
             }
@@ -983,13 +1082,42 @@ impl AppState {
             SettingsChange::DictationOverlay(on) => new.dictation_overlay = on,
             SettingsChange::OverlayAt(at) => new.overlay_at = at,
             SettingsChange::UnloadSpeechModel(minutes) => new.unload_speech_model = minutes,
-            SettingsChange::SpeechModel(speech) => speech.id().clone_into(&mut new.speech_model),
+            SettingsChange::SpeechModel(speech) => {
+                self.models.pending_speech_switch = None;
+                speech.id().clone_into(&mut new.speech_model);
+            }
+            SettingsChange::SpeechModelWhenReady(speech) => {
+                let current_ready = self
+                    .models
+                    .installed
+                    .contains(&Pack::Speech(old.speech_model()));
+                if self.models.installed.contains(&Pack::Speech(speech)) || !current_ready {
+                    self.models.pending_speech_switch = None;
+                    speech.id().clone_into(&mut new.speech_model);
+                } else {
+                    self.models.pending_speech_switch = Some(speech);
+                }
+            }
+            SettingsChange::ActivatePendingSpeech(speech) => {
+                if self.models.pending_speech_switch == Some(speech)
+                    && self.models.installed.contains(&Pack::Speech(speech))
+                {
+                    self.models.pending_speech_switch = None;
+                    speech.id().clone_into(&mut new.speech_model);
+                }
+            }
             SettingsChange::Cleanup(on) => new.cleanup = on,
             SettingsChange::CleanupModel(model) => {
                 model.id().clone_into(&mut new.cleanup_model);
             }
             SettingsChange::CleanupStyle(style) => new.cleanup_style = style,
             SettingsChange::RecordDictationInMeeting(on) => new.record_dictation_in_meeting = on,
+            SettingsChange::SetupCompleted(done) => {
+                new.setup_completed = done;
+                if done {
+                    self.welcome_launch = WelcomeLaunch::Auto;
+                }
+            }
         }
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
@@ -1979,5 +2107,44 @@ mod tests {
             state.problems.first().map(String::as_str),
             Some("Could not send “Meeting 404” to Obsidian. Obsidian is not open.")
         );
+    }
+
+    #[test]
+    fn welcome_completion_clears_forced_launch_and_persists() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+
+        state.welcome_launch = WelcomeLaunch::Force;
+        assert!(state.show_welcome());
+        state.apply_settings(SettingsChange::SetupCompleted(true), None, &path);
+        assert!(!state.show_welcome());
+
+        let (reloaded, problem) = Settings::load(&path);
+        assert_eq!(problem, None);
+        assert!(reloaded.setup_completed);
+    }
+
+    #[test]
+    fn model_downloads_queue_sequentially_and_clear_on_cancel() {
+        let (_dir, mut state) = state(false);
+        let speech = Pack::Speech(SpeechModel::ParakeetUltra);
+        let cleanup = Pack::Cleanup(CleanupModel::S1Mini);
+
+        assert_eq!(state.request_download(speech), Some(speech));
+        assert_eq!(state.request_download(cleanup), None);
+        assert_eq!(state.models.queued, vec![cleanup]);
+
+        // Completing speech pops cleanup as the next download.
+        let reaction = state.apply(&Event::ModelsReady(speech));
+        assert_eq!(reaction.next_download, Some(cleanup));
+        assert!(state.models.queued.is_empty());
+
+        // Cancelling clears any queued follow-up pack.
+        let other = Pack::Cleanup(CleanupModel::Cleanup1);
+        assert_eq!(state.request_download(other), None);
+        assert_eq!(state.models.queued, vec![other]);
+        state.apply(&Event::DownloadCancelled(cleanup));
+        assert!(state.models.queued.is_empty());
+        assert_eq!(state.models.download, None);
     }
 }

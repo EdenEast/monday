@@ -20,6 +20,7 @@ import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPref
 import { applyTheme, loadAppearancePrefs, resolveActiveScheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
 import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
+import { WelcomeSetup } from "./WelcomeSetup";
 import { MainBar, ShellContext, ThemeButton, useDrawerFocus, useFrame, useSwipe, useSwipeHint, type Mode, type Pane, type Panel } from "./shell";
 import type { Panels } from "./SidePanel";
 import { fileSize, percent, speechModel } from "./text";
@@ -61,8 +62,13 @@ export function App() {
   const overview = useOverview();
   const [reading, setReading] = useState<ReadingPrefs>(loadReadingPrefs);
   const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearancePrefs);
-  const [dark, setDark] = useState(() => resolveActiveScheme(appearance) === "dark");
+  const [previewAppearance, setPreviewAppearance] = useState<AppearancePrefs | null>(null);
+  const effectiveAppearance = previewAppearance ?? appearance;
+  const [dark, setDark] = useState(() => resolveActiveScheme(effectiveAppearance) === "dark");
   const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => setAppearance((prev) => ({ ...prev, ...patch })), []);
+  const updatePreviewAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
+    setPreviewAppearance((prev) => ({ ...(prev ?? appearance), ...patch }));
+  }, [appearance]);
   const switchTheme = useCallback(() => updateAppearance({ mode: dark ? "light" : "dark" }), [dark, updateAppearance]);
   const [query, setQuery] = useState("");
   // The tag the list is kept to, like a folder.
@@ -72,6 +78,7 @@ export function App() {
   const [active, setActive] = useState<number>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [welcomeManual, setWelcomeManual] = useState(false);
   const [mode, setMode] = useState<Mode>(loadMode);
   const frame = useFrame();
   const { layout } = frame;
@@ -117,17 +124,20 @@ export function App() {
 
   useEffect(() => {
     saveAppearancePrefs(appearance);
+  }, [appearance]);
+
+  useEffect(() => {
     const sync = () => {
-      const scheme = resolveActiveScheme(appearance);
-      applyTheme(scheme, appearance.colourSpeakerNames);
+      const scheme = resolveActiveScheme(effectiveAppearance);
+      applyTheme(scheme, effectiveAppearance.colourSpeakerNames);
       setDark(scheme === "dark");
     };
     sync();
-    if (appearance.mode !== "system") return;
+    if (effectiveAppearance.mode !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
-  }, [appearance]);
+  }, [effectiveAppearance]);
 
   // The tray can ask for Settings while they are open. They then stay on the
   // page the person is on, so an unsaved template is not lost.
@@ -731,6 +741,23 @@ export function App() {
         updateAppearance={updateAppearance}
         reading={reading}
         updateReading={updateReading}
+        openWelcome={() => {
+          setSettingsOpen(false);
+          setWelcomeManual(true);
+        }}
+        run={run}
+      />
+
+      <WelcomeSetup
+        open={welcomeManual || overview.showWelcome}
+        preview={!welcomeManual && overview.welcomePreview}
+        overview={overview}
+        appearance={!welcomeManual && overview.welcomePreview ? effectiveAppearance : appearance}
+        updateAppearance={!welcomeManual && overview.welcomePreview ? updatePreviewAppearance : updateAppearance}
+        onClose={() => {
+          setPreviewAppearance(null);
+          setWelcomeManual(false);
+        }}
         run={run}
       />
 

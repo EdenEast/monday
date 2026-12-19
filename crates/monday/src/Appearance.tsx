@@ -13,10 +13,12 @@ export function AppearancePage({
   appearance,
   updateAppearance,
   openReading,
+  openWelcome,
 }: {
   appearance: AppearancePrefs;
   updateAppearance: (patch: Partial<AppearancePrefs>) => void;
   openReading: () => void;
+  openWelcome: () => void;
 }) {
   const speakerColoursId = useId();
   const speakerColoursDescId = useId();
@@ -68,6 +70,14 @@ export function AppearancePage({
           aria-describedby={speakerColoursDescId}
           onClick={() => updateAppearance({ colourSpeakerNames: !appearance.colourSpeakerNames })}
         />
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Setup guide</strong>
+          <small>Re-open the quick setup to review appearance, default voice model and dictation cleanup.</small>
+        </div>
+        <button type="button" className="btn" onClick={openWelcome}>Run setup guide</button>
       </div>
 
       <p className="appear-reading-note">

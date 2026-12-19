@@ -34,6 +34,25 @@ run-debug: build-debug
 [working-directory: 'crates/monday']
 debug: run-debug
 
+# Run Monday in debug mode and open the quick setup guide (saves choices)
+[working-directory: 'crates/monday']
+welcome: build-debug
+    ../../target/debug/monday --welcome
+
+# Run Monday in debug mode and preview the quick setup guide without saving changes
+[working-directory: 'crates/monday']
+welcome-preview: build-debug
+    ../../target/debug/monday --welcome-preview
+
+# Run Monday in debug mode against a fresh temporary data folder and isolated WebView profile
+[windows]
+welcome-clean: build-debug
+    $dir = Join-Path (Get-Location) ("target/tmp-welcome-" + [guid]::NewGuid().ToString("N").Substring(0, 8)); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $env:MONDAY_DATA_DIR = $dir; $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"; ./target/debug/monday.exe
+
+[unix]
+welcome-clean: build-debug
+    dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && MONDAY_DATA_DIR="$dir" ./target/debug/monday
+
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"
 # Where `monday-cli` and its library go on the device.

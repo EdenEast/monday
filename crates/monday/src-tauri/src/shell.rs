@@ -13,7 +13,7 @@ use std::error::Error;
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ use crate::paste::{self, Destination, Paste};
 use crate::settings::{
     self, NotesChoice, OverlayAt, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
 };
-use crate::state::{AppState, Playhead, Start};
+use crate::state::{AppState, Playhead, Start, WelcomeLaunch};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use monday_core::audio::mix::Mix;
 use monday_core::audio::playback;
@@ -90,6 +90,9 @@ pub struct Shell {
     replaying: bool,
     /// Set once quitting starts, so no chime plays as the app closes.
     quitting: AtomicBool,
+    /// Incremented on every download cancellation so a queued handoff never
+    /// starts a pack after a cancel was already requested.
+    download_cancel_seq: AtomicU64,
 }
 
 struct Ui {
@@ -125,7 +128,11 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shell {
     /// Must run on the main thread, which owns the tray and the shortcuts.
-    pub fn start(app: &AppHandle, data_dir: &DataDir) -> Result<Self, Box<dyn Error>> {
+    pub fn start(
+        app: &AppHandle,
+        data_dir: &DataDir,
+        welcome_launch: WelcomeLaunch,
+    ) -> Result<Self, Box<dyn Error>> {
         log::info!("data folder: {}", data_dir.root().display());
         if let Err(error) = models::move_old_folders(&data_dir.models()) {
             log::warn!("could not move old model folders: {error}");
@@ -160,10 +167,21 @@ impl Shell {
         };
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
-        let installed = Pack::available()
+        let installed: Vec<Pack> = Pack::available()
             .filter(|pack| engine.missing_models(*pack).is_empty())
             .collect();
+        // Existing installs with meetings, downloaded models, or an existing
+        // unreadable/damaged settings file skip the first-run wizard so Skip
+        // cannot overwrite the file with fallback defaults.
+        if !settings.setup_completed
+            && (settings_problem.is_some()
+                || !installed.is_empty()
+                || !library.meetings.is_empty())
+        {
+            settings.setup_completed = true;
+        }
         let mut state = AppState::new(installed, library, settings, templates);
+        state.welcome_launch = welcome_launch;
         state.calendar.links = calendar_links;
         if let Some(problem) = settings_problem {
             state.problem(problem);
@@ -206,19 +224,57 @@ impl Shell {
             settings_path,
             replaying,
             quitting: AtomicBool::new(false),
+            download_cancel_seq: AtomicU64::new(0),
         };
         Ok(shell)
     }
 
     /// First run: without the speech model in use, start its download
-    /// (D9). The window is open and shows its progress.
+    /// (D9). While the setup guide is open, wait so the user can pick their
+    /// preferred model first.
     pub fn first_run(&self) {
-        let missing =
-            self.read(|state| (!state.models_ready()).then(|| state.settings.speech_model()));
+        let missing = self.read(|state| {
+            (!state.show_welcome() && !state.models_ready())
+                .then(|| state.settings.speech_model())
+        });
         if let Some(speech) = missing {
             log::info!("{speech} missing: downloading");
-            self.send(Command::DownloadModels(speech.into()));
+            self.download_models(speech.into());
         }
+    }
+
+    /// Downloads a model pack, or queues it behind an active download.
+    pub fn download_models(&self, pack: Pack) {
+        if let Some(next) = self.change(|state| state.request_download(pack)) {
+            self.send_now(Command::DownloadModels(next));
+        }
+    }
+
+    /// Opens the welcome setup guide in the requested mode and shows the window.
+    #[cfg(desktop)]
+    pub fn open_welcome(&self, mode: WelcomeLaunch) {
+        self.change(|state| {
+            state.welcome_launch = mode;
+            state.welcome_dismissed = false;
+        });
+        self.show_window();
+    }
+
+    /// Clears a forced or preview welcome launch without modifying `settings.json`.
+    pub fn dismiss_welcome(&self) {
+        self.change(|state| {
+            state.welcome_launch = WelcomeLaunch::Auto;
+            state.welcome_dismissed = true;
+        });
+    }
+
+    /// Cancels the active model download and clears any queued follow-up packs.
+    pub fn cancel_model_download(&self) {
+        // Clear the queue before bumping the cancel sequence so any concurrent
+        // `ModelsReady` handoff either sees an empty queue or sees a bumped seq.
+        self.change(AppState::clear_download_queue);
+        self.download_cancel_seq.fetch_add(1, Ordering::AcqRel);
+        self.send_now(Command::CancelDownload);
     }
 
     /// Queues a command. Its outcome arrives as an engine event.
@@ -506,6 +562,7 @@ impl Shell {
                     ObsidianEvent::LinkChanged { .. } | ObsidianEvent::NoteOpened { .. }
                 )
         );
+        let cancel_seq = self.download_cancel_seq.load(Ordering::Acquire);
         let mut reaction = self.change_meetings(|state| {
             let reaction = state.apply(event);
             // Notes written later, or a transcript done again, replace the
@@ -542,6 +599,31 @@ impl Shell {
         }
         if let Some(chime) = reaction.chime {
             self.play_chime(chime);
+        }
+        if let Some(speech) = reaction.activate_speech {
+            self.change_setting(SettingsChange::ActivatePendingSpeech(speech));
+        }
+        if let Some(next) = reaction.next_download {
+            let sent = {
+                let guard = locked(&self.engine);
+                if self.download_cancel_seq.load(Ordering::Acquire) != cancel_seq {
+                    false
+                } else if let Some(engine) = guard.as_ref() {
+                    if engine.send(Command::DownloadModels(next)).is_err() {
+                        log::error!("the engine thread has stopped");
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if !sent {
+                self.change(|state| {
+                    if state.models.download.is_some_and(|(p, _)| p == next) {
+                        state.models.download = None;
+                    }
+                });
+            }
         }
         match reaction.dictation.take() {
             Some(Next::Paste {

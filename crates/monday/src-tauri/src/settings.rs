@@ -427,10 +427,17 @@ pub enum SettingsChange {
     /// Minutes; `None` keeps the model loaded.
     UnloadSpeechModel(Option<u16>),
     SpeechModel(SpeechModel),
+    /// Switches to this speech model once its download finishes, keeping the
+    /// currently installed model active meanwhile.
+    SpeechModelWhenReady(SpeechModel),
+    /// Internal: switches to `speech` only if it is still the pending download
+    /// switch and installed, checked atomically inside `apply_settings`.
+    ActivatePendingSpeech(SpeechModel),
     Cleanup(bool),
     CleanupModel(CleanupModel),
     CleanupStyle(Style),
     RecordDictationInMeeting(bool),
+    SetupCompleted(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -529,6 +536,15 @@ pub struct Settings {
     /// Records dictation into the meeting's mic track (labeled as dictation)
     /// while a meeting records; `false` mutes the meeting's mic during dictation (#64).
     pub record_dictation_in_meeting: bool,
+    /// Whether the first-run setup guide has been completed or skipped.
+    /// Existing settings files that predate this field deserialize as `true`
+    /// so upgrading users are not interrupted; a brand-new install starts `false`.
+    #[serde(default = "default_true")]
+    pub setup_completed: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 /// `T`, or its default if the value is not one this version knows.
@@ -583,6 +599,7 @@ impl Default for Settings {
             cleanup_model: CleanupModel::default().id().to_owned(),
             cleanup_style: Style::default(),
             record_dictation_in_meeting: false,
+            setup_completed: false,
         }
     }
 }
@@ -1077,6 +1094,7 @@ mod tests {
                 ..Style::default()
             },
             record_dictation_in_meeting: true,
+            setup_completed: true,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), (settings.clone(), None));
@@ -1409,5 +1427,28 @@ mod tests {
         let view = crate::views::SettingChange::CalendarUrl { url: secret.into() };
         assert!(!format!("{view:?}").contains("secret-token"));
         assert!(format!("{view:?}").contains("[redacted]"));
+    }
+
+    #[test]
+    fn setup_completed_is_false_only_on_fresh_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+
+        let (fresh, problem) = Settings::load(&file);
+        assert_eq!(problem, None);
+        assert!(!fresh.setup_completed);
+
+        // An existing settings.json written before `setup_completed` existed
+        // migrates as already set up so upgrades do not interrupt users.
+        fs::write(&file, r#"{"chimes": true}"#).unwrap();
+        let (existing, problem) = Settings::load(&file);
+        assert_eq!(problem, None);
+        assert!(existing.setup_completed);
+
+        // An explicit `false` is respected.
+        fs::write(&file, r#"{"setup_completed": false}"#).unwrap();
+        let (explicit, problem) = Settings::load(&file);
+        assert_eq!(problem, None);
+        assert!(!explicit.setup_completed);
     }
 }

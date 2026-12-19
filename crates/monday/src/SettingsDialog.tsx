@@ -1,20 +1,21 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
-import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Play, Square, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
+import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, on } from "./api";
+import { api } from "./api";
 import { AppearancePage } from "./Appearance";
 import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
-import type { CleanupModel, CleanupStyle, Devices, MicReading, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, ShortcutName, ShortcutSetting, ShortcutsMode } from "./bindings";
+import type { CleanupModel, CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { DictationStrip } from "./Dictation";
 import { RecordingStrip } from "./Recording";
+import { DeviceSelect, MicTest, PortalShortcutControl, ShortcutControl, useShortcutCapture } from "./SetupControls";
 import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
-import { keyLabel, fileSize, percent } from "./text";
+import { fileSize, keyLabel, percent } from "./text";
 import type { AppearancePrefs } from "./theme";
 import { WordsPage } from "./Words";
 
@@ -37,7 +38,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
     title: "Personal",
     items: [
       { id: "appearance", label: "Appearance", icon: <Sun size={16} aria-hidden="true" />,
-        options: ["Theme", "Light", "Dark", "Match system", "Colour scheme", "Colour speaker names"] },
+        options: ["Theme", "Light", "Dark", "Match system", "Colour scheme", "Colour speaker names", "Setup guide", "Welcome"] },
       { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" />,
         options: ["Font", "OpenDyslexic", "Atkinson", "Text size", "Line spacing", "Line width"] },
     ],
@@ -100,7 +101,7 @@ function findPages(query: string, mobile: boolean) {
  * Settings: search and categories on the left, the category's options on the
  * right. On a phone each category opens its own page, with a way back.
  */
-export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, run }: {
+export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, run }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   /** `null` is the list of categories on a phone, and the first one elsewhere. */
@@ -111,6 +112,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   updateAppearance: (patch: Partial<AppearancePrefs>) => void;
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
+  openWelcome: () => void;
   run: Run;
 }) {
   const [editing, setEditing] = useState<EditedTemplate>();
@@ -253,6 +255,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
                     updateAppearance={updateAppearance}
                     reading={reading}
                     updateReading={updateReading}
+                    openWelcome={openWelcome}
                     run={run}
                     edit={edit}
                     edited={edited}
@@ -276,13 +279,14 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   );
 }
 
-function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, run, edit, edited, openTab }: {
+function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, run, edit, edited, openTab }: {
   tab: SettingsTab;
   overview: Overview;
   appearance: AppearancePrefs;
   updateAppearance: (patch: Partial<AppearancePrefs>) => void;
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
+  openWelcome: () => void;
   run: Run;
   edit: (template: EditedTemplate) => void;
   edited: EditedTemplate | undefined;
@@ -332,6 +336,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
         appearance={appearance}
         updateAppearance={updateAppearance}
         openReading={() => openTab("reading")}
+        openWelcome={openWelcome}
       />
     );
   }
@@ -344,128 +349,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   return <StoragePage settings={settings} change={change} run={run} />;
 }
 
-/** Numbers mic test starts across every opening of Settings, so the app
- * can refuse an old start that arrives after a newer one. */
-let micTestStarts = 0;
-
-type MicTestState =
-  | { kind: "off" }
-  | { kind: "opening" }
-  | { kind: "on"; device: string; reading?: MicReading }
-  | { kind: "failed"; problem: string };
-
-/**
- * Opens the chosen microphone and shows what Monday receives from it. On
- * desktop it runs beside a recording, to check a mic before switching to it.
- * Android may silence one of two captures, so there it waits for the recording.
- */
-function MicTest({ mic, recording, mobile }: { mic: string | null; recording: boolean; mobile: boolean }) {
-  const [test, setTest] = useState<MicTestState>({ kind: "off" });
-  const [canPlay, setCanPlay] = useState(false);
-  const live = test.kind === "on" || test.kind === "opening";
-  // The start this window wants, if any. A start that answers after a
-  // stop closes its own test, which the app ignores if a newer one (from
-  // here or a reopened Settings) has replaced it.
-  const wanted = useRef<number | undefined>(undefined);
-  const release = () => {
-    if (wanted.current !== undefined) void api.stopMicTest(wanted.current);
-    wanted.current = undefined;
-  };
-
-  const start = () => {
-    const id = ++micTestStarts;
-    wanted.current = id;
-    setCanPlay(false);
-    setTest({ kind: "opening" });
-    api.startMicTest(id).then(
-      (device) => {
-        if (wanted.current !== id) return void api.stopMicTest(id);
-        setTest({ kind: "on", device });
-      },
-      (problem: unknown) => {
-        if (wanted.current === id) setTest({ kind: "failed", problem: String(problem) });
-      },
-    );
-  };
-  const stop = () => { release(); setTest({ kind: "off" }); };
-  const play = () => {
-    const id = wanted.current;
-    if (id === undefined) return;
-    // The app stops the test itself before playing.
-    wanted.current = undefined;
-    setTest({ kind: "off" });
-    // A test started meanwhile owns the display.
-    api.playMicTest(id).then(
-      () => { if (wanted.current === undefined) setCanPlay(false); },
-      (problem: unknown) => {
-        if (wanted.current === undefined) setTest({ kind: "failed", problem: String(problem) });
-      },
-    );
-  };
-
-  useEffect(() => {
-    const listening = on("mic-test", (reading) => {
-      if (reading.heard > 0) setCanPlay(true);
-      setTest((test) => (test.kind === "on" ? { ...test, reading } : test));
-    });
-    return () => { release(); listening.stop(); };
-  }, []);
-  // Starting a recording ends the test (the app closes it); a new
-  // microphone moves the test to it.
-  useEffect(() => { if (live) stop(); }, [recording]);
-  useEffect(() => { if (live) start(); }, [mic]);
-  const blocked = recording && mobile;
-
-  const reading = test.kind === "on" ? test.reading : undefined;
-  return (
-    <div className="field mic-test-field">
-      <div>
-        <strong>Test microphone</strong>
-        <small>
-          {test.kind === "on" ? <>Listening to <b>{test.device}</b>. Speak, then play it back.</>
-            : test.kind === "opening" ? "Opening the microphone…"
-            : blocked ? "Stop the recording to test the microphone."
-            : "Check that Monday hears the right microphone."}
-        </small>
-        {live && (
-          <div className="mic-meter" role="meter" aria-label="Microphone level"
-            aria-valuemin={0} aria-valuemax={1} aria-valuenow={reading?.level ?? 0}>
-            <div className="mic-meter-fill" data-clipped={reading?.clipped || undefined}
-              style={{ width: `${Math.round((reading?.level ?? 0) * 100)}%` }} />
-          </div>
-        )}
-        {reading?.sampleRateHz != null && (
-          <small className="mic-test-format">
-            {(reading.sampleRateHz / 1000).toLocaleString()} kHz · {reading.channels === 1 ? "mono" : `${reading.channels} channels`}
-            {" · "}{Math.floor(reading.heard)} s received
-            {reading.clipped && " · too loud, clipping"}
-          </small>
-        )}
-        {test.kind === "on" && reading === undefined && <small className="mic-test-format">Waiting for audio…</small>}
-        {reading?.problem && <p className="setting-problem">No audio: {reading.problem}</p>}
-        {test.kind === "failed" && <p className="setting-problem">{test.problem}</p>}
-      </div>
-      <div className="field-ctl">
-        {live ? (
-          <>
-            {/* Played back during a recording, the clip would be recorded as system audio. */}
-            <button type="button" className="btn" onClick={play} disabled={!canPlay || recording}
-              title={recording ? "Not while recording" : undefined}>
-              <Play size={14} aria-hidden="true" /> Play back
-            </button>
-            <button type="button" className="btn" onClick={stop}>
-              <Square size={14} aria-hidden="true" /> Stop
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn" onClick={start} disabled={blocked}>
-            <Mic size={14} aria-hidden="true" /> Test
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
+/** Device pickers and capture preferences. */
 
 function RecordingPage({ settings, recording, change, run }: {
   settings: Overview["settings"];
@@ -1358,51 +1242,12 @@ function ReadingPage({ reading, updateReading }: {
   );
 }
 
-const modifierKeys = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph"]);
-
-/**
- * At most one shortcut is captured at a time. The page owns that capture, so
- * moving it from one shortcut to the other does not cancel the new one. It is
- * cancelled by Escape, by leaving the window, or by leaving the page.
- */
 function ShortcutsPage({ settings, change, run }: {
   settings: Overview["settings"];
   change: (change: SettingChange) => void;
   run: Run;
 }) {
-  const capturing: ShortcutName | null = settings.record.capturing ? "record"
-    : settings.pause.capturing ? "pause"
-    : settings.mark.capturing ? "mark"
-    : settings.dictate.capturing ? "dictate"
-    : settings.pasteLast.capturing ? "pasteLast"
-    : settings.command.capturing ? "command"
-    : null;
-  const [problem, setProblem] = useState<string>();
-
-  useEffect(() => {
-    setProblem(undefined);
-    if (capturing === null) return;
-    const which = capturing;
-    const cancel = () => run(api.captureShortcut(null));
-    function press(event: KeyboardEvent) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (event.key === "Escape") return cancel();
-      if (modifierKeys.has(event.key)) return;
-      const held = { control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, platform: event.metaKey };
-      api.recordShortcut(which, held, event.code).catch((error: unknown) => setProblem(String(error)));
-    }
-    window.addEventListener("keydown", press, true);
-    window.addEventListener("blur", cancel);
-    return () => {
-      window.removeEventListener("keydown", press, true);
-      window.removeEventListener("blur", cancel);
-    };
-  }, [capturing, run]);
-
-  const captured = useRef(capturing);
-  useEffect(() => { captured.current = capturing; }, [capturing]);
-  useEffect(() => () => { if (captured.current !== null) run(api.captureShortcut(null)); }, [run]);
+  const { capturing, problem } = useShortcutCapture(settings, run);
 
   const mode = settings.shortcuts;
   const configure = () => run(api.configureShortcuts());
@@ -1554,99 +1399,5 @@ function StoragePage({ settings, change, run }: {
         </span>
       </div>
     </>
-  );
-}
-
-/** A chosen device that is unplugged stays chosen. */
-function DeviceSelect({ label, chosen, names, choose }: {
-  label: string;
-  chosen: string | null;
-  names: readonly string[];
-  choose: (device: string | null) => void;
-}) {
-  return (
-    <select aria-label={label} value={chosen ?? ""} onChange={({ currentTarget }) => choose(currentTarget.value || null)}>
-      <option value="">System default</option>
-      {names.map((name) => <option key={name} value={name}>{name}</option>)}
-      {chosen !== null && !names.includes(chosen) && <option value={chosen}>{chosen} (not connected)</option>}
-    </select>
-  );
-}
-
-/** One shortcut: its keys, and a button that captures new ones while `ShortcutsPage` listens. */
-function ShortcutControl({ which, name, setting, mode, canConfigure, configure, portalId, command, problem, run, change }: {
-  which: ShortcutName;
-  /** Names the shortcut in its buttons' labels. */
-  name: string;
-  setting: ShortcutSetting;
-  mode: ShortcutsMode;
-  canConfigure: boolean;
-  configure: () => void;
-  portalId: string;
-  command: string;
-  /** Why the keys pressed while capturing were refused. */
-  problem: string | undefined;
-  run: Run;
-  change: (change: SettingChange) => void;
-}) {
-  const { capturing } = setting;
-
-  if (mode === "external") {
-    return (
-      <small style={{ maxWidth: 280 }}>
-        Wayland gives shortcuts to your desktop. Bind a key there to <code>monday {command}</code>, such as {setting.defaultKeys}.
-      </small>
-    );
-  }
-
-  if (mode === "portal") {
-    return <PortalShortcutControl name={name} setting={setting} portalId={portalId} canConfigure={canConfigure} configure={configure} />;
-  }
-
-  return (
-    <div>
-      <div className="field-ctl">
-        {capturing ? <span className="setting-value">Press new shortcut… (Esc to cancel)</span> : <kbd>{keyLabel(setting.keys)}</kbd>}
-        <button type="button" className="btn" aria-label={`${capturing ? "Cancel" : "Change"} ${name} shortcut`}
-          onClick={() => run(api.captureShortcut(capturing ? null : which))}>
-          {capturing ? "Cancel" : "Change"}
-        </button>
-        {!capturing && setting.keys !== setting.defaultKeys && (
-          <button type="button" className="btn ghost" onClick={() => change({ kind: "defaultShortcut", which })}>
-            Use {keyLabel(setting.defaultKeys)}
-          </button>
-        )}
-      </div>
-      {(capturing ? problem : setting.error) && (
-        <p className="setting-problem">{capturing ? problem : setting.error}</p>
-      )}
-    </div>
-  );
-}
-
-/** One portal-managed shortcut: shows the desktop's active trigger and opens the desktop shortcut dialog. */
-function PortalShortcutControl({ name, setting, portalId, canConfigure, configure }: {
-  name: string;
-  setting: ShortcutSetting;
-  portalId: string;
-  canConfigure: boolean;
-  configure: () => void;
-}) {
-  return (
-    <div>
-      <div className="field-ctl">
-        {setting.keys !== ""
-          ? <kbd>{keyLabel(setting.keys)}</kbd>
-          : canConfigure
-            ? <span className="setting-value">Not set</span>
-            : <code>app.monday.Monday:{portalId}</code>}
-        {canConfigure && (
-          <button type="button" className="btn" aria-label={`Change ${name} shortcut`} onClick={configure}>
-            Change
-          </button>
-        )}
-      </div>
-      {setting.error && <p className="setting-problem">{setting.error}</p>}
-    </div>
   );
 }

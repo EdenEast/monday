@@ -1,0 +1,580 @@
+/* ---------- first-run welcome setup (Variant A, centered) ---------- */
+.dialog.welcome-dialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.welcome-chrome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 20px 10px;
+  background: var(--side);
+  border-bottom: 1px solid var(--ln);
+  text-align: center;
+}
+
+.welcome-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.dialog.welcome-dialog .welcome-brand h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t);
+}
+
+.welcome-mark {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.welcome-badge {
+  font-size: 12px;
+  color: var(--wait);
+  background: var(--warn-soft);
+  border: 1px solid var(--ln);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.welcome-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 20px;
+  background: var(--side);
+  border-bottom: 1px solid var(--ln);
+}
+
+.welcome-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--t2);
+  font: 500 13px/1.2 var(--sans);
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.welcome-step-pill:hover {
+  color: var(--t);
+  background: var(--sunk);
+}
+
+.welcome-step-pill[aria-current="step"] {
+  background: var(--acs);
+  color: var(--ac);
+  border-color: var(--ac);
+}
+
+.welcome-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--ctl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-step-pill[aria-current="step"] .welcome-step-num {
+  background: var(--ac);
+  border-color: var(--ac);
+  color: var(--aci);
+}
+
+.welcome-step-pill[data-done="true"] .welcome-step-num {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--aci);
+}
+
+.welcome-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.welcome-pane {
+  width: 100%;
+  max-width: 580px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.dialog.welcome-dialog .welcome-heading {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--t);
+  outline: none;
+}
+
+.dialog.welcome-dialog .welcome-heading + .welcome-sub {
+  margin: 0 0 18px;
+  max-width: 52ch;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--t2);
+}
+
+.welcome-section-label {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--t);
+}
+
+.welcome-seg {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.welcome-seg.two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.welcome-choice {
+  width: 100%;
+  background: var(--bg2);
+  color: var(--t);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  padding: 12px 14px;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.welcome-choice.centered {
+  align-items: center;
+  text-align: center;
+}
+
+.welcome-choice:hover {
+  border-color: var(--ac);
+}
+
+.welcome-choice[aria-pressed="true"] {
+  background: var(--acs);
+  border-color: var(--ac);
+  box-shadow: inset 0 0 0 1px var(--ac);
+}
+
+.welcome-choice-icon {
+  color: var(--t2);
+  display: inline-flex;
+  margin-bottom: 2px;
+}
+
+.welcome-choice[aria-pressed="true"] .welcome-choice-icon {
+  color: var(--ac);
+}
+
+/* Native radio cards: centered block, single left reading edge inside each row */
+.welcome-radio-group {
+  width: 100%;
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-radio-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  background: var(--bg2);
+  color: var(--t);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  padding: 11px 14px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.welcome-radio-card:hover {
+  border-color: var(--ac);
+}
+
+.welcome-radio-card.on {
+  background: var(--acs);
+  border-color: var(--ac);
+  box-shadow: inset 0 0 0 1px var(--ac);
+}
+
+.welcome-radio-card input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+
+.welcome-radio-card:has(input:focus-visible) {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
+
+.welcome-radio-dot {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ctl);
+  background: var(--bg2);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.welcome-radio-card.on .welcome-radio-dot {
+  border-color: var(--ac);
+}
+
+.welcome-radio-card.on .welcome-radio-dot::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--ac);
+}
+
+.welcome-radio-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.welcome-model-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.welcome-choice-title {
+  font-weight: 600;
+  font-size: 14px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.welcome-choice-meta {
+  font-size: 12px;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-choice-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--t2);
+}
+
+.welcome-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ac);
+  background: var(--bg2);
+  border: 1px solid var(--ac);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.welcome-tag.installed {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.welcome-toggle-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--side);
+  border: 1px solid var(--ln);
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+
+.welcome-toggle-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.welcome-toggle-text strong {
+  color: var(--t);
+  font-size: 14px;
+}
+
+.welcome-preview {
+  width: 100%;
+  background: var(--side);
+  border: 1px solid var(--ln);
+  border-radius: 6px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.welcome-preview-line {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 13px;
+  text-align: left;
+}
+
+.welcome-spk {
+  width: 60px;
+  text-align: right;
+  font-weight: 600;
+  flex-shrink: 0;
+  padding-right: 8px;
+  border-right: 3px solid var(--sp0);
+}
+
+.welcome-spk.s0 {
+  color: var(--sp0);
+  border-right-color: var(--sp0);
+}
+
+.welcome-spk.s1 {
+  color: var(--sp1);
+  border-right-color: var(--sp1);
+}
+
+/* Matches Settings: turning off speaker-name colour neutralises the names while keeping margin rules. */
+.welcome-preview[data-colour="false"] .welcome-spk {
+  color: var(--t);
+}
+
+/* Reused Settings field cards inside the centered setup column */
+.welcome-card-group {
+  width: 100%;
+  text-align: left;
+  margin-bottom: 12px;
+}
+
+.welcome-card-group:last-child {
+  margin-bottom: 0;
+}
+
+.welcome-expand {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.welcome-download-box {
+  width: 100%;
+  background: var(--side);
+  border: 1px solid var(--ln);
+  border-radius: 6px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.welcome-download-box progress {
+  width: 100%;
+  height: 8px;
+}
+
+.welcome-download-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.welcome-practice {
+  width: 100%;
+  background: var(--side);
+  border: 1px solid var(--ln);
+  border-radius: 6px;
+  padding: 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.welcome-practice-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.welcome-practice-input {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--t);
+  background: var(--bg2);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.welcome-practice-input:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.welcome-summary {
+  width: 100%;
+  background: var(--side);
+  border: 1px solid var(--ln);
+  border-radius: 6px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.welcome-sum-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--ln);
+  color: var(--t2);
+  text-align: left;
+}
+
+.welcome-sum-row:last-child {
+  border-bottom: 0;
+}
+
+.welcome-sum-row.total {
+  font-weight: 600;
+  color: var(--t);
+  padding-top: 8px;
+}
+
+.welcome-sum-val {
+  color: var(--t);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.welcome-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 20px;
+  background: var(--side);
+  border-top: 1px solid var(--ln);
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-choice,
+  .welcome-radio-card {
+    transition: none;
+  }
+}
+
+@media (max-width: 660px) {
+  .dialog.welcome-dialog {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+  }
+
+  .welcome-body {
+    padding: 18px 16px;
+  }
+
+  .welcome-seg,
+  .welcome-seg.two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome-step-pill,
+  .welcome-foot .btn {
+    min-height: 44px;
+  }
+
+  .welcome-toggle-card .toggle {
+    position: relative;
+  }
+
+  .welcome-toggle-card .toggle::before {
+    content: "";
+    position: absolute;
+    inset: -11px -4px;
+  }
+}
