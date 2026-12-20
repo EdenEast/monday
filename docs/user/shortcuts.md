@@ -1,0 +1,47 @@
+# Shortcuts
+
+These are the default shortcuts on Windows. They work from any app. Change them in **Settings → Shortcuts**.
+
+On Linux, how shortcuts work depends on your desktop. See [Linux](#linux).
+
+- `Ctrl+Alt+R`: start or stop recording.
+- `Ctrl+Alt+P`: pause or resume recording.
+- `Ctrl+Alt+M`: mark a moment.
+- `Ctrl+Alt+D`: dictate. Hold to talk, or tap for hands-free.
+- `Ctrl+Alt+S`: change dictation mode, while dictating.
+- `Ctrl+Alt+E`: command mode. Rewrite selected text.
+- `Win+Alt+V`: paste the last dictation again.
+- `Escape`: cancel a dictation. Monday only takes `Escape` while you dictate.
+
+You can also cancel a dictation by clicking ✕ on the overlay.
+
+A shortcut must include `Ctrl`, `Alt` or the Windows key.
+
+## From a script
+
+Each shortcut is also a command. Monday must already be running for these commands to work.
+
+```sh
+monday toggle             # start or stop recording
+monday pause
+monday mark
+monday dictate            # start or finish a dictation
+monday command
+monday change-mode
+monday cancel
+monday paste-last
+```
+
+`monday reset-appearance` turns off your themes and CSS snippets. It works whether or not Monday is running.
+
+On Windows the program is `monday.exe`. Use its full path if your system cannot find it.
+
+## Linux
+
+Wayland only lets the desktop itself own global shortcuts, so this depends on your desktop.
+
+- **KDE Plasma and GNOME 48 or newer.** Monday registers its shortcuts for you, including hold-to-talk. **Settings → Shortcuts** opens your desktop's shortcut settings.
+- **Hyprland.** Monday registers the shortcut IDs `app.monday.Monday:record`, `pause`, `mark`, `dictate`, `paste-last`, `command`, `change-mode` and `cancel`. Bind them with `global` binds in `hyprland.conf`.
+- **Other desktops.** Bind a key to one of the commands above in your desktop's settings. Hold-to-talk is not available this way: tap to start and tap again to finish.
+
+`Escape` does not cancel a dictation on Linux, because Wayland does not let Monday see it. Set a **Cancel dictation** shortcut, bind a key to `monday cancel`, or click ✕ on the overlay.

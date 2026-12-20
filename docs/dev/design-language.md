@@ -31,7 +31,7 @@ These were decided after seeing earlier versions. Do not reopen them without new
 - **Filled red means recording now, and nothing else.** The idle Record button is outlined with a red dot. "Start recording" on a new meeting is the accent colour with a red dot.
 - **Times are durations in h:mm:ss everywhere**, such as `0:15:03`, so they never look like a clock time. The only clock times are start times, such as "Started at 11:20".
 - **Sentence case for all labels.** No all-caps headings.
-- **Themes work as they do in Obsidian.** This replaces the earlier rule of two colour schemes only. Light, Dark or Match system stays the first choice, and Default stays the look Monday is designed in. A theme is a stylesheet with a light and a dark version. Monday comes with its own themes, well-known palettes and the colour schemes of the Chroma theme for Obsidian, and the user's own are files in a folder. There is no theme editor and no online catalogue. The approved prototype is [themes.html](prototypes/themes.html); where the prototype installs a theme as a file, the app adds it to the list in Settings, and **Make a copy to edit** makes the file. The list starts with Default only, so it stays short.
+- **Themes work as they do in Obsidian.** This replaces the earlier rule of two colour schemes only. Light, Dark or Match system stays the first choice, and Default stays the look Monday is designed in. A theme is a stylesheet with a light and a dark version. Monday comes with its own themes, well-known palettes and the colour schemes of the Chroma theme for Obsidian, and the user's own are files in a folder. There is no theme editor and no online catalogue. A built-in theme is added to the list in Settings, and **Make a copy to edit** makes it a file. The list starts with Default only, so it stays short.
 - **Reading settings win over themes.** A theme sets the interface's font, and never the reading font, size, spacing or width.
 - **Four modes, always in the same place:** Meetings, Dictation, People and Calendar. Each has its own left sidebar, and Dictation never shows the meeting list. Without a calendar, the Calendar mode offers to connect one.
 - **Only Transcript and Speakers move.** On a wide window each can sit in the left or right sidebar. The modes, sidebars and note stay put.
@@ -251,7 +251,7 @@ The People area shows every meeting where a speaker was given a name. Names matc
 ### Settings
 
 - A large dialog: search and categories on the side surface, the chosen category's options on paper.
-- Groups: Personal (Appearance, Reading), Capture & notes (Recording, Dictation, Meeting notes), Connections (Calendar, Obsidian), Tools (Models, Words, Templates, Shortcuts, Storage).
+- Groups: Personal (Appearance, Reading), Capture & notes (Recording, Dictation, Meeting notes), Connections (Calendar, Obsidian), Tools (Models, Providers, Words, Templates, Shortcuts, Storage).
 - Search finds single options too, and says which ones matched under the category.
 - Options that follow each other share one card.
 - On a phone it fills the screen: the categories, then one category, with "Settings", Back, Escape or a swipe right to return.
@@ -309,11 +309,3 @@ The People area shows every meeting where a speaker was given a name. Names matc
 
 - Errors, such as a missing microphone or a failed processing run.
 - Merging speakers after "Same person as…".
-
-## Review history
-
-Three AI reviewers (Claude Opus, GPT Sol, Gemini Neon) scored each round out of 10.
-
-- Language choice: Ledger won over two other directions.
-- Main screens, final round: 8.5, 8.5, 9.
-- Speakers redesign, final round: 9, 8.5, 9.
