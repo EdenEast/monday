@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from icons/icon-debug.svg by npm run icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="64" android:viewportHeight="64">
+    <path android:fillColor="#27272A" android:fillType="evenOdd" android:pathData="M10.5 32.4C10.5 30.95 11.98 30.02 13.28 30.64L28.88 38.04C29.56 38.36 30 39.05 30 39.8V51.6C30 53.05 28.52 53.98 27.22 53.36L11.62 45.96C10.94 45.64 10.5 44.95 10.5 44.2V32.4ZM13.6 35.85V42.05C13.6 42.42 13.81 42.75 14.14 42.91L25.96 48.52C26.47 48.76 26.9 48.39 26.9 47.82V41.62C26.9 41.25 26.69 40.92 26.36 40.76L14.54 35.15C14.03 34.91 13.6 35.28 13.6 35.85Z" />
+    <path android:fillColor="#27272A" android:fillType="evenOdd" android:pathData="M53.5 32.4C53.5 30.95 52.02 30.02 50.72 30.64L35.12 38.04C34.44 38.36 34 39.05 34 39.8V51.6C34 53.05 35.48 53.98 36.78 53.36L52.38 45.96C53.06 45.64 53.5 44.95 53.5 44.2V32.4ZM50.4 35.85C50.4 35.28 49.97 34.91 49.46 35.15L37.64 40.76C37.31 40.92 37.1 41.25 37.1 41.62V47.82C37.1 48.39 37.53 48.76 38.04 48.52L49.86 42.91C50.19 42.75 50.4 42.42 50.4 42.05V35.85Z" />
+    <path android:fillColor="#71717A" android:pathData="M19.75 16.5A3.25 3.25 0 0 1 23 19.75V26.25A3.25 3.25 0 0 1 19.75 29.5A3.25 3.25 0 0 1 16.5 26.25V19.75A3.25 3.25 0 0 1 19.75 16.5Z" />
+    <path android:fillColor="#71717A" android:pathData="M32 10.5A3.5 3.5 0 0 1 35.5 14V31A3.5 3.5 0 0 1 32 34.5A3.5 3.5 0 0 1 28.5 31V14A3.5 3.5 0 0 1 32 10.5Z" />
+    <path android:fillColor="#71717A" android:pathData="M44.25 16.5A3.25 3.25 0 0 1 47.5 19.75V26.25A3.25 3.25 0 0 1 44.25 29.5A3.25 3.25 0 0 1 41 26.25V19.75A3.25 3.25 0 0 1 44.25 16.5Z" />
+</vector>

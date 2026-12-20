@@ -30,41 +30,47 @@ async function generate(name, resources) {
   // The 256px PNG is for the tray, and release's is also for Linux hicolor.
   await copyFile(join(generated, "128x128@2x.png"), join(icons, `${name}.png`));
 
-  // Android's adaptive icon draws its own tile shape, so its foreground is the
-  // mark without the tile, padded to stay inside the launcher's safe zone.
-  const foregroundSource = join(temporary, `${name}-foreground.svg`);
-  const generatedForeground = join(temporary, `${name}-foreground`);
-  await writeFile(foregroundSource, svg
-    .replace(/^  <rect .*\r?\n/gm, "")
-    .replace(/viewBox="[^"]+"/, 'viewBox="-19.43 -19.43 102.86 102.86"'));
-  await run(["icon", foregroundSource, "--output", generatedForeground]);
-
-  for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
-    const directory = `mipmap-${density}`;
-    await mkdir(join(resources, directory), { recursive: true });
-    for (const [from, file] of [
-      [generated, "ic_launcher.png"],
-      [generated, "ic_launcher_round.png"],
-      [generatedForeground, "ic_launcher_foreground.png"],
-    ]) {
-      await copyFile(join(from, "android", directory, file), join(resources, directory, file));
-    }
-  }
-
-  // Android status and themed icons use only the mark's silhouette, without its tile.
+  // Android (minSdk 26) uses adaptive vector drawables in mipmap-anydpi-v26,
+  // so no per-density PNG mipmaps are needed.
   const viewBox = svg.match(/viewBox="([^"]+)"/)[1].split(/\s+/);
-  const paths = [...svg.matchAll(/<path\b[^>]*\bd="([^"]+)"/g)].map(([tag, path]) => {
-    const fillType = tag.includes('fill-rule="evenodd"') ? ' android:fillType="evenOdd"' : "";
-    return `    <path android:fillColor="#FFFFFFFF"${fillType} android:pathData="${path}" />`;
+  const gradientColor = new Map(
+    [...svg.matchAll(/<linearGradient\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?stop-color="([^"]+)"/g)]
+      .map(([, id, color]) => [id, color]),
+  );
+  const markPaths = [...svg.matchAll(/<path\b([^>]*)>/g)].map(([, attrs]) => {
+    const d = attrs.match(/\bd="([^"]+)"/)[1];
+    const fill = attrs.match(/\bfill="([^"]+)"/)?.[1] ?? "#FFFFFF";
+    const urlId = fill.match(/^url\(#([^)]+)\)$/)?.[1];
+    const color = urlId ? (gradientColor.get(urlId) ?? "#FFFFFF") : fill;
+    const fillType = attrs.includes('fill-rule="evenodd"') ? ' android:fillType="evenOdd"' : "";
+    return { d, color, fillType };
   });
-  if (!paths.length) throw new Error(`${name}.svg has no mark paths`);
+  if (!markPaths.length) throw new Error(`${name}.svg has no mark paths`);
+
   const drawable = join(resources, "drawable");
   await mkdir(drawable, { recursive: true });
+
+  // Adaptive icon foreground: the coloured mark, inset by mipmap-anydpi-v26.
+  const foregroundPaths = markPaths.map(
+    ({ d, color, fillType }) => `    <path android:fillColor="${color}"${fillType} android:pathData="${d}" />`,
+  );
+  await writeFile(join(drawable, "ic_launcher_foreground.xml"), `${header}
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="${viewBox[2]}" android:viewportHeight="${viewBox[3]}">
+${foregroundPaths.join("\n")}
+</vector>
+`);
+
+  // Android status and themed icons use only the mark's silhouette, without its tile.
+  const monoPaths = markPaths.map(
+    ({ d, fillType }) => `    <path android:fillColor="#FFFFFFFF"${fillType} android:pathData="${d}" />`,
+  );
   await writeFile(join(drawable, "ic_stat_monday.xml"), `${header}
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="${viewBox[2]}" android:viewportHeight="${viewBox[3]}">
-${paths.join("\n")}
+${monoPaths.join("\n")}
 </vector>
 `);
 
