@@ -1,7 +1,7 @@
 // The frame every mode shares: which layout fits the window, which area a
 // narrow window shows, and the parts each mode repeats.
 import { ChevronLeft, Moon, PanelLeft, Settings as SettingsIcon, Sun, X } from "lucide-react";
-import appIcon from "../src-tauri/icons/icon.svg";
+import { MondayMark } from "./MondayMark";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type TouchEvent } from "react";
 import type { SettingsTab } from "./SettingsDialog";
 
@@ -118,7 +118,7 @@ export function DrawerFoot() {
   if (useShell().layout !== "phone") return null;
   return (
     <div className="drawer-foot">
-      <img className="mark" src={appIcon} alt="" />
+      <MondayMark className="mark" />
       <strong>Monday</strong>
       <span className="sp" />
       <ThemeButton />

@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
-  <title>Monday · G10 Spinewave</title>
+  <title>Monday · Neutral Spinewave</title>
   <defs>
     <linearGradient id="bg-g10" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#3F3850"/>
-      <stop offset="100%" stop-color="#2B2638"/>
+      <stop offset="0%" stop-color="#27272A"/>
+      <stop offset="100%" stop-color="#18181B"/>
     </linearGradient>
     <linearGradient id="ink-g10" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FAF7FF"/>
-      <stop offset="100%" stop-color="#E4DCFF"/>
+      <stop offset="0%" stop-color="#FAFAFA"/>
+      <stop offset="100%" stop-color="#E4E4E7"/>
     </linearGradient>
     <linearGradient id="accent-g10" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#CEBEFF"/>
-      <stop offset="100%" stop-color="#9A7DFF"/>
+      <stop offset="0%" stop-color="#D4D4D8"/>
+      <stop offset="100%" stop-color="#A1A1AA"/>
     </linearGradient>
     <filter id="shadow-g10" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="1.5" stdDeviation="1.6" flood-color="#120E1C" flood-opacity="0.45"/>
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.6" flood-color="#09090B" flood-opacity="0.45"/>
     </filter>
   </defs>
   <rect width="64" height="64" rx="15" fill="url(#bg-g10)"/>

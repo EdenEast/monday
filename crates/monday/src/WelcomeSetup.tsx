@@ -1,7 +1,7 @@
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import appIcon from "../src-tauri/icons/icon.svg";
+import { MondayMark } from "./MondayMark";
 import { api } from "./api";
 import type { CleanupModel, Devices, Overview, Pack, SettingChange, SpeechModel } from "./bindings";
 import { languageName, useHarnesses } from "./providers";
@@ -265,7 +265,7 @@ export function WelcomeSetup({
       <DialogContent className="dialog welcome-dialog" aria-label="Quick setup">
         <div className="welcome-chrome">
           <div className="welcome-brand">
-            <img className="welcome-mark" src={appIcon} alt="" aria-hidden="true" />
+            <MondayMark className="welcome-mark" />
             <DialogTitle>Monday quick setup</DialogTitle>
           </div>
           {preview && (

@@ -1,6 +1,6 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { CalendarDays, FileText, Mic, PanelLeft, PanelRight, Plus, Settings as SettingsIcon, Users } from "lucide-react";
-import appIcon from "../src-tauri/icons/icon.svg";
+import { MondayMark } from "./MondayMark";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
@@ -578,7 +578,7 @@ export function App() {
               <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
                 <SettingsIcon size={18} aria-hidden="true" />
               </button>
-              <img className="mark" src={appIcon} alt="Monday" />
+              <MondayMark className="mark" label="Monday" />
             </>
           )}
         </nav>
