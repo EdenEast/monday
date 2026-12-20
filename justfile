@@ -60,6 +60,33 @@ welcome-clean: build-debug
 welcome-clean: build-debug
     dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && MONDAY_DATA_DIR="$dir" ./target/debug/monday
 
+# Take the README and docs screenshots, into target/screenshots
+[working-directory: 'crates/monday']
+screenshots:
+    npm install --no-audit --no-fund
+    node scripts/screenshots.mjs
+
+# Replace the screenshots on the `media` branch, which the README and docs link to
+[unix]
+screenshots-publish remote="origin": screenshots
+    #!/usr/bin/env bash
+    # One commit with no history, force-pushed, so old images never pile up
+    # in the repository. Nothing is pushed when the images have not changed.
+    set -euo pipefail
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/tree/screenshots"
+    cp target/screenshots/*.png "$tmp/tree/screenshots/"
+    export GIT_INDEX_FILE="$tmp/index"
+    git --work-tree="$tmp/tree" add --all
+    tree="$(git write-tree)"
+    if git fetch --quiet "{{ remote }}" media 2>/dev/null && [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree" ]; then
+        echo "The media branch already has these screenshots."
+        exit 0
+    fi
+    commit="$(git commit-tree "$tree" -m "media: screenshots for the README and docs")"
+    git push --force "{{ remote }}" "$commit:refs/heads/media"
+
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"
 # Where `monday-cli` and its library go on the device.

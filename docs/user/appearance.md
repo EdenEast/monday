@@ -13,12 +13,16 @@ A theme never changes these.
 
 ## Layout
 
+<img src="https://github.com/EdenEast/monday/raw/media/screenshots/phone.png" alt="A meeting on a phone, in the dark theme." width="260">
+
 - The buttons at the top corners hide the side panels.
 - Drag the right panel's edge to resize it. You can also focus the divider and use the arrow keys.
 - Move **Transcript** or **Speakers** to the other side by dragging its header, or with its **⋯** menu.
 - On a phone, swipe to move between the meeting list, the meeting and the side panel, one at a time.
 
 ## Themes
+
+![A meeting in the dark theme.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-dark.png)
 
 **Settings → Appearance** picks light, dark or match system, and a theme. It also sets an **Accent colour**, and whether to **Colour speaker names**.
 

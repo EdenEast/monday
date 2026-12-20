@@ -6,6 +6,8 @@ Speech recognition runs on your computer. A mode can send the text elsewhere to 
 
 Dictation is desktop only.
 
+![The Dictation screen, with recent dictations and a practice box.](https://github.com/EdenEast/monday/raw/media/screenshots/dictation.png)
+
 ## Dictate
 
 The keys on this page are the Windows defaults. On Linux, use the keys you set up. See [Shortcuts](shortcuts.md#linux).

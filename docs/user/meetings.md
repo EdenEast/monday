@@ -12,6 +12,8 @@ On Android, Monday records the phone's microphone only, for meetings in a room. 
 
 ## Record
 
+![A meeting while it records, with the microphone and computer audio listening.](https://github.com/EdenEast/monday/raw/media/screenshots/recording.png)
+
 - Click **Record** to start. Click **Stop** in the recording strip to stop.
 - On a computer you can also use the tray menu, or `Ctrl+Alt+R`. The keys on this page are the Windows defaults. See [Shortcuts](shortcuts.md) for Linux.
 - Pause from the recording strip, or with `Ctrl+Alt+P` on a computer. Monday releases the microphone while paused, and the transcript shows how long the pause was.
@@ -29,6 +31,8 @@ In **Settings → Recording** you can:
 - Run speech processing on the graphics card (Windows only).
 
 ## After a meeting
+
+![A finished meeting: notes, marked moments and your own notes, beside the transcript.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-light.png)
 
 When you stop, Monday works out who spoke when. On a computer it does this for the computer audio. On Android it does this for the phone's microphone. The meeting then shows as **Ready**.
 
@@ -101,6 +105,8 @@ Search finds titles, transcripts and notes.
 - Tags appear under the search field. Pick one to show only its meetings, like a folder.
 
 ## Calendar
+
+![The Calendar screen, showing the day's events and the details of one.](https://github.com/EdenEast/monday/raw/media/screenshots/calendar.png)
 
 Connect a calendar in **Settings → Calendar**. This is desktop only. It can be a local `.ics` file, or a subscription link that starts with `https://`.
 

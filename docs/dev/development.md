@@ -143,6 +143,15 @@ The test audio is not in this repository. `MONDAY_TEST_PAIR` is a folder with a 
 
 The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
 
+## Screenshots
+
+The README and user guide show screenshots. They are not in `main`. They live on the `media` branch, which has one commit and no history, and the docs link to them there.
+
+- `just screenshots` takes them from the real app, run against demo data, into `target/screenshots/`. The clock and locale are fixed, so a rerun gives the same files until the UI changes.
+- `just screenshots-publish` replaces the `media` branch with them and force-pushes it. It pushes nothing when the images have not changed.
+
+To add one, add a step to `crates/monday/scripts/screenshots.mjs`, publish, then link it as `https://github.com/EdenEast/monday/raw/media/screenshots/<name>.png`.
+
 ## Android
 
 The Android app is the same Tauri app, recording the phone's microphone only. The `android` dev shell has the SDK, NDK, emulator and `cargo-ndk`; the recipes enter it themselves.
