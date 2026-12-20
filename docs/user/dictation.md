@@ -1,0 +1,89 @@
+# Dictation
+
+Speak into any app. Monday turns your speech into text and pastes it where you are typing.
+
+Dictation runs on your computer. It is desktop only.
+
+## Dictate
+
+- **Hold** `Ctrl+Alt+D` while you talk. Let go to paste.
+- **Tap** it to talk hands-free. Tap again to finish.
+- `Escape` cancels.
+
+A small overlay shows when Monday is listening and writing.
+
+The text is pasted only into the window you started in. If you switched windows, the text is copied instead, and the overlay says so.
+
+## Paste again
+
+- `Win+Alt+V` pastes your last dictation again, wherever you are now.
+- The tray menu can copy it.
+- The **Dictation** screen lists your last 10 dictations, with **Copy** and **Write again as…**. They are kept in memory only, and are gone when Monday quits.
+
+## Modes
+
+A mode decides how your words are written. The app you are typing in picks the mode.
+
+- **Everyday** covers every app until you add other modes.
+- Add a mode on the **Dictation** screen, such as Chat for Slack or Email for Outlook.
+- A mode can type your exact words, tidy them in a style, or follow your own instructions.
+- Each mode has its own speech model and language model.
+
+To change mode while you talk, press `Ctrl+Alt+S`. Press it again to move down the list. The whole dictation is written in the mode you end on.
+
+A picked mode is used once. Turn on **Keep the mode I pick** to keep it for that app until Monday quits.
+
+### Tidying up
+
+A tidying mode removes filler words such as "um", fixes punctuation, and can turn spoken lists into lists.
+
+It uses a small language model on your computer. S1-mini is the default. See [Models](models.md#dictation-models) for the others.
+
+A mode can also use Ollama, or your own Claude, Codex or Gemini account. Monday says whenever a mode sends your words away. See [Providers](providers.md).
+
+If a model fails or is too slow, Monday pastes your words as you said them. You never lose a dictation.
+
+## Command mode
+
+Rewrite selected text by saying what you want.
+
+1. Select text in any app.
+2. Hold `Ctrl+Alt+E` and say an instruction, such as "make it shorter" or "translate to French".
+3. Let go. Monday pastes the rewrite over the selection.
+
+Undo in that app brings back the original.
+
+Choose what rewrites in **Settings → Dictation → Command mode**. It can be a Qwen model on this device, Ollama, Claude, Codex or Gemini. See [Providers](providers.md).
+
+## Words and snippets
+
+Use **Settings → Words** for words the model gets wrong.
+
+- A **fix** corrects a name or term, such as "cube ernetes" to Kubernetes. Fixes apply to meetings and dictation.
+- A **snippet** turns a phrase into longer text when you dictate, such as "insert my address".
+
+A meeting transcribed before you added a fix offers **Update transcript**.
+
+## Paste settings
+
+In **Settings → Dictation** you can choose:
+
+- The paste keys: `Ctrl+V`, `Ctrl+Shift+V`, `Shift+Insert`, or copy only.
+- A different paste key for a single app, such as a terminal.
+- Whether to add a space, or press Enter, after pasting.
+- Whether to show the overlay, and where.
+- How long the speech model stays loaded.
+- Whether your dictation is kept in a meeting's recording.
+
+### App names
+
+When you pick an app, use its executable name on Windows, such as `WindowsTerminal.exe`. On Linux use its Wayland app ID, such as `org.wezfurlong.wezterm`. Case and the `.exe` or `.desktop` ending are ignored.
+
+On Linux, Monday finds the app in front with `hyprctl` (Hyprland), `swaymsg` (Sway), `niri` (Niri) or `kdotool` (KDE). Where it cannot tell, such as on stock GNOME, the default mode and paste key are used.
+
+Pasting on Linux needs `wl-copy`, `wl-paste`, and `wtype` or `ydotool`.
+
+## Limits
+
+- Windows does not let Monday paste into an app run as administrator. The text stays on the clipboard, and the overlay says so.
+- Only plain text is put back on the clipboard after pasting. An image on the clipboard is lost.

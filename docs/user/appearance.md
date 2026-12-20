@@ -1,0 +1,55 @@
+# Appearance and reading
+
+## Reading
+
+Long transcripts should be calm to read. **Settings → Reading** changes how the transcript and notes look:
+
+- The font, including OpenDyslexic and Atkinson Hyperlegible.
+- Text size.
+- Line spacing.
+- Line width.
+
+A theme never changes these.
+
+## Themes
+
+**Settings → Appearance** picks light, dark or match system, and a theme.
+
+- The **Theme** list starts with Default only.
+- Choose **Browse** to see every built-in theme.
+- **+** adds a theme to your list. The tick takes it out again.
+- **Use this theme** also adds it.
+- Your own themes are always in the list.
+
+### Make your own theme
+
+Themes work as they do in Obsidian. Each theme is a folder with a `theme.css` file.
+
+Your own themes are in the `themes` folder inside your [data folder](privacy-and-data.md#where-your-data-lives). The folder button in **Settings → Appearance** opens it.
+
+1. Choose **Browse**, open a theme, and choose **Make a copy to edit**.
+2. Change `theme.css` in any text editor and save it.
+3. Go back to Monday. It reads the file again when you return to its window.
+
+A theme sets variables for light and dark. Leave out any you do not want to change:
+
+```css
+.theme-light { --background-primary: #fbf7ef; --text-accent: #1d5f6b; }
+.theme-dark { --background-primary: #1b211e; --text-accent: #d4ec7a; }
+```
+
+- [default.css](https://github.com/EdenEast/monday/blob/main/crates/monday/src/themes/default.css) lists every variable.
+- The names follow Obsidian's, so you can paste colours from an Obsidian theme that sets them. A full Obsidian theme will not work unchanged.
+- A theme can hold any CSS. Monday's class names may change between versions, but the variables will not.
+- A `manifest.json` beside it may name the `author`.
+- A theme with the same name as a built-in one replaces it, except Default.
+
+### CSS snippets
+
+A CSS snippet is one `.css` file in the `snippets` folder. Turn it on under **CSS snippets**. It goes on top of any theme.
+
+To change a variable in a snippet, set it under `.theme-light, .theme-dark`. A rule on `body` is weaker than a theme.
+
+### If your CSS hides something
+
+Choose **Reset appearance** in the tray menu, or run `monday reset-appearance`. This works whether or not Monday is open. It turns your CSS off and keeps your files.

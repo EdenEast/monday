@@ -1,4 +1,4 @@
-//! Meeting notes in the user's Obsidian vault (docs/ideas/2026-12-18-*).
+//! Meeting notes in the user's Obsidian vault (ARCHITECTURE D26).
 //!
 //! One note per meeting, or per calendar event. The user writes in it;
 //! Monday owns one marked block per recording at the bottom, and a few

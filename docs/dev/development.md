@@ -1,0 +1,172 @@
+# Development
+
+How to build, run and check Monday from source. For how it is designed, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Repository layout
+
+```
+crates/
+  core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
+  cli/       monday-cli      Headless tool: record, import, transcribe, notes, models, meetings.
+  monday/    monday          The Tauri app for desktop and Android. Not a workspace member.
+docs/
+  user/      The user guide.
+  dev/       Architecture, design language and this guide.
+```
+
+- UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
+- Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux.
+- Models run on ONNX Runtime through `parakeet-rs`: Silero VAD, Parakeet TDT 0.6B, and Sortformer for diarization. On desktop, Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper run on transcribe.cpp instead. Dictation cleanup runs on llama.cpp.
+- The app has its own developer notes in [crates/monday/README.md](../../crates/monday/README.md).
+
+## Prerequisites
+
+- Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
+- On Windows, the MSVC build tools.
+- CMake, to build libopus, and for the `cleanup` and `transcribe` features, llama.cpp and transcribe.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
+- On Linux, the libraries in `flake.nix`: PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator, which are in the flake.
+- For the app: Node.js 22.12+ and [just](https://just.systems).
+
+On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`:
+
+```sh
+direnv allow        # or: nix develop
+```
+
+The first Rust build fetches a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes. Set `ORT_LIB_PATH` for offline builds. That prebuilt runtime needs an AVX2 CPU.
+
+## Build
+
+```sh
+cargo build --workspace     # the core and the CLI
+just build                  # the app (release)
+just run                    # build and start the app
+just build-debug            # the app (debug)
+just run-debug
+just installer              # the Windows installer
+```
+
+## The CLI
+
+`monday-cli` runs the engine without a window. It is the quickest way to measure models and the pipeline.
+
+Download the models once:
+
+```sh
+cargo run --release -p monday-cli -- models download
+```
+
+Other speech models download the same way, and `--speech` picks one for any command:
+
+```sh
+cargo run --release -p monday-cli -- models status
+cargo run --release -p monday-cli -- models download parakeet-v2
+cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
+```
+
+Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper need the `transcribe` feature. Dictation cleanup needs the `cleanup` feature:
+
+```sh
+cargo run --release -p monday-cli --features transcribe -- --speech cohere-v2-nano transcribe call.wav
+cargo run --release -p monday-cli -- models download s1-mini
+cargo run --release -p monday-cli --features cleanup -- cleanup "um so I need milk eggs and uh bread"
+```
+
+Record from the default mic and speakers. Live lines print as they are transcribed. Press Enter to stop, and the labelled transcript follows:
+
+```sh
+cargo run --release -p monday-cli -- record
+```
+
+Other commands (`monday-cli --help` lists them all):
+
+```sh
+monday-cli record --seconds 60              # stop by itself
+monday-cli record --replay mic.wav system.wav [--fast]   # replay files instead of capturing
+monday-cli import memo.m4a                  # a recording as a meeting; Enter cancels
+monday-cli transcribe call.wav --diarize    # one file, offline
+monday-cli meetings                         # list meetings
+monday-cli show 3                           # print a transcript
+monday-cli export 3 [--text] [--out FILE]   # as Markdown or plain text
+monday-cli finalise 3                       # process an interrupted or failed meeting
+monday-cli search '"next quarter" tag:acme speaker:ada from:2026-03'
+monday-cli tag 3 Acme                       # untag 3 Acme removes it
+monday-cli tags
+monday-cli notes 3 claude --prompt FILE     # write notes; try a prompt without saving it
+monday-cli rewrite claude "make it shorter" # rewrite stdin, as command mode does
+monday-cli retranscribe 3 [FROM TO]         # transcribe again, all or between two times
+monday-cli detect-speakers 3 [FROM TO]      # find speakers again
+monday-cli devices                          # list audio devices
+monday-cli play clip.wav --device Steam     # play into a device, e.g. a silent loopback target
+```
+
+- `--data-dir DIR` or `MONDAY_DATA_DIR` uses another data folder.
+- `MONDAY_LOG=info` (or `debug`) prints what the engine is doing, including live latency.
+
+## Run without your own meetings
+
+Set `MONDAY_DATA_DIR` to use another folder. The app then runs beside your own copy. To record nothing either, replay two WAV files in place of the devices:
+
+```powershell
+$env:MONDAY_DATA_DIR = "$env:TEMP\monday-try"
+$env:MONDAY_REPLAY_MIC = "mic.wav"
+$env:MONDAY_REPLAY_SYSTEM = "system.wav"
+.\target\release\monday.exe
+```
+
+While files are replayed, no device is listed, opened or played to.
+
+## Checks
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Tests that need real models, test audio or audio devices are ignored by default:
+
+```sh
+# Models and test audio:
+MONDAY_TEST_MODELS=<data folder>/models \
+MONDAY_TEST_PAIR=<test data>/pair \
+MONDAY_TEST_CALLS=<test data> \
+cargo test --release -p monday-core --test with_models -- --ignored --test-threads 1
+
+# A microphone:
+cargo test -p monday-core --test devices -- --ignored
+```
+
+The test audio lives on the `spikes` branch, under `spikes/s3-models/data`.
+
+The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
+
+## Android
+
+The Android app is the same Tauri app, recording the phone's microphone only. The `android` dev shell has the SDK, NDK, emulator and `cargo-ndk`; the recipes enter it themselves.
+
+```sh
+just android-apk                   # debug APK for a phone (arm64-v8a), in target/android-apk/
+just android-apk x86_64            # the same for the emulator
+just android-install x86_64        # adb install it (the default is arm64-v8a)
+just android-keystore              # create a local release keystore in ~/.config/monday/
+just android-keystore debug        # optional: a shared debug keystore there too
+just android-release               # release-signed APK for a phone (arm64-v8a)
+just android-install-release       # adb install the release-signed APK
+```
+
+- The debug APK installs as a separate app, "Monday Debug" (`app.monday.debug`), next to the release app. It keeps its own meetings, settings and models.
+- It is signed with the shared debug keystore when `~/.config/monday/android-debug-keystore.properties` exists, or `MONDAY_DEBUG_KEYSTORE_PROPERTIES` points to one. Debug builds from any machine can then update each other. Without it, Gradle's per-machine debug key signs it.
+- On first launch the app asks for the microphone and notifications, then downloads the models (about 1 GB).
+- Import, **Save as…**, the export folder, dictation, Obsidian and the Claude and Codex providers are desktop only for now.
+
+`monday-cli` also runs on a device or emulator over `adb`:
+
+```sh
+just android-emulator              # headless x86_64 emulator; leave it running
+just android-push                  # build monday-cli and copy it over (arm64-v8a for a phone)
+just android-run models download
+just android-run transcribe speech.wav --diarize   # after: adb push speech.wav /data/local/tmp/monday/
+```
+
+To use a phone plugged into another machine, run its adb server with `adb -a nodaemon server start` there. Point this machine at it with `export ADB_SERVER_SOCKET=tcp:<that machine>:5037`. Both must run the same adb version.

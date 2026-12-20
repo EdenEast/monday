@@ -1,5 +1,5 @@
 ; Additions to Tauri's Windows installer. See "Deployment (Windows)" in
-; docs/ARCHITECTURE.md.
+; docs/dev/ARCHITECTURE.md.
 
 ; Tauri installs to %LOCALAPPDATA%\Monday by default, which is where Monday
 ; keeps meetings and models. The program goes in the usual per-user programs
