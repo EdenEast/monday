@@ -137,36 +137,55 @@ impl Default for VaultFolder {
 /// Characters Obsidian refuses in file names, or that break `[[links]]`.
 const FORBIDDEN: &str = "*\"\\/<>:|?#^[]";
 
-/// How a new note is named, from `{date}` (`2026-12-18`), `{time}` (`1400`)
-/// and `{title}`, in local time. Unknown tokens are refused when parsed, so
-/// rendering cannot fail.
+/// How a new note is named, from `{date}` (`2026-12-18`), `{time}` (`1400`),
+/// `{title}`, or standard date formats like `{{YYYY-MM-DD}}`, in local time.
+/// Unknown tokens are refused when parsed, so rendering cannot fail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamePattern(String);
 
 impl NamePattern {
     /// Like **Save…** (`2026-12-18 1400 Standup`), in local time.
     pub const DEFAULT: &str = "{date} {time} {title}";
-    const TOKENS: [&str; 3] = ["{date}", "{time}", "{title}"];
+    const TOKENS: [&str; 3] = ["date", "time", "title"];
 
     pub fn parse(pattern: &str) -> Result<Self, String> {
         let pattern = pattern.trim();
         let mut rest = pattern;
         let mut tokens = 0;
         while let Some(open) = rest.find('{') {
-            let Some(close) = rest[open..].find('}') else {
-                return Err("A “{” in the name has no “}”.".into());
-            };
-            let token = &rest[open..=open + close];
-            if !Self::TOKENS.contains(&token) {
-                return Err(format!(
-                    "The name can use {{date}}, {{time}} and {{title}}, not {token}."
-                ));
+            if rest[open..].starts_with("{{") {
+                let after = &rest[open + 2..];
+                let Some(close) = after.find("}}") else {
+                    return Err("A “{{” in the name has no “}}”.".into());
+                };
+                let inner = after[..close].trim();
+                if !Self::TOKENS.contains(&inner) && date_format_to_chrono(inner).is_none() {
+                    return Err(format!(
+                        "Unknown token “{{{{{inner}}}}}”. Use {{date}}, {{time}}, {{title}}, or a date format like {{{{YYYY-MM-DD}}}}."
+                    ));
+                }
+                tokens += 1;
+                rest = &after[close + 2..];
+            } else {
+                let after = &rest[open + 1..];
+                let Some(close) = after.find('}') else {
+                    return Err("A “{” in the name has no “}”.".into());
+                };
+                let inner = &after[..close];
+                if !Self::TOKENS.contains(&inner) {
+                    return Err(format!(
+                        "The name can use {{date}}, {{time}}, {{title}}, or a date format like {{{{YYYY-MM-DD}}}}, not {{{inner}}}."
+                    ));
+                }
+                tokens += 1;
+                rest = &after[close + 1..];
             }
-            tokens += 1;
-            rest = &rest[open + close + 1..];
         }
         if tokens == 0 {
-            return Err("The name needs {date}, {time} or {title}, so notes differ.".into());
+            return Err(
+                "The name needs {date}, {time}, {title}, or a date format like {{YYYY-MM-DD}}, so notes differ."
+                    .into(),
+            );
         }
         Ok(Self(pattern.to_owned()))
     }
@@ -175,12 +194,46 @@ impl NamePattern {
     /// for `[[links]]`. Never empty.
     pub fn render(&self, start: SystemTime, title: &str) -> String {
         let local: chrono::DateTime<chrono::Local> = start.into();
-        let name = self
-            .0
-            .replace("{date}", &local.format("%Y-%m-%d").to_string())
-            .replace("{time}", &local.format("%H%M").to_string())
-            .replace("{title}", title.trim());
-        let name: String = name
+        let date = local.format("%Y-%m-%d").to_string();
+        let time = local.format("%H%M").to_string();
+        let title = title.trim();
+        let mut out = String::with_capacity(self.0.len() + title.len());
+        let mut rest = self.0.as_str();
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            if rest[open..].starts_with("{{") {
+                let after = &rest[open + 2..];
+                if let Some(close) = after.find("}}") {
+                    let inner = after[..close].trim();
+                    match inner {
+                        "date" => out.push_str(&date),
+                        "time" => out.push_str(&time),
+                        "title" => out.push_str(title),
+                        fmt => {
+                            if let Some(chrono_fmt) = date_format_to_chrono(fmt) {
+                                out.push_str(&local.format(&chrono_fmt).to_string());
+                            }
+                        }
+                    }
+                    rest = &after[close + 2..];
+                    continue;
+                }
+            } else if let Some(close) = rest[open + 1..].find('}') {
+                let inner = &rest[open + 1..open + 1 + close];
+                match inner {
+                    "date" => out.push_str(&date),
+                    "time" => out.push_str(&time),
+                    "title" => out.push_str(title),
+                    _ => {}
+                }
+                rest = &rest[open + 1 + close + 1..];
+                continue;
+            }
+            out.push('{');
+            rest = &rest[open + 1..];
+        }
+        out.push_str(rest);
+        let name: String = out
             .chars()
             .map(|c| {
                 if c.is_control() || FORBIDDEN.contains(c) {
@@ -198,6 +251,54 @@ impl NamePattern {
             name.to_owned()
         }
     }
+}
+
+/// Converts a standard date/time pattern such as `YYYY-MM-DD` or `HH-mm` into
+/// a `chrono` format string. Returns `None` if empty, contains unknown letters,
+/// or has no date/time tokens.
+fn date_format_to_chrono(expr: &str) -> Option<String> {
+    const MAP: [(&str, &str); 18] = [
+        ("YYYY", "%Y"),
+        ("MMMM", "%B"),
+        ("dddd", "%A"),
+        ("MMM", "%b"),
+        ("ddd", "%a"),
+        ("YY", "%y"),
+        ("MM", "%m"),
+        ("DD", "%d"),
+        ("HH", "%H"),
+        ("hh", "%I"),
+        ("mm", "%M"),
+        ("ss", "%S"),
+        ("M", "%-m"),
+        ("D", "%-d"),
+        ("H", "%-H"),
+        ("h", "%-I"),
+        ("A", "%p"),
+        ("a", "%P"),
+    ];
+    let mut rest = expr;
+    let mut out = String::with_capacity(expr.len());
+    let mut matched = false;
+    while !rest.is_empty() {
+        if let Some((token, spec)) = MAP.iter().find(|(token, _)| rest.starts_with(token)) {
+            out.push_str(spec);
+            rest = &rest[token.len()..];
+            matched = true;
+            continue;
+        }
+        let ch = rest.chars().next()?;
+        if ch.is_ascii_alphabetic() {
+            return None;
+        }
+        if ch == '%' {
+            out.push_str("%%");
+        } else {
+            out.push(ch);
+        }
+        rest = &rest[ch.len_utf8()..];
+    }
+    matched.then_some(out)
 }
 
 impl Default for NamePattern {
@@ -351,7 +452,13 @@ mod tests {
     fn name_patterns_take_only_known_tokens() {
         assert!(NamePattern::parse("{date} {time} {title}").is_ok());
         assert!(NamePattern::parse("{title}").is_ok());
+        assert!(NamePattern::parse("{{YYYY-MM-DD}} {title}").is_ok());
+        assert!(NamePattern::parse("{{YYYY-MM-DD}} {{HH-mm}} {{title}}").is_ok());
+        assert!(NamePattern::parse("{{YYYY}}").is_ok());
         assert!(NamePattern::parse("{day} {title}").is_err());
+        assert!(NamePattern::parse("{{unknown}} {title}").is_err());
+        assert!(NamePattern::parse("{{}} {title}").is_err());
+        assert!(NamePattern::parse("{{YYYY-MM-DD").is_err());
         assert!(NamePattern::parse("Meeting").is_err());
         assert!(NamePattern::parse("{title").is_err());
     }
@@ -366,6 +473,18 @@ mod tests {
         assert_eq!(
             pattern.render(start.into(), "Q4: plan [draft] #1 / v2"),
             "2026-12-18 1405 Q4- plan -draft- -1 - v2"
+        );
+        assert_eq!(
+            NamePattern::parse("{{YYYY-MM-DD}} {{HH}}-{{mm}} {{title}}")
+                .unwrap()
+                .render(start.into(), "Standup"),
+            "2026-12-18 14-05 Standup"
+        );
+        assert_eq!(
+            NamePattern::parse("{{MMM D, YYYY}} {title}")
+                .unwrap()
+                .render(start.into(), "Sync"),
+            "Dec 18, 2026 Sync"
         );
         assert_eq!(
             NamePattern::parse("{title}")

@@ -179,7 +179,14 @@
   flex-wrap: wrap;
 }
 .choice-extra select { height: 32px; min-width: min(190px, 100%); max-width: 100%; }
-.ollama-url-form input { flex: 1 1 180px; min-width: 0; height: 32px; font-size: 13.5px; }
+.field .choice-extra { margin-left: 0; }
+.ollama-url-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.provider-field .ollama-url-form { margin-top: 10px; }
+.ollama-url-form input { flex: 1 1 220px; min-width: 0; height: 34px; font-size: 13.5px; }
+.models-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--t2); cursor: pointer; white-space: nowrap; }
+.obsidian-fields { display: grid; gap: 10px; margin-top: 10px; }
+.obsidian-field { display: grid; gap: 4px; }
+.obsidian-field span { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 
 /* Options that follow each other share one card. */
 .field {
@@ -286,20 +293,6 @@
   line-height: var(--read-leading);
   max-width: var(--read-measure);
   color: var(--ink-2);
-}
-
-.storage-note svg { flex: none; }
-.storage-note {
-  margin-top: 14px;
-  padding: 14px;
-  border-radius: var(--r-card);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  display: flex;
-  gap: 10px;
-  font-size: 13.5px;
-  line-height: 1.55;
-  align-items: flex-start;
 }
 
 /* Templates inside Settings */
@@ -551,6 +544,7 @@
   gap: 8px 16px;
 }
 .choice.model:has(.model-pick) { padding-left: 44px; }
+.field.provider-field { grid-template-columns: minmax(0, 1fr); }
 .provider-field .notready { margin-top: 10px; }
 .model-top { align-items: baseline; margin-bottom: 3px; }
 /* The radio's label covers the card, so a click anywhere picks the model. */

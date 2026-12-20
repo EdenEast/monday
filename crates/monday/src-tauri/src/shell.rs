@@ -715,8 +715,8 @@ impl Shell {
             (Shortcut::Dictate, true) => self.dictate(|d| d.press(at)),
             (Shortcut::Dictate, false) => self.dictate(|d| d.release(at)),
             (Shortcut::Command, true) => {
-                let provider = self.read(|state| state.settings.command_provider());
-                self.dictate(|d| d.press_command(at, provider));
+                let writer = self.read(|state| state.settings.command_writer());
+                self.dictate(|d| d.press_command(at, writer));
             }
             // The keys are up, so the selection can be copied.
             (Shortcut::Command, false) => {
@@ -758,8 +758,8 @@ impl Shell {
 
     /// Starts or finishes a hands-free command, as `monday command` does.
     pub fn toggle_command(&self) {
-        let provider = self.read(|state| state.settings.command_provider());
-        self.dictate(|d| d.toggle_command(provider));
+        let writer = self.read(|state| state.settings.command_writer());
+        self.dictate(|d| d.toggle_command(writer));
         self.read_selection();
     }
 
@@ -1135,30 +1135,33 @@ impl Shell {
     pub fn write_notes(&self, meeting: MeetingId, choice: NotesChoice, template: TemplateId) {
         // Keep provider changes and requests in order on the main thread.
         self.on_main_thread(move |shell| {
-            let queued = shell.change(|state| {
+            let provider = shell.change(|state| {
                 if state.writing_notes.contains(&meeting) {
-                    return false;
+                    return None;
                 }
-                if state.settings.notes != choice || state.settings.notes_setup().provider.is_none()
-                {
+                let Some(provider) = state.settings.provider(choice) else {
                     state.problem(
-                        "The notes provider changed. Check Settings and try again.".into(),
+                        "Choose a notes provider first (or configure Ollama in Providers).".into(),
                     );
-                    return false;
-                }
+                    return None;
+                };
                 if !state.library.meetings.iter().any(|item| {
                     item.id == meeting && matches!(item.state, MeetingState::Ready { .. })
                 }) {
                     state.problem(
                         "Meeting notes can be written once the transcript is ready.".into(),
                     );
-                    return false;
+                    return None;
                 }
                 state.start_writing_notes(meeting);
-                true
+                Some(provider)
             });
-            if queued {
-                shell.send(Command::WriteNotes { meeting, template });
+            if let Some(provider) = provider {
+                shell.send(Command::WriteNotes {
+                    meeting,
+                    template,
+                    provider,
+                });
             }
         });
     }

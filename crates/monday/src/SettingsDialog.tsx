@@ -1,27 +1,28 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
+import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Plug, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { AppPicker } from "./AppPicker";
 import { AppearancePage } from "./Appearance";
 import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
-import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange } from "./bindings";
+import type { Devices, LanguageModel, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange } from "./bindings";
+import { LanguagePicker } from "./LanguagePicker";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { DictationStrip } from "./Dictation";
 import { RecordingStrip } from "./Recording";
-import { NotReady, checkHarnesses, readinessText, useHarnesses } from "./providers";
+import { NotReady, checkHarnesses, languageName, readinessText, useHarnesses } from "./providers";
 import { DeviceSelect, MicTest, PortalShortcutControl, ShortcutControl, useShortcutCapture } from "./SetupControls";
 import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
-import { fileSize, keyLabel, percent } from "./text";
+import { fileSize, keyLabel, percent, sentTo } from "./text";
 import type { AppearancePrefs } from "./theme";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "providers" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
 
 type NavItem = {
   id: SettingsTab;
@@ -50,7 +51,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
       { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" />,
         options: ["Microphone", "Test microphone", "System audio output", "Speech processing", "Graphics card (GPU)", "Start and stop sounds", "Recording reminder"] },
       { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true,
-        options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Language model providers", "Claude", "Codex", "Gemini", "Ollama", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
+        options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
       { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" />,
         options: ["Notes provider", "Ollama", "Anthropic", "OpenAI", "Write notes automatically", "Default template"] },
     ],
@@ -69,6 +70,8 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
     items: [
       { id: "models", label: "Models", icon: <Boxes size={16} aria-hidden="true" />,
         options: ["Speech model", "Parakeet", "Cohere Transcribe", "Whisper", "Moonshine", "Language", "Dictation cleanup models", "Language models", "Download"] },
+      { id: "providers", label: "Providers", icon: <Plug size={16} aria-hidden="true" />,
+        options: ["Language model providers", "Ollama", "Ollama server URL", "Claude", "Codex", "Gemini", "Antigravity"] },
       { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" />,
         options: ["Names and spelling", "Replace words", "Snippets"] },
       { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" />,
@@ -316,14 +319,17 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   if (tab === "models") {
     return <ModelsPage settings={settings} models={overview.models} change={change} run={run} />;
   }
+  if (tab === "providers") {
+    return <ProvidersPage settings={settings.notes} mobile={settings.mobile} change={change} run={run} />;
+  }
   if (tab === "dictation") {
-    return <DictationPage settings={settings} change={change} run={run} openModes={openModes} openNotes={() => openTab("notes")} />;
+    return <DictationPage settings={settings} models={overview.models} change={change} run={run} openModes={openModes} openModels={() => openTab("models")} />;
   }
   if (tab === "words") {
     return <WordsPage />;
   }
   if (tab === "notes") {
-    return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} />;
+    return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} openProviders={() => openTab("providers")} />;
   }
   if (tab === "templates") {
     return (
@@ -344,7 +350,6 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
       <AppearancePage
         appearance={appearance}
         updateAppearance={updateAppearance}
-        openReading={() => openTab("reading")}
         openWelcome={openWelcome}
         desktop={!overview.settings.mobile}
         strip={layout === "phone" && overview.recording && (
@@ -425,7 +430,7 @@ function RecordingPage({ settings, recording, change, run }: {
         <div className="field">
           <div>
             <strong>Speech processing</strong>
-            <small>The graphics card frees up the processor but is rarely faster. Only the 0.6B Parakeet models and Orukeet can use it. Other speech models use the processor either way. Applies to the next recording.</small>
+            <small>Only 0.6B Parakeet and Orukeet support GPU; other models use the processor. Applies to the next recording.</small>
             {settings.gpu && gpuProblem !== null && <p className="setting-problem">The CPU will be used: {gpuProblem}</p>}
           </div>
           <select aria-label="Speech processing" value={settings.gpu ? "gpu" : "cpu"}
@@ -439,7 +444,7 @@ function RecordingPage({ settings, recording, change, run }: {
       <div className="field">
         <div>
           <strong>Start and stop sounds</strong>
-          <small>A short chime before a recording starts and after it stops, so the recording leaves it out.</small>
+          <small>Plays a chime when recording starts and stops.</small>
         </div>
         <button type="button" className="toggle" role="switch"
           aria-label="Start and stop sounds"
@@ -450,7 +455,7 @@ function RecordingPage({ settings, recording, change, run }: {
       <div className="field">
         <div>
           <strong>Recording reminder</strong>
-          <small>When a recording starts, remind you to let people know.</small>
+          <small>Reminds you to let people know when recording starts.</small>
         </div>
         <button type="button" className="toggle" role="switch"
           aria-label="Recording reminder"
@@ -471,57 +476,65 @@ function ModelsPage({ settings, models, change, run }: {
   run: Run;
 }) {
   const [deleting, setDeleting] = useState<ModelFile>();
+  const [installedOnly, setInstalledOnly] = useState(false);
+  const speech = installedOnly ? models.speech.filter((model) => model.installed) : models.speech;
+  const cleanup = installedOnly ? models.cleanup.filter((model) => model.installed) : models.cleanup;
   return (
     <>
       <div className="dbody-head">
-        <div>
+        <div style={{ flex: 1 }}>
           <h3>Models</h3>
           <div className="sub">Monday runs these models on this device. Download the ones you need here.</div>
         </div>
+        <label className="models-filter">
+          <span>Installed only</span>
+          <button type="button" className="toggle" role="switch" aria-label="Installed only"
+            aria-checked={installedOnly} onClick={() => setInstalledOnly((on) => !on)} />
+        </label>
       </div>
 
       <div className="settings-group">Speech</div>
-      <div className="choices">
-        {models.speech.map((model) => {
-          const inUse = model.id === models.inUse;
-          return (
-            <ModelRow key={model.id} model={model} on={inUse} tag={model.languages} about={model.about}
-              models={models} run={run} group="speech-model" pick={() => change({ kind: "speechModel", speech: model.id })}>
-              {inUse && <span className="model-using">In use</span>}
-              {model.usedBy.length > 0 && <span className="model-using">{usedBy(model.usedBy)}</span>}
-              {!inUse && model.usedBy.length === 0 && (
-                <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>
-              )}
-            </ModelRow>
-          );
-        })}
-      </div>
-      <p className="models-note">
-        If a model mishears someone's accent or language, try another one.
-        Speaker detection and voice detection stay the same whichever model you pick.
-        A new model applies from the next recording, import or dictation.
-      </p>
-      {models.speech.some(({ id }) => id.startsWith("whisper") || id.startsWith("moonshine")) && (
+      {speech.length === 0 ? (
+        <p className="models-note">No speech models installed yet.</p>
+      ) : (
+        <div className="choices">
+          {speech.map((model) => {
+            const inUse = model.id === models.inUse;
+            return (
+              <ModelRow key={model.id} model={model} on={inUse} tag={model.languages} about={model.about}
+                models={models} run={run} group="speech-model" pick={() => change({ kind: "speechModel", speech: model.id })}>
+                {inUse && <span className="model-using">In use</span>}
+                {model.usedBy.length > 0 && <span className="model-using">{usedBy(model.usedBy)}</span>}
+                {!inUse && model.usedBy.length === 0 && (
+                  <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>
+                )}
+              </ModelRow>
+            );
+          })}
+        </div>
+      )}
+      {speech.some(({ id }) => id.startsWith("whisper") || id.startsWith("moonshine")) && (
         <p className="models-note">
-          Whisper and Moonshine do not say when each word was spoken. In a meeting, a line where two people talk goes to one of them.
+          Whisper and Moonshine don’t record word timing, so a meeting line where two people talk goes to one of them.
         </p>
       )}
 
       {!settings.mobile && (
         <>
           <div className="settings-group">Dictation language models</div>
-          <div className="choices">
-            {models.cleanup.map((model) => (
-              <ModelRow key={model.id} model={model} tag={model.languages} about={model.about} models={models} run={run}>
-                {model.usedBy.length > 0
-                  ? <span className="model-using">{usedBy(model.usedBy)}</span>
-                  : <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>}
-              </ModelRow>
-            ))}
-          </div>
-          <p className="models-note">
-            They clean up what you dictate. Each dictation mode picks its own. A model that a mode uses cannot be deleted.
-          </p>
+          {cleanup.length === 0 ? (
+            <p className="models-note">No dictation language models installed yet.</p>
+          ) : (
+            <div className="choices">
+              {cleanup.map((model) => (
+                <ModelRow key={model.id} model={model} tag={model.languages} about={model.about} models={models} run={run}>
+                  {model.usedBy.length > 0
+                    ? <span className="model-using">{usedBy(model.usedBy)}</span>
+                    : <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>}
+                </ModelRow>
+              ))}
+            </div>
+          )}
         </>
       )}
 
@@ -613,14 +626,15 @@ const unloadChoices: readonly { minutes: number | null; label: string }[] = [
   { minutes: 30, label: "Unload after 30 minutes" },
 ];
 
-function DictationPage({ settings, change, run, openModes, openNotes }: {
+function DictationPage({ settings, models, change, run, openModes, openModels }: {
   settings: Overview["settings"];
+  models: Overview["models"];
   change: (change: SettingChange) => void;
   run: Run;
   openModes: () => void;
-  openNotes: () => void;
+  openModels: () => void;
 }) {
-  const { dictation, dictate } = settings;
+  const { dictation } = settings;
   const copyOnly = dictation.pasteWith === "copyOnly" && dictation.pasteApps.every((entry) => entry.with === "copyOnly");
   const unload = unloadChoices.some((choice) => choice.minutes === dictation.unloadSpeechModel)
     ? dictation.unloadSpeechModel
@@ -634,23 +648,11 @@ function DictationPage({ settings, change, run, openModes, openNotes }: {
         </div>
       </div>
 
-      <p className="settings-note">
-        {settings.shortcuts === "own"
-          ? <>Hold <kbd>{keyLabel(dictate.keys)}</kbd> to talk and let go to paste. Or tap it to talk hands-free, and tap again to finish. <kbd>Esc</kbd> stops and pastes nothing. Change the key in Shortcuts.</>
-          : settings.shortcuts === "portal"
-            ? dictate.keys !== ""
-              ? <>Hold <kbd>{keyLabel(dictate.keys)}</kbd> to talk and let go to paste. Or tap it to talk hands-free, and tap again to finish. {settings.cancel.keys !== "" ? <><kbd>{keyLabel(settings.cancel.keys)}</kbd> stops and pastes nothing.</> : "Click ✕ on the overlay to stop and paste nothing."} Change keys in Shortcuts.</>
-              : settings.canConfigureShortcuts
-                ? <>Set a Dictate shortcut in Shortcuts. Hold it to talk and let go to paste, or tap to talk hands-free.</>
-                : <>Bind <code>app.monday.Monday:dictate</code> in your compositor configuration. Hold it to talk and let go to paste, or tap to talk hands-free.</>
-            : <>Bind a key in your desktop to <code>monday dictate</code>. Press it to start, and again to paste. Bind another to <code>monday cancel</code> to stop and paste nothing.</>}
-      </p>
-
       <div className="settings-group">Pasting</div>
       <div className="field">
         <div>
           <strong>Paste key</strong>
-          <small>Ctrl+Shift+V suits most terminals. “Copy only” leaves the text on the clipboard for you.</small>
+          <small>Most terminals need Ctrl+Shift+V. “Copy only” leaves text on the clipboard.</small>
         </div>
         <select aria-label="Paste key" value={dictation.pasteWith}
           onChange={({ currentTarget }) => change({ kind: "pasteWith", with: currentTarget.value as PasteWith })}>
@@ -662,7 +664,7 @@ function DictationPage({ settings, change, run, openModes, openNotes }: {
       <div className="field">
         <div>
           <strong>Add a space</strong>
-          <small>After the text, so the next dictation does not run into it.</small>
+          <small>Adds a space after dictated text.</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Add a space"
           aria-checked={dictation.pasteSpace}
@@ -671,7 +673,7 @@ function DictationPage({ settings, change, run, openModes, openNotes }: {
       <div className="field">
         <div>
           <strong>Press Enter after pasting</strong>
-          <small>{copyOnly ? "Off with “Copy only”." : "Sends a message in chat apps. Monday then puts your clipboard back."}</small>
+          <small>{copyOnly ? "Off with “Copy only”." : "Presses Enter in the active app, such as to send a chat message."}</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Press Enter after pasting"
           aria-checked={dictation.pasteEnter && !copyOnly} disabled={copyOnly}
@@ -682,7 +684,7 @@ function DictationPage({ settings, change, run, openModes, openNotes }: {
       <div className="field">
         <div>
           <strong>Show the overlay</strong>
-          <small>A small box that says “Listening” and “Transcribing”. Problems show even when it is off.</small>
+          <small>Shows status while dictating. Errors still appear when off.</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Show the overlay"
           aria-checked={dictation.overlay}
@@ -711,33 +713,23 @@ function DictationPage({ settings, change, run, openModes, openNotes }: {
       </div>
       <div className="field">
         <div>
-          <strong>Microphone</strong>
-          <small>Dictation uses the Recording microphone: {settings.mic ?? "System default"}.</small>
-        </div>
-      </div>
-      <div className="field">
-        <div>
           <strong>Record dictation in meetings</strong>
-          <small>
-            Off by default: Monday leaves dictated speech out of its meeting mic track.
-            Turn this on to include it and label it as dictation in the transcript.
-            This does not mute you in your call app.
-          </small>
+          <small>Includes dictated speech in the meeting transcript, labelled as dictation. Does not mute you in your call app.</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Record dictation in meetings"
           aria-checked={dictation.recordInMeeting}
           onClick={() => change({ kind: "recordDictationInMeeting", on: !dictation.recordInMeeting })} />
       </div>
 
-      <ModesSection dictation={dictation} notes={settings.notes} change={change} run={run} openModes={openModes} openNotes={openNotes} />
+      <ModesSection dictation={dictation} change={change} openModes={openModes} />
 
-      <CommandSection settings={settings} change={change} />
+      <CommandSection settings={settings} models={models} change={change} run={run} openModels={openModels} />
 
       <div className="settings-group">Memory</div>
       <div className="field">
         <div>
           <strong>Keep the speech model loaded</strong>
-          <small>It takes about 1.5 s to load. Unloading it also unloads the language model, which otherwise unloads after 5 minutes.</small>
+          <small>Unloads after inactivity to free memory (takes ~1.5 s to reload).</small>
         </div>
         <select aria-label="Keep the speech model loaded" value={unload ?? ""}
           onChange={({ currentTarget }) => change({
@@ -766,10 +758,7 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
     <div className="field paste-apps-field">
       <div>
         <strong>Paste key per app</strong>
-        <small>
-          Use a different paste key for specific apps, such as Ctrl+Shift+V for a terminal.
-          Choose an open app or type its name. Applies to dictation and Paste last.
-        </small>
+        <small>Overrides the paste key for specific apps.</small>
       </div>
       <div className="paste-apps">
         {pasteApps.length > 0 && (
@@ -817,15 +806,11 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
 }
 
 /** The modes themselves are on the Dictation page. Here is what they share. */
-function ModesSection({ dictation, notes, change, run, openModes, openNotes }: {
+function ModesSection({ dictation, change, openModes }: {
   dictation: Overview["settings"]["dictation"];
-  notes: NotesPreferences;
   change: (change: SettingChange) => void;
-  run: Run;
   openModes: () => void;
-  openNotes: () => void;
 }) {
-  const { list, checking, failed } = useHarnesses(true);
   return (
     <>
       <div className="settings-group">Modes</div>
@@ -841,160 +826,237 @@ function ModesSection({ dictation, notes, change, run, openModes, openNotes }: {
       <div className="field">
         <div>
           <strong>Keep the mode I pick</strong>
-          <small>
-            {dictation.keepPicked
-              ? "A mode you pick while talking stays for that app until you pick another, or Monday quits."
-              : "A mode you pick while talking is used once. Turn this on to keep it for that app until Monday quits."}
-          </small>
+          <small>Keeps a mode you switch to for that app until you pick another or Monday quits.</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Keep the mode I pick"
           aria-checked={dictation.keepPicked}
           onClick={() => change({ kind: "keepPickedMode", on: !dictation.keepPicked })} />
       </div>
+    </>
+  );
+}
 
-      <div className="settings-group">Language model providers</div>
-      <p className="settings-note">
-        Any mode can use these. Monday runs the command you already have, with your own account, and never holds a key.
-      </p>
-      <div className="field">
+function ProvidersPage({ settings, mobile, change, run }: {
+  settings: NotesPreferences;
+  mobile: boolean;
+  change: (change: SettingChange) => void;
+  run: Run;
+}) {
+  const { list, checking, failed } = useHarnesses(!mobile);
+  const savedUrl = settings.ollamaUrl;
+  const [url, setUrl] = useState(savedUrl ?? "");
+  useEffect(() => setUrl(savedUrl ?? ""), [savedUrl]);
+  const { result, loading, reload } = useOllamaConnection(savedUrl);
+
+  const trimmedUrl = url.trim();
+  const normalizedUrl = normalizeOllamaUrl(url, mobile);
+  const urlDirty = normalizedUrl !== savedUrl;
+  const connected = savedUrl !== null && result !== undefined && "models" in result;
+  const models = connected ? result.models : [];
+  const buttonLabel = urlDirty
+    ? (normalizedUrl === null ? "Clear" : "Connect")
+    : (savedUrl === null ? "Connect" : "Refresh");
+  const buttonDisabled = !urlDirty && (savedUrl === null || loading);
+
+  function commitUrl() {
+    if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
+  }
+
+  function submit() {
+    if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
+    else if (savedUrl !== null) reload();
+  }
+
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Providers</h3>
+          <div className="sub">Language model providers for dictation, command mode and meeting notes.</div>
+        </div>
+      </div>
+
+      <div className="field provider-field">
         <div>
           <strong>Ollama</strong>
-          <small>{notes.ollamaUrl ?? "No address yet"}. The address is in Meeting notes.</small>
+          <small>
+            {savedUrl === null
+              ? "Enter an Ollama server address to load its models."
+              : loading
+                ? "Looking for Ollama models…"
+                : connected
+                  ? models.length === 0
+                    ? <>No models installed. Run <code>ollama pull</code>, then refresh.</>
+                    : `${models.length} ${models.length === 1 ? "model" : "models"} available.`
+                  : "Server address for local or remote Ollama models."}
+          </small>
+          <form className="ollama-url-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+            <input
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-label="Ollama server URL"
+              placeholder={mobile ? "http://192.168.1.10:11434" : DEFAULT_OLLAMA_URL}
+              value={url}
+              onChange={({ currentTarget }) => setUrl(currentTarget.value)}
+              onBlur={(event) => {
+                if (!event.currentTarget.form?.contains(event.relatedTarget as Node | null)) {
+                  commitUrl();
+                }
+              }}
+            />
+            <button type="submit" className="btn" disabled={buttonDisabled}>
+              <RefreshCw size={13} aria-hidden="true" /> {buttonLabel}
+            </button>
+          </form>
+          {savedUrl !== null && result && "error" in result && (
+            <p className="setting-problem" role="alert">{result.error}</p>
+          )}
         </div>
-        <button type="button" className="btn" onClick={openNotes}>Open Meeting notes</button>
       </div>
-      {list.map((harness) => (
-        <div key={harness.id} className="field provider-field">
-          <div>
-            <strong>{harness.name}</strong>
-            <small>{readinessText(harness.readiness)} · Text goes to {harness.company}</small>
-            {harness.keepsCopy && <small>Antigravity keeps a copy of each text on this computer.</small>}
-            {harness.readiness.kind !== "ready" && <NotReady harness={harness} run={run} />}
-          </div>
+
+      {!mobile && (
+        <>
+          <div className="settings-group">Accounts</div>
+          {list.map((harness) => (
+            <div key={harness.id} className="field provider-field">
+              <div>
+                <strong>{harness.name}</strong>
+                <small>{readinessText(harness.readiness)} · Text goes to {harness.company}</small>
+                {harness.keepsCopy && <small>Antigravity keeps a copy of each text on this computer.</small>}
+                {harness.readiness.kind !== "ready" && <NotReady harness={harness} run={run} />}
+              </div>
+            </div>
+          ))}
+          {list.length === 0 && (
+            <div className="field">
+              <div>
+                <strong>Claude, Codex and Gemini</strong>
+                <small role="status">{failed ?? "Looking for them…"}</small>
+              </div>
+              {failed !== null && <button type="button" className="btn" disabled={checking} onClick={checkHarnesses}>Check again</button>}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+const thinkingLevels = [
+  { id: "low", name: "Low" },
+  { id: "medium", name: "Medium" },
+  { id: "high", name: "High" },
+] as const;
+
+/** Command mode (#82): which on-device model or provider rewrites selected text. */
+function CommandSection({ settings, models, change, run, openModels }: {
+  settings: Overview["settings"];
+  models: Overview["models"];
+  change: (change: SettingChange) => void;
+  run: Run;
+  openModels: () => void;
+}) {
+  const { dictation } = settings;
+  const chosen = dictation.commandModel;
+  const [picking, setPicking] = useState(false);
+  const { list: known } = useHarnesses(chosen !== null && chosen.runsOn !== "device" && chosen.runsOn !== "ollama");
+  const label = chosen === null ? "Off" : languageName(chosen, models.cleanup, known);
+
+  return (
+    <>
+      <div className="settings-group">Command mode</div>
+      <div className="field">
+        <div>
+          <strong>Rewrite with</strong>
+          <small>{chosen === null ? "Choose an on-device model or provider to rewrite selected text." : "Rewrites selected text using your spoken instruction."}</small>
+          {chosen !== null && (
+            <small className="dest">
+              {dictation.commandRecipient === "thisDevice"
+                ? <><Lock size={13} aria-hidden="true" /> Your selected text stays on this device</>
+                : <><Cloud size={13} aria-hidden="true" /> {sentTo(dictation.commandRecipient)}</>}
+            </small>
+          )}
         </div>
-      ))}
-      {list.length === 0 && (
+        <div className="field-ctl">
+          {chosen !== null && (
+            <button type="button" className="btn ghost" onClick={() => {
+              setPicking(false);
+              change({ kind: "commandModel", language: null });
+            }}>Turn off</button>
+          )}
+          <button type="button" className="btn pickbtn" aria-expanded={picking}
+            aria-label={`Rewrite with: ${label}`} onClick={() => setPicking((open) => !open)}>
+            <span>{label}</span> <ChevronDown size={14} aria-hidden="true" />
+          </button>
+        </div>
+        {picking && (
+          <LanguagePicker language={chosen} follow device={models.cleanup} run={run}
+            more={openModels}
+            choose={(language) => {
+              change({ kind: "commandModel", language });
+              setPicking(false);
+            }} />
+        )}
+      </div>
+      {chosen !== null && (chosen.runsOn === "claude" || chosen.runsOn === "codex") && (
         <div className="field">
           <div>
-            <strong>Claude, Codex and Gemini</strong>
-            <small role="status">{failed ?? "Looking for them…"}</small>
+            <strong>Thinking</strong>
+            <small>Lower is faster.</small>
           </div>
-          {failed !== null && <button type="button" className="btn" disabled={checking} onClick={checkHarnesses}>Check again</button>}
+          <div className="seg" role="group" aria-label="Command mode thinking">
+            {thinkingLevels.map(({ id, name }) => (
+              <button key={id} type="button" aria-pressed={chosen.thinking === id}
+                onClick={() => change({ kind: "commandModel", language: { ...chosen, thinking: id } })}>{name}</button>
+            ))}
+          </div>
         </div>
       )}
     </>
   );
 }
 
-const commandChoices: { value: NotesChoice; label: string }[] = [
-  { value: "off", label: "Off" },
-  { value: "ollama", label: "Ollama" },
-  { value: "claude", label: "Claude" },
-  { value: "codex", label: "Codex" },
-];
-
-/** Command mode (#82): which provider rewrites the selected text. */
-function CommandSection({ settings, change }: {
-  settings: Overview["settings"];
-  change: (change: SettingChange) => void;
-}) {
-  const { dictation, command, notes } = settings;
-  const choice = dictation.commandProvider;
-  const keys = settings.shortcuts !== "external" && command.keys !== ""
-    ? <>hold <kbd>{keyLabel(command.keys)}</kbd></>
-    : settings.shortcuts === "external"
-      ? <>press the key you bound to <code>monday command</code></>
-      : <>hold your Command shortcut (set it in Shortcuts)</>;
-  const detail = choice === "off"
-    ? "Command mode does nothing until you choose who rewrites."
-    : choice === "ollama"
-      ? notes.ollamaModel === null
-        ? "Choose an Ollama model in Meeting notes first. Command mode uses the same one."
-        : `Uses ${notes.ollamaModel}, the Ollama model chosen in Meeting notes.`
-      : choice === "claude"
-        ? "Uses your own claude command and Claude subscription."
-        : "Uses your own codex command and ChatGPT subscription.";
-
-  return (
-    <>
-      <div className="settings-group">Command mode</div>
-      <p className="settings-note">
-        Select text in any app, then {keys} and say how to change it, such as “make it shorter” or “translate to French”.
-        Monday pastes the rewrite over your selection. If another window comes in front meanwhile, the rewrite is only copied.
-      </p>
-      <div className="field">
-        <div>
-          <strong>Rewrite with</strong>
-          <small>{detail}</small>
-          {choice !== "off" && (
-            <small className="dest">
-              {dictation.commandRecipient !== null
-                ? <><Cloud size={13} aria-hidden="true" /> Your selected text and instruction are sent to {dictation.commandRecipient}</>
-                : <><Lock size={13} aria-hidden="true" /> Your selected text stays on this device</>}
-            </small>
-          )}
-        </div>
-        <select aria-label="Rewrite with" value={choice}
-          onChange={({ currentTarget }) => change({ kind: "commandProvider", choice: currentTarget.value as NotesChoice })}>
-          {commandChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-      </div>
-    </>
-  );
-}
-
-function NotesPage({ settings, mobile, change }: {
+function NotesPage({ settings, mobile, change, openProviders }: {
   settings: NotesPreferences;
   mobile: boolean;
   change: (change: SettingChange) => void;
+  openProviders: () => void;
 }) {
   const autoNotes = canAutoWriteNotes(settings);
-  // `recipient` is for the chosen provider, so it says nothing about Ollama while another is chosen.
-  const ollamaRecipient = settings.choice === "ollama" ? settings.recipient : null;
-  const ollamaDestination = settings.ollamaUrl === null
-    ? undefined
-    : ollamaRecipient !== null
-      ? <><Cloud size={13} aria-hidden="true" /> Transcript is sent to {ollamaRecipient}</>
-      : mobile && settings.choice !== "ollama"
-        ? undefined
-        : <><Lock size={13} aria-hidden="true" /> Transcript stays on this device</>;
 
   return (
     <>
       <div className="dbody-head">
         <div>
           <h3>Meeting notes</h3>
-          <div className="sub">Who writes the summary, decisions and action items.</div>
+          <div className="sub">Defaults for meeting notes. You can also choose a provider in each meeting’s summary section.</div>
         </div>
       </div>
 
-      <div className="choices" role="radiogroup" aria-label="Notes provider">
-        <ProviderChoice choice="ollama" settings={settings} change={change} name="Ollama"
-          destination={ollamaDestination}
-          detail={mobile || ollamaRecipient !== null ? "Connects to an Ollama server" : "Runs a local model"}>
-          {settings.choice === "ollama" && <OllamaModelPicker settings={settings} mobile={mobile} change={change} />}
-        </ProviderChoice>
-
-        {!mobile && (
-          <ProviderChoice choice="claude" settings={settings} change={change} name="Claude"
-            destination={<><Cloud size={13} aria-hidden="true" /> Transcript is sent to Anthropic</>}
-            detail="Uses your Claude subscription · Audio is never sent" />
-        )}
-
-        {!mobile && (
-          <ProviderChoice choice="codex" settings={settings} change={change} name="Codex"
-            destination={<><Cloud size={13} aria-hidden="true" /> Transcript is sent to OpenAI</>}
-            detail="Uses your ChatGPT subscription · Audio is never sent" />
-        )}
-
-        <ProviderChoice choice="off" settings={settings} change={change} name="Off"
-          detail="Don’t write meeting notes. Everything stays on this device." />
+      <div className="field">
+        <div>
+          <strong>Default provider</strong>
+          <small>Used when no provider is picked in the meeting summary.</small>
+          {settings.choice === "ollama" && (
+            <OllamaModelPicker settings={settings} change={change} openProviders={openProviders} />
+          )}
+        </div>
+        <select aria-label="Default provider" value={settings.choice}
+          onChange={({ currentTarget }) => change({ kind: "notes", choice: currentTarget.value as NotesChoice })}>
+          <option value="off">Off</option>
+          <option value="ollama">Ollama</option>
+          {!mobile && <option value="claude">Claude</option>}
+          {!mobile && <option value="codex">Codex</option>}
+        </select>
       </div>
 
-      <div className="field" style={{ marginTop: 14 }}>
+      <div className="field">
         <div>
           <strong>Write notes automatically</strong>
-          <small>Uses Ollama on this device when a recording stops. Cloud providers always ask before sending.</small>
+          <small>Runs when a recording stops (local Ollama only). Cloud providers only send when you ask.</small>
         </div>
         <button type="button" className="toggle" role="switch"
           aria-label="Write notes automatically"
@@ -1015,34 +1077,6 @@ function NotesPage({ settings, mobile, change }: {
   );
 }
 
-/** One notes provider. The label holds only the radio and its text; `children` are its own controls. */
-function ProviderChoice({ choice, settings, change, name, destination, detail, children }: {
-  choice: NotesChoice;
-  settings: NotesPreferences;
-  change: (change: SettingChange) => void;
-  name: string;
-  destination?: ReactNode;
-  detail: string;
-  children?: ReactNode;
-}) {
-  const on = settings.choice === choice;
-  return (
-    <div className={on ? "choice on" : "choice"}>
-      <label className="choice-head">
-        <input type="radio" name="notes-provider" value={choice} checked={on}
-          onChange={() => change({ kind: "notes", choice })} />
-        <span className="radio" aria-hidden="true" />
-        <span>
-          <strong>{name}</strong>
-          {destination !== undefined && <span className="dest">{destination}</span>}
-          <small>{detail}</small>
-        </span>
-      </label>
-      {children}
-    </div>
-  );
-}
-
 const DEFAULT_OLLAMA_URL = "http://localhost:11434";
 
 function normalizeOllamaUrl(raw: string, mobile: boolean): string | null {
@@ -1051,15 +1085,7 @@ function normalizeOllamaUrl(raw: string, mobile: boolean): string | null {
   return trimmed.includes("://") ? trimmed : `http://${trimmed}`;
 }
 
-function OllamaModelPicker({ settings, mobile, change }: {
-  settings: NotesPreferences;
-  mobile: boolean;
-  change: (change: SettingChange) => void;
-}) {
-  const savedUrl = settings.ollamaUrl;
-  const [url, setUrl] = useState(savedUrl ?? "");
-  useEffect(() => setUrl(savedUrl ?? ""), [savedUrl]);
-
+function useOllamaConnection(savedUrl: string | null) {
   const [result, setResult] = useState<{ models: string[] } | { error: string }>();
   const [refresh, setRefresh] = useState(0);
 
@@ -1077,52 +1103,28 @@ function OllamaModelPicker({ settings, mobile, change }: {
     return () => { current = false; };
   }, [savedUrl, refresh]);
 
-  const trimmedUrl = url.trim();
-  const normalizedUrl = normalizeOllamaUrl(url, mobile);
-  const urlDirty = normalizedUrl !== savedUrl;
-  const loading = savedUrl !== null && result === undefined;
+  return {
+    result,
+    loading: savedUrl !== null && result === undefined,
+    reload: () => setRefresh((count) => count + 1),
+  };
+}
 
-  function commitUrl() {
-    if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
-  }
-
-  function submit() {
-    if (urlDirty) change({ kind: "ollamaUrl", url: trimmedUrl });
-    else if (savedUrl !== null) setRefresh((count) => count + 1);
-  }
+function OllamaModelPicker({ settings, change, openProviders }: {
+  settings: NotesPreferences;
+  change: (change: SettingChange) => void;
+  openProviders: () => void;
+}) {
+  const savedUrl = settings.ollamaUrl;
+  const { result, loading, reload } = useOllamaConnection(savedUrl);
 
   const connected = savedUrl !== null && result !== undefined && "models" in result;
   const models = connected ? result.models : [];
   const chosen = settings.ollamaModel;
   const showModelPicker = connected && models.length > 0;
-  const buttonLabel = urlDirty
-    ? (normalizedUrl === null ? "Clear" : "Connect")
-    : (savedUrl === null ? "Connect" : "Refresh");
-  const buttonDisabled = !urlDirty && (savedUrl === null || loading);
 
   return (
     <>
-      <form className="choice-extra ollama-url-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-        <input
-          type="text"
-          inputMode="url"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-label="Ollama server URL"
-          placeholder={mobile ? "http://192.168.1.10:11434" : DEFAULT_OLLAMA_URL}
-          value={url}
-          onChange={({ currentTarget }) => setUrl(currentTarget.value)}
-          onBlur={(event) => {
-            if (!event.currentTarget.form?.contains(event.relatedTarget as Node | null)) {
-              commitUrl();
-            }
-          }}
-        />
-        <button type="submit" className="btn" disabled={buttonDisabled}>
-          <RefreshCw size={13} aria-hidden="true" /> {buttonLabel}
-        </button>
-      </form>
       {showModelPicker && (
         <div className="choice-extra">
           <select aria-label="Ollama model" value={chosen ?? ""}
@@ -1131,17 +1133,32 @@ function OllamaModelPicker({ settings, mobile, change }: {
             {models.map((model) => <option key={model} value={model}>{model}</option>)}
             {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
           </select>
+          <button type="button" className="btn" disabled={loading} onClick={reload}>
+            <RefreshCw size={13} aria-hidden="true" /> Refresh
+          </button>
+          <button type="button" className="btn ghost" onClick={openProviders}>Server settings</button>
         </div>
       )}
       {savedUrl === null && (
-        <small className="choice-extra">Enter the address of an Ollama server to load its models.</small>
+        <div className="choice-extra">
+          <small>Set an Ollama server address in Providers.</small>
+          <button type="button" className="btn" onClick={openProviders}>Open Providers</button>
+        </div>
       )}
       {loading && <small className="choice-extra">Looking for Ollama models…</small>}
       {savedUrl !== null && result && "error" in result && (
-        <p className="setting-problem choice-extra" role="alert">{result.error}</p>
+        <div className="choice-extra">
+          <p className="setting-problem" role="alert" style={{ marginTop: 0 }}>{result.error}</p>
+          <button type="button" className="btn" onClick={openProviders}>Open Providers</button>
+        </div>
       )}
       {connected && models.length === 0 && (
-        <small className="choice-extra">Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</small>
+        <div className="choice-extra">
+          <small>Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</small>
+          <button type="button" className="btn" disabled={loading} onClick={reload}>
+            <RefreshCw size={13} aria-hidden="true" /> Refresh
+          </button>
+        </div>
       )}
     </>
   );
@@ -1241,6 +1258,7 @@ function ShortcutsPage({ settings, change, run }: {
         </p>
       )}
 
+      <div className="settings-group">Meetings</div>
       <div className="field">
         <div>
           <strong>Recording shortcut</strong>
@@ -1361,13 +1379,6 @@ function StoragePage({ settings, change, run }: {
             <button type="button" className="btn ghost" onClick={() => change({ kind: "exportOff" })}>Turn off</button>
           )}
         </div>
-      </div>
-
-      <div className="storage-note">
-        <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
-        <span>
-          Audio recordings, transcripts, dictation and speech models stay on this device. Dictation keeps no audio. Your last 10 dictations are kept as text in memory, and cleared when Monday quits. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider, or choose a cloud provider for command mode or a dictation mode.
-        </span>
       </div>
     </>
   );

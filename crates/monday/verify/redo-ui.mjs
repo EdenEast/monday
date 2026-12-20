@@ -31,7 +31,7 @@ let overview = {
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
-    dictation: { commandProvider: 'off', modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }] } }
+    dictation: { commandModel: null, commandRecipient: 'thisDevice', modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }] } }
 };
 const calls = [];
 function patch(next) {

@@ -1,4 +1,4 @@
-import { Lock, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { CalendarChoice, Overview, SettingChange } from "./bindings";
@@ -98,7 +98,7 @@ export function CalendarPage({ settings, change, run }: {
           <div style={{ flex: 1 }}>
             <strong>Subscription link</strong>
             <small>
-              Must start with <code>https://</code>. Kept in a separate file (<code>calendar-links.json</code>), outside <code>settings.json</code>, and never written to logs.
+              Must start with <code>https://</code>. Stored locally, never logged, and fetched over HTTPS to match recordings.
             </small>
             {calendar.hasUrl && (
               <p className="setting-value" style={{ marginTop: 6 }}>
@@ -144,13 +144,6 @@ export function CalendarPage({ settings, change, run }: {
           </div>
         </div>
       )}
-
-      <div className="storage-note">
-        <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
-        <span>
-          Events are parsed in memory only and are not saved to the database. All-day and cancelled events are skipped. Only a subscription link contacts the network, over HTTPS, when you refresh or when a recording finishes.
-        </span>
-      </div>
     </>
   );
 }

@@ -1,5 +1,5 @@
-import { Lock, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { api } from "./api";
 import type { Overview, SettingChange } from "./bindings";
 
@@ -13,6 +13,9 @@ export function ObsidianPage({ settings, change }: {
   change: (change: SettingChange) => void;
 }) {
   const saved = settings.obsidian;
+  const vaultId = useId();
+  const folderId = useId();
+  const nameId = useId();
   const [vault, setVault] = useState(saved.vault);
   const [folder, setFolder] = useState(saved.folder);
   const [name, setName] = useState(saved.name);
@@ -66,7 +69,7 @@ export function ObsidianPage({ settings, change }: {
         <div>
           <strong>Meeting notes in Obsidian</strong>
           <small>
-            Needs Obsidian 1.15.1 or newer, with Settings → General → Command line interface turned on.
+            Needs Obsidian 1.15.1 or newer, with Settings → General → Command line interface turned on. Monday only updates its own section of each note.
           </small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Meeting notes in Obsidian"
@@ -81,16 +84,25 @@ export function ObsidianPage({ settings, change }: {
         <div style={{ flex: 1 }}>
           <strong>Where notes go</strong>
           <small>
-            Name uses <code>{"{date}"}</code>, <code>{"{time}"}</code> and <code>{"{title}"}</code>.
+            Note title uses <code>{"{date}"}</code>, <code>{"{time}"}</code>, <code>{"{title}"}</code>, or a date format like <code>{"{{YYYY-MM-DD}}"}</code>.
             Leave the vault empty to use the one open in Obsidian.
           </small>
-          <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-            <input type="text" aria-label="Vault name" placeholder="Vault open in Obsidian" spellCheck={false}
-              value={vault} onChange={({ currentTarget }) => setVault(currentTarget.value)} />
-            <input type="text" aria-label="Folder in the vault" placeholder="Vault root" spellCheck={false}
-              value={folder} onChange={({ currentTarget }) => setFolder(currentTarget.value)} />
-            <input type="text" aria-label="Note name" spellCheck={false}
-              value={name} onChange={({ currentTarget }) => setName(currentTarget.value)} />
+          <div className="obsidian-fields">
+            <label className="obsidian-field" htmlFor={vaultId}>
+              <span>Vault</span>
+              <input id={vaultId} type="text" placeholder="Vault open in Obsidian" spellCheck={false}
+                value={vault} onChange={({ currentTarget }) => setVault(currentTarget.value)} />
+            </label>
+            <label className="obsidian-field" htmlFor={folderId}>
+              <span>Location</span>
+              <input id={folderId} type="text" placeholder="Vault root" spellCheck={false}
+                value={folder} onChange={({ currentTarget }) => setFolder(currentTarget.value)} />
+            </label>
+            <label className="obsidian-field" htmlFor={nameId}>
+              <span>Note title</span>
+              <input id={nameId} type="text" spellCheck={false}
+                value={name} onChange={({ currentTarget }) => setName(currentTarget.value)} />
+            </label>
           </div>
           {saved.error && <p className="setting-problem" role="alert" style={{ marginTop: 6 }}>{saved.error}</p>}
         </div>
@@ -126,7 +138,7 @@ export function ObsidianPage({ settings, change }: {
       <div className="field">
         <div>
           <strong>Make a note when recording starts</strong>
-          <small>If the meeting has no note yet. Opens Obsidian on it, so you can write during the meeting.</small>
+          <small>Creates and opens a note in Obsidian when recording starts, if the meeting has no note yet.</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Make a note when recording starts"
           aria-checked={saved.createOnRecord} onClick={() => send({ createOnRecord: !saved.createOnRecord })} />
@@ -135,21 +147,10 @@ export function ObsidianPage({ settings, change }: {
       <div className="field">
         <div>
           <strong>Include the transcript</strong>
-          <small>
-            Folded, under the summary. Off: only the summary, decisions and action items.
-            Also changes the notes Monday already made.
-          </small>
+          <small>Adds a collapsible transcript below the summary. Also updates notes Monday already made.</small>
         </div>
         <button type="button" className="toggle" role="switch" aria-label="Include the transcript"
           aria-checked={saved.includeTranscript} onClick={() => send({ includeTranscript: !saved.includeTranscript })} />
-      </div>
-
-      <div className="storage-note">
-        <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
-        <span>
-          Monday writes only through Obsidian on this computer, and only inside its own marked block in each note.
-          Your text above and below it is never changed. When Obsidian is closed, changes wait and are written later.
-        </span>
       </div>
     </>
   );

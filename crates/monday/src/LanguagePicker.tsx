@@ -9,7 +9,7 @@ type Row = { id: string; name: string; tag?: string; disabled?: boolean };
 
 /** One picker for what runs the model and which model: the first on the left, its models on the right. */
 export function LanguagePicker({ language, follow, device, run, more, choose }: {
-  language: LanguageModel;
+  language: LanguageModel | null;
   /** The mode has instructions, so a model that only tidies will not do. */
   follow: boolean;
   device: readonly CleanupModelInfo[];
@@ -18,12 +18,12 @@ export function LanguagePicker({ language, follow, device, run, more, choose }: 
   more: () => void;
   choose: (language: LanguageModel) => void;
 }) {
-  const [view, setView] = useState(language.runsOn);
+  const [view, setView] = useState(language?.runsOn ?? "device");
   const [query, setQuery] = useState("");
   const { list: known, checking, failed } = useHarnesses(true);
   const harness = known.find(({ id }) => id === view);
   const ollama = useOllamaModels(view === "ollama");
-  const chosen = (model: string) => language.runsOn === view && language.model === model;
+  const chosen = (model: string) => language !== null && language.runsOn === view && language.model === model;
 
   const rows: readonly Row[] = view === "device"
     ? device.filter(({ id, installed }) => installed || chosen(id)).map(({ id, name, followsInstructions }) => (
@@ -39,7 +39,7 @@ export function LanguagePicker({ language, follow, device, run, more, choose }: 
     runsOn: view,
     model,
     thinking: harness?.hasThinking
-      ? (language.runsOn === view ? language.thinking : null) ?? harness.suggested.thinking
+      ? (language?.runsOn === view ? language.thinking : null) ?? harness.suggested.thinking
       : null,
   });
 
@@ -109,7 +109,7 @@ function useOllamaModels(wanted: boolean) {
     api.ollamaModels().then(
       (models) => { if (current) setFound({ models, state: models.length === 0 ? "Ollama has no models yet." : null }); },
       (error: unknown) => {
-        if (current) setFound({ models: [], state: `${String(error)} The address is in Settings → Meeting notes.` });
+        if (current) setFound({ models: [], state: `${String(error)} The address is in Settings → Providers.` });
       },
     );
     return () => { current = false; };

@@ -321,11 +321,12 @@ pub enum Command {
     /// Writes the meeting's block into its Obsidian note, making the note
     /// if it has none, and opens it. Ends in one `NoteOpened` or `Failed`.
     SendToObsidian(MeetingId),
-    /// Writes, or rewrites, a `Ready` meeting's notes with the provider in
-    /// use. Rewriting replaces the user's edits.
+    /// Writes, or rewrites, a `Ready` meeting's notes with `provider`.
+    /// Rewriting replaces the user's edits.
     WriteNotes {
         meeting: MeetingId,
         template: TemplateId,
+        provider: Provider,
     },
     /// Changes one note's text; blank text removes the note.
     EditNote {
@@ -363,10 +364,10 @@ pub enum Command {
     /// [`DictationEvent::Done`].
     StartInstruction,
     /// Rewrites `selection` as `instruction` asks. Its outcome arrives as
-    /// [`Event::Rewrite`]. The provider is named each time, so the UI
-    /// decides where the text goes.
+    /// [`Event::Rewrite`]. The writer is named each time, so the UI decides
+    /// which model runs and where the text goes.
     Rewrite {
-        provider: Provider,
+        writer: crate::dictation::Writer,
         selection: String,
         instruction: String,
     },
@@ -873,7 +874,7 @@ enum NotesRequest {
     /// Write notes this way from now on.
     Use(NotesSetup),
     /// The user asked for this meeting's notes.
-    Write(MeetingId, TemplateId),
+    Write(MeetingId, TemplateId, Provider),
     /// The meeting just became ready: write its notes if the setup says to.
     Ready(MeetingId),
 }
@@ -1206,8 +1207,12 @@ impl EngineThread {
                 self.ask_obsidian(ObsidianRequest::Send(meeting));
                 Ok(())
             }
-            Command::WriteNotes { meeting, template } => {
-                self.ask_notes(NotesRequest::Write(meeting, template));
+            Command::WriteNotes {
+                meeting,
+                template,
+                provider,
+            } => {
+                self.ask_notes(NotesRequest::Write(meeting, template, provider));
                 Ok(())
             }
             Command::EditNote { note, text } => {
@@ -1228,11 +1233,11 @@ impl EngineThread {
                 Ok(())
             }
             Command::Rewrite {
-                provider,
+                writer,
                 selection,
                 instruction,
             } => {
-                self.rewrite(provider, selection, instruction);
+                self.rewrite(writer, selection, instruction);
                 Ok(())
             }
             Command::CancelRewrite => {
@@ -1319,16 +1324,40 @@ impl EngineThread {
 
     /// Rewrites on a thread of its own, which ends in one
     /// [`Event::Rewrite`]. A rewrite already running is abandoned.
-    fn rewrite(&mut self, provider: Provider, selection: String, instruction: String) {
+    fn rewrite(
+        &mut self,
+        writer: crate::dictation::Writer,
+        selection: String,
+        instruction: String,
+    ) {
         self.cancel_rewrite();
         let stop = Arc::new(AtomicBool::new(false));
         self.rewrite = Some(stop.clone());
         let events = self.events.clone();
+        let models = self.config.models.clone();
         let spawned = thread::Builder::new()
             .name("monday-rewrite".into())
             .spawn(move || {
                 let started = Instant::now();
-                let event = match rewrite::rewrite(&provider, &selection, &instruction, &stop) {
+                let outcome = match writer {
+                    crate::dictation::Writer::Provider { provider, thinking } => {
+                        rewrite::rewrite_with_provider(
+                            &provider,
+                            thinking,
+                            &selection,
+                            &instruction,
+                            &stop,
+                        )
+                    }
+                    crate::dictation::Writer::Device(model) => rewrite::rewrite_on_device(
+                        models.as_ref(),
+                        model,
+                        &selection,
+                        &instruction,
+                        &stop,
+                    ),
+                };
+                let event = match outcome {
                     Ok(rewritten) => {
                         log::info!(
                             "rewrite: {} answered in {:.1} s",
@@ -2131,7 +2160,7 @@ fn run_notes(
     let mut setup = config.notes.clone();
     let store = Store::open(&config.data_dir).map_err(|error| error.to_string());
     for request in queue {
-        let (meeting, template) = match request {
+        let (meeting, template, chosen_provider) = match request {
             NotesRequest::Use(chosen) => {
                 setup = chosen;
                 continue;
@@ -2144,15 +2173,17 @@ fn run_notes(
                 if !(setup.automatic && local) {
                     continue;
                 }
-                (meeting, setup.template)
+                (meeting, setup.template, setup.provider.clone())
             }
-            NotesRequest::Write(meeting, template) => (meeting, template),
+            NotesRequest::Write(meeting, template, provider) => {
+                (meeting, template, Some(provider))
+            }
         };
         if cancel.load(Ordering::Relaxed) {
             continue;
         }
         let _ = events.send(Event::WritingNotes { meeting });
-        let result = match (&setup.provider, &store) {
+        let result = match (&chosen_provider, &store) {
             (None, _) => Err(NotesError::Provider(
                 "choose who writes notes in the settings first".into(),
             )),

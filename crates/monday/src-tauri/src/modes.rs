@@ -304,7 +304,7 @@ impl Settings {
         }
     }
 
-    fn writer(&self, language: &LanguageModel) -> Writer {
+    pub(crate) fn writer(&self, language: &LanguageModel) -> Writer {
         if let Some(model) = language.on_device() {
             return Writer::Device(model);
         }

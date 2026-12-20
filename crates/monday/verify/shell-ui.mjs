@@ -29,7 +29,7 @@ let overview = {
     calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
-      modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', style: { styling: 'formal', structure: 'prose', context: 'general' }, instructions: '', voice: null, language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }], keepPicked: false, commandProvider: 'off', recordInMeeting: false } }
+      modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', style: { styling: 'formal', structure: 'prose', context: 'general' }, instructions: '', voice: null, language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }], keepPicked: false, commandModel: null, commandRecipient: 'thisDevice', recordInMeeting: false } }
 };
 const speakers = [
   { id: 1, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [{ segment: 2, at: 859000, end: 865000 }] },

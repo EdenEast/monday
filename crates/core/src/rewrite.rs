@@ -12,13 +12,16 @@
 //! whole job.
 
 use std::fmt;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::notes::{self, Ask, Author, NotesError, Provider};
+use crate::cleanup::Task;
+use crate::models::CleanupModel;
+use crate::notes::{self, Ask, Author, NotesError, Provider, Thinking};
+use crate::pipeline::Models;
 
 /// How long a model may take. A rewrite is meant to be waited for, so a
 /// provider that takes longer has failed.
@@ -62,8 +65,8 @@ pub(crate) fn schema() -> Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rewritten {
     pub text: String,
-    /// Who wrote it, so the UI can say where the text went.
-    pub author: Author,
+    /// Who wrote it, so the UI and logs can say where the text went.
+    pub author: String,
 }
 
 /// How a rewrite ended, as the engine reports it.
@@ -123,10 +126,8 @@ pub(crate) fn reply_text(reply: &str) -> Result<String, RewriteError> {
         .map_err(|error| RewriteError::BadReply(error.to_string()))
 }
 
-/// Reads the model's reply. The selection's leading and trailing whitespace
-/// is put back, since models drop it and the paste replaces it.
-pub fn parse_reply(reply: &str, selection: &str) -> Result<String, RewriteError> {
-    let text = reply_text(reply)?;
+/// Puts the selection's leading and trailing whitespace back around `text`.
+fn preserve_whitespace(text: &str, selection: &str) -> Result<String, RewriteError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(RewriteError::BadReply("it held no text".into()));
@@ -138,10 +139,28 @@ pub fn parse_reply(reply: &str, selection: &str) -> Result<String, RewriteError>
     Ok(format!("{lead}{text}{trail}"))
 }
 
+/// Reads the model's reply. The selection's leading and trailing whitespace
+/// is put back, since models drop it and the paste replaces it.
+pub fn parse_reply(reply: &str, selection: &str) -> Result<String, RewriteError> {
+    let text = reply_text(reply)?;
+    preserve_whitespace(&text, selection)
+}
+
 /// Rewrites `selection` as `instruction` asks. Blocks until the model
 /// answers; `stop` abandons the request.
 pub fn rewrite(
     provider: &Provider,
+    selection: &str,
+    instruction: &str,
+    stop: &AtomicBool,
+) -> Result<Rewritten, RewriteError> {
+    rewrite_with_provider(provider, None, selection, instruction, stop)
+}
+
+/// Rewrites `selection` with `provider` and an optional `thinking` level.
+pub fn rewrite_with_provider(
+    provider: &Provider,
+    thinking: Option<Thinking>,
     selection: &str,
     instruction: &str,
     stop: &AtomicBool,
@@ -154,17 +173,55 @@ pub fn rewrite(
             message: &request,
             schema: schema(),
             timeout: TIMEOUT,
-            thinking: None,
+            thinking,
             skip_config: false,
         },
         stop,
     )?;
+    let author = Author {
+        provider: provider.kind(),
+        model: reply.model,
+    };
     Ok(Rewritten {
         text: parse_reply(&reply.text, selection)?,
-        author: Author {
-            provider: provider.kind(),
-            model: reply.model,
-        },
+        author: author.to_string(),
+    })
+}
+
+/// Rewrites `selection` with an on-device instruction-following model.
+pub fn rewrite_on_device(
+    models: &dyn Models,
+    model: CleanupModel,
+    selection: &str,
+    instruction: &str,
+    stop: &AtomicBool,
+) -> Result<Rewritten, RewriteError> {
+    if !model.follows_instructions() {
+        return Err(RewriteError::Provider(format!("{model} can only tidy")));
+    }
+    if !models.missing(model.into()).is_empty() {
+        return Err(RewriteError::Provider(format!("{model} is not downloaded")));
+    }
+    let mut cleaner = models
+        .cleaner(model)
+        .map_err(|error| RewriteError::Provider(error.to_string()))?;
+    let task = Task::Follow(instruction.trim().to_owned());
+    let mut cancelled = || stop.load(Ordering::Relaxed);
+    let text = cleaner
+        .clean(selection, &task, &mut cancelled)
+        .map_err(|error| {
+            if stop.load(Ordering::Relaxed) {
+                RewriteError::Cancelled
+            } else {
+                RewriteError::Provider(error.to_string())
+            }
+        })?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(RewriteError::Cancelled);
+    }
+    Ok(Rewritten {
+        text: preserve_whitespace(&text, selection)?,
+        author: format!("{} (This device)", model.spec().name),
     })
 }
 

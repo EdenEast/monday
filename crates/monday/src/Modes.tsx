@@ -14,9 +14,9 @@ import { appName, fileSize, keyLabel, percent } from "./text";
 type Run = (request: Promise<unknown>) => void;
 
 const ways: readonly { id: Way; name: string; about: string }[] = [
-  { id: "exact", name: "Exact words", about: "Types what it heard, “um” included. Uses no language model." },
-  { id: "tidy", name: "Tidy up", about: "Removes “um”, repeats and things you took back. Keeps your words." },
-  { id: "instructions", name: "My instructions", about: "A language model rewrites what you said, the way you ask." },
+  { id: "exact", name: "Exact words", about: "Types what it heard, with no cleanup." },
+  { id: "tidy", name: "Tidy up", about: "Removes filler words, repeats and false starts. Keeps your wording." },
+  { id: "instructions", name: "My instructions", about: "Rewrites what you said using your instructions." },
 ];
 
 const stylings: readonly { id: CleanupStyle["styling"]; name: string }[] = [
@@ -292,15 +292,15 @@ function ModeEditor({ initial, overview, run, back, leave }: {
         }} />
 
       <section>
-        <h2>Use it in</h2>
+        <h2>Apps</h2>
         {info?.everyday
-          ? <p className="mode-note">Every app that no other mode has.</p>
+          ? <p className="mode-note">Default for all other apps.</p>
           : <ModeApps id={draft.id} modes={modes} everyday={everyday.name} run={run} />}
       </section>
 
       <section>
-        <h2>How Monday writes it</h2>
-        <div className="seg" role="group" aria-label="How Monday writes it">
+        <h2>Cleanup</h2>
+        <div className="seg" role="group" aria-label="Cleanup">
           {ways.map(({ id, name }) => (
             <button key={id} type="button" aria-pressed={way === id} onClick={() => chooseWay(id)}>{name}</button>
           ))}
@@ -311,7 +311,6 @@ function ModeEditor({ initial, overview, run, back, leave }: {
             <div className="field">
               <div>
                 <strong>Style</strong>
-                <small>From how you talk to how you would write a letter.</small>
               </div>
               <div className="seg" role="group" aria-label="Style">
                 {stylings.map(({ id, name }) => (
@@ -322,7 +321,7 @@ function ModeEditor({ initial, overview, run, back, leave }: {
             <div className="field">
               <div>
                 <strong>Make lists</strong>
-                <small>{plain ? "This language model does not make lists." : "Three or more things become bullet points."}</small>
+                <small>{plain ? "This language model does not make lists." : "Turns three or more items into bullet points."}</small>
               </div>
               <button type="button" className="toggle" role="switch" aria-label="Make lists" disabled={plain}
                 aria-checked={!plain && style.structure === "lists"}
@@ -331,7 +330,7 @@ function ModeEditor({ initial, overview, run, back, leave }: {
             <div className="field">
               <div>
                 <strong>Write as an email</strong>
-                <small>{plain ? "This language model does not lay out emails." : "Puts a greeting and a sign-off on lines of their own."}</small>
+                <small>{plain ? "This language model does not lay out emails." : "Puts the greeting and sign-off on separate lines."}</small>
               </div>
               <button type="button" className="toggle" role="switch" aria-label="Write as an email" disabled={plain}
                 aria-checked={!plain && style.context === "email"}
@@ -356,7 +355,7 @@ function ModeEditor({ initial, overview, run, back, leave }: {
           <div className="field">
             <div>
               <strong>Voice model</strong>
-              <small>Turns your voice into text on this device. {(voice ?? recordings)?.languages}.</small>
+              <small>{(voice ?? recordings)?.languages ? `${(voice ?? recordings)!.languages} · On this device` : "On this device"}</small>
               {voice && !voice.installed && <MissingModel model={voice} overview={overview} run={run} />}
             </div>
             <select aria-label="Voice model" value={draft.voice ?? ""}
@@ -410,7 +409,7 @@ function ModeEditor({ initial, overview, run, back, leave }: {
             <div className="field">
               <div>
                 <strong>Thinking</strong>
-                <small>Low is the quickest, and enough for most dictation.</small>
+                <small>Lower is faster.</small>
               </div>
               <div className="seg" role="group" aria-label="Thinking">
                 {thinkingLevels.map(({ id, name }) => (

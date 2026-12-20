@@ -30,7 +30,7 @@ export function WordsPage() {
       <div className="dbody-head">
         <div>
           <h3>Words</h3>
-          <div className="sub">Fix names and jargon the model gets wrong. Rules match whole words and ignore capital letters. They stay on this device.</div>
+          <div className="sub">Custom word replacements and dictation snippets. Matches whole words and ignores capitals.</div>
         </div>
       </div>
       {problem !== undefined && <p className="setting-problem">{problem}</p>}
@@ -162,7 +162,6 @@ function RuleEditor({ kind, rule, heard: start, close }: {
   }
 
   const common = phrases().find(isEveryday);
-  const snippetTip = kind === "snippet" && phrases().some((h) => !/^insert\b/i.test(h));
   const label = kind === "fix" ? "word" : "snippet";
 
   return (
@@ -197,7 +196,6 @@ function RuleEditor({ kind, rule, heard: start, close }: {
       {common !== undefined && (
         <p className="word-warn">“{common}” is made of everyday words, so it may change normal speech.{kind === "fix" ? " Check the matches below." : ""}</p>
       )}
-      {snippetTip && <p className="word-warn">Tip: start a snippet with “insert”, so it never fires by chance.</p>}
 
       <label className="word-field">
         <span>It writes</span>

@@ -23,7 +23,7 @@ use monday_core::obsidian::{NamePattern, ObsidianSetup, VaultFolder, VaultName};
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
 
-use crate::modes::{DictationMode, Modes, OldCleanup};
+use crate::modes::{DictationMode, LanguageModel, Modes, OldCleanup, Runner};
 
 /// The recording shortcut until the user picks another.
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
@@ -416,7 +416,7 @@ pub enum SettingsChange {
     OllamaUrl(String),
     OllamaModel(String),
     AutoNotes(bool),
-    CommandProvider(NotesChoice),
+    CommandModel(Option<LanguageModel>),
     NotesTemplate(TemplateId),
     /// In percent.
     PlaybackSpeed(u16),
@@ -518,10 +518,13 @@ pub struct Settings {
     pub claude_model: Option<String>,
     /// The model `codex` uses; `None` is its default.
     pub codex_model: Option<String>,
-    /// Who rewrites selected text in command mode (#82). It shares the
-    /// Ollama address and the models above with notes. Off by default, so
-    /// no text leaves the device until the user picks a provider.
+    /// Legacy field kept for loading older settings files; migrated into `command_model`.
+    #[serde(default, skip_serializing)]
     pub command_provider: NotesChoice,
+    /// Language model or provider that rewrites selected text in command mode (#82).
+    /// `None` turns command mode off.
+    #[serde(default)]
+    pub command_model: Option<LanguageModel>,
     /// How fast meetings play, in percent of how fast they were recorded.
     pub playback_speed: u16,
     /// Plays a short sound when a recording starts and when it stops (#18).
@@ -600,6 +603,7 @@ impl Default for Settings {
             claude_model: None,
             codex_model: None,
             command_provider: NotesChoice::Off,
+            command_model: None,
             playback_speed: 100,
             chimes: false,
             consent_reminder: true,
@@ -744,9 +748,25 @@ impl Settings {
         }
     }
 
-    /// Who rewrites selected text in command mode, if anyone.
-    pub fn command_provider(&self) -> Option<Provider> {
-        self.provider(self.command_provider)
+    /// What rewrites selected text in command mode, if enabled.
+    pub fn command_writer(&self) -> Option<monday_core::dictation::Writer> {
+        let language = self.command_model.as_ref()?;
+        if language.runs_on == Runner::Ollama && (self.ollama_url().is_none() || language.model.trim().is_empty()) {
+            return None;
+        }
+        Some(self.writer(language))
+    }
+
+    /// Who receives selected text in command mode.
+    pub fn command_recipient(&self) -> crate::dictation::Recipient {
+        match self.command_writer() {
+            Some(monday_core::dictation::Writer::Provider { provider, .. }) => {
+                crate::dictation::Recipient::of(&provider)
+            }
+            Some(monday_core::dictation::Writer::Device(_)) | None => {
+                crate::dictation::Recipient::ThisDevice
+            }
+        }
     }
 
     /// Who receives text sent to the provider `choice` names: a company, or
@@ -840,6 +860,27 @@ impl Settings {
         let mut settings: Self = serde_json::from_value(value)?;
         if let Some(old) = old {
             settings.modes = serde_json::from_value::<OldCleanup>(old)?.into();
+        }
+        if settings.command_model.is_none() && settings.command_provider != NotesChoice::Off {
+            settings.command_model = match settings.command_provider {
+                NotesChoice::Off => None,
+                NotesChoice::Ollama => settings.ollama_model.clone().map(|model| LanguageModel {
+                    runs_on: Runner::Ollama,
+                    model,
+                    thinking: None,
+                }),
+                NotesChoice::Claude => Some(LanguageModel {
+                    runs_on: Runner::Claude,
+                    model: settings.claude_model.clone().unwrap_or_default(),
+                    thinking: None,
+                }),
+                NotesChoice::Codex => Some(LanguageModel {
+                    runs_on: Runner::Codex,
+                    model: settings.codex_model.clone().unwrap_or_default(),
+                    thinking: None,
+                }),
+            };
+            settings.command_provider = NotesChoice::Off;
         }
         Ok(settings)
     }
@@ -1072,29 +1113,63 @@ mod tests {
     }
 
     #[test]
-    fn command_mode_is_off_until_a_provider_is_chosen() {
+    fn command_mode_is_off_until_a_model_is_chosen() {
         let mut settings = Settings::default();
-        assert_eq!(settings.command_provider(), None);
+        assert_eq!(settings.command_writer(), None);
         assert_eq!(settings.hotkey(Shortcut::Command), "Ctrl+Alt+E");
-        settings.command_provider = NotesChoice::Codex;
+        settings.command_model = Some(LanguageModel {
+            runs_on: Runner::Codex,
+            model: String::new(),
+            thinking: None,
+        });
         assert_eq!(
-            settings.command_provider(),
-            Some(Provider::Codex { model: None })
+            settings.command_writer(),
+            Some(Writer::Provider {
+                provider: Provider::Codex { model: None },
+                thinking: None,
+            })
         );
         assert_eq!(
-            settings.recipient(NotesChoice::Codex).as_deref(),
-            Some("OpenAI")
+            settings.command_recipient(),
+            crate::dictation::Recipient::OpenAi
         );
-        // Ollama shares the notes address and model, and needs a model.
-        settings.command_provider = NotesChoice::Ollama;
-        assert_eq!(settings.command_provider(), None);
-        settings.ollama_model = Some("qwen3:4b".into());
-        assert!(settings.command_provider().is_some());
-        assert_eq!(settings.recipient(NotesChoice::Ollama), None);
+
+        // On-device instruction-following model stays on this device.
+        settings.command_model = Some(LanguageModel {
+            runs_on: Runner::Device,
+            model: CleanupModel::Qwen4b.id().into(),
+            thinking: None,
+        });
+        assert_eq!(
+            settings.command_writer(),
+            Some(Writer::Device(CleanupModel::Qwen4b))
+        );
+        assert_eq!(
+            settings.command_recipient(),
+            crate::dictation::Recipient::ThisDevice
+        );
+
+        // Ollama needs a model name and uses the configured server URL.
+        settings.command_model = Some(LanguageModel {
+            runs_on: Runner::Ollama,
+            model: String::new(),
+            thinking: None,
+        });
+        assert_eq!(settings.command_writer(), None);
+        settings.command_model = Some(LanguageModel {
+            runs_on: Runner::Ollama,
+            model: "qwen3:4b".into(),
+            thinking: None,
+        });
+        assert!(settings.command_writer().is_some());
+        assert_eq!(
+            settings.command_recipient(),
+            crate::dictation::Recipient::ThisDevice
+        );
         settings.ollama_url = Some("http://192.168.1.5:11434".into());
         assert_eq!(
-            settings.recipient(NotesChoice::Ollama).as_deref(),
-            Some("another computer")
+            settings.command_recipient(),
+            crate::dictation::Recipient::AnotherComputer
         );
     }
 
@@ -1133,7 +1208,12 @@ mod tests {
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
-            command_provider: NotesChoice::Claude,
+            command_provider: NotesChoice::Off,
+            command_model: Some(LanguageModel {
+                runs_on: Runner::Claude,
+                model: "claude-sonnet-5-5".into(),
+                thinking: None,
+            }),
             playback_speed: 150,
 
             chimes: true,

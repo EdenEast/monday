@@ -30,7 +30,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use monday_core::Command;
-use monday_core::dictation::{DictationError, DictationEvent, WriteAgainEvent, Writing};
+use monday_core::dictation::{DictationError, DictationEvent, WriteAgainEvent, Writer, Writing};
 use monday_core::notes::Provider;
 use monday_core::rewrite::RewriteEvent;
 use serde::Serialize;
@@ -332,7 +332,7 @@ enum Origin {
 struct CommandRun {
     /// Tells a late selection from an earlier run apart.
     id: u32,
-    provider: Provider,
+    writer: Writer,
     /// Asked of the shell already.
     reading: bool,
     /// The selected text, and the window it is in.
@@ -479,9 +479,9 @@ impl Dictation {
 
     /// The command key went down. `provider` rewrites the selection; without
     /// one, the overlay says to choose one.
-    pub fn press_command(&mut self, now: Instant, provider: Option<Provider>) -> Option<Command> {
+    pub fn press_command(&mut self, now: Instant, writer: Option<Writer>) -> Option<Command> {
         match self.phase {
-            Phase::Idle => self.start_command(Hold::Held(now), provider),
+            Phase::Idle => self.start_command(Hold::Held(now), writer),
             _ => self.press_again(true),
         }
     }
@@ -552,9 +552,9 @@ impl Dictation {
     }
 
     /// Starts or finishes a hands-free command, as `monday command` does.
-    pub fn toggle_command(&mut self, provider: Option<Provider>) -> Option<Command> {
+    pub fn toggle_command(&mut self, writer: Option<Writer>) -> Option<Command> {
         match self.phase {
-            Phase::Idle => self.start_command(Hold::HandsFree, provider),
+            Phase::Idle => self.start_command(Hold::HandsFree, writer),
             Phase::Listening { .. } if self.command.is_some() => Some(self.stop()),
             _ => None,
         }
@@ -697,8 +697,8 @@ impl Dictation {
         }
     }
 
-    fn start_command(&mut self, hold: Hold, provider: Option<Provider>) -> Option<Command> {
-        let Some(provider) = provider else {
+    fn start_command(&mut self, hold: Hold, writer: Option<Writer>) -> Option<Command> {
+        let Some(writer) = writer else {
             self.end(Pill::NoCommandProvider);
             return None;
         };
@@ -706,7 +706,7 @@ impl Dictation {
         self.using = None;
         self.command = Some(CommandRun {
             id: self.next_run,
-            provider,
+            writer,
             reading: false,
             selection: None,
             instruction: None,
@@ -775,7 +775,7 @@ impl Dictation {
         };
         run.rewriting = true;
         Some(Command::Rewrite {
-            provider: run.provider.clone(),
+            writer: run.writer.clone(),
             selection: selection.clone(),
             instruction: instruction.clone(),
         })
@@ -873,7 +873,10 @@ impl Dictation {
                     self.end(Pill::Silence);
                 } else if let Some(run) = &mut self.command {
                     run.instruction = Some(text.to_owned());
-                    let to = Recipient::of(&run.provider);
+                    let to = match &run.writer {
+                        Writer::Provider { provider, .. } => Recipient::of(provider),
+                        Writer::Device(_) => Recipient::ThisDevice,
+                    };
                     self.phase = Phase::Rewriting;
                     self.show(Some(Pill::Rewriting { to }));
                     return self.rewrite().map(Next::Send);
@@ -1076,7 +1079,6 @@ impl Dictation {
 
 #[cfg(test)]
 mod tests {
-    use monday_core::notes::{Author, ProviderKind};
     use monday_core::rewrite::{RewriteError, Rewritten};
 
     use monday_core::dictation::Dictated as Said;
@@ -1158,7 +1160,7 @@ mod tests {
 
         // A command has no mode.
         d.pasted(Pasted::Sent);
-        d.toggle_command(Some(Provider::Claude { model: None }));
+        d.toggle_command(Some(claude()));
         assert!(!d.change_mode(&modes));
         assert_eq!(d.using, None);
     }
@@ -1413,7 +1415,7 @@ mod tests {
 
         // A command asks for its selection's window instead.
         d.pasted(Pasted::UnknownWindow);
-        d.toggle_command(Some(Provider::Claude { model: None }));
+        d.toggle_command(Some(claude()));
         assert_eq!(d.origin_wanted(), None);
     }
 
@@ -1609,17 +1611,17 @@ mod tests {
         assert_eq!(d.paste_last(), None);
     }
 
-    fn claude() -> Provider {
-        Provider::Claude { model: None }
+    fn claude() -> Writer {
+        Writer::Provider {
+            provider: Provider::Claude { model: None },
+            thinking: None,
+        }
     }
 
     fn rewritten(text: &str) -> RewriteEvent {
         RewriteEvent::Done(Rewritten {
             text: text.into(),
-            author: Author {
-                provider: ProviderKind::Claude,
-                model: None,
-            },
+            author: "Claude".into(),
         })
     }
 
@@ -1646,7 +1648,7 @@ mod tests {
         assert_eq!(
             d.selected(run, Selected::Text("A long sentence.".into()), None),
             Some(Command::Rewrite {
-                provider: Provider::Claude { model: None },
+                writer: claude(),
                 selection: "A long sentence.".into(),
                 instruction: "make it shorter".into(),
             })

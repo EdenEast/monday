@@ -78,7 +78,6 @@ function Snippets({ user, on, setOn, run }: {
 export function AppearancePage({
   appearance,
   updateAppearance,
-  openReading,
   openWelcome,
   desktop,
   strip,
@@ -86,7 +85,6 @@ export function AppearancePage({
 }: {
   appearance: AppearancePrefs;
   updateAppearance: (patch: Partial<AppearancePrefs>) => void;
-  openReading: () => void;
   openWelcome: () => void;
   /** A phone keeps other apps out of Monday's folder, so it has no files of the person's. */
   desktop: boolean;
@@ -175,7 +173,7 @@ export function AppearancePage({
             <strong>Colour speaker names</strong>
           </label>
           <small id={speakerColoursDescId}>
-            Give each speaker's name its own colour in the transcript, note citations and Speakers panel. Turn off for neutral names.
+            Uses distinct colours for speaker names.
           </small>
         </div>
         <button
@@ -192,17 +190,12 @@ export function AppearancePage({
       <div className="field">
         <div>
           <strong>Setup guide</strong>
-          <small>Re-open the quick setup to review appearance, default voice model and how dictation is cleaned up.</small>
+          <small>Re-opens the initial setup.</small>
         </div>
         <button type="button" className="btn" onClick={openWelcome}>Run setup guide</button>
       </div>
 
       {note && <p className="theme-note" role="status">{note}</p>}
-
-      <p className="appear-reading-note">
-        Reading font, text size, line spacing and width are under{" "}
-        <button type="button" className="link-btn" onClick={openReading}>Reading</button>.
-      </p>
 
       {desktop && user && (
         <Snippets user={user} on={appearance.snippets} setOn={(snippets) => updateAppearance({ snippets })} run={run} />

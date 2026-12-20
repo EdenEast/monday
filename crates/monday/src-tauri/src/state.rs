@@ -1131,7 +1131,7 @@ impl AppState {
             }
             SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
-            SettingsChange::CommandProvider(choice) => new.command_provider = choice,
+            SettingsChange::CommandModel(language) => new.command_model = language,
             SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),
             SettingsChange::PlaybackSpeed(percent) => new.playback_speed = percent,
             SettingsChange::Chimes(on) => new.chimes = on,

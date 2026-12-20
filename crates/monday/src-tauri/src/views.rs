@@ -776,10 +776,10 @@ pub struct DictationSettings {
     pub modes: Vec<ModeInfo>,
     /// A mode picked while talking stays for that app until Monday quits.
     pub keep_picked: bool,
-    /// Who rewrites selected text in command mode.
-    pub command_provider: NotesChoice,
-    /// Who receives the selected text, when it leaves the device.
-    pub command_recipient: Option<String>,
+    /// Model or provider that rewrites selected text in command mode (`null` = off).
+    pub command_model: Option<LanguageModel>,
+    /// Who receives the selected text in command mode.
+    pub command_recipient: Recipient,
     /// Records dictation into the meeting's mic track (labeled as dictation)
     /// while a meeting records (#64).
     pub record_in_meeting: bool,
@@ -1432,8 +1432,8 @@ pub enum SettingChange {
     AutoNotes {
         on: bool,
     },
-    CommandProvider {
-        choice: NotesChoice,
+    CommandModel {
+        language: Option<LanguageModel>,
     },
     NotesTemplate {
         #[cfg_attr(test, ts(type = "string"))]
@@ -1577,7 +1577,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::OllamaUrl { url } => Self::OllamaUrl(url),
             SettingChange::OllamaModel { model } => Self::OllamaModel(model),
             SettingChange::AutoNotes { on } => Self::AutoNotes(on),
-            SettingChange::CommandProvider { choice } => Self::CommandProvider(choice),
+            SettingChange::CommandModel { language } => Self::CommandModel(language),
             SettingChange::NotesTemplate { template } => Self::NotesTemplate(template),
             SettingChange::DefaultShortcut { which } => {
                 let which = Shortcut::from(which);
@@ -1787,8 +1787,8 @@ impl Settings {
                 unload_speech_model: settings.unload_speech_model,
                 modes: ModeInfo::all(settings),
                 keep_picked: settings.modes.keep_picked,
-                command_provider: settings.command_provider,
-                command_recipient: settings.recipient(settings.command_provider),
+                command_model: settings.command_model.clone(),
+                command_recipient: settings.command_recipient(),
                 record_in_meeting: settings.record_dictation_in_meeting,
             },
 

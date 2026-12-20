@@ -1,8 +1,8 @@
 import { Check, Copy, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api";
-import type { Detail, Hit, MeetingNotes as WrittenNotes, Overview, Speaker, Term } from "./bindings";
-import { notesConfigured, providerName } from "./notes";
+import type { Detail, Hit, MeetingNotes as WrittenNotes, NotesChoice, Overview, Speaker, Term } from "./bindings";
+import { providerName, providerReady, providerRecipient } from "./notes";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
@@ -30,15 +30,22 @@ export function MeetingNotes({
 }) {
   const { meeting, notes } = detail;
   const settings = overview.settings.notes;
+  const mobile = overview.settings.mobile;
   const [pickedTemplate, setPickedTemplate] = useState<string>();
+  const [pickedProvider, setPickedProvider] = useState<NotesChoice>();
   const [rewriting, setRewriting] = useState(false);
   const listed = (id: string | null | undefined) => settings.templates.find((t) => t.id === id);
   const writtenWith = listed(notes?.template);
   const template = (listed(pickedTemplate) ?? writtenWith)?.id ?? settings.template;
-  const configured = notesConfigured(settings);
-  const recipient = settings.recipient;
-  const notesAction = recipient !== null ? `Send to ${providerName(settings.choice)}` : notes ? "Rewrite notes" : "Write notes";
-  const writeNotes = () => run(api.writeNotes(meeting.id, settings.choice, template));
+  const providerChoices: NotesChoice[] = mobile ? ["ollama"] : ["ollama", "claude", "codex"];
+  const choice: NotesChoice = pickedProvider !== undefined && providerChoices.includes(pickedProvider)
+    ? pickedProvider
+    : settings.choice;
+  const ready = providerReady(choice, settings);
+  const anyReady = providerChoices.some((candidate) => providerReady(candidate, settings));
+  const recipient = ready ? providerRecipient(choice, settings) : null;
+  const notesAction = recipient !== null ? `Send to ${providerName(choice)}` : notes ? "Rewrite notes" : "Write notes";
+  const writeNotes = () => run(api.writeNotes(meeting.id, choice, template));
 
   return (
     <section className="written" aria-label="Meeting notes">
@@ -48,7 +55,7 @@ export function MeetingNotes({
         <p className="notes-empty">
           {meeting.state.kind === "processing"
             ? "Notes are written after speakers are found."
-            : canWriteNotes && !configured
+            : canWriteNotes && !ready
               ? "Monday can turn this transcript into a summary, decisions and action items."
               : "No meeting notes yet."}
         </p>
@@ -67,26 +74,39 @@ export function MeetingNotes({
           {writing ? (
             <span className="notes-src" role="status">Writing notes…</span>
           ) : canWriteNotes && (
-            configured ? (
+            anyReady ? (
               <>
+                <select
+                  className="notes-select"
+                  aria-label="Notes provider"
+                  value={choice}
+                  onChange={({ currentTarget }) => setPickedProvider(currentTarget.value as NotesChoice)}
+                >
+                  {choice === "off" && <option value="off" disabled>Choose provider…</option>}
+                  <option value="ollama" disabled={!providerReady("ollama", settings)}>
+                    {settings.ollamaModel ? `Ollama (${settings.ollamaModel})` : "Ollama (not set up)"}
+                  </option>
+                  {!mobile && <option value="claude">Claude</option>}
+                  {!mobile && <option value="codex">Codex</option>}
+                </select>
                 <TemplateSelect className="notes-select" label="Notes template" settings={settings} value={template} choose={setPickedTemplate} />
-                <button type="button" className="btn ghost sm" onClick={() => notes?.edited ? setRewriting(true) : writeNotes()}>
+                <button type="button" className="btn ghost sm" disabled={!ready} onClick={() => notes?.edited ? setRewriting(true) : writeNotes()}>
                   {notesAction}
                 </button>
               </>
             ) : (
-              <button type="button" className="btn ghost sm" onClick={() => openSettings("notes")}>Set up notes…</button>
+              <button type="button" className="btn ghost sm" onClick={() => openSettings("providers")}>Set up providers…</button>
             )
           )}
         </div>
-        {canWriteNotes && configured && recipient !== null && (
+        {canWriteNotes && ready && recipient !== null && (
           <p>Sends this transcript to {recipient}. Audio and your own notes are never sent.</p>
         )}
         {error !== undefined && <p className="notes-error" role="alert">Could not write notes. {error}</p>}
       </div>
 
       <Confirm open={rewriting} setOpen={setRewriting} title="Replace your edited notes?" action="Replace notes"
-        disabled={writing || !configured} confirm={writeNotes}>
+        disabled={writing || !ready} confirm={writeNotes}>
         Writing new notes replaces your edits. “My notes” stay as they are.
         {recipient !== null && ` This sends the transcript to ${recipient}. Audio is never sent.`}
       </Confirm>

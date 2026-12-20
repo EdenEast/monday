@@ -40,7 +40,7 @@ let overview = {
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom', unloadSpeechModel: null,
       modes: [info(mode(0, 'Everyday')), info(mode(1, 'Chat', { style: { styling: 'casual', structure: 'prose', context: 'general' } }), ['Slack.exe'])],
-      keepPicked: false, commandProvider: 'off', commandRecipient: null, recordInMeeting: false } }
+      keepPicked: false, commandModel: null, commandRecipient: 'thisDevice', recordInMeeting: false } }
 };
 function patch(next) {
   overview = { ...overview, ...next, seq: overview.seq + 1 };
@@ -282,11 +282,17 @@ try {
   const settings = page.getByRole("dialog");
   await settings.getByRole("switch", { name: "Keep the mode I pick" }).click();
   assert.deepEqual(await lastChange(page), { kind: "keepPickedMode", on: true });
-  await settings.getByText("Text goes to Anthropic").waitFor();
-  await settings.getByText("Language model providers").scrollIntoViewIfNeeded();
-  await shot(page, "settings");
   await settings.getByRole("textbox", { name: "Search settings" }).fill("cleanup");
   assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Dictation\nCleanup", "Models\nDictation cleanup models"]);
+  await settings.getByRole("textbox", { name: "Search settings" }).fill("antigravity");
+  assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Providers\nAntigravity"]);
+  await settings.getByRole("textbox", { name: "Search settings" }).fill("");
+  await settings.getByRole("button", { name: "Providers", exact: true }).click();
+  await settings.getByRole("heading", { name: "Providers", exact: true }).waitFor();
+  await settings.getByRole("textbox", { name: "Ollama server URL" }).waitFor();
+  await settings.getByText("Text goes to Anthropic").waitFor();
+  await shot(page, "settings");
+  await settings.getByRole("button", { name: "Dictation", exact: true }).click();
   await settings.getByRole("button", { name: "Open modes" }).click();
   await settings.waitFor({ state: "detached" });
   await page.close();
