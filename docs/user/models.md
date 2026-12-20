@@ -1,6 +1,6 @@
 # Models
 
-Monday runs every model on your computer. Download, switch and delete them in **Settings → Models**. It also says which dictation modes use each one.
+The models in **Settings → Models** run on your computer. Download, switch and delete them there. It also says which dictation modes use each one.
 
 Every download is checked against a pinned checksum before it is used.
 

@@ -2,7 +2,7 @@
 
 Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
 
-Everything runs on your own computer by default. Your meetings only leave it if you choose a cloud provider.
+Recording and speech recognition run on your own computer. Notes and dictation can use a model on your computer too, or one you choose elsewhere. See [what can leave your computer](docs/user/privacy-and-data.md#what-leaves-your-computer).
 
 ## Why Monday
 

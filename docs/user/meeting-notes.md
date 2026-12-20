@@ -8,7 +8,7 @@ Notes are off until you choose who writes them.
 
 Pick a provider in **Settings → Meeting notes**.
 
-- **Ollama** runs a language model on your computer. Install [Ollama](https://ollama.com) and pull a model first. When Ollama runs on this computer with a local model, nothing leaves it.
+- **Ollama** runs a local language model on your computer. It can also use cloud models. Install [Ollama](https://ollama.com) and pull a model first. When Ollama runs on this computer with a local model, nothing leaves it.
 - **Claude** uses your installed Claude Code (`claude`) and your own subscription.
 - **Codex** uses your installed Codex (`codex`) and your own subscription.
 

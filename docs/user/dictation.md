@@ -2,7 +2,9 @@
 
 Speak into any app. Monday turns your speech into text and pastes it where you are typing.
 
-Dictation runs on your computer. It is desktop only.
+Speech recognition runs on your computer. A mode can send the text elsewhere to tidy or rewrite it.
+
+Dictation is desktop only.
 
 ## Dictate
 

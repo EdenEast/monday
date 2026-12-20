@@ -6,7 +6,7 @@ Monday keeps everything on your computer by default.
 
 By default, only one thing: the model downloads. They send no data about you.
 
-Other network use happens only when you choose it:
+These features and settings can send data over the network:
 
 - **Claude, Codex or Gemini.** If you choose one, your text goes to Anthropic, OpenAI or Google, through your own account. See [Providers](providers.md) for which features can use each one.
 - **Gemini's copy.** Gemini also keeps a copy of each text on your computer. Monday cannot delete all of it.

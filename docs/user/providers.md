@@ -9,7 +9,7 @@ Set up providers in **Settings → Providers**.
 ## The providers
 
 - **This device.** Small models that run inside Monday. Download them in **Settings → Models**. Nothing leaves your computer.
-- **Ollama.** Runs larger models on your computer, or on another one you own.
+- **Ollama.** Runs larger local models on your computer, or on another one you own. It can also use cloud models.
 - **Claude.** Your own Claude subscription, through Anthropic's Claude Code.
 - **Codex.** Your own ChatGPT subscription, through OpenAI's Codex.
 - **Gemini.** Your own Google account, through Google's Antigravity.

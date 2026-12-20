@@ -1,6 +1,8 @@
 # Monday user guide
 
-Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app. Everything runs on your own computer.
+Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
+
+Recording and speech recognition run on your own computer. See [Privacy and your data](privacy-and-data.md) for what can leave it.
 
 - [Install Monday](install.md): build, install and first run.
 - [Record and review meetings](meetings.md): recording, import, speakers, search and export.
