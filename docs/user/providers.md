@@ -38,7 +38,7 @@ Then choose which Ollama model to use where you use it. For meeting notes, that 
 
 On a phone, enter the address of a computer on your network that runs Ollama, such as `http://192.168.1.10:11434`.
 
-Ollama on your own computer keeps your text on it. Ollama on another computer counts as sending your text away. Only Ollama on your own computer can write notes automatically.
+Ollama on your own computer keeps your text on it, with a local model. It can also run cloud models, which send your text to Ollama's servers. Use a local model, or turn off Ollama's cloud features, to keep your text on your computer. Ollama on another computer counts as sending your text away. Only Ollama on your own computer can write notes automatically.
 
 ## Claude, Codex and Gemini
 

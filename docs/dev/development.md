@@ -129,9 +129,10 @@ Tests that need real models, test audio or audio devices are ignored by default:
 
 ```sh
 # Models and test audio:
-MONDAY_TEST_MODELS=<data folder>/models \
-MONDAY_TEST_PAIR=<test data>/pair \
-MONDAY_TEST_CALLS=<test data> \
+# Replace the paths with your own.
+MONDAY_TEST_MODELS="$HOME/.local/share/Monday/models" \
+MONDAY_TEST_PAIR="$HOME/monday-test-data/pair" \
+MONDAY_TEST_CALLS="$HOME/monday-test-data" \
 cargo test --release -p monday-core --test with_models -- --ignored --test-threads 1
 
 # A microphone:

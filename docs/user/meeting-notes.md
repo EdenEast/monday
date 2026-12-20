@@ -8,7 +8,7 @@ Notes are off until you choose who writes them.
 
 Pick a provider in **Settings → Meeting notes**.
 
-- **Ollama** runs a language model on your computer. Install [Ollama](https://ollama.com) and pull a model first. When Ollama runs on this computer, nothing leaves it.
+- **Ollama** runs a language model on your computer. Install [Ollama](https://ollama.com) and pull a model first. When Ollama runs on this computer with a local model, nothing leaves it.
 - **Claude** uses your installed Claude Code (`claude`) and your own subscription.
 - **Codex** uses your installed Codex (`codex`) and your own subscription.
 
@@ -30,7 +30,9 @@ When the transcript would leave your computer, the button says where it goes ins
 
 Writing notes again replaces the notes Monday wrote. **My notes** are never changed.
 
-With Ollama on your own computer, Monday can also write notes as soon as each meeting is ready. Turn this on with **Write notes automatically**. It never sends a transcript away without a click.
+With Ollama on your own computer, Monday can also write notes as soon as each meeting is ready. Turn this on with **Write notes automatically**.
+
+Monday checks Ollama's address, not its model. If you pick an Ollama cloud model, automatic notes send each transcript to Ollama's servers. Use a local model, or turn off Ollama's cloud features, before you turn this on.
 
 ## Templates
 

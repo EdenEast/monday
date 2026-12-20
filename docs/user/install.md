@@ -78,13 +78,13 @@ See [Android](https://github.com/EdenEast/monday/blob/main/docs/dev/development.
 
 ## First run
 
-Monday opens a short setup guide. It helps you choose a voice model, check your microphone, and try dictation.
+Monday opens a short setup guide. It helps you choose a voice model and check your microphone. On a computer, you can also try dictation.
 
-1. Choose **Download now**, or **Download & open Monday** at the end. The default speech setup is about 1.1 GB.
+1. Choose **Download & open Monday** at the end. On a computer you can also choose **Download now** while you try dictation. The default speech setup is about 1.1 GB.
 2. Each file is checked against a pinned checksum. An interrupted download picks up where it stopped.
 3. On a computer, choose the output to record in **Settings → Recording**.
 
-You can also choose **Skip setup**, and download models later in **Settings → Models**. Monday cannot record until they are downloaded.
+You can also choose **Skip setup**, and download models later in **Settings → Models**. Monday cannot record until they are downloaded. If the models are still missing the next time Monday starts, it downloads the default speech model on its own.
 
 Model downloads are the only thing Monday downloads unless you ask for more.
 

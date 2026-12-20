@@ -11,6 +11,7 @@ Other network use happens only when you choose it:
 - **Claude, Codex or Gemini.** If you choose one, your text goes to Anthropic, OpenAI or Google, through your own account. See [Providers](providers.md) for which features can use each one.
 - **Gemini's copy.** Gemini also keeps a copy of each text on your computer. Monday cannot delete all of it.
 - **Ollama on another computer.** Your text goes to that computer.
+- **Ollama cloud models.** Even through Ollama on your own computer, a cloud model sends your text to Ollama's servers. Use a local model to keep it on your computer.
 - **A calendar subscription link.** Monday fetches the link over HTTPS.
 
 Monday tells you when words would leave your computer:

@@ -12,7 +12,8 @@ On Android, Monday records the phone's microphone only, for meetings in a room. 
 
 ## Record
 
-- Click **Record** to start and stop. On a computer you can also press `Ctrl+Alt+R` or use the tray menu.
+- Click **Record** to start. Click **Stop** in the recording strip to stop.
+- On a computer you can also use the tray menu, or `Ctrl+Alt+R`. The keys on this page are the Windows defaults. See [Shortcuts](shortcuts.md) for Linux.
 - Pause from the recording strip, or with `Ctrl+Alt+P` on a computer. Monday releases the microphone while paused, and the transcript shows how long the pause was.
 - On a computer, `Ctrl+Alt+M` marks a moment without switching windows.
 - The transcript appears live, about a second after each sentence ends.
