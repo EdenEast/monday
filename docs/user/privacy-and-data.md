@@ -52,3 +52,4 @@ On Android, everything is in the app's private storage.
 - Delete a meeting from its menu. This removes its transcript, notes and audio.
 - Delete models you no longer use in **Settings → Models**.
 - To remove everything, quit Monday and delete the data folder.
+- Copies outside the data folder stay. These include files you saved or exported, and notes in your Obsidian vault. Delete them yourself if you want them gone.

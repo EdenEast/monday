@@ -24,8 +24,8 @@ docs/
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
 - CMake, to build libopus, and for the `cleanup` and `transcribe` features, llama.cpp and transcribe.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
-- On Linux, the libraries in `flake.nix`: PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator, which are in the flake.
-- For the app: Node.js 22.12+ and [just](https://just.systems).
+- On Linux, the libraries in `flake.nix`: pkg-config, PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator, which are in the flake.
+- For the app: Node.js 22.12+ and [just](https://just.systems). The flake provides neither.
 
 On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`:
 
@@ -158,8 +158,8 @@ just android-install-release       # adb install the release-signed APK
 
 - The debug APK installs as a separate app, "Monday Debug" (`app.monday.debug`), next to the release app. It keeps its own meetings, settings and models.
 - It is signed with the shared debug keystore when `~/.config/monday/android-debug-keystore.properties` exists, or `MONDAY_DEBUG_KEYSTORE_PROPERTIES` points to one. Debug builds from any machine can then update each other. Without it, Gradle's per-machine debug key signs it.
-- On first launch the app asks for the microphone and notifications, then downloads the models (about 1 GB).
-- Import, **Save as…**, the export folder, dictation, Obsidian and the Claude and Codex providers are desktop only for now.
+- On first launch the app asks for the microphone and notifications, then offers to download the models (about 1.1 GB).
+- Import, **Save as…**, the export folder, the calendar, dictation, Obsidian, your own themes, and the Claude, Codex and Gemini providers are desktop only for now.
 
 `monday-cli` also runs on a device or emulator over `adb`:
 

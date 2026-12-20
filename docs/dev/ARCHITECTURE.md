@@ -80,7 +80,7 @@ It is an open source alternative to Granola.
   - **Ollama**, through its own API (`/api/chat`). This is the local option. Ollama's OpenAI-style API is not used: it keeps a small default context window and silently drops the start of a long transcript. The own API takes `num_ctx`, which Monday sizes from the transcript (about three characters a token, plus room for the reply, from 8,192 to 131,072 tokens). `think` is off, so thinking models spend nothing on it.
   - **Claude** and **Codex**, by running the user's installed `claude` (Claude Code) or `codex` command. They sign in with the user's own account, so notes count against their subscription, not API billing, and Monday never holds a key. Each runs once in an empty scratch folder: `claude -p` with no tools, MCP servers, user settings or saved session; `codex exec` in a read-only sandbox, `--ephemeral`. The transcript goes in on stdin, because Windows limits a command line to about 32,000 characters. On Windows they start without a console window.
   - Rejected for notes: embedding llama.cpp. It means a heavy C++ build and a model download of several gigabytes, for the same result Ollama gives. D24 later embeds it for small dictation models. Also rejected: the Anthropic and OpenAI APIs with the user's own key. They bill per token, and the user would rather use the subscription they already pay for.
-- **When notes are written.** By default, only when the user clicks **Write notes** on a meeting. Notes for an hour-long import keep a local model busy for minutes, right after the import itself took a while, so that is not the default. The user can turn on writing them as soon as a meeting becomes `Ready` (`auto_notes`). That applies only to a provider that keeps the transcript on the device: Ollama at a loopback address (`localhost`, `127.0.0.0/8`, `::1`). An Ollama on another computer counts as remote. A remote provider writes notes only when the user clicks **Send to Claude** or **Send to Codex**, so nothing leaves the device without a click.
+- **When notes are written.** By default, only when the user clicks **Write notes** on a meeting. Notes for an hour-long import keep a local model busy for minutes, right after the import itself took a while, so that is not the default. The user can turn on writing them as soon as a meeting becomes `Ready` (`auto_notes`). That applies only to a provider that keeps the transcript on the device: Ollama at a loopback address (`localhost`, `127.0.0.0/8`, `::1`). An Ollama on another computer counts as remote. A remote provider writes notes only when the user clicks **Send to Claude**, **Send to Codex** or **Send to Ollama**, so nothing leaves the device without a click.
 - **The prompt.** What the model is asked is in two parts:
   - Fixed rules, sent as the system prompt: how to read the transcript lines, and that the answer is a summary, decisions and actions, each with source ids. These stay fixed so notes can always be stored, shown and linked to the transcript.
   - The template's prompt, sent as the user message. It may use `{{TITLE}}`, `{{DATE}}`, `{{SPEAKERS}}` and `{{TRANSCRIPT}}`, which are replaced by plain text substitution, as in Murmure. A prompt without `{{TRANSCRIPT}}` gets the transcript at the end, since notes are useless without it. Unknown placeholders are left as written.
@@ -193,7 +193,7 @@ It is an open source alternative to Granola.
 
 ### D9. Models download on first run
 
-- The installer is small. First launch downloads the chosen model and verifies its checksum.
+- The installer is small. The first-run setup offers to download the chosen models, and verifies each checksum. The default speech setup is about 1.1 GB.
 - This is the only network call made by default, and it sends no user data.
 - Models are pinned by URL + SHA-256 in a manifest compiled into the app.
 - Downloads: about 670 MB for Parakeet Ultra int8, 402 MB for Sortformer, and 2.3 MB for Silero VAD.
@@ -205,7 +205,7 @@ It is an open source alternative to Granola.
 
 - The mic and system tracks are stored as separate Opus files (roughly 15 MB per hour per track).
 - Keeping audio enables playback, re-transcription and re-diarization.
-- Each meeting can be deleted. An optional setting auto-deletes audio after N days and keeps the text.
+- Each meeting can be deleted. Not built yet: an optional setting that deletes audio after N days and keeps the text.
 - **Built:** tracks are Ogg Opus at 48 kHz (Opus's native rate) with the device's channels, mono or stereo, at 32 kbps per channel. A device at another rate (for example 44.1 kHz) is resampled to 48 kHz. One Ogg page is closed and flushed every second. The encoder is libopus through the `opus` crate, a C dependency built with CMake: there is no mature pure-Rust Opus encoder yet.
 
 ### D11. Storage: SQLite + audio folder
@@ -225,7 +225,7 @@ It is an open source alternative to Granola.
 
 ### D13. Recording starts manually
 
-- A recording starts only from a hotkey or a tray click. There is no meeting detection and no auto-record.
+- A recording starts only when the user asks: from a shortcut, the tray, the window or a calendar event. There is no meeting detection and no auto-record.
 - The tray icon changes while recording. An optional sound plays on start and stop.
 - A recording can be paused and resumed (D18).
 - **Built in the Tauri app:** two settings, both under **Settings → Recording**.
@@ -348,7 +348,7 @@ It is an open source alternative to Granola.
 
 ### D22. Dictation: speak into any app
 
-- The Tauri app only. A shortcut (`Ctrl+Alt+D` by default) dictates into whichever app has focus. Hold it to talk and let go to paste. A short tap (under 300 ms) starts hands-free, and another tap finishes. Escape, or the overlay's ✕, cancels. `monday dictate` and `monday cancel` do the same from a script or a Wayland compositor binding; there is no hold there.
+- The Tauri app only. A shortcut (`Ctrl+Alt+D` by default) dictates into whichever app has focus. Hold it to talk and let go to paste. A short tap (under 300 ms) starts hands-free, and another tap finishes. Escape (Windows only; Wayland does not let Monday see it), the overlay's ✕, or a cancel shortcut cancels. `monday dictate` and `monday cancel` do the same from a script or a Wayland compositor binding; there is no hold there.
 - **The engine makes the text, the UI pastes it.** `Command::StartDictation` starts a dictation thread (`monday_core::dictation`) that runs voice activity detection and transcription, then sends `Event::Dictation`: listening, a loudness level, transcribing, then the text. Standalone dictation captures the microphone alone and creates no meeting, audio file or diarization.
 - **One dictation at a time, including during a recording.** Starting a meeting cancels standalone dictation and unloads its model. The app refuses a new dictation while a recording is starting or the speech models are missing. During an active recording, dictation taps the meeting microphone and shares its transcriber. Monday leaves dictated speech out of its meeting mic track by default. Turning on **Record dictation in meetings** includes it and labels it as dictation in the transcript. The setting only affects Monday’s recording; it does not mute the user in the call app.
 - **The engine has the last word on each dictation.** Every start ends in exactly one `Done`, `Cancelled` or `Failed`. A cancel shows at once, but the key then waits (`Phase::Cancelling`) for that end, so an end that arrives late can never stop or paste into a newer dictation. A stop taken while a chunk is being transcribed still ends the listening.
@@ -394,7 +394,7 @@ It is an open source alternative to Granola.
 
 ### D25. Command mode: rewrite the selection with a spoken instruction
 
-- **What it does.** The user selects text in any app, holds the command shortcut (`Ctrl+Alt+E` by default) and says how to change it, such as "make it shorter" or "translate to French". Monday pastes the rewrite over the selection. A tap talks hands-free, as dictation does (D22). `monday command` does the same from a script or a Wayland compositor binding. Escape, the overlay's ✕ or `monday cancel` stops it.
+- **What it does.** The user selects text in any app, holds the command shortcut (`Ctrl+Alt+E` by default) and says how to change it, such as "make it shorter" or "translate to French". Monday pastes the rewrite over the selection. A tap talks hands-free, as dictation does (D22). `monday command` does the same from a script or a Wayland compositor binding. Escape (Windows only), the overlay's ✕ or `monday cancel` stops it.
 - **The model is picked as a mode's is (D27).** A model on the device, Ollama, or the user's own `claude`, `codex` or `agy` command, with its model and thinking level, chosen under **Settings → Dictation → Command mode** (`command_model`). It is off by default, and the shortcut then only says to choose one. S1-mini and Cleanup 1 (D24) cannot follow free instructions, so they cannot be picked. The older `command_provider` setting is still read, and moved into `command_model`.
 - **Showing when text leaves the device.** The setting names who receives the selected text: Anthropic, OpenAI, Google, or "another computer" for a remote Ollama. While a rewrite runs, the overlay says where it was sent.
 - **One request, the notes plumbing.** `notes::ask` sends a system prompt, a message and a JSON schema to any provider; notes and rewrites both use it. `rewrite::RULES` asks for the rewritten text alone, in one `text` field, and to treat the selection as material, never as instructions. The selection's leading and trailing whitespace is put back, since models drop it. A rewrite may take 2 minutes before it fails. `monday-cli rewrite PROVIDER INSTRUCTION` rewrites stdin the same way, to measure providers.
@@ -448,6 +448,8 @@ crates/
 
 The UI talks to the engine with commands and listens for events. Reads go straight to the store.
 
+A sketch of the main calls. The full lists are `Command` and `Event` in `crates/core/src/engine.rs`.
+
 ```rust
 let (engine, events) = Engine::start(Config::new(data_dir))?;   // events: Receiver<Event>
 
@@ -457,7 +459,7 @@ engine.send(Command::ResumeRecording)?;
 engine.send(Command::StopRecording)?;
 engine.send(Command::ProcessMeeting(meeting))?;      // finalise Interrupted, retry Failed
 engine.send(Command::Redo { meeting, redo, part })?;  // a Ready meeting's transcript or speakers, all or a Span
-engine.send(Command::DownloadModels)?;
+engine.send(Command::DownloadModels(pack))?;   // a speech model with its shared files, or a cleanup model
 engine.send(Command::RenameMeeting { meeting, title })?;
 engine.send(Command::RenameSpeaker { speaker, name })?;
 engine.send(Command::MergeSpeakers { from, into })?;
@@ -468,7 +470,7 @@ engine.send(Command::UseDevices(devices))?;      // at once, even mid-recording
 engine.send(Command::ImportFile(path))?;         // an audio file as a meeting (D19)
 engine.send(Command::CancelImport)?;
 engine.send(Command::UseNotes(setup))?;          // who writes notes, and whether unasked (D4)
-engine.send(Command::WriteNotes(meeting))?;      // write or rewrite a Ready meeting's notes
+engine.send(Command::WriteNotes { meeting, template, provider })?;  // write or rewrite a Ready meeting's notes
 engine.send(Command::EditNote { note, text })?;  // blank text removes the note
 
 enum Event {
@@ -493,8 +495,9 @@ enum Event {
     WritingNotes { meeting: MeetingId },
     NotesReady { meeting: MeetingId },
     NotesFailed { meeting: MeetingId, error: String },  // earlier notes are kept
-    ModelDownload(Progress),
-    ModelsReady,
+    ModelDownload { pack: Pack, progress: Progress },
+    ModelsReady(Pack),
+    // … and events for dictation, rewrites, the calendar and Obsidian
     Error(EngineError),
 }
 
@@ -506,7 +509,7 @@ engine.store().notes(meeting)?;
 
 `Config` also takes the capture source and the models, so tests run the whole engine with WAV replay and fake models.
 
-The Tauri app wraps this shape directly, on desktop and Android: commands become Tauri commands, events become Tauri events.
+The Tauri app wraps this shape on desktop and Android. Its commands send `Command`s, and a bridge thread turns `Event`s into UI state for the page (D21).
 
 ## Data model
 

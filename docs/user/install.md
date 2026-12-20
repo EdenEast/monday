@@ -46,11 +46,11 @@ Linux support needs Wayland and PipeWire. X11 is not supported. There are no Lin
 
 ### What you need
 
-- Rust, CMake and Node.js, as on Windows.
-- PipeWire, ALSA, OpenSSL and clang.
-- For the app window: WebKitGTK 4.1, GTK 3, libsoup 3 and libayatana-appindicator.
+- Rust, CMake, Node.js and just, as on Windows.
+- pkg-config, PipeWire, ALSA, OpenSSL and clang.
+- For the app window: WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator.
 
-With Nix, the repository's flake provides all of these except Node.js. With [direnv](https://direnv.net), allow the folder once and the tools load whenever you enter it:
+With Nix, the repository's flake provides all of these except Node.js and just. With [direnv](https://direnv.net), allow the folder once and the tools load whenever you enter it:
 
 ```sh
 direnv allow        # or: nix develop
@@ -78,11 +78,17 @@ See [Android](https://github.com/EdenEast/monday/blob/main/docs/dev/development.
 
 ## First run
 
-1. Monday opens a short setup guide.
-2. It downloads the speech models, about 1.1 GB. This is the only thing it downloads unless you ask for more. Each file is checked against a pinned checksum. An interrupted download picks up where it stopped.
-3. Choose your microphone and the output to record in **Settings → Recording**.
+Monday opens a short setup guide. It helps you choose a voice model, check your microphone, and try dictation.
 
-Monday then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit.
+1. Choose **Download now**, or **Download & open Monday** at the end. The default speech setup is about 1.1 GB.
+2. Each file is checked against a pinned checksum. An interrupted download picks up where it stopped.
+3. On a computer, choose the output to record in **Settings → Recording**.
+
+You can also choose **Skip setup**, and download models later in **Settings → Models**. Monday cannot record until they are downloaded.
+
+Model downloads are the only thing Monday downloads unless you ask for more.
+
+On a computer, Monday then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit.
 
 ## Uninstall
 

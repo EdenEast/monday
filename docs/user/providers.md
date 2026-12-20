@@ -75,7 +75,7 @@ Claude, Codex and Gemini send your text to Anthropic, OpenAI or Google. Monday a
 
 - Settings name the company that gets your text.
 - A meeting's button says where its transcript goes, such as **Send to Claude**.
-- The dictation overlay says when a mode sends your words away.
+- The dictation overlay says when a mode sends your words away. If you turn the overlay off, check the mode in **Settings → Dictation** instead.
 
 Monday never sends a meeting away without a click.
 

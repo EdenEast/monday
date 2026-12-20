@@ -6,7 +6,7 @@ Every download is checked against a pinned checksum before it is used.
 
 ## Always needed
 
-These download on first run, about 1.1 GB in total:
+The setup guide offers these on first run. Together they are about 1.1 GB:
 
 - **Parakeet Ultra**, the default speech model.
 - **Sortformer**, which tells speakers apart.

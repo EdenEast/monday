@@ -251,7 +251,7 @@ The People area shows every meeting where a speaker was given a name. Names matc
 ### Settings
 
 - A large dialog: search and categories on the side surface, the chosen category's options on paper.
-- Groups: Personal (Appearance, Reading), Capture & notes (Recording, Dictation, Meeting notes), Connections (Calendar, Obsidian), Tools (Models, Words, Templates, Shortcuts, Storage).
+- Groups: Personal (Appearance, Reading), Capture & notes (Recording, Dictation, Meeting notes), Connections (Calendar, Obsidian), Tools (Models, Providers, Words, Templates, Shortcuts, Storage).
 - Search finds single options too, and says which ones matched under the category.
 - Options that follow each other share one card.
 - On a phone it fills the screen: the categories, then one category, with "Settings", Back, Escape or a swipe right to return.

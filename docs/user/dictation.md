@@ -6,6 +6,8 @@ Dictation runs on your computer. It is desktop only.
 
 ## Dictate
 
+The keys on this page are the Windows defaults. On Linux, use the keys you set up. See [Shortcuts](shortcuts.md#linux).
+
 - **Hold** `Ctrl+Alt+D` while you talk. Let go to paste.
 - **Tap** it to talk hands-free. Tap again to finish.
 - `Escape` cancels on Windows. On Linux, use your cancel shortcut. See [Shortcuts](shortcuts.md#linux).
@@ -54,7 +56,7 @@ Rewrite selected text by saying what you want.
 
 Undo in that app brings back the original.
 
-Choose what rewrites in **Settings → Dictation → Command mode**. It can be a Qwen model on this device, Ollama, Claude, Codex or Gemini. See [Providers](providers.md).
+Command mode is off until you choose what rewrites. Choose it in **Settings → Dictation → Command mode**. It can be a Qwen model on this device, Ollama, Claude, Codex or Gemini. See [Providers](providers.md).
 
 ## Words and snippets
 

@@ -12,9 +12,9 @@ On Android, Monday records the phone's microphone only, for meetings in a room. 
 
 ## Record
 
-- Press `Ctrl+Alt+R`, click **Record**, or use the tray menu to start and stop.
-- `Ctrl+Alt+P` pauses. Monday releases the microphone while paused, and the transcript shows how long the pause was.
-- `Ctrl+Alt+M` marks a moment, without switching windows.
+- Click **Record** to start and stop. On a computer you can also press `Ctrl+Alt+R` or use the tray menu.
+- Pause from the recording strip, or with `Ctrl+Alt+P` on a computer. Monday releases the microphone while paused, and the transcript shows how long the pause was.
+- On a computer, `Ctrl+Alt+M` marks a moment without switching windows.
 - The transcript appears live, about a second after each sentence ends.
 - While a meeting records, a strip at the top of every screen shows it, with Pause and Stop.
 
@@ -29,7 +29,7 @@ In **Settings → Recording** you can:
 
 ## After a meeting
 
-When you stop, Monday works out who spoke when on the computer audio. The meeting then shows as **Ready**.
+When you stop, Monday works out who spoke when. On a computer it does this for the computer audio. On Android it does this for the phone's microphone. The meeting then shows as **Ready**.
 
 ### Speakers
 
@@ -104,8 +104,8 @@ Search finds titles, transcripts and notes.
 Connect a calendar in **Settings → Calendar**. This is desktop only. It can be a local `.ics` file, or a subscription link that starts with `https://`.
 
 - The **Calendar** screen shows your events next to your recordings.
-- Choose **Start recording** on an event to record it with the event's title.
-- A finished recording with no title takes the name of the event it overlaps most. If two events overlap it about equally, it stays untitled.
+- On the day of an event, choose **Start recording** on it to record it with the event's title.
+- A finished recording with no title takes the name of the event it overlaps most. If two events with different titles overlap it about equally, it stays untitled.
 - Titles you type are never replaced.
 
 ## Share and export

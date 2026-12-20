@@ -21,7 +21,7 @@ Everything runs on your own computer. Your meetings never leave it unless you ch
 - Pause, resume, and mark moments.
 - Import recordings from a phone or voice recorder.
 - Name speakers, merge them, and fix lines by hand.
-- Play back from any line, at any speed.
+- Play back from any line, at adjustable speeds.
 - Search every transcript and note, with tags and filters.
 - A summary, decisions and action items, linked to the lines they came from. Written by Ollama, Claude or Codex.
 - Your own notes beside the transcript.
@@ -64,7 +64,7 @@ To build and start Monday without installing it, on Windows or Linux:
 just run
 ```
 
-On first run, Monday downloads its speech models, about 1.1 GB.
+On first run, the setup guide offers to download the speech models. The default setup is about 1.1 GB.
 
 See [Install Monday](docs/user/install.md) for Linux setup and more detail.
 

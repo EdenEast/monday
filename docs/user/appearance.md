@@ -16,7 +16,7 @@ A theme never changes these.
 - The buttons at the top corners hide the side panels.
 - Drag the right panel's edge to resize it. You can also focus the divider and use the arrow keys.
 - Move **Transcript** or **Speakers** to the other side by dragging its header, or with its **⋯** menu.
-- On a phone, swipe right for the meeting list and left for the transcript.
+- On a phone, swipe to move between the meeting list, the meeting and the side panel, one at a time.
 
 ## Themes
 
@@ -29,6 +29,8 @@ A theme never changes these.
 - Your own themes are always in the list.
 
 ### Make your own theme
+
+Your own themes and CSS snippets are desktop only.
 
 Themes work as they do in Obsidian. Each theme is a folder with a `theme.css` file.
 
@@ -59,4 +61,4 @@ To change a variable in a snippet, set it under `.theme-light, .theme-dark`. A r
 
 ### If your CSS hides something
 
-Choose **Reset appearance** in the tray menu, or run `monday reset-appearance`. This works whether or not Monday is open. It turns your CSS off and keeps your files.
+On a computer, choose **Reset appearance** in the tray menu, or run `monday reset-appearance`. This works whether or not Monday is open. It turns your CSS off and keeps your files.

@@ -8,7 +8,7 @@ Notes are off until you choose who writes them.
 
 Pick a provider in **Settings → Meeting notes**.
 
-- **Ollama** runs a language model on your computer. Install [Ollama](https://ollama.com) and pull a model first. Nothing leaves your computer.
+- **Ollama** runs a language model on your computer. Install [Ollama](https://ollama.com) and pull a model first. When Ollama runs on this computer, nothing leaves it.
 - **Claude** uses your installed Claude Code (`claude`) and your own subscription.
 - **Codex** uses your installed Codex (`codex`) and your own subscription.
 
@@ -23,8 +23,8 @@ Gemini is not offered for meeting notes yet. It is available in [dictation modes
 ## Write notes
 
 1. Open a finished meeting.
-2. In its notes panel, check the provider and template. They start as your defaults, and you can pick others for this meeting.
-3. Choose **Write notes**.
+2. In its notes panel, check the provider and template. They start as your defaults, and you can pick others for this meeting. If the meeting already has notes, the template starts as the one that wrote them.
+3. Choose **Write notes**. If the meeting already has notes, the button says **Rewrite notes**.
 
 When the transcript would leave your computer, the button says where it goes instead, such as **Send to Claude**. This includes **Send to Ollama** when Ollama runs on another computer.
 
