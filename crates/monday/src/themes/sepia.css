@@ -1,0 +1,50 @@
+/* Sepia. Old book pages, with a teal accent. */
+.theme-light {
+  --background-primary: #f8f1e3;
+  --background-secondary: #f0e7d5;
+  --background-modifier-hover: #e8dcc5;
+  --background-modifier-active-hover: #dfe5da;
+  --background-modifier-border: #cdbfa6;
+  --background-modifier-border-hover: #847866;
+  --text-normal: #2a2118;
+  --text-muted: #5f5447;
+  --text-faint: #7e7366;
+  --text-accent: #1d5f6b;
+  --interactive-accent: #1d5f6b;
+  --interactive-accent-hover: #2a7583;
+  --text-on-accent: #ffffff;
+  --text-success: #2b6142;
+  --text-warning: #855608;
+  --recording: #ae2f1b;
+  --speaker-1: #4f5e00;
+  --speaker-2: #8a4b12;
+  --speaker-3: #634596;
+  --speaker-4: #a3243f;
+  --speaker-5: #1f4f8a;
+  --speaker-6: #2d6a3e;
+}
+
+.theme-dark {
+  --background-primary: #231d17;
+  --background-secondary: #1d1813;
+  --background-modifier-hover: #312b24;
+  --background-modifier-active-hover: #2b3230;
+  --background-modifier-border: #40372c;
+  --background-modifier-border-hover: #746a5c;
+  --text-normal: #eee2cc;
+  --text-muted: #b3a58e;
+  --text-faint: #968a76;
+  --text-accent: #7cc7cf;
+  --interactive-accent: #7cc7cf;
+  --interactive-accent-hover: #98d6dd;
+  --text-on-accent: #181715;
+  --text-success: #8cc9a4;
+  --text-warning: #edbd68;
+  --recording: #f07d65;
+  --speaker-1: #c5dc6c;
+  --speaker-2: #e5b47c;
+  --speaker-3: #c3a8ef;
+  --speaker-4: #e59ab4;
+  --speaker-5: #9fc3f0;
+  --speaker-6: #96d4a3;
+}

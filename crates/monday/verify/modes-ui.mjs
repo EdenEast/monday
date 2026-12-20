@@ -53,6 +53,7 @@ const harness = (id, name, company, program, kind, models, hasThinking) => ({ id
 window.modesTest = { calls, patch, overview: () => overview, everyday: (more) => dictation({ modes: overview.settings.dictation.modes.map((i) => i.everyday ? info({ ...i.mode, ...more }) : i) }), signedIn: () => { gemini = 'ready'; } };
 export const api = new Proxy({
   overview: async () => overview,
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => ({ everyone: [], similar: [], unnamed: 0, unnamedMeetings: [] }),
   calendarEvents: async () => ({ events: [], updatedAt: null, error: null, eventMeetings: {}, eventNotes: {} }),
   openApps: async () => ['Slack.exe', 'OUTLOOK.EXE', 'notepad.exe'],
@@ -352,13 +353,14 @@ try {
   await overlay.addInitScript(() => {
     const handlers = new Map();
     let next = 1;
-    window.overlayTest = { calls: [], emit: (event, payload) => { for (const [id, name] of handlers) if (name === event) window[`_${id}`]({ event, id, payload }); } };
+    window.overlayTest = { calls: [], css: { themes: [], snippets: [] }, emit: (event, payload) => { for (const [id, name] of handlers) if (name === event) window[`_${id}`]({ event, id, payload }); } };
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     window.__TAURI_INTERNALS__ = {
       transformCallback: (callback) => { const id = next++; window[`_${id}`] = callback; return id; },
       invoke: async (command, args) => {
         if (command === "plugin:event|listen") { handlers.set(args.handler, args.event); return args.handler; }
         if (command === "overlay") return null;
+        if (command === "user_css") return structuredClone(window.overlayTest.css);
         if (!command.startsWith("plugin:")) window.overlayTest.calls.push([command, args]);
       },
     };
@@ -427,8 +429,42 @@ try {
   await overlay.getByText("Pasted as you said it · 12 words").waitFor();
   await inside("as-heard");
 
+  // Each pill has the look chosen in the main window by then: the theme, the accent colour and the person's CSS.
+  const look = () => overlay.evaluate(() => {
+    const of = (selector) => getComputedStyle(document.querySelector(selector));
+    return { pill: of(".pill").backgroundColor, text: of(".pill").color, bars: of(".bars i").backgroundColor, page: [of("html").backgroundColor, of("body").backgroundColor, of("body").backgroundImage] };
+  });
+  const choose = (appearance, css = { themes: [], snippets: [] }) => overlay.evaluate(([chosen, files]) => {
+    localStorage.setItem("monday.appearance.v3", JSON.stringify(chosen));
+    window.overlayTest.css = files;
+  }, [appearance, css]);
+  const clear = ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "none"];
+  for (const [mode, theme, pill, text] of [
+    ["light", "Default", "rgb(255, 255, 255)", "rgb(40, 40, 40)"],
+    ["dark", "Nightfox", "rgb(25, 35, 48)", "rgb(205, 206, 207)"],
+    ["light", "Expresso", "rgb(246, 241, 231)", "rgb(44, 37, 29)"],
+  ]) {
+    await choose({ mode, theme });
+    await show(listening);
+    const { bars, ...rest } = await look();
+    assert.deepEqual(rest, { pill, text, page: clear }, `The overlay has ${theme}`);
+    await inside(`${theme}-${mode}`);
+  }
+  await show(listening, { choices }, 480);
+  await inside("list-Expresso");
+  // The person's own theme may colour the page, and the window around the pill still stays clear.
+  await choose({ mode: "dark", theme: "Mine", accent: "#ffd000", snippets: ["ink"] }, {
+    themes: [{ name: "Mine", author: null, css: ".theme-dark { --background-primary: rgb(1, 40, 3); } body { background: red; }" }],
+    snippets: [{ name: "ink", css: ".theme-dark { --text-normal: rgb(200, 255, 200); }" }],
+  });
+  await show(listening);
+  await overlay.waitForFunction(() => getComputedStyle(document.querySelector(".pill")).backgroundColor === "rgb(1, 40, 3)");
+  const mine = await look();
+  assert.deepEqual([mine.text, mine.page], ["rgb(200, 255, 200)", clear]);
+  assert.notEqual(mine.bars, "rgb(182, 160, 255)", "The accent colour reaches the overlay");
+
   assert.deepEqual(errors, []);
-  console.log("Modes UI passed: list, adding, moving an app, style, models, providers not ready, instructions, deleting, writing again, settings, the setup guide with a provider, narrow widths, and the overlay with its list.");
+  console.log("Modes UI passed: list, adding, moving an app, style, models, providers not ready, instructions, deleting, writing again, settings, the setup guide with a provider, narrow widths, and the overlay with its list and the theme.");
 } finally {
   await browser?.close();
   await server.close();

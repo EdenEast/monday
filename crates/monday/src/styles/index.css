@@ -1,4 +1,6 @@
-/* The app's styles, in cascade order. Later files may override earlier ones. */
+/* The app's styles, in cascade order. Later files may override earlier ones.
+   Default is in a layer, so that a theme wins even where it only names `body`. */
+@import "../themes/default.css" layer(default);
 @import "./tokens.css";
 @import "./base.css";
 @import "./shell.css";
@@ -10,6 +12,7 @@
 @import "./dialogs.css";
 @import "./welcome.css";
 @import "./settings.css";
+@import "./themes.css";
 @import "./calendar.css";
 @import "./dictation.css";
 @import "./import.css";

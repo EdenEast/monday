@@ -10,11 +10,17 @@ import "@fontsource/opendyslexic/700.css";
 import "./styles/index.css";
 import { App } from "./App";
 import { applyReadingPrefs, loadReadingPrefs } from "./reading";
-import { applyTheme, loadAppearancePrefs, resolveActiveScheme } from "./theme";
+import { applyAppearance, loadAppearancePrefs, ownLook, resolveActiveScheme, saveAppearancePrefs } from "./theme";
 
-// Apply V13 colour scheme, speaker-name colour state, and reading typography before the first paint.
+// `monday reset-appearance` started the app. A reload should not reset it again.
+if (new URLSearchParams(location.search).has("reset-appearance")) {
+  saveAppearancePrefs({ ...loadAppearancePrefs(), ...ownLook });
+  history.replaceState(null, "", location.pathname);
+}
+
+// Apply the appearance and reading typography before the first paint. The person's own CSS follows once it is read.
 const initialAppearance = loadAppearancePrefs();
-applyTheme(resolveActiveScheme(initialAppearance), initialAppearance.colourSpeakerNames);
+applyAppearance(initialAppearance, resolveActiveScheme(initialAppearance), null);
 applyReadingPrefs(loadReadingPrefs());
 
 const root = document.getElementById("root");

@@ -2,16 +2,18 @@
 // never takes focus. Rust shows and hides the window; this page only says
 // what the latest `pill` event holds. ✕ stops and pastes nothing. The mode's
 // name opens the list of dictation modes, which grows away from the edge of
-// the screen the overlay is at.
+// the screen the overlay is at. It has the look chosen in the main window.
 import "@fontsource-variable/inter";
 import "./styles/overlay.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AudioLines, Bookmark, Check, ChevronDown, Clipboard, Cloud, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
-import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { ModeChoice, OverlayMode, OverlayView, Pasted, Pill } from "./bindings";
 import { appName, clock, keyLabel, sentTo } from "./text";
+import { applyAppearance, loadAppearancePrefs, resolveActiveScheme } from "./theme";
+import { readUserCss, useUserCss } from "./themes";
 
 const BARS = 7;
 /** Each bar's share of the level, so they do not move as one. */
@@ -55,6 +57,16 @@ function Overlay() {
       for (const stop of stopListeners) stop();
     };
   }, []);
+
+  // Both windows share the saved appearance. Reading it again with each pill,
+  // before the paint, keeps up with a change made while the overlay was hidden.
+  const userCss = useUserCss();
+  useLayoutEffect(() => {
+    const appearance = loadAppearancePrefs();
+    applyAppearance(appearance, resolveActiveScheme(appearance), userCss);
+  }, [view, userCss]);
+  // Without the person's files the pill still works, in a look of Monday's.
+  useEffect(() => { readUserCss().catch(() => {}); }, [view]);
 
   if (view === null) return null;
   return (

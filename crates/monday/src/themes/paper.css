@@ -1,0 +1,50 @@
+/* Paper. Warm paper by day and warm charcoal by night, with an ink-blue accent. */
+.theme-light {
+  --background-primary: #fdfcf9;
+  --background-secondary: #f2f0ea;
+  --background-modifier-hover: #ebe8e0;
+  --background-modifier-active-hover: #e3e8f0;
+  --background-modifier-border: #c9c4b8;
+  --background-modifier-border-hover: #8a857a;
+  --text-normal: #1b1a17;
+  --text-muted: #5b574e;
+  --text-faint: #7a766c;
+  --text-accent: #2b4c7e;
+  --interactive-accent: #2b4c7e;
+  --interactive-accent-hover: #3a6099;
+  --text-on-accent: #ffffff;
+  --text-success: #2b6142;
+  --text-warning: #855608;
+  --recording: #b8321f;
+  --speaker-1: #4f5e00;
+  --speaker-2: #8a4b12;
+  --speaker-3: #634596;
+  --speaker-4: #a3243f;
+  --speaker-5: #185e58;
+  --speaker-6: #2d6a3e;
+}
+
+.theme-dark {
+  --background-primary: #1f1e1b;
+  --background-secondary: #1a1917;
+  --background-modifier-hover: #2c2a26;
+  --background-modifier-active-hover: #26303f;
+  --background-modifier-border: #3d3a34;
+  --background-modifier-border-hover: #77736a;
+  --text-normal: #ece8df;
+  --text-muted: #aaa69a;
+  --text-faint: #8f8a7e;
+  --text-accent: #9db7e0;
+  --interactive-accent: #9db7e0;
+  --interactive-accent-hover: #b4c9ea;
+  --text-on-accent: #181715;
+  --text-success: #8cc9a4;
+  --text-warning: #edbd68;
+  --recording: #f07d65;
+  --speaker-1: #c5dc6c;
+  --speaker-2: #e5b47c;
+  --speaker-3: #c3a8ef;
+  --speaker-4: #e59ab4;
+  --speaker-5: #7fd1c8;
+  --speaker-6: #96d4a3;
+}

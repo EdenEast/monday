@@ -1,0 +1,50 @@
+/* Expresso. Cream and espresso, with a terracotta accent. */
+.theme-light {
+  --background-primary: #f6f1e7;
+  --background-secondary: #efe8da;
+  --background-modifier-hover: #e2d8c9;
+  --background-modifier-active-hover: #e7d3c6;
+  --background-modifier-border: #d9cebd;
+  --background-modifier-border-hover: #8c8072;
+  --text-normal: #2c251d;
+  --text-muted: #665b4e;
+  --text-faint: #6f6253;
+  --text-accent: #93462c;
+  --interactive-accent: #a04c30;
+  --interactive-accent-hover: #ab6149;
+  --text-on-accent: #ffffff;
+  --text-success: #47624f;
+  --text-warning: #745721;
+  --recording: #974338;
+  --speaker-1: #47624f;
+  --speaker-2: #93462c;
+  --speaker-3: #435e7e;
+  --speaker-4: #6c537f;
+  --speaker-5: #864a60;
+  --speaker-6: #745721;
+}
+
+.theme-dark {
+  --background-primary: #201d1a;
+  --background-secondary: #12100e;
+  --background-modifier-hover: #25211c;
+  --background-modifier-active-hover: #342721;
+  --background-modifier-border: #363029;
+  --background-modifier-border-hover: #73685b;
+  --text-normal: #ebe2d3;
+  --text-muted: #a89d8e;
+  --text-faint: #8d8274;
+  --text-accent: #da7e5c;
+  --interactive-accent: #d97b59;
+  --interactive-accent-hover: #de8b6d;
+  --text-on-accent: #111111;
+  --text-success: #8aae93;
+  --text-warning: #d2ae65;
+  --recording: #da8273;
+  --speaker-1: #8aae93;
+  --speaker-2: #da7e5c;
+  --speaker-3: #92a8c3;
+  --speaker-4: #b29bc2;
+  --speaker-5: #cd96a8;
+  --speaker-6: #d2ae65;
+}

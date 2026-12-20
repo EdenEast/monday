@@ -40,6 +40,7 @@ mod shell;
 #[cfg(desktop)]
 mod single_instance;
 mod state;
+mod themes;
 #[cfg(desktop)]
 mod tray;
 mod views;
@@ -49,7 +50,7 @@ use std::path::PathBuf;
 
 use monday_core::data_dir::DataDir;
 use tauri::webview::WebviewWindowBuilder;
-use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use shell::Shell;
@@ -97,6 +98,7 @@ pub fn run() {
                     Some("change-mode") => shell.change_mode(),
                     Some("cancel") => shell.cancel_dictation(),
                     Some("paste-last") => shell.paste_last(),
+                    Some("reset-appearance") => shell.reset_appearance(),
                     Some("--welcome") => shell.open_welcome(WelcomeLaunch::Force),
                     Some("--welcome-preview") => shell.open_welcome(WelcomeLaunch::Preview),
                     _ => shell.show_window(),
@@ -195,6 +197,9 @@ pub fn run() {
             commands::find_heard,
             commands::refix_meeting,
             commands::overlay,
+            commands::user_css,
+            commands::copy_theme,
+            commands::open_css_folder,
         ])
         .setup(move |app| {
             if let Err(error) = start(app, test_folder) {
@@ -274,13 +279,17 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
         Ok(path) => log::info!("logging to {}", path.display()),
         Err(error) => log::warn!("could not open log file: {error}"),
     }
-    let window = app
+    let mut window = app
         .config()
         .app
         .windows
         .first()
         .ok_or("no window is configured")?
         .clone();
+    // The page keeps the appearance, and resets it before it first shows.
+    if std::env::args().nth(1).as_deref() == Some("reset-appearance") {
+        window.url = WebviewUrl::App("index.html?reset-appearance".into());
+    }
     let shell = Shell::start(app.handle(), &DataDir::new(root), welcome_launch_from_env())?;
     app.manage(shell);
     #[cfg(target_os = "linux")]

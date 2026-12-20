@@ -1,0 +1,50 @@
+/* Rosé Pine. Muted rose and pine: Dawn in light, the main palette in dark. */
+.theme-light {
+  --background-primary: #faf4ed;
+  --background-secondary: #fffaf3;
+  --background-modifier-hover: #f2e9e1;
+  --background-modifier-active-hover: #eee1e6;
+  --background-modifier-border: #dfdad9;
+  --background-modifier-border-hover: #8f8a9b;
+  --text-normal: #575279;
+  --text-muted: #636079;
+  --text-faint: #8f8a9b;
+  --text-accent: #6b5a7d;
+  --interactive-accent: #826e98;
+  --interactive-accent-hover: #7f6999;
+  --text-on-accent: #ffffff;
+  --text-success: #286983;
+  --text-warning: #83581d;
+  --recording: #904f62;
+  --speaker-1: #286983;
+  --speaker-2: #83581d;
+  --speaker-3: #3c686f;
+  --speaker-4: #8a5351;
+  --speaker-5: #904f62;
+  --speaker-6: #636079;
+}
+
+.theme-dark {
+  --background-primary: #191724;
+  --background-secondary: #1f1d2e;
+  --background-modifier-hover: #26233a;
+  --background-modifier-active-hover: #332d49;
+  --background-modifier-border: #403d52;
+  --background-modifier-border-hover: #6e6a86;
+  --text-normal: #e0def4;
+  --text-muted: #9b98b3;
+  --text-faint: #6e6a86;
+  --text-accent: #c4a7e7;
+  --interactive-accent: #c4a7e7;
+  --interactive-accent-hover: #d3bcee;
+  --text-on-accent: #191724;
+  --text-success: #9ccfd8;
+  --text-warning: #f6c177;
+  --recording: #eb7294;
+  --speaker-1: #9ccfd8;
+  --speaker-2: #f6c177;
+  --speaker-3: #73a0b3;
+  --speaker-4: #ebbcba;
+  --speaker-5: #eb7294;
+  --speaker-6: #9b98b3;
+}

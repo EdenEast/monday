@@ -1,0 +1,50 @@
+/* Sage. Soft greens. The dark version has a lime accent. */
+.theme-light {
+  --background-primary: #fafbf7;
+  --background-secondary: #eff2eb;
+  --background-modifier-hover: #e3e8df;
+  --background-modifier-active-hover: #dfeae1;
+  --background-modifier-border: #c2cbbf;
+  --background-modifier-border-hover: #7a8279;
+  --text-normal: #18201b;
+  --text-muted: #4f5a52;
+  --text-faint: #717a73;
+  --text-accent: #2b5c48;
+  --interactive-accent: #2b5c48;
+  --interactive-accent-hover: #3a7560;
+  --text-on-accent: #ffffff;
+  --text-success: #386d05;
+  --text-warning: #855608;
+  --recording: #b8321f;
+  --speaker-1: #1f5575;
+  --speaker-2: #8a4b12;
+  --speaker-3: #634596;
+  --speaker-4: #a3243f;
+  --speaker-5: #6b5d00;
+  --speaker-6: #7d3a72;
+}
+
+.theme-dark {
+  --background-primary: #1b211e;
+  --background-secondary: #171c19;
+  --background-modifier-hover: #292f2c;
+  --background-modifier-active-hover: #2a3527;
+  --background-modifier-border: #36403a;
+  --background-modifier-border-hover: #666f69;
+  --text-normal: #e6ece4;
+  --text-muted: #a7b1a8;
+  --text-faint: #8b948c;
+  --text-accent: #d4ec7a;
+  --interactive-accent: #d4ec7a;
+  --interactive-accent-hover: #e0f39a;
+  --text-on-accent: #181715;
+  --text-success: #8cc9a4;
+  --text-warning: #edbd68;
+  --recording: #f07d65;
+  --speaker-1: #9fc3f0;
+  --speaker-2: #e5b47c;
+  --speaker-3: #c3a8ef;
+  --speaker-4: #e59ab4;
+  --speaker-5: #7fd1c8;
+  --speaker-6: #e8a0e0;
+}

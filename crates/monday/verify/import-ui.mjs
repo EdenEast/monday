@@ -31,6 +31,7 @@ window.importTest = {
   task(state) { patch({ import: { name: 'Standup.m4a', state } }); }
 };
 export const api = {
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,

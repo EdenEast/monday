@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Themes prototype</title>
+<style>
+/* The Default theme. Public names follow Obsidian's where one exists; the speaker colours are Monday's own.
+   Values are copied from crates/monday/src/styles/tokens.css. */
+.theme-light {
+  --background-primary:#fff; --background-secondary:#f6f6f6; --background-modifier-hover:#eaeaea; --background-modifier-border:#e3e3e3; --background-modifier-active-hover:#eee9fc;
+  --text-normal:#282828; --text-muted:#666; --text-accent:#6842c7;
+  --interactive-accent:#7149cb; --interactive-accent-hover:#8158dc; --text-on-accent:#fff;
+  --speaker-1:#4f5e00; --speaker-2:#8a4b12; --speaker-3:#1f5575; --speaker-4:#99246b;
+}
+.theme-dark {
+  --background-primary:#1e1e1e; --background-secondary:#262626; --background-modifier-hover:#333; --background-modifier-border:#373737; --background-modifier-active-hover:#383246;
+  --text-normal:#e0e0e0; --text-muted:#aaa; --text-accent:#b6a0ff;
+  --interactive-accent:#7149cb; --interactive-accent-hover:#8158dc; --text-on-accent:#fff;
+  --speaker-1:#c5dc6c; --speaker-2:#e5b47c; --speaker-3:#8fc4f0; --speaker-4:#f0a0cf;
+}
+/* Monday's short internal names read from the public ones. */
+body {
+  --font-interface:"Inter Variable",Inter,"Segoe UI",system-ui,sans-serif; --radius-control:6px; --note-width:800px;
+  --bg2:var(--background-primary); --side:var(--background-secondary); --sunk:var(--background-modifier-hover); --ln:var(--background-modifier-border);
+  --acs:var(--background-modifier-active-hover); --t:var(--text-normal); --t2:var(--text-muted); --ac:var(--text-accent); --btnp:var(--interactive-accent); --rc:var(--radius-control);
+  --ctl:color-mix(in srgb,var(--t2) 70%,var(--bg2));
+}
+* { box-sizing:border-box; }
+body { margin:0; font:14px/1.5 "Inter Variable",Inter,"Segoe UI",system-ui,sans-serif; }
+h1,h2,h3,h4,p,ul { margin:0; padding:0; } ul { list-style:none; }
+button,input,select,textarea { font:inherit; color:inherit; } button { cursor:pointer; } button:disabled { cursor:default; opacity:.65; }
+[hidden] { display:none !important; }
+svg { flex:none; }
+.sp { flex:1; }
+
+/* The frame around the prototype. Not part of the product. */
+.proto { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; margin-bottom:12px; }
+.pseg { display:inline-flex; flex-wrap:wrap; gap:4px; }
+.pseg button { padding:6px 12px; border-radius:7px; border:1px solid var(--border,#8885); background:none; font-size:13px; color:var(--foreground,inherit); }
+.pseg button[aria-pressed=true] { border-color:var(--foreground,currentColor); font-weight:650; }
+
+.window { position:relative; height:660px; overflow:hidden; border:1px solid var(--ln); border-radius:10px; background:var(--bg2); color:var(--t); font-family:var(--font-interface); container:app / inline-size; }
+.theme-dark :is(.window,.editor) { color-scheme:dark; } .theme-light :is(.window,.editor) { color-scheme:light; }
+.window.phone { width:390px; max-width:100%; margin-inline:auto; height:760px; }
+.window :focus-visible,.disk :focus-visible { outline:2px solid var(--ac); outline-offset:1px; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px; padding:0 12px; border-radius:var(--rc); border:1px solid var(--ln); background:var(--bg2); font-weight:500; white-space:nowrap; }
+.btn:hover { background:var(--sunk); }
+.btn.primary { background:var(--btnp); border-color:transparent; color:var(--text-on-accent); }
+.btn.primary:hover { background:var(--interactive-accent-hover); }
+.btn.ghost { background:none; border-color:transparent; color:var(--t2); }
+.btn.ghost:hover { background:var(--sunk); color:var(--t); }
+.icon-btn { width:34px; height:34px; padding:0; display:grid; place-items:center; border:0; border-radius:var(--rc); background:none; color:var(--t2); flex:none; }
+.icon-btn:hover { background:var(--sunk); color:var(--t); }
+
+/* ---------- the app ---------- */
+.shell { display:grid; grid-template-columns:48px 210px minmax(0,1fr) 260px; height:100%; }
+.ribbon { display:flex; flex-direction:column; align-items:center; gap:5px; padding:6px 4px 10px; background:color-mix(in srgb,var(--side) 80%,var(--ln)); border-right:1px solid var(--ln); }
+.ribbon .on { background:var(--acs); color:var(--ac); }
+.library,.transcript { background:var(--side); border-right:1px solid var(--ln); overflow:auto; scrollbar-width:thin; }
+.transcript { border:0; border-left:1px solid var(--ln); }
+.side-head { display:flex; align-items:center; height:46px; padding:0 14px; font-weight:600; font-size:15px; }
+.day { padding:12px 18px 4px; font-size:12px; font-weight:600; color:var(--t2); }
+.meeting { margin:0 8px 2px; padding:7px 10px; border-radius:var(--rc); }
+.meeting b { display:block; font-weight:500; } .meeting small { font-size:12px; color:var(--t2); }
+.meeting.on { background:var(--acs); } .meeting.on b { color:var(--ac); }
+.main { overflow:auto; scrollbar-width:thin; }
+.note-doc { max-width:var(--note-width); margin:0 auto; padding:30px 28px; }
+.note-title { font-size:28px; line-height:1.2; font-weight:600; letter-spacing:-.02em; }
+.note-meta { margin:8px 0 20px; color:var(--t2); } .note-meta span { color:var(--ac); }
+.note-doc h2 { margin:20px 0 6px; font-size:18px; font-weight:600; }
+.note-doc p,.note-doc li { font-size:15.5px; line-height:1.65; } .note-doc ul { list-style:disc; padding-left:20px; }
+.note-doc .note-meta { font-size:13px; }
+/* The Reading settings win over a theme. */
+.note-doc :is(p,li),.line p { font-family:"Inter Variable",Inter,"Segoe UI",system-ui,sans-serif; }
+.who { font-weight:600; }
+.s1 { --who:var(--speaker-1); } .s2 { --who:var(--speaker-2); } .s3 { --who:var(--speaker-3); } .s4 { --who:var(--speaker-4); }
+[data-speakers=true] .who { color:var(--who); }
+.line { margin:0 8px 4px; padding:10px 12px; border-radius:var(--rc); } .line p { margin-top:3px; line-height:1.6; }
+.line.playing { background:var(--acs); box-shadow:inset 3px 0 var(--ac); }
+.line-head { display:flex; justify-content:space-between; font-size:13px; } .line-time { font-size:12px; color:var(--t2); font-variant-numeric:tabular-nums; }
+
+/* ---------- Settings ---------- */
+.backdrop { position:absolute; inset:0; background:rgba(0,0,0,.42); }
+.dialog { position:absolute; inset:22px; max-width:1060px; margin:auto; display:grid; grid-template-columns:186px minmax(0,1fr); grid-template-rows:minmax(0,1fr); overflow:hidden; border:1px solid var(--ln); border-radius:12px; background:var(--bg2); box-shadow:0 8px 28px rgba(0,0,0,.35); }
+.dialog.browse { display:flex; flex-direction:column; }
+.dnav { padding:14px 10px; background:var(--side); border-right:1px solid var(--ln); overflow:auto; scrollbar-width:thin; }
+.dnav h2 { padding:0 8px 6px; font-size:15px; font-weight:600; }
+.dnav span { display:block; padding:12px 8px 3px; font-size:12px; font-weight:600; color:var(--t2); }
+.dnav p { padding:6px 8px; border-radius:var(--rc); } .dnav p.on { background:var(--sunk); font-weight:600; }
+.dpage { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.dhead { display:flex; align-items:center; gap:8px; min-height:46px; padding:6px 10px 6px 16px; border-bottom:1px solid var(--ln); font-size:13px; color:var(--t2); }
+.dbody { flex:1; min-height:0; overflow:auto; padding:26px 28px 36px; scrollbar-width:thin; }
+.dbody > * { max-width:760px; margin-inline:auto; }
+.dbody h3 { font-size:25px; line-height:1.2; font-weight:600; padding-bottom:16px; }
+.group { display:flex; align-items:center; gap:2px; margin:24px 0 8px; } .group h4 { flex:1; font-size:18px; font-weight:600; }
+.field { display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px; padding:13px 16px; background:var(--side); border-radius:12px; }
+.field:has(+ .field) { border-bottom-left-radius:0; border-bottom-right-radius:0; }
+.field + .field { border-top:1px solid var(--ln); border-top-left-radius:0; border-top-right-radius:0; }
+.field > div:first-child { flex:1 1 180px; min-width:0; }
+.field strong { display:block; font-weight:600; } .field small { display:block; margin-top:2px; font-size:13px; color:var(--t2); }
+.ctl { display:flex; align-items:center; gap:8px; }
+.seg { display:inline-flex; padding:3px; gap:2px; border-radius:9px; background:var(--sunk); border:1px solid var(--ln); }
+.seg button { padding:5px 10px; border-radius:7px; border:1px solid transparent; background:none; font-size:13px; color:var(--t2); white-space:nowrap; }
+.seg button[aria-pressed=true] { background:var(--bg2); color:var(--ac); border-color:var(--ac); font-weight:600; }
+select,.search { height:34px; padding:0 10px; border:1px solid var(--ln); border-radius:var(--rc); background:var(--bg2); color:var(--t); }
+select { min-width:140px; }
+.search { flex:1 1 160px; min-width:0; background:var(--sunk); } .search::placeholder { color:var(--t2); }
+input[type=color] { width:42px; height:34px; padding:3px; border:1px solid var(--ctl); border-radius:var(--rc); background:var(--bg2); cursor:pointer; }
+.toggle { position:relative; width:40px; height:24px; padding:0; border:0; border-radius:12px; background:var(--ctl); flex:none; }
+.toggle::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff; transition:transform .12s; }
+.toggle[aria-checked=true] { background:var(--btnp); } .toggle[aria-checked=true]::after { transform:translateX(16px); background:var(--text-on-accent); }
+.say { margin-top:10px; padding:10px 14px; border:1px solid var(--ctl); border-radius:var(--rc); font-size:13.5px; }
+.hint { margin-top:10px; padding-inline:2px; font-size:13px; color:var(--t2); }
+code { font:12.5px/1.5 ui-monospace,Consolas,monospace; }
+
+/* ---------- the theme browser ---------- */
+.dbody > .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(188px,1fr)); gap:14px; max-width:none; }
+.card { display:block; padding:0; text-align:left; border:1px solid var(--ln); border-radius:10px; overflow:hidden; background:var(--side); }
+.card:hover { border-color:var(--ctl); } .card.on { border-color:var(--ac); box-shadow:0 0 0 1px var(--ac); }
+.card-text { display:block; padding:9px 12px 11px; } .card-text b { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 8px; font-weight:600; }
+.card-text em { font-style:normal; font-size:12px; color:var(--ac); } .card-text small { color:var(--t2); font-size:12.5px; }
+.mini { display:grid; grid-template-columns:9px 27% minmax(0,1fr) 27%; height:112px; background:var(--p); border-bottom:1px solid var(--l); overflow:hidden; }
+.mini > i { display:block; padding:9px 6px; background:var(--s); border-right:1px solid var(--l); } .mini > i:last-child { border:0; border-left:1px solid var(--l); }
+.mini > i:first-child { background:var(--h); } .mini > span { display:block; padding:12px 10px; }
+.mini u { display:block; height:4px; margin-bottom:6px; border-radius:2px; background:var(--m); opacity:.75; text-decoration:none; }
+.mini .pick { height:12px; opacity:1; background:var(--a); } .mini .big { height:8px; width:75%; background:var(--x); opacity:1; } .mini .act { width:28px; height:10px; border-radius:3px; background:var(--b); opacity:1; }
+.mini .n1,.mini .n2,.mini .n3 { width:50%; opacity:1; } .mini .n1 { background:var(--w1); } .mini .n2 { background:var(--w2); } .mini .n3 { background:var(--w3); }
+.detail-head { display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:18px; } .detail-head > div:first-child { flex:1 1 180px; } .detail-head h3 { padding:0 0 4px; } .detail-head p { color:var(--t2); }
+.shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; } .shots figure { margin:0; } .shots .mini { height:180px; border:1px solid var(--ln); border-radius:8px; } .shots figcaption { margin-top:5px; font-size:13px; color:var(--t2); }
+.about { margin-top:18px; line-height:1.65; }
+
+/* ---------- the files ---------- */
+.disk { margin-top:20px; color:var(--foreground,inherit); } .disk h2 { font-size:16px; font-weight:650; } .disk > p { margin:3px 0 10px; font-size:13.5px; max-width:70ch; }
+.editor { display:grid; grid-template-columns:210px minmax(0,1fr); height:330px; border:1px solid var(--ln); border-radius:10px; overflow:hidden; background:var(--bg2); color:var(--t); }
+.files { padding:10px 6px; background:var(--side); border-right:1px solid var(--ln); overflow:auto; scrollbar-width:thin; font:12.5px/1.5 ui-monospace,Consolas,monospace; }
+.files span { display:block; padding:3px 8px; color:var(--t2); } .files button { display:block; width:100%; padding:4px 8px 4px 24px; border:0; border-radius:5px; background:none; text-align:left; }
+.files button:hover { background:var(--sunk); } .files button[aria-current=true] { background:var(--acs); color:var(--ac); }
+.editor textarea { width:100%; height:100%; padding:12px 14px; border:0; border-radius:0; resize:none; background:var(--bg2); color:var(--t); font:12.5px/1.6 ui-monospace,Consolas,monospace; white-space:pre; }
+.disk .editor textarea:focus-visible { outline-offset:-2px; }
+
+@container app (max-width:860px) { .shell { grid-template-columns:48px 190px minmax(0,1fr); } .transcript { display:none; } }
+@container app (max-width:560px) {
+  .shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 54px; } .library { display:none; }
+  .ribbon { grid-row:2; flex-direction:row; justify-content:space-around; border:0; border-top:1px solid var(--ln); } .ribbon .sp { display:none; } .ribbon .icon-btn { width:44px; height:44px; }
+  .dialog { inset:0; border:0; border-radius:0; grid-template-columns:minmax(0,1fr); } .dnav { display:none; }
+  .dbody { padding:18px 14px 30px; } .btn,select,.search,.seg button { min-height:44px; } .icon-btn { width:44px; height:44px; } input[type=color] { width:52px; height:44px; }
+  .dbody > .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .card .mini { height:92px; }
+  .dhead { flex-wrap:wrap; } .dhead .search { order:9; flex-basis:100%; } .dhead .seg { margin-left:auto; } .desk-only { display:none; }
+}
+@media (max-width:560px) { .editor { grid-template-columns:minmax(0,1fr); grid-template-rows:150px 260px; height:auto; } .files { border-right:0; border-bottom:1px solid var(--ln); } }
+</style>
+<!-- User CSS comes last, so a theme beats Monday and a snippet beats a theme. -->
+<style id="theme-css"></style>
+<style id="snippet-css"></style>
+</head>
+<body class="theme-dark">
+<div class="proto">
+  <div class="pseg" id="scenes" role="group" aria-label="Screen">
+    <button data-scene="settings">Appearance settings</button><button data-scene="browse">Theme browser</button><button data-scene="app">Just the app</button>
+  </div>
+  <div class="pseg" id="sizes" role="group" aria-label="Window size"><button data-size="desktop">Desktop</button><button data-size="phone">Phone</button></div>
+</div>
+
+<div class="window" id="window">
+  <div class="shell" id="shell"></div>
+  <div id="over"></div>
+</div>
+
+<section class="disk" id="disk">
+  <h2>The same themes, as files</h2>
+  <p>This stands in for your own text editor. Change any line and Monday above repaints.</p>
+  <div class="editor"><div class="files" id="files"></div><textarea id="code" spellcheck="false" aria-label="File contents"></textarea></div>
+</section>
+
+<script>
+(() => {
+const $ = (s) => document.querySelector(s);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" })[c]);
+const ICONS = {
+  file:'<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>', wave:'<path d="M3 10v4M8 6v12M13 3v18M18 8v8M22 11v2"/>',
+  people:'<circle cx="9" cy="8" r="4"/><path d="M2 21c0-8 14-8 14 0M17 4a4 4 0 0 1 0 8M19 15c2 1 3 3 3 6"/>', cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>', moon:'<path d="M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z"/>',
+  gear:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>', x:'<path d="m6 6 12 12M18 6 6 18"/>', folder:'<path d="M3 6h6l2 2h10v11H3z"/>', reload:'<path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>', back:'<path d="m15 5-7 7 7 7"/>',
+};
+const icon = (n) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+
+// The order of each palette below. Every one is a public variable a theme can set.
+const VARS = ["background-primary","background-secondary","background-modifier-hover","background-modifier-border","background-modifier-active-hover","text-normal","text-muted","text-accent","interactive-accent","interactive-accent-hover","text-on-accent","speaker-1","speaker-2","speaker-3","speaker-4"];
+const pal = (s) => s.split(" ").map((c) => `#${c}`);
+// Paper, Sage, Sepia and High contrast are Monday's retired themes, with their old colours.
+const THEMES = {
+  Default:{ by:"Monday", about:"Monday’s own look.",
+    light:pal("ffffff f6f6f6 eaeaea e3e3e3 eee9fc 282828 666666 6842c7 7149cb 8158dc ffffff 4f5e00 8a4b12 1f5575 99246b"), dark:pal("1e1e1e 262626 333333 373737 383246 e0e0e0 aaaaaa b6a0ff 7149cb 8158dc ffffff c5dc6c e5b47c 8fc4f0 f0a0cf") },
+  Paper:{ by:"Monday", about:"Warm paper by day and warm charcoal by night, with an ink-blue accent.",
+    light:pal("fdfcf9 f2f0ea ebe8e0 c9c4b8 e3e8f0 1b1a17 5b574e 2b4c7e 2b4c7e 3a6099 ffffff 4f5e00 8a4b12 634596 a3243f"), dark:pal("1f1e1b 1a1917 2c2a26 3d3a34 26303f ece8df aaa69a 9db7e0 9db7e0 b4c9ea 181715 c5dc6c e5b47c c3a8ef e59ab4") },
+  Sage:{ by:"Monday", about:"Soft greens. The dark version has a lime accent.",
+    light:pal("fafbf7 eff2eb e3e8df c2cbbf dfeae1 18201b 4f5a52 2b5c48 2b5c48 3a7560 ffffff 1f5575 8a4b12 634596 a3243f"), dark:pal("1b211e 171c19 292f2c 36403a 2a3527 e6ece4 a7b1a8 d4ec7a d4ec7a e0f39a 181715 9fc3f0 e5b47c c3a8ef e59ab4") },
+  Sepia:{ by:"Monday", about:"Old book pages, with a teal accent.",
+    light:pal("f8f1e3 f0e7d5 e8dcc5 cdbfa6 dfe5da 2a2118 5f5447 1d5f6b 1d5f6b 2a7583 ffffff 4f5e00 8a4b12 634596 a3243f"), dark:pal("231d17 1d1813 312b24 40372c 2b3230 eee2cc b3a58e 7cc7cf 7cc7cf 98d6dd 181715 c5dc6c e5b47c c3a8ef e59ab4") },
+  "High contrast":{ by:"Monday", about:"Pure black and white, with strong lines between areas.",
+    light:pal("ffffff f2f2f2 e6e6e6 8a8a8a dbe6ff 000000 333333 0037a8 0037a8 0049d8 ffffff 3d4800 7a3d00 55308a 8f1035"), dark:pal("0a0a0a 121212 1b1b1b 5a5a5a 1b2c4d ffffff d0d0d0 9fc2ff 9fc2ff c0d7ff 000000 d8f078 ffc98f d8c2ff ffb0c8") },
+  Typewriter:{ by:"Monday", about:"A theme can change more than colour. This one has a typewriter face, square corners and a ruled title.",
+    light:pal("fbfaf6 f1efe8 e5e2d8 b9b4a6 f3e1dc 23211d 5c584e 9a2f1c 9a2f1c b53c26 ffffff 4f5e00 8a4b12 1f5575 99246b"), dark:pal("191917 21211e 302f2b 45443e 43291f e9e5d8 b0ab9d f2997f f2997f f7b3a0 181715 c5dc6c e5b47c 8fc4f0 f0a0cf"),
+    extra:'/* A theme can restyle any part of the app. */\nbody {\n  --font-interface: "Courier New", monospace;\n  --radius-control: 0px;\n}\n.note-title {\n  padding-bottom: 10px;\n  border-bottom: 3px double var(--text-normal);\n}\n' },
+  Catppuccin:{ by:"Catppuccin palette", about:"Soothing pastels: Latte in light, Mocha in dark.",
+    light:pal("eff1f5 e6e9ef ccd0da bcc0cc dfd5f3 4c4f69 6c6f85 8839ef 8839ef 7a2fdb ffffff 40a02b fe640b 1e66f5 ea76cb"), dark:pal("1e1e2e 181825 313244 45475a 3a3250 cdd6f4 a6adc8 cba6f7 cba6f7 d8bcf9 11111b a6e3a1 fab387 89b4fa f5c2e7") },
+  Dracula:{ by:"Dracula palette", about:"Dark purple with bright accents. It has no light version.",
+    dark:pal("282a36 21222c 343746 44475a 44405e f8f8f2 b4b9d0 bd93f9 bd93f9 cbaafb 21222c 50fa7b ffb86c 8be9fd ff79c6") },
+  Gruvbox:{ by:"Gruvbox palette", about:"Retro, warm and earthy.",
+    light:pal("fbf1c7 f2e5bc ebdbb2 d5c4a1 f3dca6 3c3836 665c54 af3a03 af3a03 c44a10 ffffff 79740e b57614 076678 8f3f71"), dark:pal("282828 1d2021 3c3836 504945 4a3a20 ebdbb2 bdae93 fabd2f fabd2f fbcb5c 282828 b8bb26 fe8019 83a598 d3869b") },
+  Nord:{ by:"Nord palette", about:"Cool, quiet arctic blues.",
+    light:pal("eceff4 e5e9f0 d8dee9 c9d1df d5e1ee 2e3440 4c566a 41668f 41668f 5179a5 ffffff 567339 a04f36 3f6d94 865a7e"), dark:pal("2e3440 292e39 3b4252 434c5e 3d4c5e eceff4 b5bfd0 88c0d0 88c0d0 a0cfdc 2e3440 a3be8c d08770 81a1c1 b48ead") },
+  "Rosé Pine":{ by:"Rosé Pine palette", about:"Muted rose and pine: Dawn in light, the main palette in dark.",
+    light:pal("faf4ed fffaf3 f2e9e1 dfdad9 eee1e6 575279 797593 907aa9 907aa9 7f6999 ffffff 286983 ea9d34 56949f d7827e"), dark:pal("191724 1f1d2e 26233a 403d52 332d49 e0def4 908caa c4a7e7 c4a7e7 d3bcee 191724 9ccfd8 f6c177 31748f ebbcba") },
+};
+const block = (mode, p) => p ? `.theme-${mode} {\n${VARS.map((v, i) => `  --${v}: ${p[i]};`).join("\n")}\n}\n` : "";
+const modesOf = (n) => ["light", "dark"].filter((m) => THEMES[n][m]);
+const themePath = (n) => `themes/${n}/theme.css`, manifestPath = (n) => `themes/${n}/manifest.json`;
+
+// What is on disk: path to contents.
+const disk = {};
+const installed = (n) => n === "Default" || themePath(n) in disk;
+function install(n) {
+  if (installed(n)) return;
+  const t = THEMES[n];
+  disk[manifestPath(n)] = JSON.stringify({ name:n, version:"1.0.0", author:t.by, modes:modesOf(n) }, null, 2);
+  disk[themePath(n)] = [block("light", t.light), block("dark", t.dark), t.extra].filter(Boolean).join("\n");
+}
+["Paper", "Typewriter"].forEach(install);
+disk["snippets/big-titles.css"] = "/* Bigger meeting titles */\n.note-title {\n  font-size: 40px;\n}\n";
+disk["snippets/tinted-headings.css"] = "/* A tinted band behind note headings */\n.note-doc h2 {\n  padding: 4px 10px;\n  border-radius: var(--radius-control);\n  background: var(--background-modifier-active-hover);\n  color: var(--text-accent);\n}\n";
+disk["snippets/hide-list-times.css"] = "/* Only titles in the meeting list */\n.meeting small {\n  display: none;\n}\n";
+const snippets = () => Object.keys(disk).filter((p) => p.startsWith("snippets/"));
+
+const state = { mode:"dark", theme:"Paper", accent:null, speakers:true, on:new Set(), scene:"settings", size:"desktop", detail:null, filter:"all", query:"", file:themePath("Paper"), said:"" };
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const scheme = () => state.mode === "system" ? (systemDark.matches ? "dark" : "light") : state.mode;
+
+// ---------- painting ----------
+function problem() {
+  const n = state.theme;
+  if (n === "Default") return null;
+  if (!disk[themePath(n)].trim()) return `<b>${esc(n)}</b> has an empty <code>theme.css</code>. Monday shows Default until it is fixed.`;
+  if (!THEMES[n][scheme()]) return `<b>${esc(n)}</b> has no ${scheme()} version. Monday shows Default while you use ${scheme()}.`;
+  return null;
+}
+const canvas = Object.assign(document.createElement("canvas"), { width:1, height:1 }).getContext("2d", { willReadFrequently:true });
+function rgb(name) {
+  const probe = document.createElement("i"); probe.style.color = `var(--${name})`; document.body.append(probe);
+  canvas.fillStyle = getComputedStyle(probe).color; probe.remove(); canvas.fillRect(0, 0, 1, 1);
+  return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+}
+const hex = (name) => "#" + rgb(name).map((v) => v.toString(16).padStart(2, "0")).join("");
+function luminance(name) {
+  const [r, g, b] = rgb(name).map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+function contrast(one, two) { const [a, b] = [luminance(one), luminance(two)].sort((x, y) => y - x); return (a + .05) / (b + .05); }
+function faint() {
+  const bad = [["text-normal", "main text"], ["text-muted", "quiet text"], ["text-accent", "links"]]
+    .filter(([name]) => ["background-primary", "background-secondary"].some((bg) => contrast(name, bg) < 4.5)).map(([, label]) => label);
+  return bad.length ? `This theme’s ${bad.join(" and ")} may be too faint to read easily.` : null;
+}
+function paint() {
+  document.body.classList.remove("theme-light", "theme-dark"); document.body.classList.add(`theme-${scheme()}`);
+  $("#theme-css").textContent = state.theme === "Default" || problem() ? "" : disk[themePath(state.theme)];
+  $("#snippet-css").textContent = [...state.on].map((p) => disk[p]).join("\n");
+  const b = document.body.style, own = { "interactive-accent":state.accent, "interactive-accent-hover":"color-mix(in srgb,var(--interactive-accent) 85%,#fff)", "text-accent":"color-mix(in srgb,var(--interactive-accent) 55%,var(--text-normal))", "background-modifier-active-hover":"color-mix(in srgb,var(--interactive-accent) 20%,var(--background-primary))" };
+  for (const k in own) state.accent ? b.setProperty(`--${k}`, own[k]) : b.removeProperty(`--${k}`);
+  b.removeProperty("--text-on-accent");
+  if (state.accent) b.setProperty("--text-on-accent", luminance("interactive-accent") > .18 ? "#111" : "#fff");
+  $("#window").dataset.speakers = state.speakers;
+}
+
+// ---------- screens ----------
+function shell() {
+  const line = (s, who, t, text, on = "") => `<div class="line s${s} ${on}"><div class="line-head"><span class="who">${who}</span><span class="line-time">${t}</span></div><p>${text}</p></div>`;
+  const row = (t, m, on = "") => `<div class="meeting ${on}"><b>${t}</b><small>${m}</small></div>`;
+  $("#shell").innerHTML = `<nav class="ribbon" aria-label="Monday"><span class="icon-btn on">${icon("file")}</span><span class="icon-btn">${icon("wave")}</span><span class="icon-btn">${icon("people")}</span><span class="icon-btn">${icon("cal")}</span><span class="sp"></span>
+    <button class="icon-btn" data-do="flip" aria-label="Switch light and dark" title="Switch light and dark">${icon(scheme() === "dark" ? "sun" : "moon")}</button><button class="icon-btn" data-do="settings" aria-label="Settings" title="Settings">${icon("gear")}</button></nav>
+  <aside class="library"><div class="side-head">Meetings</div><div class="day">Today</div>${row("Android beta plan", "10:00 · 41 min · 4 people", "on")}${row("Design review", "14:30 · 25 min · 3 people")}<div class="day">Yesterday</div>${row("Weekly planning", "09:30 · 52 min · 6 people")}${row("Call with Lena", "16:00 · 18 min · 2 people")}</aside>
+  <main class="main"><article class="note-doc"><h1 class="note-title">Android beta plan</h1><p class="note-meta">Today, 10:00 · 41 min · <span>#android</span></p>
+    <h2>Summary</h2><p>The beta goes out on 12 January to forty testers. Recording over Bluetooth is the last thing that must work first.</p>
+    <h2>Decisions</h2><ul><li>Ship without the calendar.</li><li>Keep the beta to Android 13 and newer.</li></ul>
+    <h2>Next steps</h2><ul><li class="s2"><span class="who">Priya</span> tests three headsets by Friday.</li><li class="s3"><span class="who">Tom</span> writes to the testers.</li><li class="s4"><span class="who">Lena</span> draws the store pictures.</li></ul></article></main>
+  <aside class="transcript"><div class="side-head">Transcript</div>${line(1, "You", "0:14:48", "So what is left before we can send it out?")}${line(2, "Priya", "0:15:03", "Bluetooth. Two of the headsets drop the first second.", "playing")}${line(3, "Tom", "0:15:19", "I can tell the testers to expect that.")}${line(4, "Lena", "0:15:31", "The store pictures need one more day.")}</aside>`;
+}
+const toggle = (doing, on, label) => `<button class="toggle" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-do="${esc(doing)}"></button>`;
+const closeButton = `<button class="icon-btn" data-do="app" aria-label="Close">${icon("x")}</button>`;
+function settings() {
+  const names = Object.keys(THEMES).filter(installed), trouble = problem() ?? faint();
+  const snippet = (p) => { const name = p.slice(9, -4); return `<div class="field"><div><strong>${esc(name)}</strong><small>${esc(disk[p].match(/^\/\*\s*(.*?)\s*\*\//)?.[1] ?? "")}</small></div>${toggle(`snip:${p}`, state.on.has(p), name)}</div>`; };
+  return `<div class="backdrop" data-do="app"></div><div class="dialog" role="dialog" aria-label="Settings"><nav class="dnav"><h2>Settings</h2><span>Personal</span><p class="on">Appearance</p><p>Reading</p><span>Capture & notes</span><p>Recording</p><p>Dictation</p><p>Meeting notes</p><span>Connections</span><p>Calendar</p><p>Obsidian</p><span>Tools</span><p>Models</p><p>Words</p><p>Templates</p></nav>
+  <div class="dpage"><div class="dhead">Settings<span class="sp"></span>${closeButton}</div><div class="dbody" id="scroll"><h3>Appearance</h3>
+    <div class="field"><div><strong>Light or dark</strong></div><div class="seg" role="group" aria-label="Light or dark">${[["system", "Match system"], ["dark", "Dark"], ["light", "Light"]].map(([v, l]) => `<button data-do="mode:${v}" aria-pressed="${state.mode === v}">${l}</button>`).join("")}</div></div>
+    <div class="field"><div><strong>Theme</strong><small>Reading font and size stay as you set them.</small></div><div class="ctl"><select id="theme" aria-label="Theme">${names.map((n) => `<option${n === state.theme ? " selected" : ""}>${esc(n)}</option>`).join("")}</select><button class="btn" data-do="browse">Browse</button></div></div>
+    <div class="field"><div><strong>Accent colour</strong><small>${state.accent ? "Your colour, in every theme." : "Set by the theme."}</small></div><div class="ctl">${state.accent ? '<button class="btn ghost" data-do="noaccent">Use the theme’s</button>' : ""}<input type="color" id="accent" aria-label="Accent colour" value="${state.accent ?? hex("interactive-accent")}"></div></div>
+    <div class="field"><div><strong>Colour speaker names</strong><small>Give each speaker’s name its own colour.</small></div>${toggle("speakers", state.speakers, "Colour speaker names")}</div>
+    ${trouble ? `<p class="say" role="status">${trouble}</p>` : ""}
+    <div class="desk-only"><div class="group"><h4>CSS snippets</h4><button class="icon-btn" data-do="reload" aria-label="Reload snippets" title="Reload snippets">${icon("reload")}</button><button class="icon-btn" data-do="folder" aria-label="Open snippets folder" title="Open snippets folder">${icon("folder")}</button></div>
+    ${snippets().map(snippet).join("")}<p class="hint" role="status">${state.said || "Small CSS files that go on top of any theme."}</p></div>
+  </div></div></div>`;
+}
+function mini(n, mode) {
+  const map = { p:0, s:1, h:2, l:3, a:4, x:5, m:6, b:8, w1:11, w2:12, w3:13 };
+  return `<span class="mini" style="${Object.entries(map).map(([k, i]) => `--${k}:${THEMES[n][mode][i]}`).join(";")}"><i></i><i><u class="pick"></u><u></u><u style="width:70%"></u><u></u></i><span><u class="big"></u><u></u><u></u><u style="width:60%"></u><u class="act"></u></span><i><u class="n1"></u><u></u><u class="n2"></u><u></u><u class="n3"></u><u></u></i></span>`;
+}
+const only = (n) => modesOf(n).length === 1 ? ` · ${modesOf(n)[0]} only` : "";
+function cards() {
+  const q = state.query.trim().toLowerCase();
+  const list = Object.keys(THEMES).filter((n) => (state.filter === "all" || installed(n)) && n.toLowerCase().includes(q));
+  return list.map((n) => `<button class="card ${n === state.theme ? "on" : ""}" data-do="detail:${esc(n)}">${mini(n, THEMES[n][scheme()] ? scheme() : modesOf(n)[0])}<span class="card-text"><b>${esc(n)}<em>${n === state.theme ? "In use" : installed(n) ? "Installed" : ""}</em></b><small>${esc(THEMES[n].by)}${only(n)}</small></span></button>`).join("") || `<p>No themes match “${esc(state.query)}”.</p>`;
+}
+function browse() {
+  const n = state.detail;
+  if (!n) return `<div class="backdrop" data-do="app"></div><div class="dialog browse" role="dialog" aria-label="Themes"><div class="dhead"><button class="btn ghost" data-do="settings">${icon("back")} Appearance</button><input class="search" id="query" type="search" placeholder="Search themes" aria-label="Search themes" value="${esc(state.query)}"><div class="seg" role="group" aria-label="Show"><button data-do="filter:all" aria-pressed="${state.filter === "all"}">All</button><button data-do="filter:installed" aria-pressed="${state.filter === "installed"}">Installed</button></div>${closeButton}</div><div class="dbody" id="scroll"><div class="grid" id="grid">${cards()}</div></div></div>`;
+  const mine = n === "Default";
+  return `<div class="backdrop" data-do="app"></div><div class="dialog browse" role="dialog" aria-label="${esc(n)}"><div class="dhead"><button class="btn ghost" data-do="list">${icon("back")} Themes</button><span class="sp"></span>${closeButton}</div><div class="dbody"><div class="detail-head"><div><h3>${esc(n)}</h3><p>${esc(THEMES[n].by)}${mine ? "" : " · version 1.0.0"}${only(n)}</p></div>
+    <div class="ctl">${installed(n) && !mine ? '<button class="btn ghost" data-do="remove">Remove</button>' : ""}${state.theme === n ? '<button class="btn" disabled>In use</button>' : `<button class="btn primary" data-do="use">${installed(n) ? "Use" : "Install and use"}</button>`}</div></div>
+    <div class="shots">${modesOf(n).map((m) => `<figure>${mini(n, m)}<figcaption>${m === "light" ? "Light" : "Dark"}</figcaption></figure>`).join("")}</div><p class="about">${esc(THEMES[n].about)}</p></div></div>`;
+}
+function files() {
+  let last = "";
+  $("#files").innerHTML = "<span>Monday/</span>" + Object.keys(disk).sort((a, b) => b.startsWith("themes/") - a.startsWith("themes/") || a.localeCompare(b)).map((p) => {
+    const folder = p.slice(0, p.lastIndexOf("/") + 1), head = folder !== last ? `<span>${esc(folder)}</span>` : ""; last = folder;
+    return `${head}<button data-file="${esc(p)}" aria-current="${p === state.file}">${esc(p.slice(folder.length))}</button>`;
+  }).join("");
+  if ($("#code").value !== disk[state.file]) $("#code").value = disk[state.file];
+}
+let drawn = "";
+function draw() {
+  const screen = state.scene + state.detail, top = screen === drawn ? $("#scroll")?.scrollTop ?? 0 : 0; drawn = screen;
+  paint(); shell();
+  $("#over").innerHTML = state.scene === "settings" ? settings() : state.scene === "browse" ? browse() : "";
+  if ($("#scroll")) $("#scroll").scrollTop = top;
+  $("#shell").inert = state.scene !== "app"; $("#window").classList.toggle("phone", state.size === "phone");
+  for (const b of document.querySelectorAll("[data-scene]")) b.setAttribute("aria-pressed", b.dataset.scene === state.scene);
+  for (const b of document.querySelectorAll("[data-size]")) b.setAttribute("aria-pressed", b.dataset.size === state.size);
+  files();
+}
+function use(n) { install(n); state.theme = n; if (n !== "Default") state.file = themePath(n); }
+
+// ---------- actions ----------
+const DO = {
+  app:() => { state.scene = "app"; }, settings:() => { state.scene = "settings"; }, browse:() => { state.scene = "browse"; state.detail = null; }, list:() => { state.detail = null; },
+  flip:() => { state.mode = scheme() === "dark" ? "light" : "dark"; }, mode:(v) => { state.mode = v; }, noaccent:() => { state.accent = null; }, speakers:() => { state.speakers = !state.speakers; },
+  snip:(p) => { if (!state.on.delete(p)) state.on.add(p); }, filter:(v) => { state.filter = v; }, detail:(n) => { state.detail = n; }, use:() => use(state.detail),
+  remove:() => { const n = state.detail; delete disk[themePath(n)]; delete disk[manifestPath(n)]; if (state.theme === n) state.theme = "Default"; if (!(state.file in disk)) state.file = snippets()[0]; },
+  reload:() => { state.said = `${snippets().length} snippets found.`; },
+  folder:() => { state.file = snippets()[0]; $("#disk").scrollIntoView({ block:"nearest" }); },
+};
+$("#window").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-do]"); if (!el) return;
+  const doing = el.dataset.do, at = doing.indexOf(":");
+  DO[at < 0 ? doing : doing.slice(0, at)](doing.slice(at + 1)); draw();
+  ([...document.querySelectorAll("#window button[data-do]")].find((b) => b.dataset.do === doing && !b.closest("[inert]")) ?? $("#over button"))?.focus({ preventScroll:true });
+});
+$("#window").addEventListener("change", (e) => {
+  if (e.target.id === "theme") { use(e.target.value); draw(); $("#theme").focus({ preventScroll:true }); }
+  if (e.target.id === "accent") draw();
+});
+$("#window").addEventListener("input", (e) => {
+  if (e.target.id === "accent") { state.accent = e.target.value; paint(); }
+  if (e.target.id === "query") { state.query = e.target.value; $("#grid").innerHTML = cards(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || state.scene === "app") return;
+  if (state.detail && state.scene === "browse") state.detail = null; else state.scene = state.scene === "browse" ? "settings" : "app";
+  draw();
+});
+$("#scenes").addEventListener("click", (e) => { const s = e.target.dataset.scene; if (s) { DO[s](); draw(); } });
+$("#sizes").addEventListener("click", (e) => { const s = e.target.dataset.size; if (s) { state.size = s; draw(); } });
+$("#files").addEventListener("click", (e) => { const f = e.target.dataset.file; if (f) { state.file = f; files(); } });
+$("#code").addEventListener("input", (e) => { disk[state.file] = e.target.value; draw(); });
+systemDark.addEventListener("change", draw);
+draw();
+})();
+</script>
+</body>
+</html>

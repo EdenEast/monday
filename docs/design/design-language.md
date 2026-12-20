@@ -31,7 +31,8 @@ These were decided after seeing earlier versions. Do not reopen them without new
 - **Filled red means recording now, and nothing else.** The idle Record button is outlined with a red dot. "Start recording" on a new meeting is the accent colour with a red dot.
 - **Times are durations in h:mm:ss everywhere**, such as `0:15:03`, so they never look like a clock time. The only clock times are start times, such as "Started at 11:20".
 - **Sentence case for all labels.** No all-caps headings.
-- **Two colour schemes only: default Light and default Dark** (plus Match system). Earlier multi-theme presets (Paper, Night, Sage, Sepia, High contrast) and the custom theme editor are retired so the workspace stays calm and consistent with V13. Existing persisted theme preferences migrate safely to Light, Dark, or Match system. Reading typography (font, text size, line spacing, and line width) remains configurable independently under Reading.
+- **Themes work as they do in Obsidian.** This replaces the earlier rule of two colour schemes only. Light, Dark or Match system stays the first choice, and Default stays the look Monday is designed in. A theme is a stylesheet with a light and a dark version. Monday comes with its own themes, well-known palettes and the colour schemes of the Chroma theme for Obsidian, and the user's own are files in a folder. There is no theme editor and no online catalogue. The approved prototype is [themes.html](prototypes/themes.html); where the prototype installs a theme as a file, the app adds it to the list in Settings, and **Make a copy to edit** makes the file. The list starts with Default only, so it stays short.
+- **Reading settings win over themes.** A theme sets the interface's font, and never the reading font, size, spacing or width.
 - **Four modes, always in the same place:** Meetings, Dictation, People and Calendar. Each has its own left sidebar, and Dictation never shows the meeting list. Without a calendar, the Calendar mode offers to connect one.
 - **Only Transcript and Speakers move.** On a wide window each can sit in the left or right sidebar. The modes, sidebars and note stay put.
 - **Typing is never interrupted.** Text boxes for notes and titles stay on the page through mode changes and new data, so the cursor and undo survive.
@@ -44,8 +45,8 @@ Panels are separate surfaces so the eye can tell them apart.
 
 - **Paper** (`--bg2`): the transcript and anything you read. The lightest surface.
 - **Side** (`--side`): the left sidebars, the Transcript and Speakers panels, and the cards in Settings.
-- **Ribbon** (`--rib`): the modes. Worked out from side and lines, so a theme does not set it.
-- **Desk** (`--desk`): the surface behind table headings. Themes made before the ribbon still set it.
+- **Ribbon** (`--rib`): the modes. Worked out from side and lines, so a theme has no variable for it.
+- **Desk** (`--desk`): the surface behind table headings. The same as side.
 - **Sunk** (`--sunk`): wells inside a surface, such as tracks.
 
 A thing that needs attention inside a side panel moves onto paper. Example: the speaker still to be named.
@@ -54,31 +55,20 @@ Surfaces are separated by a 1px `--ln` border. No shadows inside the app, except
 
 ## Colour tokens
 
-Monday ships with two authoritative V13 colour schemes in `crates/monday/src/styles/tokens.css`: **Light** (`:root`) and **Dark** (`:root[data-theme="dark"]`). Screens must use tokens only, never raw colours.
+Screens use Monday's short tokens only, never raw colours. `crates/monday/src/styles/tokens.css` takes each one from a public variable, which the theme sets. Default's values, light and dark, are in `crates/monday/src/themes/default.css`, which lists every public variable.
 
-Default Light:
+The public names are a promise to people who write themes, so do not rename one. They follow Obsidian's where it has one:
 
-```css
---bg2:#ffffff; --desk:#f6f6f6; --side:#f6f6f6; --sunk:#eaeaea;
---t:#282828; --t2:#666666; --ln:#e3e3e3; --ctl:#909090;
---ac:#6842c7; --aci:#ffffff; --acs:#eee9fc;
---btn-primary:#7149cb; --btn-primary-hover:#8158dc;
---rec:#ad3232; --reci:#ffffff; --wait:#855608; --ok:#2b6142; --unk:#737373;
---sp0:#4f5e00; --sp1:#8a4b12; --sp2:#1f5575; --sp3:#99246b;
---sp4:#185e58; --sp5:#2d6a3e;
-```
+- `--background-primary` is `--bg2`, `--background-secondary` is `--side`, and `--background-modifier-hover` is `--sunk`.
+- `--background-modifier-border` is `--ln`, and `--background-modifier-border-hover` is `--ctl`.
+- `--background-modifier-active-hover` is `--acs`.
+- `--text-normal` is `--t`, `--text-muted` is `--t2`, and `--text-faint` is `--unk`.
+- `--text-accent` is `--ac`. `--interactive-accent`, its `-hover`, and `--text-on-accent` are the filled buttons.
+- `--text-success` is `--ok`, and `--text-warning` is `--wait`.
+- `--recording` is `--rec`, and `--speaker-1` to `--speaker-6` are `--sp0` to `--sp5`. Obsidian has no such colours.
+- `--font-interface` and `--radius-control` are the interface's font and the corners of controls.
 
-Default Dark:
-
-```css
---bg2:#1e1e1e; --desk:#262626; --side:#262626; --sunk:#333333;
---t:#e0e0e0; --t2:#aaaaaa; --ln:#373737; --ctl:#777777;
---ac:#b6a0ff; --aci:#181715; --acs:#383246;
---btn-primary:#7149cb; --btn-primary-hover:#8158dc;
---rec:#fa918c; --reci:#181715; --wait:#edbd68; --ok:#8cc9a4; --unk:#8f8f8f;
---sp0:#c5dc6c; --sp1:#e5b47c; --sp2:#8fc4f0; --sp3:#f0a0cf;
---sp4:#7fd1c8; --sp5:#96d4a3;
-```
+`--aci` and `--reci`, the text on `--ac` and `--rec`, are the paper colour. Those colours must read on paper, so paper reads on them.
 
 What each token is for:
 
@@ -92,7 +82,7 @@ What each token is for:
 - `--unk`: the dashed rule for "Others". It is a rule colour only; it is just under 4.5:1 on paper, so never use it for text.
 - `--sp0` to `--sp5`: speaker colours. `--sp0` is always "You".
 
-Contrast: every text pair passes WCAG AA in every built-in theme, including speaker colours on the reading band. Re-check any new pair before using it. The theme editor runs the same checks as the user edits.
+Contrast: every text pair passes WCAG AA in every built-in theme, including speaker colours on the reading band. Re-check any new pair before using it. `npm run test:themes` measures them in the app, for every built-in theme. The colours of well-known palettes are darkened or lightened until they pass. For the user's own CSS, Appearance says when the main text, quiet text or links are too faint.
 
 ### Speaker colours
 
@@ -268,7 +258,12 @@ The People area shows every meeting where a speaker was given a name. Names matc
 
 ### Appearance page
 
-- **Theme:** Match system, Dark, or Light inside a single calm card. Picking applies at once, matching V13.
+- **Light or dark:** Match system, Dark, or Light. Picking applies at once.
+- **Theme:** a list, and **Browse** for every theme with a small picture of Monday in its colours. A theme's own page shows both versions. On a desktop, **Make a copy to edit** writes it to the themes folder.
+- **Accent colour:** the theme's until the user picks one, which then goes on top of every theme.
+- **A theme that cannot show** stays chosen, and Monday shows Default. A note says why: its files are missing, its `theme.css` is empty, or it has no version for light or dark.
+- **CSS snippets:** a switch for each file in the snippets folder, with the file's first comment as its description. A phone has no snippets or folders.
+- **Reset appearance** is in the tray menu, because the user's CSS can hide anything in the window.
 - **Colour speaker names:** On by default. Colours speaker names only (not timestamps, quotes, rules, or body text) in the transcript, note citations, and Speakers panel using `--sp0`–`--sp5`, keeping unknown speakers neutral. Turning it off reverts speaker names to neutral text immediately and persists across restarts and theme changes.
 - Reading typography (font, text size, line spacing, and line width) stays independent under Reading.
 
@@ -312,8 +307,6 @@ The People area shows every meeting where a speaker was given a name. Names matc
 
 ## Not designed yet
 
-- The theme editor on a phone.
-- Deleting a theme that is in use, and what Match system shows when a theme file is missing.
 - Errors, such as a missing microphone or a failed processing run.
 - Merging speakers after "Same person as…".
 

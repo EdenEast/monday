@@ -62,6 +62,7 @@ function patch(next) {
 window.peopleTest = { calls };
 export const api = {
   overview: async () => overview,
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => people,
   person: async (name) => name.toLowerCase() === 'priya shah' ? priya
     : name === 'Priya S.' ? [{ meeting: meetings[3], talk: 360000, actions: [], lines: [line(401, 250000, 'The export bug is fixed on Windows.')] }]

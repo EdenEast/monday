@@ -1,0 +1,50 @@
+/* Nightfox. Deep blue by night. The light version is Dayfox, its warm partner. */
+.theme-light {
+  --background-primary: #f6f2ee;
+  --background-secondary: #e4dcd4;
+  --background-modifier-hover: #d7cccc;
+  --background-modifier-active-hover: #d1d3e2;
+  --background-modifier-border: #d3c7bb;
+  --background-modifier-border-hover: #7c7a76;
+  --text-normal: #3d2b5a;
+  --text-muted: #643f61;
+  --text-faint: #7f7571;
+  --text-accent: #2848a9;
+  --interactive-accent: #2848a9;
+  --interactive-accent-hover: #425eb3;
+  --text-on-accent: #ffffff;
+  --text-success: #346041;
+  --text-warning: #8a4302;
+  --recording: #a5222f;
+  --speaker-1: #346041;
+  --speaker-2: #774c4e;
+  --speaker-3: #2848a9;
+  --speaker-4: #6c32ca;
+  --speaker-5: #1f5e64;
+  --speaker-6: #8a4302;
+}
+
+.theme-dark {
+  --background-primary: #192330;
+  --background-secondary: #131a24;
+  --background-modifier-hover: #212e3f;
+  --background-modifier-active-hover: #233042;
+  --background-modifier-border: #29394f;
+  --background-modifier-border-hover: #607187;
+  --text-normal: #cdcecf;
+  --text-muted: #aeafb0;
+  --text-faint: #758292;
+  --text-accent: #749ed7;
+  --interactive-accent: #719cd6;
+  --interactive-accent-hover: #82a8db;
+  --text-on-accent: #111111;
+  --text-success: #81b29a;
+  --text-warning: #dbc074;
+  --recording: #d88096;
+  --speaker-1: #81b29a;
+  --speaker-2: #f4a261;
+  --speaker-3: #749ed7;
+  --speaker-4: #ad8edd;
+  --speaker-5: #63cdcf;
+  --speaker-6: #dbc074;
+}

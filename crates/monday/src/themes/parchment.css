@@ -1,0 +1,50 @@
+/* Parchment. Aged paper and warm brown, with an amber accent. */
+.theme-light {
+  --background-primary: #faf6ed;
+  --background-secondary: #ece2d1;
+  --background-modifier-hover: #e3d6c1;
+  --background-modifier-active-hover: #e8dac8;
+  --background-modifier-border: #e3d6c1;
+  --background-modifier-border-hover: #917b60;
+  --text-normal: #392f25;
+  --text-muted: #68543f;
+  --text-faint: #77634d;
+  --text-accent: #84501c;
+  --interactive-accent: #975c20;
+  --interactive-accent-hover: #9c6c39;
+  --text-on-accent: #ffffff;
+  --text-success: #4c6426;
+  --text-warning: #775800;
+  --recording: #a13d2d;
+  --speaker-1: #4c6426;
+  --speaker-2: #8d4b0f;
+  --speaker-3: #386084;
+  --speaker-4: #7e4d79;
+  --speaker-5: #29665b;
+  --speaker-6: #775800;
+}
+
+.theme-dark {
+  --background-primary: #26231f;
+  --background-secondary: #201d19;
+  --background-modifier-hover: #322c26;
+  --background-modifier-active-hover: #3a3227;
+  --background-modifier-border: #3b332b;
+  --background-modifier-border-hover: #806b55;
+  --text-normal: #eee5d5;
+  --text-muted: #c1aa8e;
+  --text-faint: #a28a70;
+  --text-accent: #e0ad6c;
+  --interactive-accent: #e0ad6c;
+  --interactive-accent-hover: #e4b77e;
+  --text-on-accent: #111111;
+  --text-success: #a9bb7a;
+  --text-warning: #d9bf74;
+  --recording: #e58a76;
+  --speaker-1: #a9bb7a;
+  --speaker-2: #e0a35e;
+  --speaker-3: #8eaecb;
+  --speaker-4: #c79fc0;
+  --speaker-5: #86bdae;
+  --speaker-6: #d9bf74;
+}

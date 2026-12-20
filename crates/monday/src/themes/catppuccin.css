@@ -1,0 +1,50 @@
+/* Catppuccin. Soothing pastels: Latte in light, Mocha in dark. */
+.theme-light {
+  --background-primary: #eff1f5;
+  --background-secondary: #e6e9ef;
+  --background-modifier-hover: #ccd0da;
+  --background-modifier-active-hover: #dfd5f3;
+  --background-modifier-border: #bcc0cc;
+  --background-modifier-border-hover: #7e8191;
+  --text-normal: #4c4f69;
+  --text-muted: #55576d;
+  --text-faint: #7c7f93;
+  --text-accent: #7230c9;
+  --interactive-accent: #8839ef;
+  --interactive-accent-hover: #7a2fdb;
+  --text-on-accent: #ffffff;
+  --text-success: #28631b;
+  --text-warning: #784d10;
+  --recording: #b00d30;
+  --speaker-1: #28631b;
+  --speaker-2: #983c07;
+  --speaker-3: #1750bf;
+  --speaker-4: #834272;
+  --speaker-5: #0f6065;
+  --speaker-6: #784d10;
+}
+
+.theme-dark {
+  --background-primary: #1e1e2e;
+  --background-secondary: #181825;
+  --background-modifier-hover: #313244;
+  --background-modifier-active-hover: #3a3250;
+  --background-modifier-border: #45475a;
+  --background-modifier-border-hover: #7f849c;
+  --text-normal: #cdd6f4;
+  --text-muted: #a6adc8;
+  --text-faint: #7f849c;
+  --text-accent: #cba6f7;
+  --interactive-accent: #cba6f7;
+  --interactive-accent-hover: #d8bcf9;
+  --text-on-accent: #11111b;
+  --text-success: #a6e3a1;
+  --text-warning: #f9e2af;
+  --recording: #f38ba8;
+  --speaker-1: #a6e3a1;
+  --speaker-2: #fab387;
+  --speaker-3: #89b4fa;
+  --speaker-4: #f5c2e7;
+  --speaker-5: #94e2d5;
+  --speaker-6: #f9e2af;
+}

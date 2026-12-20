@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -272,6 +272,16 @@ impl Shell {
         self.show_window();
     }
 
+    /// Goes back to Monday's own look and shows the window. It is asked for
+    /// outside the page, so it works when the user's CSS hides the controls.
+    #[cfg(desktop)]
+    pub fn reset_appearance(&self) {
+        if let Err(error) = self.app.emit("reset-appearance", ()) {
+            log::error!("could not reset the appearance: {error}");
+        }
+        self.show_window();
+    }
+
     /// Clears a forced or preview welcome launch without modifying `settings.json`.
     pub fn dismiss_welcome(&self) {
         self.change(|state| {
@@ -457,6 +467,11 @@ impl Shell {
 
     pub fn read<T>(&self, f: impl FnOnce(&AppState) -> T) -> T {
         f(&locked(&self.ui).state)
+    }
+
+    /// The folder that holds everything of the user's.
+    pub fn data_root(&self) -> &Path {
+        self.data_dir.root()
     }
 
     pub fn overview(&self) -> Overview {

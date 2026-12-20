@@ -1,0 +1,50 @@
+/* Everforest. Soft forest greens on warm cream or slate. */
+.theme-light {
+  --background-primary: #fdf6e3;
+  --background-secondary: #efebd4;
+  --background-modifier-hover: #e6e2cc;
+  --background-modifier-active-hover: #e9e7ba;
+  --background-modifier-border: #e0dcc7;
+  --background-modifier-border-hover: #7b867a;
+  --text-normal: #58666d;
+  --text-muted: #57646b;
+  --text-faint: #7a8879;
+  --text-accent: #5d6a01;
+  --interactive-accent: #6d7b01;
+  --interactive-accent-hover: #6e7916;
+  --text-on-accent: #ffffff;
+  --text-success: #5d6a01;
+  --text-warning: #815d00;
+  --recording: #a93a38;
+  --speaker-1: #5d6a01;
+  --speaker-2: #984e18;
+  --speaker-3: #29688a;
+  --speaker-4: #98477e;
+  --speaker-5: #236e52;
+  --speaker-6: #815d00;
+}
+
+.theme-dark {
+  --background-primary: #2d353b;
+  --background-secondary: #232a2e;
+  --background-modifier-hover: #3d484d;
+  --background-modifier-active-hover: #3b4443;
+  --background-modifier-border: #4f585e;
+  --background-modifier-border-hover: #7a8478;
+  --text-normal: #d3c6aa;
+  --text-muted: #adb7af;
+  --text-faint: #859289;
+  --text-accent: #a7c080;
+  --interactive-accent: #a8c181;
+  --interactive-accent-hover: #b2c890;
+  --text-on-accent: #111111;
+  --text-success: #a7c080;
+  --text-warning: #dbbc7f;
+  --recording: #eda0a1;
+  --speaker-1: #a7c080;
+  --speaker-2: #e9a486;
+  --speaker-3: #87bfb8;
+  --speaker-4: #dba5bf;
+  --speaker-5: #88c396;
+  --speaker-6: #dbbc7f;
+}

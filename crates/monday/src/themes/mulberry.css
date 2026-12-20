@@ -1,0 +1,50 @@
+/* Mulberry. Plum and blush, with a pink accent. */
+.theme-light {
+  --background-primary: #fbf1f5;
+  --background-secondary: #f2e2ea;
+  --background-modifier-hover: #eddbe4;
+  --background-modifier-active-hover: #eccfdd;
+  --background-modifier-border: #e4cdd9;
+  --background-modifier-border-hover: #917988;
+  --text-normal: #3b2233;
+  --text-muted: #6c4a60;
+  --text-faint: #8a6c80;
+  --text-accent: #a02a66;
+  --interactive-accent: #a9326e;
+  --interactive-accent-hover: #b34b7f;
+  --text-on-accent: #ffffff;
+  --text-success: #296746;
+  --text-warning: #755700;
+  --recording: #af253e;
+  --speaker-1: #296746;
+  --speaker-2: #94480d;
+  --speaker-3: #385ba1;
+  --speaker-4: #7d3fa8;
+  --speaker-5: #1b6671;
+  --speaker-6: #755700;
+}
+
+.theme-dark {
+  --background-primary: #241625;
+  --background-secondary: #1b101c;
+  --background-modifier-hover: #352337;
+  --background-modifier-active-hover: #392334;
+  --background-modifier-border: #463049;
+  --background-modifier-border-hover: #7b647a;
+  --text-normal: #f2e6ec;
+  --text-muted: #c9b2c4;
+  --text-faint: #977f93;
+  --text-accent: #ea9bbc;
+  --interactive-accent: #e58ab0;
+  --interactive-accent-hover: #e898b9;
+  --text-on-accent: #111111;
+  --text-success: #8fcf9a;
+  --text-warning: #e9c46a;
+  --recording: #f27d8c;
+  --speaker-1: #8fcf9a;
+  --speaker-2: #f0a06a;
+  --speaker-3: #93abf0;
+  --speaker-4: #c69cf0;
+  --speaker-5: #7cc8d6;
+  --speaker-6: #e9c46a;
+}

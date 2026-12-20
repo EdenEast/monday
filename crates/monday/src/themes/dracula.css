@@ -1,0 +1,25 @@
+/* Dracula. Dark purple with bright accents. It has no light version. */
+.theme-dark {
+  --background-primary: #282a36;
+  --background-secondary: #21222c;
+  --background-modifier-hover: #343746;
+  --background-modifier-active-hover: #39364b;
+  --background-modifier-border: #44475a;
+  --background-modifier-border-hover: #6575a6;
+  --text-normal: #f8f8f2;
+  --text-muted: #9da7c3;
+  --text-faint: #7a87b0;
+  --text-accent: #bf95f9;
+  --interactive-accent: #bf95f9;
+  --interactive-accent-hover: #c7a2fa;
+  --text-on-accent: #111111;
+  --text-success: #50fa7b;
+  --text-warning: #f1fa8c;
+  --recording: #ff7e7e;
+  --speaker-1: #50fa7b;
+  --speaker-2: #ffb86c;
+  --speaker-3: #d6acff;
+  --speaker-4: #bd93f9;
+  --speaker-5: #8be9fd;
+  --speaker-6: #f1fa8c;
+}

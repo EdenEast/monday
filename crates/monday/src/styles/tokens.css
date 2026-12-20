@@ -1,52 +1,53 @@
-/* Authoritative V13 colour tokens: default Light and default Dark schemes.
-   `:root` is Light; `:root[data-theme="dark"]` is Dark. */
+/* Monday's own names for colours and shapes, which every screen uses. The
+   colours come from the theme: `themes/default.css`, then the one in use
+   (`theme.ts`). They are set on `body`, like the theme's, so that a theme's
+   values reach them. */
 :root {
-  /* V13 surfaces */
-  --bg2: #ffffff;
-  --desk: #f6f6f6;
-  --side: #f6f6f6;
-  --rib: color-mix(in srgb, var(--side) 80%, var(--ln));
-  --sunk: #eaeaea;
-
-  /* V13 text & chrome */
-  --t: #282828;
-  --t2: #666666;
-  --ln: #e3e3e3;
-  --ctl: #909090;
-
-  /* V13 accent & state */
-  --ac: #6842c7;
-  --aci: #ffffff;
-  --acs: #eee9fc;
-  --btn-primary: #7149cb;
-  --btn-primary-hover: #8158dc;
-  --rec: #ad3232;
-  --reci: #ffffff;
-  --wait: #855608;
-  --ok: #2b6142;
-  --unk: #737373;
-
-  /* Speaker accent colours (used in Speakers panel & participant cues) */
-  --sp0: #4f5e00;
-  --sp1: #8a4b12;
-  --sp2: #1f5575;
-  --sp3: #99246b;
-  --sp4: #185e58;
-  --sp5: #2d6a3e;
-
-  /* Typography & geometry */
-  --rc: 6px;
-  --sans: "Inter Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   --read-font: "Inter Variable", system-ui, -apple-system, sans-serif;
   --read-size: 16px;
   --read-leading: 1.7;
   --read-measure: 64ch;
+}
+
+body {
+  /* Surfaces */
+  --bg2: var(--background-primary);
+  --side: var(--background-secondary);
+  --desk: var(--side);
+  --rib: color-mix(in srgb, var(--side) 80%, var(--ln));
+  --sunk: var(--background-modifier-hover);
+
+  /* Text & chrome */
+  --t: var(--text-normal);
+  --t2: var(--text-muted);
+  --ln: var(--background-modifier-border);
+  --ctl: var(--background-modifier-border-hover);
+
+  /* Accent & state. What sits on one of these colours takes the page's. */
+  --ac: var(--text-accent);
+  --aci: var(--bg2);
+  --acs: var(--background-modifier-active-hover);
+  --btn-primary: var(--interactive-accent);
+  --btn-primary-hover: var(--interactive-accent-hover);
+  --rec: var(--recording);
+  --reci: var(--bg2);
+  --wait: var(--text-warning);
+  --ok: var(--text-success);
+  --unk: var(--text-faint);
+
+  /* Speaker accent colours (used in Speakers panel & participant cues) */
+  --sp0: var(--speaker-1);
+  --sp1: var(--speaker-2);
+  --sp2: var(--speaker-3);
+  --sp3: var(--speaker-4);
+  --sp4: var(--speaker-5);
+  --sp5: var(--speaker-6);
+
+  /* Typography & geometry */
+  --rc: var(--radius-control);
+  --sans: var(--font-interface);
 
   /* Search & warning highlights */
-  --hl: #f4e3a6;
-  --hl-ink: inherit;
-  --hl-strong: #e0a526;
-  --hl-strong-ink: #1b1a17;
   --hl-row: color-mix(in srgb, #f4e3a6 45%, transparent);
   --warn: var(--wait);
   --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--bg2));
@@ -68,58 +69,36 @@
   --rec-soft: color-mix(in srgb, var(--rec) 12%, var(--bg2));
   --rec-ink: var(--rec);
   --strong: var(--btn-primary);
-  --on-strong: #ffffff;
+  --on-strong: var(--text-on-accent);
   --strong-line: var(--btn-primary);
-  --kbd-on-strong: #ffffff;
-  --kbd-on-strong-line: rgba(255, 255, 255, .45);
+  --kbd-on-strong: var(--text-on-accent);
+  --kbd-on-strong-line: color-mix(in srgb, var(--text-on-accent) 45%, transparent);
   --s1: var(--sp0); --s1-bg: color-mix(in srgb, var(--sp0) 14%, var(--bg2));
   --s2: var(--sp1); --s2-bg: color-mix(in srgb, var(--sp1) 14%, var(--bg2));
   --s3: var(--sp2); --s3-bg: color-mix(in srgb, var(--sp2) 14%, var(--bg2));
   --s4: var(--sp3); --s4-bg: color-mix(in srgb, var(--sp3) 14%, var(--bg2));
   --s5: var(--sp4); --s5-bg: color-mix(in srgb, var(--sp4) 14%, var(--bg2));
   --s6: var(--sp5); --s6-bg: color-mix(in srgb, var(--sp5) 14%, var(--bg2));
-  --shadow: 0 5px 22px rgba(0, 0, 0, .18);
   --r-card: 9px;
   --r-ctl: var(--rc);
 
-  accent-color: #8965e5;
-  color-scheme: light;
+  accent-color: var(--btn-primary);
 }
 
-:root[data-theme="dark"] {
-  --bg2: #1e1e1e;
-  --desk: #262626;
-  --side: #262626;
-  --sunk: #333333;
-  --t: #e0e0e0;
-  --t2: #aaaaaa;
-  --ln: #373737;
-  --ctl: #777777;
-  --ac: #b6a0ff;
-  --aci: #181715;
-  --acs: #383246;
-  --btn-primary: #7149cb;
-  --btn-primary-hover: #8158dc;
-  --rec: #fa918c;
-  --reci: #181715;
-  --wait: #edbd68;
-  --ok: #8cc9a4;
-  --unk: #8f8f8f;
-  --sp0: #c5dc6c;
-  --sp1: #e5b47c;
-  --sp2: #8fc4f0;
-  --sp3: #f0a0cf;
-  --sp4: #7fd1c8;
-  --sp5: #96d4a3;
+.theme-light {
+  --hl: #f4e3a6;
+  --hl-ink: inherit;
+  --hl-strong: #e0a526;
+  --hl-strong-ink: #1b1a17;
+  --shadow: 0 5px 22px rgba(0, 0, 0, .18);
+}
 
+.theme-dark {
   --hl: #5c4914;
   --hl-ink: #fff6dc;
   --hl-strong: #e8b439;
   --hl-strong-ink: #1d1910;
   --hl-row: #332c19;
-  --warn: var(--wait);
   --warn-soft: color-mix(in srgb, var(--warn) 14%, var(--bg2));
   --shadow: 0 8px 28px rgba(0, 0, 0, .42);
-
-  color-scheme: dark;
 }

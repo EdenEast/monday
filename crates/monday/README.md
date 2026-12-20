@@ -45,8 +45,33 @@ npm.cmd run tauri -- dev
 - Linux app detection uses `hyprctl` on Hyprland, `swaymsg` on Sway, `niri` on Niri and `kdotool` on KDE. These tools must be on Monday's PATH. Builds made in the Nix development shell retain the full path to `kdotool`, so KDE detection also works when launched outside that shell. Desktops that hide the focused app, including stock GNOME Wayland, use the default paste mode. Missing tools, failed queries and queries that take longer than 500 ms also use the default.
 - **Settings → Models** downloads, switches and deletes every model in one place: the speech models (Parakeet, Cohere Transcribe 2, Moonshine and Whisper) and the language models that clean up dictation (S1-mini by Superwhisper, Spokenly Cleanup 1 and Qwen 3.5). It says which modes use each one.
 - **Settings → Words** fixes names and jargon the model gets wrong, such as "cube ernetes" for Kubernetes, in meetings and dictation. Snippets, below them, turn a phrase such as "insert my address" into longer text when you dictate. A meeting transcribed before a word was added offers **Update transcript**.
+- **Settings → Appearance** picks a theme from your list. **Browse** shows every theme and adds more to the list. See [Themes and CSS snippets](#themes-and-css-snippets) to make your own.
 - The **Dictation** page lists your last 10 dictations, in memory only, with Copy and **Write again as…**, which writes one in another mode and copies it. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
 - Windows does not let Monday paste into an app run as administrator. The text then stays on the clipboard, and the overlay says so.
+
+## Themes and CSS snippets
+
+The **Theme** list in **Settings → Appearance** starts with Default only. Choose **Browse** to see every built-in theme. **+** on a theme adds it to the list, and the tick takes it out again. **Use this theme** also adds it. Your own themes are always in the list.
+
+Themes work as they do in Obsidian. Each one is a folder with a `theme.css`. On Windows your own are in `%LOCALAPPDATA%\Monday\themes`, and the folder button in **Settings → Appearance** opens them.
+
+1. Choose **Browse**, open a theme, and choose **Make a copy to edit**.
+2. Change `theme.css` in any text editor and save it.
+3. Go back to Monday. It reads the file again when you return to its window.
+
+A theme sets variables for light and dark. Leave out any you do not want to change:
+
+```css
+.theme-light { --background-primary: #fbf7ef; --text-accent: #1d5f6b; }
+.theme-dark { --background-primary: #1b211e; --text-accent: #d4ec7a; }
+```
+
+- [default.css](src/themes/default.css) lists every variable. The names follow Obsidian's, so you can paste colours from a theme that sets those variables. A full Obsidian theme will not work unchanged, because Monday's window is built differently.
+- A theme can hold any CSS, but the names of Monday's classes may change between versions. The variables will not.
+- A `manifest.json` beside it may name the `author`.
+- A theme with the same name as one of Monday's replaces it, except Default.
+- A CSS snippet is one file in the `snippets` folder. Turn it on under **CSS snippets**. It goes on top of any theme. To change a variable in a snippet, set it under `.theme-light, .theme-dark`, because `body` is weaker than a theme.
+- If your CSS hides something you need, choose **Reset appearance** in the tray menu, or run `monday.exe reset-appearance`, whether or not Monday is open. It turns your CSS off and keeps your files.
 
 ## Run it without your meetings
 
@@ -86,6 +111,7 @@ npm.cmd run build        # type-checks the page
 npm.cmd run test:import  # UI import lifecycle checks, using Edge or Playwright Chromium
 npm.cmd run test:shell   # modes, notes, panels, phone drawers and Settings
 npm.cmd run test:modes   # dictation modes, and the overlay's list of them
+npm.cmd run test:themes  # themes and their contrast, CSS snippets and the accent colour
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

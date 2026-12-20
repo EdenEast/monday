@@ -17,7 +17,8 @@ import { defaultPanels, loadPanels, savePanels, viewPanels, type PanelPrefs } fr
 import { findPerson, PeopleArea } from "./People";
 import { Prepare, shownKeys } from "./Prepare";
 import { applyReadingPrefs, loadReadingPrefs, saveReadingPrefs, type ReadingPrefs } from "./reading";
-import { applyTheme, loadAppearancePrefs, resolveActiveScheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
+import { applyAppearance, loadAppearancePrefs, ownLook, resolveActiveScheme, saveAppearancePrefs, type AppearancePrefs } from "./theme";
+import { readUserCss, useUserCss } from "./themes";
 import { RecordingStrip } from "./Recording";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { WelcomeSetup } from "./WelcomeSetup";
@@ -126,10 +127,12 @@ export function App() {
     saveAppearancePrefs(appearance);
   }, [appearance]);
 
-  useEffect(() => {
+  const userCss = useUserCss();
+  // Before the paint, and before the Appearance page measures the colours.
+  useLayoutEffect(() => {
     const sync = () => {
       const scheme = resolveActiveScheme(effectiveAppearance);
-      applyTheme(scheme, effectiveAppearance.colourSpeakerNames);
+      applyAppearance(effectiveAppearance, scheme, userCss);
       setDark(scheme === "dark");
     };
     sync();
@@ -137,7 +140,7 @@ export function App() {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
-  }, [effectiveAppearance]);
+  }, [effectiveAppearance, userCss]);
 
   // The tray can ask for Settings while they are open. They then stay on the
   // page the person is on, so an unsaved template is not lost.
@@ -168,9 +171,17 @@ export function App() {
   }, [message]);
 
   useEffect(() => {
-    const listeners = [on("drag", setDragging), on("open-settings", () => openSettings())];
+    const listeners = [on("drag", setDragging), on("open-settings", () => openSettings()), on("reset-appearance", () => updateAppearance(ownLook))];
     return () => listeners.forEach(({ stop }) => stop());
-  }, [openSettings]);
+  }, [openSettings, updateAppearance]);
+
+  // The person edits their themes and snippets in another app, so read them again on the way back.
+  useEffect(() => {
+    const read = () => run(readUserCss());
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [run]);
 
   // Ctrl+K / Cmd+K focuses meeting search; Ctrl+, / Cmd+, opens Settings, unless a dialog is open.
   useEffect(() => {

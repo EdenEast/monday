@@ -1,0 +1,50 @@
+/* Sonokai Espresso. Roasted browns by night, with a teal accent. By day it is Expresso, in cream. */
+.theme-light {
+  --background-primary: #f6f1e7;
+  --background-secondary: #efe8da;
+  --background-modifier-hover: #e2d8c9;
+  --background-modifier-active-hover: #e7d3c6;
+  --background-modifier-border: #d9cebd;
+  --background-modifier-border-hover: #8c8072;
+  --text-normal: #2c251d;
+  --text-muted: #665b4e;
+  --text-faint: #6f6253;
+  --text-accent: #93462c;
+  --interactive-accent: #a04c30;
+  --interactive-accent-hover: #ab6149;
+  --text-on-accent: #ffffff;
+  --text-success: #47624f;
+  --text-warning: #745721;
+  --recording: #974338;
+  --speaker-1: #47624f;
+  --speaker-2: #93462c;
+  --speaker-3: #435e7e;
+  --speaker-4: #6c537f;
+  --speaker-5: #864a60;
+  --speaker-6: #745721;
+}
+
+.theme-dark {
+  --background-primary: #312c2b;
+  --background-secondary: #242120;
+  --background-modifier-hover: #393230;
+  --background-modifier-active-hover: #3a3e3c;
+  --background-modifier-border: #413937;
+  --background-modifier-border-hover: #807773;
+  --text-normal: #e4e3e1;
+  --text-muted: #b2a8a5;
+  --text-faint: #918985;
+  --text-accent: #80d0ca;
+  --interactive-accent: #80d0ca;
+  --interactive-accent-hover: #8fd6d0;
+  --text-on-accent: #111111;
+  --text-success: #a6cd77;
+  --text-warning: #f0c66f;
+  --recording: #f9869b;
+  --speaker-1: #a6cd77;
+  --speaker-2: #f19277;
+  --speaker-3: #81d0c9;
+  --speaker-4: #a3a4e2;
+  --speaker-5: #bab2ae;
+  --speaker-6: #f0c66f;
+}

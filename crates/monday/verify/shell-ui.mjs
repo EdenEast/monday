@@ -55,6 +55,7 @@ function patch(next) {
 window.shellTest = { calls, patch, overview: () => overview, myNotes };
 export const api = {
   overview: async () => overview,
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => ({ everyone: [{ name: 'Priya Shah', meetings: 1, last: now, speakers: [{ id: 1, name: 'Priya Shah' }] }], similar: [], unnamed: 1, unnamedMeetings: [1] }),
   person: async () => [{ meeting: overview.meetings[0], talk: 420000, actions: [], lines: [{ id: 2, at: 866000, text: words[1], before: null }] }],
   detail: async (id) => {
@@ -387,15 +388,14 @@ try {
   await strip.getByRole("button", { name: "Stop" }).click();
   await strip.waitFor({ state: "detached" });
 
-  // Settings: Appearance offers only Match system, Dark and Light (no legacy theme cards or editor).
+  // Settings open on Appearance.
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog");
   await settings.getByRole("heading", { name: "Appearance", exact: true }).waitFor();
   assert.deepEqual(
-    await settings.getByRole("group", { name: "Theme" }).getByRole("button").allInnerTexts(),
+    await settings.getByRole("group", { name: "Light or dark" }).getByRole("button").allInnerTexts(),
     ["Match system", "Dark", "Light"],
   );
-  assert.equal(await settings.getByRole("button", { name: /^(Duplicate|New|Import)/ }).count(), 0);
   await shot(page, "desk-settings");
   await settings.getByRole("textbox", { name: "Search settings" }).fill("overlay");
   assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Dictation\nShow the overlay"]);

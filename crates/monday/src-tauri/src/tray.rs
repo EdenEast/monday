@@ -26,11 +26,15 @@ impl Tray {
         // clicking the tray takes focus from the app the user was in.
         let copy = item("copy", "Copy last dictation", false)?;
         let settings = item("settings", "Settings", true)?;
+        // For when the user's own CSS hides what they need in the window.
+        let reset = item("reset", "Reset appearance", true)?;
         let quit = item("quit", "Quit", true)?;
         let separator = PredefinedMenuItem::separator(app)?;
         let menu = Menu::with_items(
             app,
-            &[&open, &toggle, &pause, &copy, &settings, &separator, &quit],
+            &[
+                &open, &toggle, &pause, &copy, &settings, &reset, &separator, &quit,
+            ],
         )?;
         let icon = TrayIconBuilder::new()
             .menu(&menu)
@@ -52,6 +56,7 @@ impl Tray {
                             log::error!("could not open the settings: {error}");
                         }
                     }
+                    "reset" => shell.reset_appearance(),
                     "quit" => app.exit(0),
                     _ => {}
                 }

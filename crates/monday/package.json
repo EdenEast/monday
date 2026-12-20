@@ -14,6 +14,7 @@
     "test:people": "node verify/people-ui.mjs",
     "test:modes": "node verify/modes-ui.mjs",
     "test:shell": "node verify/shell-ui.mjs",
+    "test:themes": "node verify/themes-ui.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

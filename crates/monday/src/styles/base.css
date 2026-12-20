@@ -48,7 +48,7 @@ mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding:
 .btn.primary {
   background: var(--btn-primary);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 .btn.primary:hover:not(:disabled) {
   background: var(--btn-primary-hover);

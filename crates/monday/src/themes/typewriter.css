@@ -1,0 +1,61 @@
+/* Typewriter. Changes more than colour: a typewriter face, square corners and a ruled title. */
+.theme-light {
+  --background-primary: #fbfaf6;
+  --background-secondary: #f1efe8;
+  --background-modifier-hover: #e5e2d8;
+  --background-modifier-active-hover: #f3e1dc;
+  --background-modifier-border: #b9b4a6;
+  --background-modifier-border-hover: #87826f;
+  --text-normal: #23211d;
+  --text-muted: #5c584e;
+  --text-faint: #757061;
+  --text-accent: #9a2f1c;
+  --interactive-accent: #9a2f1c;
+  --interactive-accent-hover: #b53c26;
+  --text-on-accent: #ffffff;
+  --text-success: #2b6142;
+  --text-warning: #855608;
+  --recording: #b3261e;
+  --speaker-1: #4f5e00;
+  --speaker-2: #8a4b12;
+  --speaker-3: #1f5575;
+  --speaker-4: #99246b;
+  --speaker-5: #185e58;
+  --speaker-6: #2d6a3e;
+}
+
+.theme-dark {
+  --background-primary: #191917;
+  --background-secondary: #21211e;
+  --background-modifier-hover: #302f2b;
+  --background-modifier-active-hover: #43291f;
+  --background-modifier-border: #45443e;
+  --background-modifier-border-hover: #7d7a6e;
+  --text-normal: #e9e5d8;
+  --text-muted: #b0ab9d;
+  --text-faint: #8f8b7e;
+  --text-accent: #f2997f;
+  --interactive-accent: #f2997f;
+  --interactive-accent-hover: #f7b3a0;
+  --text-on-accent: #181715;
+  --text-success: #8cc9a4;
+  --text-warning: #edbd68;
+  --recording: #fa918c;
+  --speaker-1: #c5dc6c;
+  --speaker-2: #e5b47c;
+  --speaker-3: #8fc4f0;
+  --speaker-4: #f0a0cf;
+  --speaker-5: #7fd1c8;
+  --speaker-6: #96d4a3;
+}
+
+/* A theme can restyle any part of the app, not only its colours. */
+body {
+  --font-interface: "Courier New", monospace;
+  --radius-control: 0px;
+}
+
+.title-row {
+  padding-bottom: 10px;
+  border-bottom: 3px double var(--text-normal);
+}

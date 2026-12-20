@@ -24,6 +24,7 @@ use crate::dictation::Dictation;
 use crate::library::Selection;
 use crate::modes::Runner;
 use crate::shell::Shell;
+use crate::themes::{self, CssFolder, UserCss};
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, OverlayView,
     Overview, Pack, People, PersonMeetingView, Placeholder, Redo, SettingChange, ShortcutName,
@@ -896,6 +897,30 @@ pub fn open_apps() -> Vec<String> {
 #[tauri::command(async)]
 pub fn overlay(shell: State<'_, Shell>) -> Option<OverlayView> {
     shell.overlay_view()
+}
+
+/// The user's own themes and CSS snippets, read from their folders now.
+#[tauri::command(async)]
+pub fn user_css(shell: State<'_, Shell>) -> UserCss {
+    themes::read(shell.data_root())
+}
+
+/// Copies a theme into the user's themes to edit. The new theme's name.
+#[tauri::command(async)]
+pub fn copy_theme(shell: State<'_, Shell>, from: &str, css: &str) -> Answer<String> {
+    themes::copy(shell.data_root(), from, css).map_err(text)
+}
+
+/// Shows the themes or snippets folder in the file manager. Desktop only: a
+/// phone keeps other apps out of Monday's folder.
+#[tauri::command(async)]
+pub fn open_css_folder(shell: State<'_, Shell>, folder: CssFolder) -> Answer<()> {
+    let path = folder.path(shell.data_root());
+    #[cfg(desktop)]
+    return themes::open(&path)
+        .map_err(|error| format!("Could not open {}: {error}", path.display()));
+    #[cfg(mobile)]
+    Err(format!("{} cannot be opened here.", path.display()))
 }
 
 fn load(shell: &Shell, meeting: u64) -> Answer<Loaded> {

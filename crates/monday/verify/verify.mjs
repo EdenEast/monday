@@ -180,8 +180,8 @@ const closedDialog = () => until("the dialog to close", async () => (await app.e
 const onScreen = (selector) => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.checkVisibility({ visibilityProperty: true }))`);
 /** Presses one option of a Reading setting. */
 const pickReading = (group, option) => app.press(`.seg[aria-label='${group}'] button`, option);
-/** Presses one option of the Appearance Theme picker. */
-const pickTheme = (option) => app.press(`.theme-choices[aria-label='Theme'] button`, option);
+/** Presses one of Appearance's light or dark options. */
+const pickTheme = (option) => app.press(`.theme-choices button`, option);
 /** The theme, the reading variables, and how the Reading preview and the transcript's text look. */
 const readingLooks = () => app.evaluate(`(() => {
   const root = document.documentElement;

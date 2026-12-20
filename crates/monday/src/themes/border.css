@@ -1,0 +1,50 @@
+/* Border. Clean greys with an indigo accent. */
+.theme-light {
+  --background-primary: #ffffff;
+  --background-secondary: #f8f9fa;
+  --background-modifier-hover: #f0f0f0;
+  --background-modifier-active-hover: #dfe3fe;
+  --background-modifier-border: #e6e7f4;
+  --background-modifier-border-hover: #8c8c8c;
+  --text-normal: #1d1d20;
+  --text-muted: #545664;
+  --text-faint: #898c9d;
+  --text-accent: #4a5cc0;
+  --interactive-accent: #4b63fb;
+  --interactive-accent-hover: #576ae2;
+  --text-on-accent: #ffffff;
+  --text-success: #147414;
+  --text-warning: #776107;
+  --recording: #c22731;
+  --speaker-1: #147414;
+  --speaker-2: #9b5110;
+  --speaker-3: #1465bb;
+  --speaker-4: #8441cf;
+  --speaker-5: #0f7174;
+  --speaker-6: #776107;
+}
+
+.theme-dark {
+  --background-primary: #27282e;
+  --background-secondary: #24252a;
+  --background-modifier-hover: #363636;
+  --background-modifier-active-hover: #2f313e;
+  --background-modifier-border: #373944;
+  --background-modifier-border-hover: #747474;
+  --text-normal: #d3d5de;
+  --text-muted: #b8bac7;
+  --text-faint: #74778b;
+  --text-accent: #97a2d3;
+  --interactive-accent: #6771b2;
+  --interactive-accent-hover: #6a72a5;
+  --text-on-accent: #ffffff;
+  --text-success: #7cd37c;
+  --text-warning: #ffe88b;
+  --recording: #ff7881;
+  --speaker-1: #7cd37c;
+  --speaker-2: #fbbb83;
+  --speaker-3: #89bdf4;
+  --speaker-4: #cb9eff;
+  --speaker-5: #86dfe2;
+  --speaker-6: #ffe88b;
+}

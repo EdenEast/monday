@@ -788,7 +788,7 @@ button.line-tm.play[data-playing="true"] {
 .ex.on .ex-play {
   background: var(--btn-primary);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 /* When the meeting player is on screen, keep the example button outlined. */
 .spks.with-player .ex.on .ex-play {

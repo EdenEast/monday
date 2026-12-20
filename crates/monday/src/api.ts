@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  CalendarListing, Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
-  PersonMeetingView, Redo, Runner, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
+  CalendarListing, CssFolder, Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
+  PersonMeetingView, Redo, Runner, SettingChange, ShortcutName, TemplateText, UserCss, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -152,6 +152,11 @@ export const api = {
   recordShortcut: (which: ShortcutName, held: HeldKeys, code: string) =>
     invoke<void>("record_shortcut", { which, held, code }),
   configureShortcuts: () => invoke<void>("configure_shortcuts"),
+  /** The person's own themes and snippets, as their files are now. */
+  userCss: () => invoke<UserCss>("user_css"),
+  /** Copies a theme into the person's themes folder. The new theme's name. */
+  copyTheme: (from: string, css: string) => invoke<string>("copy_theme", { from, css }),
+  openCssFolder: (folder: CssFolder) => invoke<void>("open_css_folder", { folder }),
 };
 
 type Events = {
@@ -161,6 +166,8 @@ type Events = {
   /** Files are being dragged over the window. */
   drag: boolean;
   "open-settings": null;
+  /** From the tray, for when the person's CSS hides what they need. */
+  "reset-appearance": null;
   /** What the microphone test heard, many times a second while it runs. */
   "mic-test": MicReading;
 };

@@ -1,0 +1,50 @@
+/* Gruvbox. Retro, warm and earthy. */
+.theme-light {
+  --background-primary: #fbf1c7;
+  --background-secondary: #f2e5bc;
+  --background-modifier-hover: #e0d0aa;
+  --background-modifier-active-hover: #cfd8b9;
+  --background-modifier-border: #d5c4a1;
+  --background-modifier-border-hover: #8a7d6c;
+  --text-normal: #3c3836;
+  --text-muted: #625850;
+  --text-faint: #7f7366;
+  --text-accent: #076171;
+  --interactive-accent: #076778;
+  --interactive-accent-hover: #257988;
+  --text-on-accent: #ffffff;
+  --text-success: #5e5a0b;
+  --text-warning: #7b500e;
+  --recording: #9d0006;
+  --speaker-1: #5e5a0b;
+  --speaker-2: #a13503;
+  --speaker-3: #076273;
+  --speaker-4: #8c3e6f;
+  --speaker-5: #356246;
+  --speaker-6: #7b500e;
+}
+
+.theme-dark {
+  --background-primary: #282828;
+  --background-secondary: #1d2021;
+  --background-modifier-hover: #3c3836;
+  --background-modifier-active-hover: #323634;
+  --background-modifier-border: #504945;
+  --background-modifier-border-hover: #7c7064;
+  --text-normal: #ebdbb2;
+  --text-muted: #afa18e;
+  --text-faint: #928374;
+  --text-accent: #8aaa9e;
+  --interactive-accent: #83a598;
+  --interactive-accent-hover: #92b0a4;
+  --text-on-accent: #111111;
+  --text-success: #b8bb26;
+  --text-warning: #fabd2f;
+  --recording: #fc7c6d;
+  --speaker-1: #b8bb26;
+  --speaker-2: #fe8019;
+  --speaker-3: #8aaa9e;
+  --speaker-4: #d790a3;
+  --speaker-5: #8ec07c;
+  --speaker-6: #fabd2f;
+}

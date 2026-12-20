@@ -39,7 +39,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
     title: "Personal",
     items: [
       { id: "appearance", label: "Appearance", icon: <Sun size={16} aria-hidden="true" />,
-        options: ["Theme", "Light", "Dark", "Match system", "Colour scheme", "Colour speaker names", "Setup guide", "Welcome"] },
+        options: ["Theme", "Light", "Dark", "Match system", "Colour scheme", "Accent colour", "CSS snippets", "Colour speaker names", "Setup guide", "Welcome"] },
       { id: "reading", label: "Reading", icon: <Type size={16} aria-hidden="true" />,
         options: ["Font", "OpenDyslexic", "Atkinson", "Text size", "Line spacing", "Line width"] },
     ],
@@ -300,6 +300,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   edited: EditedTemplate | undefined;
   openTab: (tab: SettingsTab) => void;
 }) {
+  const { layout } = useShell();
   const { settings, recording } = overview;
   const change = (c: SettingChange) => run(api.changeSetting(c));
 
@@ -345,6 +346,11 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
         updateAppearance={updateAppearance}
         openReading={() => openTab("reading")}
         openWelcome={openWelcome}
+        desktop={!overview.settings.mobile}
+        strip={layout === "phone" && overview.recording && (
+          <RecordingStrip overview={overview} recording={overview.recording} run={run} />
+        )}
+        run={run}
       />
     );
   }

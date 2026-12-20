@@ -40,6 +40,7 @@ function patch(next) {
 }
 window.redoTest = { calls, patch };
 export const api = {
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,

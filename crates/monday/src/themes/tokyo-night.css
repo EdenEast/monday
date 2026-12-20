@@ -1,0 +1,25 @@
+/* Tokyo Night. City lights on deep indigo. It has no light version. */
+.theme-dark {
+  --background-primary: #1a1b26;
+  --background-secondary: #16161e;
+  --background-modifier-hover: #24283b;
+  --background-modifier-active-hover: #242a3d;
+  --background-modifier-border: #292e42;
+  --background-modifier-border-hover: #626988;
+  --text-normal: #c0caf5;
+  --text-muted: #8c93b9;
+  --text-faint: #6f79a3;
+  --text-accent: #78a0f7;
+  --interactive-accent: #78a0f7;
+  --interactive-accent-hover: #88abf8;
+  --text-on-accent: #111111;
+  --text-success: #9ece6a;
+  --text-warning: #e0af68;
+  --recording: #f7768e;
+  --speaker-1: #9ece6a;
+  --speaker-2: #ff9e64;
+  --speaker-3: #7aa2f7;
+  --speaker-4: #a384da;
+  --speaker-5: #7dcfff;
+  --speaker-6: #e0af68;
+}

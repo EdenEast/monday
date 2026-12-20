@@ -95,6 +95,11 @@ usedBy: Array<string>, };
 export type CleanupStyle = { styling: "casual" | "semi-casual" | "semi-formal" | "formal", structure: "prose" | "lists", context: "general" | "email", };
 
 /**
+ * The folders the window can ask to open.
+ */
+export type CssFolder = "themes" | "snippets";
+
+/**
  * One meeting with its transcript and saved notes.
  */
 export type Detail = { meeting: MeetingItem, 
@@ -844,6 +849,12 @@ export type ShortcutsMode = "own" | "portal" | "external";
  */
 export type SimilarName = { from: string, into: string, };
 
+export type Snippet = { 
+/**
+ * Its file's name, without `.css`.
+ */
+name: string, css: string, };
+
 /**
  * A remote speaker.
  */
@@ -922,6 +933,17 @@ dictation: boolean, } | { "kind": "pause", at: number,
  * `null` while still paused, or if the app stopped during it.
  */
 length: number | null, } | { "kind": "moment", id: number, at: number, };
+
+/**
+ * Everything in the themes and snippets folders that can be used.
+ */
+export type UserCss = { themes: Array<UserTheme>, snippets: Array<Snippet>, };
+
+export type UserTheme = { 
+/**
+ * Its folder's name.
+ */
+name: string, author: string | null, css: string, };
 
 /**
  * What a mode does with the words it heard.

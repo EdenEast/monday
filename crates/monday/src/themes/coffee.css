@@ -1,0 +1,25 @@
+/* Coffee. Dark roast with a coral accent. It has no light version. */
+.theme-dark {
+  --background-primary: #292423;
+  --background-secondary: #231f1e;
+  --background-modifier-hover: #37302f;
+  --background-modifier-active-hover: #3f302c;
+  --background-modifier-border: #51403b;
+  --background-modifier-border-hover: #8a7975;
+  --text-normal: #ceb5b0;
+  --text-muted: #c4afaa;
+  --text-faint: #beaba7;
+  --text-accent: #f09075;
+  --interactive-accent: #f09075;
+  --interactive-accent-hover: #f29d86;
+  --text-on-accent: #111111;
+  --text-success: #9dcc57;
+  --text-warning: #f7d979;
+  --recording: #f67878;
+  --speaker-1: #9dcc57;
+  --speaker-2: #ffa777;
+  --speaker-3: #6eddd6;
+  --speaker-4: #9d95f2;
+  --speaker-5: #3ceaa8;
+  --speaker-6: #f7d979;
+}

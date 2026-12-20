@@ -5,6 +5,7 @@
 //! <root>/monday.db
 //! <root>/notes-prompt.md     the user's prompt for general notes (D4)
 //! <root>/note-templates/     the user's other prompts for notes (#13)
+//! <root>/themes/, snippets/  the user's CSS, which only the app reads
 //! <root>/models/...          downloaded model files (D9)
 //! <root>/audio/<meeting>/    mic.opus, system.opus (D10)
 //! <root>/audio/import-*.opus.part  the track of a file being imported (#16)

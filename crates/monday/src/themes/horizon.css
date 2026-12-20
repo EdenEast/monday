@@ -1,0 +1,25 @@
+/* Horizon. Dusky blue-grey with a warm pink accent. It has no light version. */
+.theme-dark {
+  --background-primary: #1c1e26;
+  --background-secondary: #1a1c23;
+  --background-modifier-hover: #232530;
+  --background-modifier-active-hover: #33242f;
+  --background-modifier-border: #2e303e;
+  --background-modifier-border-hover: #6c6f93;
+  --text-normal: #d5d8da;
+  --text-muted: #9396ae;
+  --text-faint: #797c9c;
+  --text-accent: #ec6b8c;
+  --interactive-accent: #e95379;
+  --interactive-accent-hover: #ec6889;
+  --text-on-accent: #111111;
+  --text-success: #29d398;
+  --text-warning: #fab795;
+  --recording: #ec6a88;
+  --speaker-1: #29d398;
+  --speaker-2: #f09483;
+  --speaker-3: #26bbd9;
+  --speaker-4: #bc7fdd;
+  --speaker-5: #59e1e3;
+  --speaker-6: #fab795;
+}

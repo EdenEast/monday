@@ -51,6 +51,7 @@ function patch(next) {
 }
 window.ledgerTest = { patch };
 export const api = {
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   openApps: async () => [],
@@ -118,7 +119,7 @@ try {
 
   // 1. Authoritative V13 Light tokens are active by default (light mode).
   const lightTokens = await page.evaluate(() => {
-    const s = getComputedStyle(document.documentElement);
+    const s = getComputedStyle(document.body);
     return { bg2: s.getPropertyValue("--bg2").trim(), side: s.getPropertyValue("--side").trim(), ac: s.getPropertyValue("--ac").trim() };
   });
   assert.deepEqual(lightTokens, { bg2: "#ffffff", side: "#f6f6f6", ac: "#6842c7" });
@@ -138,8 +139,8 @@ try {
   await page.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
   const migratedDark = await page.evaluate(() => ({
     theme: document.documentElement.dataset.theme,
-    bg2: getComputedStyle(document.documentElement).getPropertyValue("--bg2").trim(),
-    ac: getComputedStyle(document.documentElement).getPropertyValue("--ac").trim(),
+    bg2: getComputedStyle(document.body).getPropertyValue("--bg2").trim(),
+    ac: getComputedStyle(document.body).getPropertyValue("--ac").trim(),
     v3: JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null"),
     v2: localStorage.getItem("monday.appearance.v2"),
   }));
@@ -147,7 +148,7 @@ try {
     theme: "dark",
     bg2: "#1e1e1e",
     ac: "#b6a0ff",
-    v3: { mode: "dark", colourSpeakerNames: true },
+    v3: { mode: "dark", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
     v2: null,
   });
 
@@ -161,7 +162,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.colourSpeakerNames), "true");
   assert.deepEqual(
     await page.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null")),
-    { mode: "dark", colourSpeakerNames: true },
+    { mode: "dark", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
   );
 
   // Corrupt legacy storage falls back safely to Match system (light under default headless media).
@@ -175,7 +176,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.colourSpeakerNames), "true");
   assert.deepEqual(
     await page.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null")),
-    { mode: "system", colourSpeakerNames: true },
+    { mode: "system", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
   );
 
   // Ctrl+, opens Settings when focused, ignoring extra modifiers and leaving an open page intact.
@@ -216,15 +217,13 @@ try {
   await page.setViewportSize({ width: 1280, height: 800 });
   await darkMode.click();
   const darkTokens = await page.evaluate(() => {
-    const s = getComputedStyle(document.documentElement);
+    const s = getComputedStyle(document.body);
     return { bg2: s.getPropertyValue("--bg2").trim(), side: s.getPropertyValue("--side").trim(), ac: s.getPropertyValue("--ac").trim() };
   });
   assert.deepEqual(darkTokens, { bg2: "#1e1e1e", side: "#262626", ac: "#b6a0ff" });
 
-  // Only Match system, Dark and Light choices exist; no legacy built-in themes or Theme Editor.
-  const themeGroup = page.getByRole("group", { name: "Theme" });
+  const themeGroup = page.getByRole("group", { name: "Light or dark" });
   assert.deepEqual(await themeGroup.getByRole("button").allInnerTexts(), ["Match system", "Dark", "Light"]);
-  assert.equal(await page.getByRole("radiogroup", { name: /theme/i }).count(), 0);
   await themeGroup.getByRole("button", { name: "Light", exact: true }).click();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
   await darkMode.click();
@@ -323,7 +322,7 @@ try {
   await page.getByRole("button", { name: "Use dark theme" }).click();
   assert.deepEqual(
     await page.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null")),
-    { mode: "dark", colourSpeakerNames: false },
+    { mode: "dark", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: false },
   );
 
   // Reload preserves Dark + colourSpeakerNames=false (neutral in Dark).
@@ -342,9 +341,9 @@ try {
   assert.equal(await speakerToggle.getAttribute("aria-checked"), "false");
   await speakerToggle.click();
   assert.equal(await speakerToggle.getAttribute("aria-checked"), "true");
-  await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Light", exact: true }).click();
+  await page.getByRole("group", { name: "Light or dark" }).getByRole("button", { name: "Light", exact: true }).click();
   assert.equal(await speakerToggle.getAttribute("aria-checked"), "true");
-  await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark", exact: true }).click();
+  await page.getByRole("group", { name: "Light or dark" }).getByRole("button", { name: "Dark", exact: true }).click();
   assert.equal(await speakerToggle.getAttribute("aria-checked"), "true");
   await page.getByRole("button", { name: "Close", exact: true }).click();
 

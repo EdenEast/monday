@@ -1,0 +1,25 @@
+/* Nordic. Nord, but darker and quieter. It has no light version. */
+.theme-dark {
+  --background-primary: #242933;
+  --background-secondary: #1e222a;
+  --background-modifier-hover: #2e3440;
+  --background-modifier-active-hover: #2e3643;
+  --background-modifier-border: #3b4252;
+  --background-modifier-border-hover: #6d7483;
+  --text-normal: #bbc3d4;
+  --text-muted: #9aa5b8;
+  --text-faint: #7f889b;
+  --text-accent: #89a7c5;
+  --interactive-accent: #81a1c1;
+  --interactive-accent-hover: #90acc8;
+  --text-on-accent: #111111;
+  --text-success: #a3be8c;
+  --text-warning: #ebcb8b;
+  --recording: #d3949a;
+  --speaker-1: #a3be8c;
+  --speaker-2: #d69581;
+  --speaker-3: #89a7c5;
+  --speaker-4: #bc99b5;
+  --speaker-5: #8fbcbb;
+  --speaker-6: #ebcb8b;
+}

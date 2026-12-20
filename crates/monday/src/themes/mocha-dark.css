@@ -1,0 +1,25 @@
+/* Mocha Dark. Warm cocoa with a pale blue accent. It has no light version. */
+.theme-dark {
+  --background-primary: #372a2b;
+  --background-secondary: #2c2122;
+  --background-modifier-hover: #423334;
+  --background-modifier-active-hover: #433b40;
+  --background-modifier-border: #4c3c3d;
+  --background-modifier-border-hover: #8c735f;
+  --text-normal: #ebdac6;
+  --text-muted: #d8bc9a;
+  --text-faint: #c0a078;
+  --text-accent: #a2c1eb;
+  --interactive-accent: #a2c1eb;
+  --interactive-accent-hover: #adc8ed;
+  --text-on-accent: #111111;
+  --text-success: #92cf9c;
+  --text-warning: #f7e062;
+  --recording: #ff8985;
+  --speaker-1: #92cf9c;
+  --speaker-2: #ffad00;
+  --speaker-3: #a1c0eb;
+  --speaker-4: #e79cfe;
+  --speaker-5: #63d0df;
+  --speaker-6: #f7e062;
+}

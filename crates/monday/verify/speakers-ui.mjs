@@ -42,6 +42,7 @@ window.speakerTest = { calls, patch, finish:returnToMeeting,
   move(at) { if(overview.playhead) overview.playhead.at=at; for(const handler of listeners.get('playhead') ?? []) handler(at); }
 };
 export const api = {
+  userCss: async () => ({ themes: [], snippets: [] }),
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
