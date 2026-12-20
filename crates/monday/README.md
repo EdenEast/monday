@@ -65,9 +65,9 @@ While files are replayed, no device is listed, opened or played to.
 
 ### Update app icons
 
-Edit `src-tauri/icons/icon.svg`, then run `npm run icons` from this folder.
-The command regenerates the desktop PNG and ICO, all Android launcher sizes, and the monochrome recording notification icon.
-The favicon, app header, and welcome screen use the SVG directly.
+Edit `src-tauri/icons/icon.svg`, or `icon-debug.svg` for debug builds, then run `npm run icons` from this folder.
+The command regenerates the desktop PNG and ICO, all Android launcher sizes, the Android adaptive icon's layers, and the monochrome recording notification icon.
+Debug builds use the debug icon in the tray and on Android. The favicon, app header, and welcome screen use the release SVG directly, in every build.
 
 ### App structure
 

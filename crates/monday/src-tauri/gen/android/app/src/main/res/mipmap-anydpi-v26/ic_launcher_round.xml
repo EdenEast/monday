@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon on Android 8+, which is every version Monday supports
+     (minSdk 26). npm run icons generates the drawables it uses. The inset
+     places the monochrome mark where the foreground has it. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome>
+        <inset android:drawable="@drawable/ic_stat_monday" android:inset="18.9%" />
+    </monochrome>
+</adaptive-icon>

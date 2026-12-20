@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Dark plum tile matching A05 Voice Note so debug can be evaluated in its real palette. -->
-    <color name="ic_launcher_debug_background">#352F44</color>
-</resources>
