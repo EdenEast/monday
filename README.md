@@ -180,7 +180,21 @@ The Tauri app has separate Rust, frontend and Windows UI checks. See [its check 
 
 ## Deployment
 
-There is no installer yet. A Windows install must ship `DirectML.dll` and transcribe.cpp's DLLs next to the exe, and the VC++ runtime; see "Deployment" in the architecture document.
+### Windows installer
+
+With the [build tools](#build), Node.js 22.12+ and [just](https://just.systems), run this from the repository root:
+
+```sh
+just installer
+```
+
+It builds Monday and writes `target/release/bundle/nsis/Monday_<version>_x64-setup.exe`. The first run downloads the installer tools.
+
+- It installs for the current user, in `%LOCALAPPDATA%\Programs\Monday`, and needs no administrator rights.
+- Uninstall from Windows Settings. Your meetings, recordings, models and settings stay in `%LOCALAPPDATA%\Monday`; delete that folder yourself if you no longer want them.
+- The installer is not signed, so Windows SmartScreen may warn about it on another PC. Choose **More info**, then **Run anyway**.
+
+There are no Linux packages yet. See "Deployment" in the [architecture document](docs/ARCHITECTURE.md) for what each platform needs.
 
 ## Licence
 

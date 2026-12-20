@@ -20,6 +20,13 @@ build:
 run: build
     ../../target/release/monday
 
+# Build the Windows installer, in target/release/bundle/nsis/
+[windows]
+[working-directory: 'crates/monday']
+installer: build
+    ./scripts/vc-runtime.ps1
+    npm run tauri -- bundle --config src-tauri/tauri.installer.conf.json
+
 # Build Monday in debug mode
 [working-directory: 'crates/monday']
 build-debug:

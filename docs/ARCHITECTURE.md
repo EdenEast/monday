@@ -617,11 +617,16 @@ Spikes first, because each one can invalidate a decision.
 
 ## Deployment (Windows)
 
-Not packaged in v1. An installer must provide:
+`just installer` builds an NSIS installer with Tauri's bundler. `tauri.installer.conf.json` lists its files, and `installer.nsh` adjusts Tauri's script. Bundling is a separate step after the build because Tauri checks that listed files exist before it compiles, and the build is what creates these DLLs.
+
+The program goes in `%LOCALAPPDATA%\Programs\Monday`. Tauri's default, `%LOCALAPPDATA%\Monday`, is the data folder. Uninstalling never touches the data folder.
+
+The installer provides:
 
 - `DirectML.dll` next to the exe. ONNX Runtime is linked statically, and the exe imports `DirectML.dll`, `d3d12.dll` and `dxgi.dll` even on CPU (S3). Without our copy, Windows' older `System32\DirectML.dll` is used.
-- The VC++ runtime (`MSVCP140.dll`, `MSVCP140_1.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`), as the redistributable or by building ONNX Runtime with a static CRT.
+- The VC++ runtime (`MSVCP140.dll`, `MSVCP140_1.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`, and `VCOMP140.dll` for llama.cpp's OpenMP), as DLLs next to the exe, copied from Visual Studio by `scripts/vc-runtime.ps1`. This needs no administrator rights, unlike the redistributable.
 - transcribe.cpp's libraries, next to the exe: `transcribe.dll`, `ggml.dll`, `ggml-base.dll` and every `ggml-cpu-*.dll`, one for each kind of processor. The build puts them beside `monday.exe`.
+- WebView2, downloaded by the installer if it is missing. Windows 11 includes it.
 - Nothing else: SQLite and libopus are linked statically, and models download on first run.
 
 Building needs the MSVC tools and CMake (for libopus). The first build downloads ONNX Runtime from `cdn.pyke.io`; set `ORT_LIB_PATH` for offline builds.
