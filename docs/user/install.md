@@ -70,7 +70,11 @@ just run
 
 ## Android
 
-The Android app is in progress. It records the phone's microphone, for meetings in a room. See [Android](https://github.com/EdenEast/monday/blob/main/docs/dev/development.md#android) in the developer guide to build it.
+The Android app is in progress. It records the phone's microphone, for meetings in a room.
+
+On first launch it asks for the microphone and notifications. A notification shows while it records or processes, so Android keeps it running in the background.
+
+See [Android](https://github.com/EdenEast/monday/blob/main/docs/dev/development.md#android) in the developer guide to build it.
 
 ## First run
 

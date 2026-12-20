@@ -16,14 +16,19 @@ Claude and Codex send the transcript to Anthropic or OpenAI. Monday tells you be
 
 Set up each provider in **Settings → Providers**. See [Providers](providers.md).
 
+For Ollama, also choose a model in **Settings → Meeting notes**. Monday lists the models your Ollama has.
+
 Gemini is not offered for meeting notes yet. It is available in [dictation modes](dictation.md#modes).
 
 ## Write notes
 
 1. Open a finished meeting.
-2. Choose **Write notes** in its notes panel. With Claude or Codex, the button says **Send to Claude** or **Send to Codex**.
+2. In its notes panel, check the provider and template. They start as your defaults, and you can pick others for this meeting.
+3. Choose **Write notes**.
 
-Each item can be edited in place. Writing notes again replaces them, and Monday asks first if you edited them.
+When the transcript would leave your computer, the button says where it goes instead, such as **Send to Claude**. This includes **Send to Ollama** when Ollama runs on another computer.
+
+Writing notes again replaces the notes Monday wrote. **My notes** are never changed.
 
 With Ollama on your own computer, Monday can also write notes as soon as each meeting is ready. Turn this on with **Write notes automatically**. It never sends a transcript away without a click.
 

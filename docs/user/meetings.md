@@ -2,9 +2,11 @@
 
 Monday records two tracks: your microphone, and your computer's audio. Your microphone is "Me". The other voices are split into speakers after the meeting.
 
+On Android, Monday records the phone's microphone only, for meetings in a room. Every voice is split into speakers, and none is "Me". Some features on this page are desktop only, and are marked.
+
 ## Before a meeting
 
-- Choose **New meeting** to prepare a meeting. Give it a title and write down what to bring.
+- Choose **New** above the meeting list to prepare a meeting. Give it a title and write down what to bring.
 - Both move into the meeting when you start recording.
 - With a calendar connected, untitled meetings are named after the matching event. See [Calendar](#calendar).
 
@@ -53,7 +55,7 @@ For names and terms the model always gets wrong, use [Words](dictation.md#words-
 
 ### Listen back
 
-- Press ▶ on a line to play from there.
+- Click a line's time to play from there.
 - The line being heard is highlighted, and the transcript follows along.
 - The player pauses, seeks and changes speed. Speed keeps the pitch, and is remembered.
 
@@ -71,13 +73,16 @@ For notes written by a model, see [Meeting notes](meeting-notes.md).
 
 Bring in a recording made elsewhere, such as on a phone or a voice recorder.
 
-1. Choose **Import** above the meeting list, or drop an audio file on the window.
+Import is desktop only.
+
+1. Choose the import button (↓) above the meeting list, or drop an audio file on the window.
 2. The bottom bar shows progress while you keep working.
 3. When it is done, choose **Open meeting**.
 
 - Monday reads WAV, MP3, M4A (AAC), FLAC, Ogg Vorbis and Ogg Opus.
 - Every voice in an import is split into speakers. None is "Me".
 - Cancel removes the unfinished meeting. Your original file is never changed.
+- If an import fails, choose **Try again** or **Choose another file**.
 
 ## Find meetings
 
@@ -96,18 +101,19 @@ Search finds titles, transcripts and notes.
 
 ## Calendar
 
-Connect a calendar in **Settings → Calendar**. It can be a local `.ics` file, or a subscription link that starts with `https://`.
+Connect a calendar in **Settings → Calendar**. This is desktop only. It can be a local `.ics` file, or a subscription link that starts with `https://`.
 
 - The **Calendar** screen shows your events next to your recordings.
-- A finished recording with no title takes the name of the event it overlaps most.
+- Choose **Start recording** on an event to record it with the event's title.
+- A finished recording with no title takes the name of the event it overlaps most. If two events overlap it about equally, it stays untitled.
 - Titles you type are never replaced.
 
 ## Share and export
 
 - **Copy** puts a meeting's notes and transcript on the clipboard as plain text. Its **⋯** menu also has **Copy as Markdown**.
-- **Save as…**, in the same menu, writes a Markdown or plain text file.
+- **Save as…**, in the same menu, writes a Markdown or plain text file. Desktop only.
 - **Copy recap**, in the notes panel, copies just the notes.
-- **Settings → Storage** can save every finished meeting as Markdown into a folder you choose, such as an Obsidian vault.
+- **Settings → Storage** can save every finished meeting as Markdown into a folder you choose, such as an Obsidian vault. Desktop only.
 - On a phone, a meeting's **⋯** menu shares it through Android's share sheet, with or without the recording.
 
 ## Delete

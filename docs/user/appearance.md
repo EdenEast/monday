@@ -11,9 +11,16 @@ Long transcripts should be calm to read. **Settings → Reading** changes how th
 
 A theme never changes these.
 
+## Layout
+
+- The buttons at the top corners hide the side panels.
+- Drag the right panel's edge to resize it. You can also focus the divider and use the arrow keys.
+- Move **Transcript** or **Speakers** to the other side by dragging its header, or with its **⋯** menu.
+- On a phone, swipe right for the meeting list and left for the transcript.
+
 ## Themes
 
-**Settings → Appearance** picks light, dark or match system, and a theme.
+**Settings → Appearance** picks light, dark or match system, and a theme. It also sets an **Accent colour**, and whether to **Colour speaker names**.
 
 - The **Theme** list starts with Default only.
 - Choose **Browse** to see every built-in theme.

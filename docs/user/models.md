@@ -44,6 +44,8 @@ These small language models tidy dictation. See [Dictation](dictation.md#tidying
 
 On Windows, **Settings → Recording** can run speech and speaker processing on your graphics card. It is off by default. It mostly takes work off the processor rather than making things much faster.
 
+Only the 0.6B Parakeet models and Orukeet use the graphics card for speech. Other speech models use the processor.
+
 ## Licences
 
 The models are downloaded separately and keep their own licences:

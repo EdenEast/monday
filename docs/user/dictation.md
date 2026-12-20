@@ -8,7 +8,8 @@ Dictation runs on your computer. It is desktop only.
 
 - **Hold** `Ctrl+Alt+D` while you talk. Let go to paste.
 - **Tap** it to talk hands-free. Tap again to finish.
-- `Escape` cancels.
+- `Escape` cancels on Windows. On Linux, use your cancel shortcut. See [Shortcuts](shortcuts.md#linux).
+- You can also click ✕ on the overlay to cancel.
 
 A small overlay shows when Monday is listening and writing.
 
@@ -82,6 +83,8 @@ When you pick an app, use its executable name on Windows, such as `WindowsTermin
 On Linux, Monday finds the app in front with `hyprctl` (Hyprland), `swaymsg` (Sway), `niri` (Niri) or `kdotool` (KDE). Where it cannot tell, such as on stock GNOME, the default mode and paste key are used.
 
 Pasting on Linux needs `wl-copy`, `wl-paste`, and `wtype` or `ydotool`.
+
+Monday only pastes when it can tell the window has not changed. Where it cannot tell which window is in front, such as on stock GNOME, the text is copied instead. Paste it yourself with your paste keys.
 
 ## Limits
 

@@ -67,6 +67,7 @@ cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
 Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper need the `transcribe` feature. Dictation cleanup needs the `cleanup` feature:
 
 ```sh
+cargo run --release -p monday-cli --features transcribe -- models download cohere-v2-nano
 cargo run --release -p monday-cli --features transcribe -- --speech cohere-v2-nano transcribe call.wav
 cargo run --release -p monday-cli -- models download s1-mini
 cargo run --release -p monday-cli --features cleanup -- cleanup "um so I need milk eggs and uh bread"
@@ -137,7 +138,7 @@ cargo test --release -p monday-core --test with_models -- --ignored --test-threa
 cargo test -p monday-core --test devices -- --ignored
 ```
 
-The test audio lives on the `spikes` branch, under `spikes/s3-models/data`.
+The test audio is not in this repository. `MONDAY_TEST_PAIR` is a folder with a synthetic two-track call: `mic.wav`, `system.wav` and `turns.csv` (who spoke when). `MONDAY_TEST_CALLS` holds `call-15m.wav` and `call-60m.wav` with their `.turns.csv` speaker turns. The header of `crates/core/tests/with_models.rs` lists every file the tests read.
 
 The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
 

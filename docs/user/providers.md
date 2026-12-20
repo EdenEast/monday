@@ -30,9 +30,11 @@ Meeting notes cannot use Gemini yet.
 
 1. Install [Ollama](https://ollama.com).
 2. Pull a model, such as `ollama pull qwen3.5:2b`.
-3. In **Settings → Providers**, check the server address, then choose **Connect**.
+3. In **Settings → Providers**, check the server address. Choose **Refresh** to look again, or **Connect** after typing a new address.
 
 On a computer, the address is `http://localhost:11434` unless you change it. Monday lists the models Ollama has.
+
+Then choose which Ollama model to use where you use it. For meeting notes, that is **Settings → Meeting notes**.
 
 On a phone, enter the address of a computer on your network that runs Ollama, such as `http://192.168.1.10:11434`.
 
@@ -53,13 +55,17 @@ Monday runs the command-line tool you already have installed:
 - **Not installed:** install the tool, then choose **Check again**.
 - **Could not check:** Monday says why.
 
-Each request runs in an empty folder, with the tool's file and web tools turned off. The tool can only read the text Monday sends it.
+Each request runs in an empty folder:
+
+- Claude runs with its tools turned off.
+- Gemini runs with every tool blocked.
+- Codex runs in a read-only sandbox, so it cannot change your files.
 
 These providers are desktop only.
 
 ### Choosing a model
 
-You choose the model where you use the provider: in a dictation mode, or in command mode. For Claude and Codex you can also choose how long the model thinks first. Less thinking is faster.
+You choose the model where you use the provider: in a dictation mode, in command mode, or for Ollama notes in **Settings → Meeting notes**. For Claude and Codex you can also choose how long the model thinks first. Less thinking is faster.
 
 You can type a model's name, so a new model works before Monday lists it.
 

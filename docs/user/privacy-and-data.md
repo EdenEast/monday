@@ -8,11 +8,18 @@ By default, only one thing: the model downloads. They send no data about you.
 
 Other network use happens only when you choose it:
 
-- **Claude, Codex or Gemini** for meeting notes (Claude and Codex only), dictation modes or command mode. The transcript, your words or the selected text go to Anthropic, OpenAI or Google, through your own account. Gemini also keeps a copy on your computer that Monday cannot delete. See [Providers](providers.md).
+- **Claude, Codex or Gemini.** If you choose one, your text goes to Anthropic, OpenAI or Google, through your own account. See [Providers](providers.md) for which features can use each one.
+- **Gemini's copy.** Gemini also keeps a copy of each text on your computer. Monday cannot delete all of it.
 - **Ollama on another computer.** Your text goes to that computer.
 - **A calendar subscription link.** Monday fetches the link over HTTPS.
 
-Monday tells you each time words would leave your computer. It never sends a meeting away without a click.
+Monday tells you when words would leave your computer:
+
+- Settings name the company that gets your text.
+- A meeting's button names where its transcript goes.
+- The dictation overlay says when a mode sends your words away. If you turn the overlay off, check the mode in **Settings → Dictation** instead.
+
+Monday never sends a meeting away without a click.
 
 ## Where your data lives
 
@@ -37,7 +44,8 @@ On Android, everything is in the app's private storage.
 
 - **Audio** is kept, compressed, so you can listen back and transcribe again. About 15 MB per hour for each track.
 - **Speaker names** belong to one meeting. Monday never stores voice prints.
-- **Dictation** audio is never saved. Your last 10 dictations are kept in memory until Monday quits.
+- **Dictation** audio is not saved. Your last 10 dictations are kept in memory until Monday quits.
+- **Dictation during a meeting** is left out of the recording by default. If you turn on **Record dictation in meetings**, it is kept in the meeting's recording and transcript.
 
 ## Delete your data
 
