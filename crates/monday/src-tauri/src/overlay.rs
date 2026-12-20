@@ -1,7 +1,9 @@
 //! The dictation overlay: a small pill near the bottom, or top, of
 //! the screen the pointer is on. It says "Listening" and "Transcribing",
 //! and where the text went. It never takes focus, so the text still goes to
-//! the app the user was typing in.
+//! the app the user was typing in. While the list of dictation modes is
+//! open the window is taller; the rest of the time it is kept small, since
+//! even its clear parts take clicks from the windows below.
 //!
 //! It is a second window with its own page (`overlay.html`), created lazily
 //! the first time it is shown so startup does not pay for a second `WebView`
@@ -29,6 +31,8 @@ pub const LABEL: &str = "overlay";
 /// Room for the widest pill and its shadow, in logical pixels.
 const WIDTH: u16 = 560;
 const HEIGHT: u16 = 120;
+/// With the list of modes open. A longer list scrolls.
+const TALL_HEIGHT: u16 = 480;
 /// From the screen's edge, or the taskbar, in logical pixels.
 const MARGIN: u16 = 16;
 
@@ -36,23 +40,37 @@ thread_local! {
     /// Where the overlay is currently visible on the main thread, or `None`
     /// while hidden. Prevents redundant `show()` calls on pill state updates
     /// (`Listening` -> `Transcribing` -> `Pasted`).
-    static SHOWN: Cell<Option<OverlayAt>> = const { Cell::new(None) };
+    static SHOWN: Cell<Option<Place>> = const { Cell::new(None) };
+}
+
+/// Where the overlay is, and how much room it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub at: OverlayAt,
+    /// The list of modes is open.
+    pub tall: bool,
+}
+
+impl Place {
+    fn height(self) -> u16 {
+        if self.tall { TALL_HEIGHT } else { HEIGHT }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     None,
-    Show(OverlayAt),
-    Move(OverlayAt),
+    Show(Place),
+    Move(Place),
     Hide,
 }
 
-fn transition(current: Option<OverlayAt>, wanted: Option<OverlayAt>) -> Action {
+fn transition(current: Option<Place>, wanted: Option<Place>) -> Action {
     match (current, wanted) {
         (None, None) => Action::None,
         (Some(now), Some(next)) if now == next => Action::None,
-        (None, Some(at)) => Action::Show(at),
-        (Some(_), Some(at)) => Action::Move(at),
+        (None, Some(place)) => Action::Show(place),
+        (Some(_), Some(place)) => Action::Move(place),
         (Some(_), None) => Action::Hide,
     }
 }
@@ -77,26 +95,26 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
-/// Shows the overlay at `at` on the active screen, moves it if `at` changed,
-/// or hides it. No-op when already in the requested state. Call on the main
+/// Shows the overlay at `place` on the active screen, moves it if that
+/// changed, or hides it. No-op when already in the requested state. Call on the main
 /// thread.
-pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
-    let action = transition(SHOWN.get(), at);
+pub fn show(app: &AppHandle, place: Option<Place>) {
+    let action = transition(SHOWN.get(), place);
     let result = match action {
         Action::None => return,
-        Action::Show(at) => {
+        Action::Show(place) => {
             let window = match app.get_webview_window(LABEL) {
                 Some(window) => Ok(window),
                 None => create(app),
             };
             window.and_then(|window| {
-                platform::place(app, &window, at).and_then(|()| platform::show(&window))
+                platform::place(app, &window, place).and_then(|()| platform::show(&window))
             })
         }
-        Action::Move(at) => match app.get_webview_window(LABEL) {
-            Some(window) => platform::place(app, &window, at),
+        Action::Move(place) => match app.get_webview_window(LABEL) {
+            Some(window) => platform::place(app, &window, place),
             None => create(app).and_then(|window| {
-                platform::place(app, &window, at).and_then(|()| platform::show(&window))
+                platform::place(app, &window, place).and_then(|()| platform::show(&window))
             }),
         },
         Action::Hide => match app.get_webview_window(LABEL) {
@@ -105,7 +123,7 @@ pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
         },
     };
     match result {
-        Ok(()) => SHOWN.set(at),
+        Ok(()) => SHOWN.set(place),
         Err(error) => log::error!("could not update the dictation overlay: {error}"),
     }
 }
@@ -113,13 +131,17 @@ pub fn show(app: &AppHandle, at: Option<OverlayAt>) {
 fn place_by_coordinates(
     app: &AppHandle,
     window: &WebviewWindow,
-    at: OverlayAt,
+    place: Place,
 ) -> tauri::Result<()> {
-    let pointer = app
-        .cursor_position()
-        .ok()
-        .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten());
-    let Some(monitor) = pointer.or(app.primary_monitor()?) else {
+    // Once shown it stays on its screen, wherever the pointer goes.
+    let screen = if SHOWN.get().is_some() {
+        window.current_monitor()?
+    } else {
+        app.cursor_position()
+            .ok()
+            .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+    };
+    let Some(monitor) = screen.or(app.primary_monitor()?) else {
         return Ok(());
     };
     let scale = monitor.scale_factor();
@@ -133,12 +155,15 @@ fn place_by_coordinates(
     let width = i32::try_from(area.size.width).unwrap_or(i32::MAX);
     let height = i32::try_from(area.size.height).unwrap_or(i32::MAX);
     let x = area.position.x + (width - pixels(WIDTH)) / 2;
-    let y = match at {
-        OverlayAt::Bottom => area.position.y + height - pixels(HEIGHT) - pixels(MARGIN),
+    let y = match place.at {
+        OverlayAt::Bottom => area.position.y + height - pixels(place.height()) - pixels(MARGIN),
         OverlayAt::Top => area.position.y + pixels(MARGIN),
     };
     window.set_position(PhysicalPosition::new(x, y))?;
-    window.set_size(LogicalSize::new(f64::from(WIDTH), f64::from(HEIGHT)))
+    window.set_size(LogicalSize::new(
+        f64::from(WIDTH),
+        f64::from(place.height()),
+    ))
 }
 
 #[cfg(windows)]
@@ -150,14 +175,14 @@ mod platform {
         SetWindowPos, ShowWindow,
     };
 
-    use crate::settings::OverlayAt;
+    use super::Place;
 
     pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
         Ok(())
     }
 
-    pub fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
-        super::place_by_coordinates(app, window, at)
+    pub fn place(app: &AppHandle, window: &WebviewWindow, place: Place) -> tauri::Result<()> {
+        super::place_by_coordinates(app, window, place)
     }
 
     /// On top of other always-on-top windows, and not active.
@@ -187,7 +212,7 @@ mod platform {
     use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
     use tauri::{AppHandle, WebviewWindow};
 
-    use super::{HEIGHT, MARGIN, WIDTH};
+    use super::{HEIGHT, MARGIN, Place, WIDTH};
     use crate::settings::OverlayAt;
 
     const NAMESPACE: &str = "monday-dictation-overlay";
@@ -214,12 +239,12 @@ mod platform {
         Ok(())
     }
 
-    pub fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
+    pub fn place(app: &AppHandle, window: &WebviewWindow, place: Place) -> tauri::Result<()> {
         let gtk_window = window.gtk_window()?;
         if gtk_window.is_layer_window() {
             // Leaving monitor unset (the default) lets the compositor place
             // the surface on the active output.
-            let bottom = at == OverlayAt::Bottom;
+            let bottom = place.at == OverlayAt::Bottom;
             gtk_window.set_anchor(Edge::Bottom, bottom);
             gtk_window.set_anchor(Edge::Top, !bottom);
             // Leaving Left and Right unanchored centers the surface horizontally.
@@ -228,11 +253,12 @@ mod platform {
             let margin = i32::from(MARGIN);
             gtk_window.set_layer_shell_margin(Edge::Bottom, if bottom { margin } else { 0 });
             gtk_window.set_layer_shell_margin(Edge::Top, if bottom { 0 } else { margin });
-            gtk_window.set_size_request(i32::from(WIDTH), i32::from(HEIGHT));
-            gtk_window.resize(i32::from(WIDTH), i32::from(HEIGHT));
+            let height = i32::from(place.height());
+            gtk_window.set_size_request(i32::from(WIDTH), height);
+            gtk_window.resize(i32::from(WIDTH), height);
             return Ok(());
         }
-        super::place_by_coordinates(app, window, at)
+        super::place_by_coordinates(app, window, place)
     }
 
     pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
@@ -259,14 +285,14 @@ mod platform {
 mod platform {
     use tauri::{AppHandle, WebviewWindow};
 
-    use crate::settings::OverlayAt;
+    use super::Place;
 
     pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
         Ok(())
     }
 
-    pub fn place(app: &AppHandle, window: &WebviewWindow, at: OverlayAt) -> tauri::Result<()> {
-        super::place_by_coordinates(app, window, at)
+    pub fn place(app: &AppHandle, window: &WebviewWindow, place: Place) -> tauri::Result<()> {
+        super::place_by_coordinates(app, window, place)
     }
 
     pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
@@ -284,31 +310,19 @@ mod tests {
 
     #[test]
     fn overlay_transitions_skip_redundant_shows_and_hides() {
+        let place = |at, tall| Place { at, tall };
+        let bottom = place(OverlayAt::Bottom, false);
+        let top = place(OverlayAt::Top, false);
         assert_eq!(transition(None, None), Action::None);
-        assert_eq!(
-            transition(None, Some(OverlayAt::Bottom)),
-            Action::Show(OverlayAt::Bottom)
-        );
+        assert_eq!(transition(None, Some(bottom)), Action::Show(bottom));
         // Pill state changes at the same edge must not re-show the window.
-        assert_eq!(
-            transition(Some(OverlayAt::Bottom), Some(OverlayAt::Bottom)),
-            Action::None
-        );
-        assert_eq!(
-            transition(Some(OverlayAt::Top), Some(OverlayAt::Top)),
-            Action::None
-        );
-        // Changing Top <-> Bottom while visible moves without re-showing.
-        assert_eq!(
-            transition(Some(OverlayAt::Bottom), Some(OverlayAt::Top)),
-            Action::Move(OverlayAt::Top)
-        );
-        assert_eq!(
-            transition(Some(OverlayAt::Top), Some(OverlayAt::Bottom)),
-            Action::Move(OverlayAt::Bottom)
-        );
-        // Hiding transitions back to hidden.
-        assert_eq!(transition(Some(OverlayAt::Bottom), None), Action::Hide);
+        assert_eq!(transition(Some(bottom), Some(bottom)), Action::None);
+        // Changing Top <-> Bottom while visible moves without re-showing, and
+        // so does opening the list of modes.
+        assert_eq!(transition(Some(bottom), Some(top)), Action::Move(top));
+        let tall = place(OverlayAt::Top, true);
+        assert_eq!(transition(Some(top), Some(tall)), Action::Move(tall));
+        assert_eq!(transition(Some(tall), None), Action::Hide);
     }
 
     #[cfg(target_os = "linux")]

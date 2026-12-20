@@ -75,7 +75,7 @@ export function AppearancePage({
       <div className="field">
         <div>
           <strong>Setup guide</strong>
-          <small>Re-open the quick setup to review appearance, default voice model and dictation cleanup.</small>
+          <small>Re-open the quick setup to review appearance, default voice model and how dictation is cleaned up.</small>
         </div>
         <button type="button" className="btn" onClick={openWelcome}>Run setup guide</button>
       </div>

@@ -40,11 +40,12 @@
 .recent { list-style: none; margin: 0; padding: 0 8px; }
 .recent li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 10px 8px; }
 .recent li + li { border-top: 1px solid var(--ln); }
-.recent li > div:not(.acts) { grid-column: 1 / -1; grid-row: 2; }
-.recent time { font-size: 12.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.recent li > div:not(.acts, .recent-when) { grid-column: 1 / -1; grid-row: 2; }
+.recent-when { display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; font-size: 12.5px; color: var(--t2); overflow-wrap: anywhere; }
+.recent time { font-variant-numeric: tabular-nums; }
 .recent p { font: 15px/1.55 var(--read-font); overflow-wrap: anywhere; }
 .recent .meta { display: flex; gap: 4px 8px; flex-wrap: wrap; margin-top: 5px; font-size: 12.5px; color: var(--t2); align-items: center; }
-.recent .acts .btn { height: 28px; padding: 0 9px; font-size: 12.5px; }
+.recent :is(.acts, .meta) .btn { height: 28px; padding: 0 9px; font-size: 12.5px; }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -73,4 +74,130 @@
   .btn.mark-btn .mark-label { display: none; }
 }
 [data-layout="phone"] .recstrip-title, .settings[data-phone] .recstrip-title { display: none; }
-[data-layout="phone"] .recent .acts .btn { height: 40px; }
+[data-layout="phone"] .recent :is(.acts, .meta) .btn { height: 40px; }
+
+/* ---------- Dictation modes ---------- */
+.modes-list, .mode-editor, .mode-editor > section { display: grid; grid-template-columns: minmax(0, 1fr); }
+.modes-list, .mode-editor > section { gap: 10px; }
+.mode-editor { gap: 22px; container: page / inline-size; }
+.mode-back { align-self: flex-start; margin-left: -10px; padding: 0 10px 0 6px; gap: 4px; color: var(--ac); }
+.mode-title { font: 600 30px/1.2 var(--sans); letter-spacing: -.02em; }
+.mode-note { font-size: 13px; line-height: 1.5; color: var(--t2); }
+.mode-note:empty { display: none; }
+.mode-list { margin: 0; padding: 0; list-style: none; border-radius: 12px; background: var(--side); overflow: hidden; }
+.mode-list li + li { border-top: 1px solid var(--ln); }
+.mode-list button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.mode-list button:hover { background: var(--sunk); }
+.mode-list button:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.mode-list button > span:first-child { flex: 1; min-width: 0; }
+.mode-list button > svg { flex: none; color: var(--t2); }
+.mode-list strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.mode-list small { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; color: var(--t2); overflow-wrap: anywhere; }
+.mode-list .where { flex: 0 1 auto; max-width: 42%; text-align: right; font-size: 13px; color: var(--t2); overflow-wrap: anywhere; }
+
+:is(.mode-editor, .recent) select,
+.mode-editor input,
+.mode-editor textarea {
+  font: inherit;
+  color: var(--t);
+  background: var(--bg2);
+  border: 1px solid var(--ctl);
+  border-radius: var(--rc);
+}
+.mode-editor select { padding: 0 8px; }
+.recent select { height: 28px; max-width: 100%; padding: 0 4px; border-color: var(--ln); font-size: 12.5px; }
+.mode-editor input { height: 36px; padding: 0 10px; }
+.mode-editor .mode-name {
+  width: calc(100% + 9px);
+  height: 44px;
+  margin: -10px 0 -8px -9px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: none;
+  font: 600 30px/1.2 var(--sans);
+  letter-spacing: -.02em;
+}
+.mode-editor .mode-name:hover { border-color: var(--ln); }
+.mode-editor > section > .seg { justify-self: start; }
+.mode-apps { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mode-apps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--ln);
+  border-radius: var(--rc);
+  background: var(--side);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.mode-apps button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--t2); }
+.mode-apps button:hover { background: var(--sunk); color: var(--t); }
+.mode-app-add { display: grid; grid-template-columns: minmax(0, 320px) auto; justify-content: start; gap: 8px; }
+.mode-app-add input { width: 100%; padding-right: 32px; }
+.mode-instructions { display: grid; gap: 6px; }
+.mode-instructions label { font-weight: 600; }
+.mode-instructions textarea { width: 100%; min-height: 96px; padding: 10px 12px; line-height: 1.55; resize: vertical; }
+.mode-instructions small { font-size: 13px; color: var(--t2); }
+.field .dest { display: flex; align-items: center; gap: 6px; }
+.field .dest svg { flex: none; }
+.mode-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--warn); }
+.mode-missing svg { flex: none; }
+.mode-missing span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.mode-missing .btn { height: 30px; font-size: 13px; }
+.pickbtn { max-width: 100%; background: var(--bg2); border-color: var(--ctl); }
+.field > .pickbtn { max-width: 280px; }
+.pickbtn span { overflow: hidden; text-overflow: ellipsis; }
+.pickbtn svg { flex: none; }
+
+/* What runs a language model on the left, its models on the right. */
+.field > .picker {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  min-height: 250px;
+  border: 1px solid var(--ctl);
+  border-radius: 9px;
+  background: var(--bg2);
+  overflow: hidden;
+}
+.rail { display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--side); border-right: 1px solid var(--ln); }
+.rail button, .picker li button { border: 0; border-radius: var(--rc); background: none; text-align: left; }
+.rail button { padding: 8px 10px; font-weight: 500; }
+.rail button:hover, .picker li button:hover:not(:disabled) { background: var(--sunk); }
+.picker button[aria-pressed="true"] { background: var(--acs); color: var(--ac); font-weight: 600; }
+.field .rail small { margin: 0; font-size: 12px; font-weight: 400; }
+.picker-models { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px; }
+.picker-models input { width: 100%; }
+.picker-models ul { max-height: 260px; margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin; }
+.picker li button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 10px; }
+.picker li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.field .picker li small { margin: 0; font-size: 12.5px; }
+.picker li button:disabled { opacity: .55; }
+.picker li .more { color: var(--t2); }
+.picker-models > .mode-note { padding: 4px 10px; }
+.notready { display: grid; gap: 10px; justify-items: start; }
+.notready p { font-size: 13.5px; color: var(--t2); overflow-wrap: anywhere; }
+.picker .notready { padding: 12px 10px; }
+.picker .notready .btn { height: auto; min-height: 34px; padding-block: 4px; white-space: normal; }
+
+@container page (max-width: 480px) {
+  .field > .picker { grid-template-columns: 108px minmax(0, 1fr); }
+  .field > .pickbtn { max-width: 100%; }
+}
+[data-layout="phone"] {
+  .mode-list button { gap: 10px; padding: 13px 14px; }
+  :is(.mode-editor, .recent) :is(.btn, select, .seg button),
+  .picker .notready .btn, .rail button, .picker li button, .mode-editor input, .mode-apps li { min-height: 44px; }
+  .mode-apps button { width: 40px; height: 40px; }
+}

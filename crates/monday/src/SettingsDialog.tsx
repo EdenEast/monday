@@ -1,17 +1,18 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxList, ComboboxTrigger } from "@ui-sdk/react/combobox";
 import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { AppPicker } from "./AppPicker";
 import { AppearancePage } from "./Appearance";
 import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
-import type { CleanupModel, CleanupStyle, Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange } from "./bindings";
+import type { Devices, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange } from "./bindings";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { DictationStrip } from "./Dictation";
 import { RecordingStrip } from "./Recording";
+import { NotReady, checkHarnesses, readinessText, useHarnesses } from "./providers";
 import { DeviceSelect, MicTest, PortalShortcutControl, ShortcutControl, useShortcutCapture } from "./SetupControls";
 import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
@@ -49,7 +50,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
       { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" />,
         options: ["Microphone", "Test microphone", "System audio output", "Speech processing", "Graphics card (GPU)", "Start and stop sounds", "Recording reminder"] },
       { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true,
-        options: ["Clean up dictations", "Cleanup model", "Style", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
+        options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Language model providers", "Claude", "Codex", "Gemini", "Ollama", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
       { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" />,
         options: ["Notes provider", "Ollama", "Anthropic", "OpenAI", "Write notes automatically", "Default template"] },
     ],
@@ -67,13 +68,13 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
     title: "Tools",
     items: [
       { id: "models", label: "Models", icon: <Boxes size={16} aria-hidden="true" />,
-        options: ["Speech model", "Parakeet", "Cohere Transcribe", "Whisper", "Moonshine", "Language", "Cleanup model", "Download"] },
+        options: ["Speech model", "Parakeet", "Cohere Transcribe", "Whisper", "Moonshine", "Language", "Dictation cleanup models", "Language models", "Download"] },
       { id: "words", label: "Words", icon: <BookA size={16} aria-hidden="true" />,
         options: ["Names and spelling", "Replace words", "Snippets"] },
       { id: "templates", label: "Templates", icon: <FileText size={16} aria-hidden="true" />,
         options: ["Notes prompts", "New template"] },
       { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} aria-hidden="true" />, desktopOnly: true,
-        options: ["Recording shortcut", "Pause shortcut", "Dictate", "Paste last dictation", "Command", "Cancel dictation"] },
+        options: ["Recording shortcut", "Pause shortcut", "Dictate", "Change mode", "Paste last dictation", "Command", "Cancel dictation"] },
       { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Save meetings as Markdown", "Export folder", "Where meetings are kept"] },
     ],
@@ -101,7 +102,7 @@ function findPages(query: string, mobile: boolean) {
  * Settings: search and categories on the left, the category's options on the
  * right. On a phone each category opens its own page, with a way back.
  */
-export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, run }: {
+export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openModes, run }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   /** `null` is the list of categories on a phone, and the first one elsewhere. */
@@ -113,6 +114,8 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   openWelcome: () => void;
+  /** Shows the Dictation page, where the modes are. */
+  openModes: () => void;
   run: Run;
 }) {
   const [editing, setEditing] = useState<EditedTemplate>();
@@ -256,6 +259,10 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
                     reading={reading}
                     updateReading={updateReading}
                     openWelcome={openWelcome}
+                    openModes={() => {
+                      applyLeave({ kind: "dialog" });
+                      openModes();
+                    }}
                     run={run}
                     edit={edit}
                     edited={edited}
@@ -279,7 +286,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   );
 }
 
-function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, run, edit, edited, openTab }: {
+function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openModes, run, edit, edited, openTab }: {
   tab: SettingsTab;
   overview: Overview;
   appearance: AppearancePrefs;
@@ -287,6 +294,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   openWelcome: () => void;
+  openModes: () => void;
   run: Run;
   edit: (template: EditedTemplate) => void;
   edited: EditedTemplate | undefined;
@@ -308,7 +316,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
     return <ModelsPage settings={settings} models={overview.models} change={change} run={run} />;
   }
   if (tab === "dictation") {
-    return <DictationPage settings={settings} models={overview.models} change={change} openModels={() => openTab("models")} />;
+    return <DictationPage settings={settings} change={change} run={run} openModes={openModes} openNotes={() => openTab("notes")} />;
   }
   if (tab === "words") {
     return <WordsPage />;
@@ -457,7 +465,6 @@ function ModelsPage({ settings, models, change, run }: {
   run: Run;
 }) {
   const [deleting, setDeleting] = useState<ModelFile>();
-  const { cleanup, cleanupModel } = settings.dictation;
   return (
     <>
       <div className="dbody-head">
@@ -474,9 +481,11 @@ function ModelsPage({ settings, models, change, run }: {
           return (
             <ModelRow key={model.id} model={model} on={inUse} tag={model.languages} about={model.about}
               models={models} run={run} group="speech-model" pick={() => change({ kind: "speechModel", speech: model.id })}>
-              {inUse
-                ? <span className="model-using">In use</span>
-                : <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>}
+              {inUse && <span className="model-using">In use</span>}
+              {model.usedBy.length > 0 && <span className="model-using">{usedBy(model.usedBy)}</span>}
+              {!inUse && model.usedBy.length === 0 && (
+                <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>
+              )}
             </ModelRow>
           );
         })}
@@ -494,21 +503,19 @@ function ModelsPage({ settings, models, change, run }: {
 
       {!settings.mobile && (
         <>
-          <div className="settings-group">Dictation cleanup</div>
+          <div className="settings-group">Dictation language models</div>
           <div className="choices">
-            {models.cleanup.map((model) => {
-              const chosen = model.id === cleanupModel;
-              const inUse = chosen && cleanup;
-              return (
-                <ModelRow key={model.id} model={model} on={chosen && model.installed} tag={model.languages} about={model.about}
-                  models={models} run={run} group="cleanup-model" pick={() => change({ kind: "cleanupModel", model: model.id })}>
-                  {chosen && <span className="model-using">{inUse ? "In use" : "Cleanup is off"}</span>}
-                  {!inUse && <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>}
-                </ModelRow>
-              );
-            })}
+            {models.cleanup.map((model) => (
+              <ModelRow key={model.id} model={model} tag={model.languages} about={model.about} models={models} run={run}>
+                {model.usedBy.length > 0
+                  ? <span className="model-using">{usedBy(model.usedBy)}</span>
+                  : <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>}
+              </ModelRow>
+            ))}
           </div>
-          <p className="models-note">Turn cleanup on and pick its style in Dictation.</p>
+          <p className="models-note">
+            They clean up what you dictate. Each dictation mode picks its own. A model that a mode uses cannot be deleted.
+          </p>
         </>
       )}
 
@@ -521,19 +528,22 @@ function ModelsPage({ settings, models, change, run }: {
   );
 }
 
-/** One model. Once it is on this device, clicking anywhere on it picks it.
+/** The modes that need a model, so it cannot be deleted. */
+const usedBy = (modes: readonly string[]) => `Used by ${modes.join(", ")}`;
+
+/** One model. With a `pick`, clicking anywhere on it picks it, once it is on this device.
  *  Its size is always at the top right; at the bottom right is its download,
  *  or `children` once it is on this device. */
-function ModelRow({ model, on, tag, about, models, run, group, pick, children }: {
+function ModelRow({ model, on = false, tag, about, models, run, group, pick, children }: {
   model: ModelFile;
-  on: boolean;
+  on?: boolean;
   tag?: string;
   about: string;
   models: Overview["models"];
   run: Run;
   /** The radio group: one model in it is picked at a time. */
-  group: string;
-  pick: () => void;
+  group?: string;
+  pick?: () => void;
   children: ReactNode;
 }) {
   const running = models.download;
@@ -541,10 +551,12 @@ function ModelRow({ model, on, tag, about, models, run, group, pick, children }:
   const failed = models.failed?.pack === model.id ? models.failed.error : null;
   return (
     <div className={on ? "choice model on" : "choice model"}>
-      <label className="model-pick" title={model.installed ? undefined : "Download it first"}>
-        <input type="radio" name={group} aria-label={model.name} checked={on} disabled={!model.installed} onChange={pick} />
-        <span className="radio" aria-hidden="true" />
-      </label>
+      {pick && (
+        <label className="model-pick" title={model.installed ? undefined : "Download it first"}>
+          <input type="radio" name={group} aria-label={model.name} checked={on} disabled={!model.installed} onChange={pick} />
+          <span className="radio" aria-hidden="true" />
+        </label>
+      )}
       <div className="model-top">
         <div className="model-title">
           <strong>{model.name}</strong>
@@ -595,11 +607,12 @@ const unloadChoices: readonly { minutes: number | null; label: string }[] = [
   { minutes: 30, label: "Unload after 30 minutes" },
 ];
 
-function DictationPage({ settings, models, change, openModels }: {
+function DictationPage({ settings, change, run, openModes, openNotes }: {
   settings: Overview["settings"];
-  models: Overview["models"];
   change: (change: SettingChange) => void;
-  openModels: () => void;
+  run: Run;
+  openModes: () => void;
+  openNotes: () => void;
 }) {
   const { dictation, dictate } = settings;
   const copyOnly = dictation.pasteWith === "copyOnly" && dictation.pasteApps.every((entry) => entry.with === "copyOnly");
@@ -710,7 +723,7 @@ function DictationPage({ settings, models, change, openModels }: {
           onClick={() => change({ kind: "recordDictationInMeeting", on: !dictation.recordInMeeting })} />
       </div>
 
-      <CleanupSection dictation={dictation} models={models.cleanup} change={change} openModels={openModels} />
+      <ModesSection dictation={dictation} notes={settings.notes} change={change} run={run} openModes={openModes} openNotes={openNotes} />
 
       <CommandSection settings={settings} change={change} />
 
@@ -718,7 +731,7 @@ function DictationPage({ settings, models, change, openModels }: {
       <div className="field">
         <div>
           <strong>Keep the speech model loaded</strong>
-          <small>It takes about 1.5 s to load. Unloading it also unloads cleanup, which otherwise unloads after 5 minutes.</small>
+          <small>It takes about 1.5 s to load. Unloading it also unloads the language model, which otherwise unloads after 5 minutes.</small>
         </div>
         <select aria-label="Keep the speech model loaded" value={unload ?? ""}
           onChange={({ currentTarget }) => change({
@@ -742,25 +755,6 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
 }) {
   const [app, setApp] = useState("");
   const [withKey, setWithKey] = useState<PasteWith>(pasteWith === "ctrlV" ? "ctrlShiftV" : "ctrlV");
-  const [openApps, setOpenApps] = useState<string[]>([]);
-  const [loadingApps, setLoadingApps] = useState(true);
-  const [appsFailed, setAppsFailed] = useState(false);
-
-  const refreshOpenApps = () => {
-    setLoadingApps(true);
-    void api.openApps().then((apps) => {
-      setOpenApps(apps);
-      setAppsFailed(false);
-    }, () => {
-      setOpenApps([]);
-      setAppsFailed(true);
-    }).finally(() => setLoadingApps(false));
-  };
-  useEffect(refreshOpenApps, []);
-
-  const appKey = (name: string) => name.trim().toLowerCase().replace(/\.(exe|desktop)$/, "");
-  const configured = new Set(pasteApps.map((entry) => appKey(entry.app)));
-  const suggestions = openApps.filter((name) => !configured.has(appKey(name)));
 
   return (
     <div className="field paste-apps-field">
@@ -802,24 +796,7 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
           change({ kind: "setPasteApp", app: trimmed, with: withKey });
           setApp("");
         }}>
-          <Combobox items={suggestions} value={app || null} query={app} allowCustomValue
-            onQueryChange={setApp} onValueChange={(value) => setApp(value ?? "")}
-            onOpenChange={(open) => { if (open) refreshOpenApps(); }}>
-            <div className="paste-app-input">
-              <ComboboxInput aria-label="Application name" placeholder="Choose or type an application" />
-              <ComboboxTrigger aria-label="Show open applications">
-                <ChevronDown size={14} aria-hidden="true" />
-              </ComboboxTrigger>
-            </div>
-            <ComboboxContent className="paste-app-options">
-              <ComboboxList aria-label="Open applications" />
-              <ComboboxEmpty className="paste-app-empty">
-                {loadingApps ? "Finding open applications…"
-                  : appsFailed ? "Could not list open apps. You can still type an application name."
-                  : "No matching open apps. You can still type an application name."}
-              </ComboboxEmpty>
-            </ComboboxContent>
-          </Combobox>
+          <AppPicker app={app} setApp={setApp} taken={pasteApps.map((entry) => entry.app)} />
           <select aria-label="Paste key for new application" value={withKey}
             onChange={({ currentTarget }) => setWithKey(currentTarget.value as PasteWith)}>
             {pasteChoices.map((choice) => (
@@ -833,92 +810,72 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
   );
 }
 
-const stylingChoices: readonly { value: CleanupStyle["styling"]; label: string }[] = [
-  { value: "casual", label: "Casual" },
-  { value: "semi-casual", label: "Semi-casual" },
-  { value: "semi-formal", label: "Semi-formal" },
-  { value: "formal", label: "Formal" },
-];
-
-/** The cleanup model menu's last option, which opens the Models tab instead of choosing a model. */
-const manageModels = "manage";
-
-/** Tidying dictations: the switch, the model and the style. Downloads live in Models. */
-function CleanupSection({ dictation, models, change, openModels }: {
+/** The modes themselves are on the Dictation page. Here is what they share. */
+function ModesSection({ dictation, notes, change, run, openModes, openNotes }: {
   dictation: Overview["settings"]["dictation"];
-  models: Overview["models"]["cleanup"];
+  notes: NotesPreferences;
   change: (change: SettingChange) => void;
-  openModels: () => void;
+  run: Run;
+  openModes: () => void;
+  openNotes: () => void;
 }) {
-  const installed = models.filter((model) => model.installed);
-  const model = installed.find(({ id }) => id === dictation.cleanupModel);
-  const on = dictation.cleanup && model !== undefined;
-  const style = dictation.cleanupStyle;
-  const restyle = (patch: Partial<CleanupStyle>) => change({ kind: "cleanupStyle", style: { ...style, ...patch } });
-
+  const { list, checking, failed } = useHarnesses(true);
   return (
     <>
-      <div className="settings-group">Cleanup</div>
+      <div className="settings-group">Modes</div>
       <div className="field">
         <div>
-          <strong>Clean up dictations</strong>
+          <strong>Your modes</strong>
           <small>
-            {model
-              ? <>Removes filler words like “um”, fixes punctuation and can make lists. It runs on this device with {model.name}. Larger models take longer.</>
-              : installed.length > 0
-                ? <>Choose a model below to turn this on.</>
-                : <>Download a cleanup model in Models to turn this on.</>}
+            {dictation.modes.map(({ mode }) => mode.name).join(", ")}. A mode sets how your words are cleaned up and written, with which models, and in which apps.
           </small>
         </div>
-        <button type="button" className="toggle" role="switch" aria-label="Clean up dictations"
-          aria-checked={on} disabled={!model}
-          onClick={() => change({ kind: "cleanup", on: !dictation.cleanup })} />
+        <button type="button" className="btn" onClick={openModes}>Open modes</button>
       </div>
       <div className="field">
         <div>
-          <strong>Model</strong>
-          <small>Cleanup models on this device. Download or delete them in Models.</small>
+          <strong>Keep the mode I pick</strong>
+          <small>
+            {dictation.keepPicked
+              ? "A mode you pick while talking stays for that app until you pick another, or Monday quits."
+              : "A mode you pick while talking is used once. Turn this on to keep it for that app until Monday quits."}
+          </small>
         </div>
-        <select aria-label="Cleanup model" value={model?.id ?? ""}
-          onChange={({ currentTarget: { value } }) => {
-            if (value === manageModels) openModels();
-            else change({ kind: "cleanupModel", model: value as CleanupModel });
-          }}>
-          {!model && <option value="" disabled>{installed.length > 0 ? "Choose a model" : "None downloaded"}</option>}
-          {installed.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          <option value={manageModels}>{installed.length > 0 ? "Manage models…" : "Download a model…"}</option>
-        </select>
+        <button type="button" className="toggle" role="switch" aria-label="Keep the mode I pick"
+          aria-checked={dictation.keepPicked}
+          onClick={() => change({ kind: "keepPickedMode", on: !dictation.keepPicked })} />
       </div>
 
+      <div className="settings-group">Language model providers</div>
+      <p className="settings-note">
+        Any mode can use these. Monday runs the command you already have, with your own account, and never holds a key.
+      </p>
       <div className="field">
         <div>
-          <strong>Style</strong>
-          <small>Casual keeps your phrasing in lowercase. Formal writes out “I am” and “cannot”.</small>
+          <strong>Ollama</strong>
+          <small>{notes.ollamaUrl ?? "No address yet"}. The address is in Meeting notes.</small>
         </div>
-        <select aria-label="Cleanup style" value={style.styling}
-          onChange={({ currentTarget }) => restyle({ styling: currentTarget.value as CleanupStyle["styling"] })}>
-          {stylingChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-        </select>
+        <button type="button" className="btn" onClick={openNotes}>Open Meeting notes</button>
       </div>
-      <div className="field">
-        <div>
-          <strong>Make lists</strong>
-          <small>Three or more items you list become bullet points.</small>
+      {list.map((harness) => (
+        <div key={harness.id} className="field provider-field">
+          <div>
+            <strong>{harness.name}</strong>
+            <small>{readinessText(harness.readiness)} · Text goes to {harness.company}</small>
+            {harness.keepsCopy && <small>Antigravity keeps a copy of each text on this computer.</small>}
+            {harness.readiness.kind !== "ready" && <NotReady harness={harness} run={run} />}
+          </div>
         </div>
-        <button type="button" className="toggle" role="switch" aria-label="Make lists"
-          aria-checked={style.structure === "lists"}
-          onClick={() => restyle({ structure: style.structure === "lists" ? "prose" : "lists" })} />
-      </div>
-      <div className="field">
-        <div>
-          <strong>Write as an email</strong>
-          <small>Puts a greeting and a sign-off on lines of their own.</small>
+      ))}
+      {list.length === 0 && (
+        <div className="field">
+          <div>
+            <strong>Claude, Codex and Gemini</strong>
+            <small role="status">{failed ?? "Looking for them…"}</small>
+          </div>
+          {failed !== null && <button type="button" className="btn" disabled={checking} onClick={checkHarnesses}>Check again</button>}
         </div>
-        <button type="button" className="toggle" role="switch" aria-label="Write as an email"
-          aria-checked={style.context === "email"}
-          onClick={() => restyle({ context: style.context === "email" ? "general" : "email" })} />
-      </div>
-
+      )}
     </>
   );
 }
@@ -1322,6 +1279,15 @@ function ShortcutsPage({ settings, change, run }: {
       </div>
       <div className="field">
         <div>
+          <strong>Change mode</strong>
+          <small>While you dictate, shows the modes. Press it again to move down the list.</small>
+        </div>
+        <ShortcutControl which="changeMode" name="change mode" setting={settings.changeMode} mode={mode}
+          canConfigure={settings.canConfigureShortcuts} configure={configure} portalId="change-mode"
+          command="change-mode" problem={capturing === "changeMode" ? problem : undefined} run={run} change={change} />
+      </div>
+      <div className="field">
+        <div>
           <strong>Paste last dictation</strong>
           <small>Pastes it again where you are typing now.</small>
         </div>
@@ -1394,8 +1360,7 @@ function StoragePage({ settings, change, run }: {
       <div className="storage-note">
         <Lock size={16} aria-hidden="true" style={{ marginTop: 2 }} />
         <span>
-          Audio recordings, transcripts, dictation and speech models stay on this device. Dictation keeps no audio. Your last 10 dictations are kept as text in memory, and cleared when Monday quits. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider, or choose a cloud provider for command mode.
-
+          Audio recordings, transcripts, dictation and speech models stay on this device. Dictation keeps no audio. Your last 10 dictations are kept as text in memory, and cleared when Monday quits. Nothing leaves the machine unless you explicitly send a transcript to a cloud notes provider, or choose a cloud provider for command mode or a dictation mode.
         </span>
       </div>
     </>

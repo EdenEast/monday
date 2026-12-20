@@ -741,6 +741,7 @@ export function App() {
         updateAppearance={updateAppearance}
         reading={reading}
         updateReading={updateReading}
+        openModes={() => follow("dictation")}
         openWelcome={() => {
           setSettingsOpen(false);
           setWelcomeManual(true);

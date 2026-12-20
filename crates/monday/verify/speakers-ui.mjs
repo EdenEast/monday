@@ -11,13 +11,13 @@ const shortcut = { keys: '', defaultKeys: '', error: null, capturing: false };
 const meeting = { id: 1, title: 'Speaker identification', startedAt: 0, length: 60000, state: { kind: 'ready' }, tags: [] };
 let overview = {
   seq: 1, revision: 1, shown: 1, meetings: [meeting], tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
-  models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
+  models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], cleanup: [], download: null, failed: null },
   problems: [], notice: null, playhead: { meeting: 1, at: 40000, playing: false, example: null }, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
-  settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, playbackSpeed: 175,
+  settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, changeMode: shortcut, pause: shortcut, mark: shortcut, pasteLast: shortcut, command: shortcut, playbackSpeed: 175,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
-    dictation: { commandProvider: 'off' } }
+    dictation: { commandProvider: 'off', modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }] } }
 };
 const speakers = [
   { id: 1, label: 'Speaker 1', name: 'Speaker 1', givenName: null, examples: [{segment:2,at:10000,end:16000},{segment:5,at:30000,end:35000},{segment:1,at:0,end:300}] },

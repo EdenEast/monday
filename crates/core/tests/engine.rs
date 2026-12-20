@@ -22,12 +22,14 @@ use monday_core::audio::opus_file;
 use monday_core::capture::cpal::CpalSource;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
-use monday_core::cleanup::{Cleaner, Cleanup, Style, Styling};
+use monday_core::cleanup::{Cleaner, Style, Styling, Task};
 use monday_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
 
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
-use monday_core::dictation::{DictationError, DictationEvent};
+use monday_core::dictation::{
+    Dictated, DictationError, DictationEvent, Recipe, WriteAgainEvent, Writer, Writing,
+};
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Segment, Source, Span, Voice, Word};
 use monday_core::models::{CleanupModel, ModelFile, Pack, SpeechModel};
 use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
@@ -94,12 +96,18 @@ impl Transcriber for FakeTranscriber {
 /// [`FakeTranscriber`] that takes its time, and writes in capitals while
 /// `shout` is set, as a different speech model might hear it.
 struct SlowTranscriber {
+    fails: bool,
     delay: Duration,
     shout: Arc<AtomicBool>,
+    transcribed: Arc<AtomicUsize>,
 }
 
 impl Transcriber for SlowTranscriber {
     fn transcribe(&mut self, chunk: &SpeechChunk) -> Result<Transcript, BoxError> {
+        if self.fails {
+            return Err("the model is damaged".into());
+        }
+        self.transcribed.fetch_add(1, Ordering::SeqCst);
         thread::sleep(self.delay);
         let mut transcript = FakeTranscriber.transcribe(chunk)?;
         if self.shout.load(Ordering::SeqCst) {
@@ -146,6 +154,16 @@ impl Diarizer for FakeDiarizer {
     }
 }
 
+/// How cleanup goes, once its model has loaded.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Goes {
+    #[default]
+    Well,
+    Wrong,
+    /// Until it is stopped.
+    OnForever,
+}
+
 #[derive(Default, Clone)]
 struct FakeModels {
     missing: bool,
@@ -160,31 +178,54 @@ struct FakeModels {
     transcribe_delay: Duration,
     /// Transcribers built from now on write in capitals.
     shout: Arc<AtomicBool>,
+    /// The speech model that always writes in capitals.
+    shouting: Option<SpeechModel>,
+    /// The speech model that is downloaded, but will not load.
+    unloadable: Option<SpeechModel>,
+    /// The speech model that loads, but cannot transcribe.
+    failing: Option<SpeechModel>,
+    /// How many chunks have been transcribed.
+    transcribed: Arc<AtomicUsize>,
     /// How long each diarized block takes.
     diarize_delay: Duration,
     /// The cleanup model is not downloaded.
     cleanup_missing: bool,
-    /// Cleanup fails, though its model loads.
-    cleanup_fails: bool,
-    /// The style and text of each cleanup, in order.
-    cleanups: Arc<Mutex<Vec<(Style, String)>>>,
+    cleanup_goes: Goes,
+    /// How long the cleanup model takes to load.
+    cleanup_load: Duration,
+    /// The task and text of each cleanup, in order.
+    cleanups: Arc<Mutex<Vec<(Task, String)>>>,
     /// Which cleanup model each cleaner was, in order.
     cleaners: Arc<Mutex<Vec<CleanupModel>>>,
 }
 
 /// Cleans up by ending the text with a full stop.
 struct FakeCleaner {
-    fails: bool,
-    seen: Arc<Mutex<Vec<(Style, String)>>>,
+    goes: Goes,
+    seen: Arc<Mutex<Vec<(Task, String)>>>,
 }
 
 impl Cleaner for FakeCleaner {
-    fn clean(&mut self, text: &str, style: Style) -> Result<String, BoxError> {
-        self.seen.lock().unwrap().push((style, text.to_owned()));
-        if self.fails {
-            return Err("cleanup exploded".into());
+    fn clean(
+        &mut self,
+        text: &str,
+        task: &Task,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<String, BoxError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((task.clone(), text.to_owned()));
+        match self.goes {
+            Goes::Well => Ok(format!("{text}.")),
+            Goes::Wrong => Err("cleanup exploded".into()),
+            Goes::OnForever => {
+                while !stop() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err("stopped".into())
+            }
         }
-        Ok(format!("{text}."))
     }
 }
 
@@ -212,9 +253,18 @@ impl Models for FakeModels {
     ) -> Result<Box<dyn Transcriber>, BoxError> {
         self.transcribers.lock().unwrap().push(compute);
         self.speech_models.lock().unwrap().push(speech);
+        if self.unloadable == Some(speech) {
+            return Err("the model is damaged".into());
+        }
         Ok(Box::new(SlowTranscriber {
+            fails: self.failing == Some(speech),
             delay: self.transcribe_delay,
-            shout: self.shout.clone(),
+            shout: if self.shouting == Some(speech) {
+                Arc::new(AtomicBool::new(true))
+            } else {
+                self.shout.clone()
+            },
+            transcribed: self.transcribed.clone(),
         }))
     }
 
@@ -229,8 +279,9 @@ impl Models for FakeModels {
 
     fn cleaner(&self, model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
         self.cleaners.lock().unwrap().push(model);
+        thread::sleep(self.cleanup_load);
         Ok(Box::new(FakeCleaner {
-            fails: self.cleanup_fails,
+            goes: self.cleanup_goes,
             seen: self.cleanups.clone(),
         }))
     }
@@ -1404,7 +1455,10 @@ fn new_devices_take_over_a_recording_without_a_pause() {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while room.running.load(Ordering::SeqCst) > 0 {
-        assert!(Instant::now() < deadline, "the old devices were not released");
+        assert!(
+            Instant::now() < deadline,
+            "the old devices were not released"
+        );
         thread::sleep(Duration::from_millis(10));
     }
     sleep_until(epoch, 2.0);
@@ -2245,7 +2299,7 @@ fn dictation(events: &Receiver<Event>) -> Vec<DictationEvent> {
         matches!(
             e,
             Event::Dictation(
-                DictationEvent::Done { .. } | DictationEvent::Cancelled | DictationEvent::Failed(_)
+                DictationEvent::Done(_) | DictationEvent::Cancelled | DictationEvent::Failed(_)
             )
         )
     })
@@ -2258,6 +2312,53 @@ fn dictation(events: &Receiver<Event>) -> Vec<DictationEvent> {
     .collect()
 }
 
+/// Dictates whatever the mic plays and returns the events.
+fn dictate(engine: &Engine, events: &Receiver<Event>, recipe: Recipe) -> Vec<DictationEvent> {
+    engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(recipe)).unwrap();
+    dictation(events)
+}
+
+/// The text a dictation ended with, and why it was not written, if so.
+fn done(seen: &[DictationEvent]) -> Dictated {
+    match seen.last() {
+        Some(DictationEvent::Done(dictated)) => dictated.clone(),
+        other => panic!("the dictation did not finish: {other:?}"),
+    }
+}
+
+fn exact() -> Recipe {
+    Recipe::exact(SpeechModel::default())
+}
+
+fn written(task: Task, writer: Writer) -> Recipe {
+    Recipe {
+        writing: Some(Writing { task, writer }),
+        ..exact()
+    }
+}
+
+fn tidied(style: Style) -> Recipe {
+    written(Task::Tidy(style), Writer::Device(CleanupModel::S1Mini))
+}
+
+fn casual() -> Style {
+    Style {
+        styling: Styling::Casual,
+        ..Style::default()
+    }
+}
+
+/// A config whose mic plays `parts` in real time.
+fn live(setup: &Setup, models: FakeModels, parts: &[(f64, f32)]) -> Config {
+    wav(&setup.mic, 16_000, 1, parts);
+    config(setup, models).with_capture(ReplaySource {
+        mic: setup.mic.clone(),
+        system: setup.system.clone(),
+        pace: Pace::RealTime,
+    })
+}
+
 #[test]
 fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
     let setup = setup();
@@ -2266,28 +2367,24 @@ fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
     let (engine, events) = Engine::start(config(&setup, models)).unwrap();
 
     // The replayed mic ends on its own, as if the key were let go.
-    engine.send(Command::StartDictation).unwrap();
+    let heard = Dictated {
+        text: SOFT_WORDS.join(" "),
+        heard: SOFT_WORDS.join(" "),
+        unwritten: None,
+    };
     assert_eq!(
-        dictation(&events),
+        dictate(&engine, &events, exact()),
         [
             DictationEvent::Listening { loading: true },
             DictationEvent::Listening { loading: false },
             DictationEvent::Transcribing,
-            DictationEvent::Done {
-                text: SOFT_WORDS.join(" ")
-            },
+            DictationEvent::Done(heard.clone()),
         ]
     );
     // The model stays loaded for the next one.
-    engine.send(Command::StartDictation).unwrap();
-    let second = dictation(&events);
+    let second = dictate(&engine, &events, exact());
     assert_eq!(second[0], DictationEvent::Listening { loading: false });
-    assert_eq!(
-        second.last(),
-        Some(&DictationEvent::Done {
-            text: SOFT_WORDS.join(" ")
-        })
-    );
+    assert_eq!(done(&second), heard);
 
     assert_eq!(engine.store().meetings().unwrap(), []);
     assert_eq!(*transcribers.lock().unwrap(), [Compute::Cpu]);
@@ -2312,23 +2409,13 @@ fn a_dictation_uses_the_word_list_snippets_too() {
         .add_word_rule(&rule(RuleKind::Fix, "two three", "2-3"))
         .unwrap();
     store
-        .add_word_rule(&rule(
-            RuleKind::Snippet,
-            "four",
-            "Thanks,
-Alex",
-        ))
+        .add_word_rule(&rule(RuleKind::Snippet, "four", "Thanks,\nAlex"))
         .unwrap();
 
-    engine.send(Command::StartDictation).unwrap();
-    assert_eq!(
-        dictation(&events).last(),
-        Some(&DictationEvent::Done {
-            text: "one 2-3 Thanks,
-Alex"
-                .into()
-        })
-    );
+    let seen = done(&dictate(&engine, &events, exact()));
+    assert_eq!(seen.text, "one 2-3 Thanks,\nAlex");
+    // To write it again, the words are needed as they were said.
+    assert_eq!(seen.heard, SOFT_WORDS.join(" "));
     engine.shutdown().unwrap();
 }
 
@@ -2337,64 +2424,64 @@ fn cleanup_tidies_a_dictation_in_the_chosen_style() {
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
-    let style = Style {
-        styling: Styling::Casual,
-        ..Style::default()
-    };
-    let config = config(&setup, models).with_cleanup(Some(Cleanup {
-        style,
-        ..Cleanup::default()
-    }));
-    let (engine, events) = Engine::start(config).unwrap();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
 
-    engine.send(Command::StartDictation).unwrap();
-    let seen = dictation(&events);
+    let seen = dictate(&engine, &events, tidied(casual()));
     assert_eq!(
         seen[seen.len() - 2..],
         [
-            DictationEvent::Cleaning,
-            DictationEvent::Done {
-                text: format!("{}.", SOFT_WORDS.join(" "))
-            },
+            DictationEvent::Writing,
+            DictationEvent::Done(Dictated {
+                text: format!("{}.", SOFT_WORDS.join(" ")),
+                heard: SOFT_WORDS.join(" "),
+                unwritten: None,
+            }),
         ]
     );
-    assert_eq!(*cleanups.lock().unwrap(), [(style, SOFT_WORDS.join(" "))]);
-
-    // Turned off, the next dictation is pasted as heard.
-    engine.send(Command::UseCleanup(None)).unwrap();
-    engine.send(Command::StartDictation).unwrap();
     assert_eq!(
-        dictation(&events).last(),
-        Some(&DictationEvent::Done {
-            text: SOFT_WORDS.join(" ")
-        })
+        *cleanups.lock().unwrap(),
+        [(Task::Tidy(casual()), SOFT_WORDS.join(" "))]
     );
+
+    // The next dictation is made its own way, here as heard.
+    let next = done(&dictate(&engine, &events, exact()));
+    assert_eq!(next.text, SOFT_WORDS.join(" "));
     engine.shutdown().unwrap();
     assert_eq!(cleanups.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn a_dictation_is_kept_as_heard_when_cleanup_fails_or_is_not_downloaded() {
+fn a_dictation_is_kept_as_heard_when_it_cannot_be_written() {
     let setup = setup();
-    for models in [
-        FakeModels {
-            cleanup_fails: true,
-            ..FakeModels::default()
-        },
-        FakeModels {
-            cleanup_missing: true,
-            ..FakeModels::default()
-        },
+    let follow = Task::Follow("Write it as a pirate.".into());
+    for (models, recipe, why) in [
+        (
+            FakeModels {
+                cleanup_goes: Goes::Wrong,
+                ..FakeModels::default()
+            },
+            tidied(Style::default()),
+            "exploded",
+        ),
+        (
+            FakeModels {
+                cleanup_missing: true,
+                ..FakeModels::default()
+            },
+            tidied(Style::default()),
+            "not downloaded",
+        ),
+        (
+            FakeModels::default(),
+            written(follow, Writer::Device(CleanupModel::S1Mini)),
+            "only tidy",
+        ),
     ] {
-        let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
-        let (engine, events) = Engine::start(config).unwrap();
-        engine.send(Command::StartDictation).unwrap();
-        assert_eq!(
-            dictation(&events).last(),
-            Some(&DictationEvent::Done {
-                text: SOFT_WORDS.join(" ")
-            })
-        );
+        let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+        let seen = done(&dictate(&engine, &events, recipe));
+        assert_eq!(seen.text, SOFT_WORDS.join(" "));
+        let said = seen.unwritten.unwrap();
+        assert!(said.contains(why), "{said}");
         engine.shutdown().unwrap();
     }
 }
@@ -2405,8 +2492,7 @@ fn cleanup_runs_before_the_word_list_so_snippets_are_never_rewritten() {
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
-    let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
-    let (engine, events) = Engine::start(config).unwrap();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
     engine
         .store()
         .add_word_rule(&NewRule {
@@ -2416,42 +2502,45 @@ fn cleanup_runs_before_the_word_list_so_snippets_are_never_rewritten() {
         })
         .unwrap();
 
-    engine.send(Command::StartDictation).unwrap();
-    assert_eq!(
-        dictation(&events).last(),
-        Some(&DictationEvent::Done {
-            text: "one two three Thanks,\nAlex.".into()
-        })
-    );
+    let seen = done(&dictate(&engine, &events, tidied(Style::default())));
+    assert_eq!(seen.text, "one two three Thanks,\nAlex.");
     // The model saw the words as heard, not the snippet.
     assert_eq!(
         *cleanups.lock().unwrap(),
-        [(Style::default(), SOFT_WORDS.join(" "))]
+        [(Task::Tidy(Style::default()), SOFT_WORDS.join(" "))]
     );
     engine.shutdown().unwrap();
 }
 
 #[test]
-fn the_cleanup_model_in_use_is_not_deleted_while_cleanup_is_on() {
+fn a_cleanup_model_is_not_deleted_while_a_dictation_needs_it() {
     let setup = setup();
-    let config = config(&setup, FakeModels::default()).with_cleanup(Some(Cleanup::default()));
+    let config = live(&setup, FakeModels::default(), &[(30.0, 0.3)]);
     let (engine, events) = Engine::start(config).unwrap();
     let s1 = Pack::Cleanup(CleanupModel::S1Mini);
+    engine.send(Command::StartDictation).unwrap();
+    engine
+        .send(Command::UseRecipe(tidied(Style::default())))
+        .unwrap();
     engine.send(Command::DeleteModels(s1)).unwrap();
-    let refused = until(&events, |_| true);
+    let refused = until(&events, |e| !matches!(e, Event::Dictation(_)));
     assert!(
-        matches!(&refused[..], [Event::Error(EngineError::NotAllowed(_))]),
+        matches!(
+            refused.last(),
+            Some(Event::Error(EngineError::NotAllowed(_)))
+        ),
         "{refused:?}"
     );
 
-    // One that is not in use can go.
+    // One it does not need can go, and so can this one afterwards.
     let qwen = Pack::Cleanup(CleanupModel::Qwen2b);
-    engine.send(Command::DeleteModels(qwen)).unwrap();
-    assert_eq!(until(&events, |_| true), [Event::ModelsDeleted(qwen)]);
-
-    engine.send(Command::UseCleanup(None)).unwrap();
-    engine.send(Command::DeleteModels(s1)).unwrap();
-    assert_eq!(until(&events, |_| true), [Event::ModelsDeleted(s1)]);
+    let deleted = |pack| {
+        engine.send(Command::DeleteModels(pack)).unwrap();
+        until(&events, |e| *e == Event::ModelsDeleted(pack));
+    };
+    deleted(qwen);
+    engine.send(Command::CancelDictation).unwrap();
+    deleted(s1);
     engine.shutdown().unwrap();
 }
 
@@ -2460,33 +2549,447 @@ fn a_new_cleanup_model_is_loaded_for_the_next_dictation() {
     let setup = setup();
     let models = FakeModels::default();
     let (cleaners, cleanups) = (models.cleaners.clone(), models.cleanups.clone());
-    let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
-    let (engine, events) = Engine::start(config).unwrap();
-    let dictate = || {
-        engine.send(Command::StartDictation).unwrap();
-        dictation(&events);
-    };
-    let casual = Style {
-        styling: Styling::Casual,
-        ..Style::default()
-    };
-    dictate();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    let with = |model, style| written(Task::Tidy(style), Writer::Device(model));
+    dictate(
+        &engine,
+        &events,
+        with(CleanupModel::S1Mini, Style::default()),
+    );
     // A new style keeps the model loaded; a new model replaces it.
     for model in [CleanupModel::S1Mini, CleanupModel::Qwen2b] {
-        let cleanup = Cleanup {
-            model,
-            style: casual,
-        };
-        engine.send(Command::UseCleanup(Some(cleanup))).unwrap();
-        dictate();
+        dictate(&engine, &events, with(model, casual()));
     }
     engine.shutdown().unwrap();
     assert_eq!(
         *cleaners.lock().unwrap(),
         [CleanupModel::S1Mini, CleanupModel::Qwen2b]
     );
-    let styles: Vec<Style> = cleanups.lock().unwrap().iter().map(|(s, _)| *s).collect();
-    assert_eq!(styles, [Style::default(), casual, casual]);
+    let tasks: Vec<Task> = cleanups
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(task, _)| task.clone())
+        .collect();
+    assert_eq!(
+        tasks,
+        [Style::default(), casual(), casual()].map(Task::Tidy)
+    );
+}
+
+/// Another speech model than the default.
+const OTHER_SPEECH: SpeechModel = SpeechModel::Orukeet;
+
+/// Waits until `count` chunks have been transcribed.
+fn transcribed(count: &AtomicUsize, target: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while count.load(Ordering::SeqCst) < target {
+        assert!(Instant::now() < deadline, "nothing was transcribed");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn what_was_said_before_the_recipe_is_kept() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let loaded = models.speech_models.clone();
+    let config = live(&setup, models, &[(1.5, 0.3), (30.0, 0.0)]);
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    thread::sleep(Duration::from_millis(2_500));
+    // It does not load a model before it knows which.
+    assert!(loaded.lock().unwrap().is_empty());
+    let other = Recipe::exact(OTHER_SPEECH);
+    engine.send(Command::UseRecipe(other)).unwrap();
+    engine.send(Command::StopDictation).unwrap();
+    assert_eq!(done(&dictation(&events)).text, SOFT_WORDS.join(" "));
+    assert_eq!(*loaded.lock().unwrap(), [OTHER_SPEECH]);
+
+    // Stopped before any recipe came, it is kept as heard.
+    engine.send(Command::StartDictation).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    engine.send(Command::StopDictation).unwrap();
+    assert_eq!(done(&dictation(&events)).text, SOFT_WORDS.join(" "));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn another_speech_model_hears_the_whole_dictation_again() {
+    let setup = setup();
+    let models = FakeModels {
+        shouting: Some(OTHER_SPEECH),
+        ..FakeModels::default()
+    };
+    let (loaded, count) = (models.speech_models.clone(), models.transcribed.clone());
+    let config = live(
+        &setup,
+        models,
+        &[(1.0, 0.3), (2.0, 0.0), (1.0, 0.3), (30.0, 0.0)],
+    );
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
+    transcribed(&count, 1);
+    engine
+        .send(Command::UseRecipe(Recipe::exact(OTHER_SPEECH)))
+        .unwrap();
+    // The first chunk again, then the second.
+    transcribed(&count, 3);
+    engine.send(Command::StopDictation).unwrap();
+    let said = SOFT_WORDS.join(" ").to_uppercase();
+    assert_eq!(done(&dictation(&events)).text, format!("{said} {said}"));
+    assert_eq!(
+        *loaded.lock().unwrap(),
+        [SpeechModel::default(), OTHER_SPEECH]
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+    engine.shutdown().unwrap();
+}
+
+/// A microphone that, like a real one, drops what nobody takes in time. It
+/// plays `parts` much faster than they last, then stays open and silent.
+struct Hurried {
+    parts: Vec<(f64, f32)>,
+    played: Arc<AtomicBool>,
+}
+
+struct HurriedCapture(Arc<Mutex<Option<Sinks>>>);
+
+impl Capture for HurriedCapture {
+    fn format(&self, _: Source) -> Format {
+        ROOM_FORMAT
+    }
+}
+
+impl Drop for HurriedCapture {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().take();
+    }
+}
+
+impl CaptureSource for Hurried {
+    fn start(&self, _: Instant, _: Duration, sinks: Sinks) -> Result<Box<dyn Capture>, BoxError> {
+        let sinks = Arc::new(Mutex::new(Some(sinks)));
+        let (open, played) = (sinks.clone(), self.played.clone());
+        let blocks: Vec<f32> = self
+            .parts
+            .iter()
+            .flat_map(|&(seconds, level)| vec![level; (seconds * 100.0) as usize])
+            .collect();
+        thread::spawn(move || {
+            for (n, level) in blocks.into_iter().enumerate() {
+                if n % 50 == 0 {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let buffer = Buffer {
+                    source: Source::Mic,
+                    at: ROOM_BLOCK * n as u32,
+                    sample_rate_hz: ROOM_FORMAT.sample_rate_hz,
+                    channels: ROOM_FORMAT.channels,
+                    samples: vec![level; 480],
+                };
+                let Some(sinks) = &*open.lock().unwrap() else {
+                    return;
+                };
+                let _ = sinks.mic.try_send(Feed::Audio(buffer));
+            }
+            played.store(true, Ordering::SeqCst);
+        });
+        Ok(Box::new(HurriedCapture(sinks)))
+    }
+}
+
+#[test]
+fn nothing_said_is_lost_while_a_slow_model_transcribes() {
+    let setup = setup();
+    let models = FakeModels {
+        transcribe_delay: Duration::from_secs(4),
+        ..FakeModels::default()
+    };
+    let count = models.transcribed.clone();
+    let played = Arc::new(AtomicBool::new(false));
+    // More than a minute goes by while the first words are transcribed.
+    let config = config(&setup, models).with_capture(Hurried {
+        parts: vec![(1.0, 0.3), (80.0, 0.0), (1.0, 0.5), (1.0, 0.0)],
+        played: played.clone(),
+    });
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
+    transcribed(&count, 1);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !played.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the microphone is stuck");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 1, "still on the first words");
+    engine.send(Command::StopDictation).unwrap();
+    assert_eq!(
+        done(&dictation(&events)).text,
+        format!("{} {}", SOFT_WORDS.join(" "), LOUD_WORDS.join(" "))
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_speech_model_that_does_not_work_leaves_it_to_the_one_for_recordings() {
+    let setup = setup();
+    let broken = [
+        FakeModels {
+            unloadable: Some(OTHER_SPEECH),
+            ..FakeModels::default()
+        },
+        FakeModels {
+            failing: Some(OTHER_SPEECH),
+            ..FakeModels::default()
+        },
+    ];
+    for models in broken {
+        let loaded = models.speech_models.clone();
+        let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+        let seen = dictate(&engine, &events, Recipe::exact(OTHER_SPEECH));
+        assert_eq!(done(&seen).text, SOFT_WORDS.join(" "));
+        assert_eq!(
+            *loaded.lock().unwrap(),
+            [OTHER_SPEECH, SpeechModel::default()]
+        );
+        engine.shutdown().unwrap();
+    }
+
+    // With no other model to turn to, it fails.
+    let models = FakeModels {
+        unloadable: Some(SpeechModel::default()),
+        ..FakeModels::default()
+    };
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    let seen = dictate(&engine, &events, exact());
+    assert!(
+        matches!(
+            seen.last(),
+            Some(DictationEvent::Failed(DictationError::Transcription(_)))
+        ),
+        "{seen:?}"
+    );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn audio_that_ends_before_the_recipe_waits_for_it() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let loaded = models.speech_models.clone();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    thread::sleep(Duration::from_millis(700));
+    // The app only sends a recipe while it is told of listening.
+    let early: Vec<Event> = events.try_iter().collect();
+    assert!(
+        !early.contains(&Event::Dictation(DictationEvent::Transcribing)),
+        "{early:?}"
+    );
+    engine
+        .send(Command::UseRecipe(Recipe::exact(OTHER_SPEECH)))
+        .unwrap();
+    assert_eq!(done(&dictation(&events)).text, SOFT_WORDS.join(" "));
+    assert_eq!(*loaded.lock().unwrap(), [OTHER_SPEECH]);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn speaking_is_heard_while_a_model_loads_to_write_an_earlier_dictation_again() {
+    let setup = setup();
+    let models = FakeModels {
+        cleanup_load: Duration::from_secs(2),
+        ..FakeModels::default()
+    };
+    let cleaners = models.cleaners.clone();
+    let room = LiveRoom {
+        mic: vec![(0.4, 1.2, 0.3)],
+        ..room()
+    };
+    let config = config(&setup, models).with_capture(room.clone());
+    let (engine, events) = Engine::start(config).unwrap();
+    engine
+        .send(Command::WriteAgain {
+            heard: "one".into(),
+            writing: tidied(casual()).writing,
+        })
+        .unwrap();
+    while cleaners.lock().unwrap().is_empty() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let epoch = *room.epoch.get_or_init(Instant::now);
+    engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
+    sleep_until(epoch, 1.6);
+    engine.send(Command::StopDictation).unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::WriteAgain(WriteAgainEvent::Cancelled)]
+    );
+    assert_eq!(done(&dictation(&events)).text, SOFT_WORDS.join(" "));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn another_way_of_writing_transcribes_nothing_twice() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let (cleanups, count) = (models.cleanups.clone(), models.transcribed.clone());
+    let config = live(&setup, models, &[(1.0, 0.3), (30.0, 0.0)]);
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    engine
+        .send(Command::UseRecipe(tidied(Style::default())))
+        .unwrap();
+    transcribed(&count, 1);
+    engine.send(Command::UseRecipe(tidied(casual()))).unwrap();
+    engine.send(Command::StopDictation).unwrap();
+    done(&dictation(&events));
+    // All of it is written the new way, and only that way.
+    assert_eq!(
+        *cleanups.lock().unwrap(),
+        [(Task::Tidy(casual()), SOFT_WORDS.join(" "))]
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn passing_over_modes_loads_only_the_last_ones_model() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let cleaners = models.cleaners.clone();
+    let config = live(&setup, models, &[(30.0, 0.3)]);
+    let (engine, events) = Engine::start(config).unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
+    until(&events, |e| {
+        *e == Event::Dictation(DictationEvent::Listening { loading: false })
+    });
+    for model in [
+        CleanupModel::S1Mini,
+        CleanupModel::Cleanup1,
+        CleanupModel::Qwen4b,
+    ] {
+        let recipe = written(Task::Tidy(Style::default()), Writer::Device(model));
+        engine.send(Command::UseRecipe(recipe)).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+    thread::sleep(Duration::from_millis(1_000));
+    assert_eq!(*cleaners.lock().unwrap(), [CleanupModel::Qwen4b]);
+    engine.send(Command::StopDictation).unwrap();
+    done(&dictation(&events));
+    assert_eq!(*cleaners.lock().unwrap(), [CleanupModel::Qwen4b]);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_dictation_being_written_can_be_cancelled() {
+    let setup = setup();
+    let models = FakeModels {
+        cleanup_goes: Goes::OnForever,
+        ..FakeModels::default()
+    };
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    let silent = Writer::Provider {
+        provider: never_answers(),
+        thinking: None,
+    };
+    for writer in [Writer::Device(CleanupModel::S1Mini), silent] {
+        engine.send(Command::StartDictation).unwrap();
+        let recipe = written(Task::Tidy(Style::default()), writer);
+        engine.send(Command::UseRecipe(recipe)).unwrap();
+        until(&events, |e| *e == Event::Dictation(DictationEvent::Writing));
+        engine.send(Command::CancelDictation).unwrap();
+        assert_eq!(dictation(&events), [DictationEvent::Cancelled]);
+    }
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_provider_writes_a_dictation() {
+    let setup = setup();
+    let ollama = FakeOllama::answering(|body| {
+        if body.contains("pirate") {
+            r#"{"text": "Arr, the count be four."}"#.into()
+        } else {
+            r#"{"text": "One, two, three, four."}"#.into()
+        }
+    });
+    let by = |ollama: &FakeOllama| Writer::Provider {
+        provider: ollama.provider(),
+        thinking: None,
+    };
+    let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
+    let tidy = written(Task::Tidy(Style::default()), by(&ollama));
+    let seen = done(&dictate(&engine, &events, tidy));
+    assert_eq!(seen.text, "One, two, three, four.");
+    assert_eq!(seen.unwritten, None);
+
+    // Instructions may ask for other words than were said.
+    let follow = written(Task::Follow("Write it as a pirate.".into()), by(&ollama));
+    let seen = done(&dictate(&engine, &events, follow));
+    assert_eq!(seen.text, "Arr, the count be four.");
+
+    // Tidying may not.
+    let chatty = FakeOllama::answering(|_| r#"{"text": "Sure! Which numbers?"}"#.into());
+    let tidy = written(Task::Tidy(Style::default()), by(&chatty));
+    let seen = done(&dictate(&engine, &events, tidy));
+    assert_eq!(seen.text, SOFT_WORDS.join(" "));
+    assert!(seen.unwritten.is_some());
+
+    // Nor may it leave nothing of them.
+    let silent = FakeOllama::answering(|_| r#"{"text": ""}"#.into());
+    let tidy = written(Task::Tidy(Style::default()), by(&silent));
+    let seen = done(&dictate(&engine, &events, tidy));
+    assert_eq!(seen.text, SOFT_WORDS.join(" "));
+    assert!(seen.unwritten.is_some());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_dictation_can_be_written_again() {
+    let setup = setup();
+    let models = FakeModels::default();
+    let cleanups = models.cleanups.clone();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
+    let heard = done(&dictate(&engine, &events, exact())).heard;
+    let again = |recipe: Recipe| Command::WriteAgain {
+        heard: heard.clone(),
+        writing: recipe.writing,
+    };
+    engine.send(again(tidied(casual()))).unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::WriteAgain(WriteAgainEvent::Done(format!(
+            "{heard}."
+        )))]
+    );
+    engine.send(again(exact())).unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::WriteAgain(WriteAgainEvent::Done(heard.clone()))]
+    );
+    assert_eq!(cleanups.lock().unwrap().len(), 1);
+
+    // Speaking does not wait for it.
+    let slow = Writer::Provider {
+        provider: never_answers(),
+        thinking: None,
+    };
+    engine
+        .send(again(written(Task::Tidy(Style::default()), slow)))
+        .unwrap();
+    engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
+    assert_eq!(
+        until(&events, |_| true),
+        [Event::WriteAgain(WriteAgainEvent::Cancelled)]
+    );
+    assert_eq!(done(&dictation(&events)).text, heard);
+    engine.shutdown().unwrap();
 }
 
 #[test]
@@ -2500,6 +3003,7 @@ fn a_cancelled_dictation_keeps_nothing() {
     });
     let (engine, events) = Engine::start(config).unwrap();
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     until(&events, |e| {
         matches!(
             e,
@@ -2511,11 +3015,12 @@ fn a_cancelled_dictation_keeps_nothing() {
 
     // A stop says what was heard so far.
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     thread::sleep(Duration::from_millis(1_500));
     engine.send(Command::StopDictation).unwrap();
     let seen = dictation(&events);
     assert!(
-        matches!(seen.last(), Some(DictationEvent::Done { text }) if text == &SOFT_WORDS.join(" ")),
+        matches!(seen.last(), Some(DictationEvent::Done(done)) if done.text == SOFT_WORDS.join(" ")),
         "{seen:?}"
     );
     engine.shutdown().unwrap();
@@ -2550,9 +3055,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
             matches!(
                 e,
                 Event::Dictation(
-                    DictationEvent::Done { .. }
-                        | DictationEvent::Cancelled
-                        | DictationEvent::Failed(_)
+                    DictationEvent::Done(_) | DictationEvent::Cancelled | DictationEvent::Failed(_)
                 )
             )
         }) {
@@ -2569,12 +3072,13 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
     // Dictate while recording (toggle OFF): dictation works without loading a
     // second speech model, and the meeting's mic track is muted during dictation.
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     thread::sleep(Duration::from_millis(900));
     engine.send(Command::StopDictation).unwrap();
     let (seen, off_segments) = collect_dictation();
     assert_eq!(seen[0], DictationEvent::Listening { loading: false });
     assert!(
-        matches!(seen.last(), Some(DictationEvent::Done { text }) if !text.is_empty()),
+        matches!(seen.last(), Some(DictationEvent::Done(done)) if !done.text.is_empty()),
         "{seen:?}"
     );
     assert!(
@@ -2586,14 +3090,17 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
 
     // Flip toggle ON and dictate again: dictation lines are recorded in the
     // meeting and labeled with `dictation == true`.
-    engine.send(Command::RecordDictationInMeeting(true)).unwrap();
+    engine
+        .send(Command::RecordDictationInMeeting(true))
+        .unwrap();
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     thread::sleep(Duration::from_millis(900));
     engine.send(Command::StopDictation).unwrap();
     let (seen, _on_segments) = collect_dictation();
     assert_eq!(seen[0], DictationEvent::Listening { loading: false });
     assert!(
-        matches!(seen.last(), Some(DictationEvent::Done { text }) if !text.is_empty()),
+        matches!(seen.last(), Some(DictationEvent::Done(done)) if !done.text.is_empty()),
         "{seen:?}"
     );
 
@@ -2617,6 +3124,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
     };
     let (engine, events) = Engine::start(config(&setup, models)).unwrap();
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     assert_eq!(
         dictation(&events),
         [DictationEvent::Failed(DictationError::ModelsMissing)]
@@ -2632,9 +3140,11 @@ fn an_unused_speech_model_is_unloaded_when_asked() {
     let config = config(&setup, models).with_keep_speech_model(Some(Duration::from_millis(50)));
     let (engine, events) = Engine::start(config).unwrap();
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     dictation(&events);
     thread::sleep(Duration::from_millis(300));
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     assert_eq!(
         dictation(&events)[0],
         DictationEvent::Listening { loading: true }
@@ -2644,6 +3154,7 @@ fn an_unused_speech_model_is_unloaded_when_asked() {
     engine.send(Command::KeepSpeechModel(None)).unwrap();
     thread::sleep(Duration::from_millis(300));
     engine.send(Command::StartDictation).unwrap();
+    engine.send(Command::UseRecipe(exact())).unwrap();
     assert_eq!(
         dictation(&events)[0],
         DictationEvent::Listening { loading: false }
@@ -2658,8 +3169,7 @@ fn an_instruction_gets_fixes_but_no_snippets_or_cleanup() {
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
-    let config = config(&setup, models).with_cleanup(Some(Cleanup::default()));
-    let (engine, events) = Engine::start(config).unwrap();
+    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
     let rule = |kind, heard: &str, write: &str| NewRule {
         kind,
         heard: vec![heard.into()],
@@ -2675,15 +3185,24 @@ fn an_instruction_gets_fixes_but_no_snippets_or_cleanup() {
 
     engine.send(Command::StartInstruction).unwrap();
     let seen = dictation(&events);
-    assert!(!seen.contains(&DictationEvent::Cleaning), "{seen:?}");
-    assert_eq!(
-        seen.last(),
-        Some(&DictationEvent::Done {
-            text: "one 2-3 four".into()
-        })
-    );
+    assert!(!seen.contains(&DictationEvent::Writing), "{seen:?}");
+    assert_eq!(done(&seen).text, "one 2-3 four");
     assert!(cleanups.lock().unwrap().is_empty());
     engine.shutdown().unwrap();
+}
+
+/// A provider that accepts a request and never answers it.
+fn never_answers() -> Provider {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let provider = Provider::Ollama {
+        url: format!("http://{}", listener.local_addr().unwrap()),
+        model: "slow".into(),
+    };
+    thread::spawn(move || {
+        let held: Vec<_> = listener.incoming().collect();
+        drop(held);
+    });
+    provider
 }
 
 fn rewrite_ended(events: &Receiver<Event>) -> RewriteEvent {
@@ -2731,16 +3250,7 @@ fn a_rewrite_sends_the_instruction_and_selection_and_returns_the_text() {
 #[test]
 fn a_rewrite_can_be_cancelled_and_a_bad_reply_fails() {
     let setup = setup();
-    // Accepts the request and never answers.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let silent = Provider::Ollama {
-        url: format!("http://{}", listener.local_addr().unwrap()),
-        model: "slow".into(),
-    };
-    thread::spawn(move || {
-        let held: Vec<_> = listener.incoming().collect();
-        drop(held);
-    });
+    let silent = never_answers();
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     let rewrite = |provider: Provider| Command::Rewrite {
         provider,
@@ -2936,8 +3446,9 @@ mod obsidian {
         let before = vault.read(path);
         assert!(before.contains("alpha beta gamma delta"), "{before}");
 
-        let [off, on] =
-            toggle_transcript(&engine, &events, meeting, &vault.setup(), || vault.read(path));
+        let [off, on] = toggle_transcript(&engine, &events, meeting, &vault.setup(), || {
+            vault.read(path)
+        });
         assert!(!off.contains("Transcript"), "{off}");
         assert!(!off.contains("alpha beta gamma delta"), "{off}");
         assert_eq!(off.matches("<!-- monday:begin").count(), 1, "{off}");
@@ -3061,14 +3572,24 @@ mod obsidian {
         };
         let file = Path::new(&dir).join(&path);
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("monday-note:") && text.contains("<!-- monday:begin"), "{text}");
+        assert!(
+            text.contains("monday-note:") && text.contains("<!-- monday:begin"),
+            "{text}"
+        );
 
         // The user writes in the note; a change in Monday keeps it.
-        fs::write(&file, text.replace("## Notes\n", "## Notes\nTyped in Obsidian.\n")).unwrap();
+        fs::write(
+            &file,
+            text.replace("## Notes\n", "## Notes\nTyped in Obsidian.\n"),
+        )
+        .unwrap();
         std::thread::sleep(Duration::from_secs(2));
         rename(&engine, &events, meeting, "Ada");
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("Typed in Obsidian.") && text.contains("[[Ada]]"), "{text}");
+        assert!(
+            text.contains("Typed in Obsidian.") && text.contains("[[Ada]]"),
+            "{text}"
+        );
         assert_eq!(text.matches("<!-- monday:begin").count(), 1, "{text}");
         eprintln!("{}:\n{text}", file.display());
 

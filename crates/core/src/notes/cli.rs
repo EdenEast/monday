@@ -1,9 +1,12 @@
-//! The user's own `claude` (Claude Code) and `codex` commands. They sign in
-//! with the user's account, so notes and rewrites count against their
-//! subscription, and Monday never holds a key.
+//! The user's own `claude` (Claude Code), `codex` and `agy` (Google
+//! Antigravity, for Gemini) commands. They sign in with the user's account,
+//! so requests count against their subscription, and Monday never holds a
+//! key.
 //!
 //! Each runs once per request, in an empty scratch folder, with no tools
-//! (Claude) or a read-only sandbox (Codex), and without saving a session.
+//! (Claude, Gemini) or a read-only sandbox (Codex). Claude and Codex save no
+//! session; `agy` always keeps a copy of the request in its own folder.
+//!
 //! The request goes in on stdin: Windows limits a command line to about
 //! 32,000 characters, which a long meeting exceeds.
 
@@ -13,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Ask, NotesError, Reply};
 use crate::process::{self, Output, RunError};
@@ -49,6 +52,9 @@ pub(super) fn claude(
     ];
     if let Some(model) = model {
         args.extend(["--model", model]);
+    }
+    if let Some(thinking) = ask.thinking {
+        args.extend(["--effort", thinking.id()]);
     }
     let output = run(
         "claude",
@@ -140,6 +146,16 @@ pub(super) fn codex(
     ];
     if let Some(model) = model {
         args.extend(["-m", model]);
+        // Without a model, the configuration says which is the default.
+        if ask.skip_config {
+            args.push("--ignore-user-config");
+        }
+    }
+    let effort = ask
+        .thinking
+        .map(|thinking| format!("model_reasoning_effort={}", thinking.id()));
+    if let Some(effort) = &effort {
+        args.extend(["-c", effort]);
     }
     // The prompt is read from stdin.
     args.push("-");
@@ -152,6 +168,129 @@ pub(super) fn codex(
         }),
         _ => Err(failure(&output, "codex")),
     }
+}
+
+/// A hook that denies every tool, the only thing that covers them all.
+fn no_tools_hook() -> String {
+    // `agy` runs it with `cmd /c` on Windows, which prints quotes as they
+    // are, and with `sh -c` elsewhere, which would strip them.
+    let command = if cfg!(windows) {
+        r#"echo {"decision":"deny"}"#
+    } else {
+        r#"echo '{"decision":"deny"}'"#
+    };
+    json!({
+        "no-tools": {
+            "PreToolUse": [{
+                "matcher": "*",
+                "hooks": [{ "type": "command", "command": command }],
+            }],
+        },
+    })
+    .to_string()
+}
+
+/// `agy` runs a tool whose hook breaks, so the tools that reach files,
+/// programs and pages are denied here too. A bare `*` denies nothing.
+const NO_TOOLS_RULES: &str = r#"{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}"#;
+
+/// Sends `ask` to `agy`. It reads stdin only as a stream of messages. Its
+/// own way to follow a schema is a tool, and tools are off, so the schema
+/// goes in the message.
+pub(super) fn gemini(
+    model: Option<&str>,
+    ask: &Ask<'_>,
+    stop: &AtomicBool,
+) -> Result<Reply, NotesError> {
+    let scratch = Scratch::new()?;
+    let hooks = scratch.path().join(".agents");
+    std::fs::create_dir(&hooks)
+        .and_then(|()| std::fs::write(hooks.join("hooks.json"), no_tools_hook()))
+        .map_err(|error| scratch_error(&error))?;
+    let mut args = vec![
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--settings",
+        NO_TOOLS_RULES,
+    ];
+    if let Some(model) = model {
+        args.extend(["--model", model]);
+    }
+    let content = format!(
+        "{}\n\nReply with only JSON that follows this schema, and use no tools:\n{}\n\n{}",
+        ask.system, ask.schema, ask.message
+    );
+    let input = json!({ "event": "user", "message": { "content": content } }).to_string() + "\n";
+    let output = run("agy", &args, &input, scratch.path(), ask.timeout, stop)?;
+    let reply = gemini_reply(&output.stdout).unwrap_or_else(|| Err(failure(&output, "agy")))?;
+    forget(reply.conversation);
+    Ok(Reply {
+        text: reply.text,
+        model: model.map(str::to_owned),
+    })
+}
+
+struct GeminiReply {
+    text: String,
+    conversation: String,
+}
+
+/// Reads the last `result` event `agy` wrote; `None` if there is none.
+fn gemini_reply(stdout: &str) -> Option<Result<GeminiReply, NotesError>> {
+    #[derive(Deserialize)]
+    struct Line {
+        result: Outcome,
+    }
+    #[derive(Deserialize)]
+    struct Outcome {
+        status: String,
+        #[serde(default)]
+        conversation_id: String,
+        #[serde(default)]
+        response: String,
+        error: Option<String>,
+    }
+    let Line { result } = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())?;
+    Some(if result.status == "SUCCESS" {
+        Ok(GeminiReply {
+            text: result.response,
+            conversation: result.conversation_id,
+        })
+    } else {
+        Err(NotesError::Provider(format!(
+            "Gemini: {}",
+            result.error.unwrap_or(result.status)
+        )))
+    })
+}
+
+/// Takes a finished request out of the user's list of `agy` conversations,
+/// without making anyone wait for it. `agy` still keeps its transcript.
+fn forget(conversation: String) {
+    if conversation.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("agy-forget".into())
+        .spawn(move || {
+            let args = ["conversations", "clean", "--yes", &conversation];
+            let forgotten = process::run(
+                "agy",
+                &args,
+                None,
+                None,
+                Duration::from_secs(10),
+                &AtomicBool::new(false),
+            );
+            if let Err(error) = forgotten {
+                log::warn!("could not remove a conversation from agy: {error}");
+            }
+        });
 }
 
 /// The command did not answer: its last words on stderr say why.
@@ -251,6 +390,23 @@ mod tests {
         let reply = claude_reply(stdout, None).unwrap().unwrap();
         assert_eq!(reply.model.as_deref(), Some("claude-opus-5-5"));
         assert_eq!(reply.text, r#"{"summary":[]}"#);
+    }
+
+    #[test]
+    fn a_gemini_reply_is_its_last_result() {
+        let stdout = r#"{"event":"init","conversation_id":"c1","init":{"tools":[]}}
+{"event":"step_update","step_update":{"state":"DONE"}}
+{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"{\"text\":\"Hi.\"}\n"}}"#;
+        let reply = gemini_reply(stdout).unwrap().unwrap();
+        assert_eq!(reply.text.trim(), r#"{"text":"Hi."}"#);
+        assert_eq!(reply.conversation, "c1");
+
+        let failed = r#"{"event":"result","result":{"status":"ERROR","error":"quota reached"}}"#;
+        let Some(Err(error)) = gemini_reply(failed) else {
+            panic!("expected an error");
+        };
+        assert!(error.to_string().contains("quota reached"), "{error}");
+        assert!(gemini_reply("not signed in").is_none());
     }
 
     #[test]

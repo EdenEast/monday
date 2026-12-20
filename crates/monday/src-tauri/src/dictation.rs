@@ -14,6 +14,11 @@
 //! ([`Dictation::origin_wanted`]). If another window is in front when the
 //! text is ready, or the desktop would not say, the text is only copied.
 //!
+//! The same answer names the app, which picks the dictation's mode
+//! ([`crate::modes`]). Until it comes the mode is unknown; a dictation that
+//! stops first uses Everyday. The user can pick another mode while talking,
+//! from a list the overlay shows.
+//!
 //! Command mode (#82) runs through the same phases with its own key: the
 //! spoken instruction is heard like a dictation, and meanwhile the shell
 //! reads the selected text ([`Dictation::selection_wanted`]). Once both are
@@ -25,14 +30,15 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use monday_core::Command;
-use monday_core::dictation::{DictationError, DictationEvent};
+use monday_core::dictation::{DictationError, DictationEvent, WriteAgainEvent, Writing};
 use monday_core::notes::Provider;
 use monday_core::rewrite::RewriteEvent;
 use serde::Serialize;
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::paste::{Destination, Selected, Target};
+use crate::modes::{DictationMode, Kept, Modes, Using};
+use crate::paste::{Destination, Front, Selected, Target};
 
 /// A press shorter than this is a tap, which talks hands-free.
 pub const TAP: Duration = Duration::from_millis(300);
@@ -80,18 +86,19 @@ pub enum Phase {
     Cancelling,
 }
 
-/// Who a rewrite is sent to, for the overlay to say.
+/// Who text is sent to, for the overlay and the modes to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum Recipient {
-    /// Ollama on this machine: the text stays on the device.
+    /// Monday, or Ollama on this machine: the text stays on the device.
     ThisDevice,
     /// Ollama on another computer.
     AnotherComputer,
     Anthropic,
     OpenAi,
+    Google,
 }
 
 impl Recipient {
@@ -101,6 +108,7 @@ impl Recipient {
             Provider::Ollama { .. } => Self::AnotherComputer,
             Provider::Claude { .. } => Self::Anthropic,
             Provider::Codex { .. } => Self::OpenAi,
+            Provider::Gemini { .. } => Self::Google,
         }
     }
 }
@@ -117,15 +125,19 @@ pub enum Pill {
         loading: bool,
     },
     Transcribing,
-    /// The cleanup model is tidying the text.
-    Cleaning,
+    /// The mode's language model is writing the text.
+    Writing,
     /// A model is rewriting the selection.
     #[serde(rename_all = "camelCase")]
     Rewriting {
         to: Recipient,
     },
+    #[serde(rename_all = "camelCase")]
     Pasted {
         words: u32,
+        /// The mode's language model did not write it, so these are the
+        /// words as heard.
+        as_heard: bool,
     },
     /// Left on the clipboard, as the settings ask.
     Copied,
@@ -181,9 +193,12 @@ impl Pill {
             self,
             Self::Listening { .. }
                 | Self::Transcribing
-                | Self::Cleaning
+                | Self::Writing
                 | Self::Rewriting { .. }
-                | Self::Pasted { .. }
+                | Self::Pasted {
+                    as_heard: false,
+                    ..
+                }
                 | Self::Copied
                 | Self::Cancelled
                 | Self::Marked { .. }
@@ -200,7 +215,7 @@ impl Pill {
         match self {
             Self::Listening { .. }
             | Self::Transcribing
-            | Self::Cleaning
+            | Self::Writing
             | Self::Rewriting { .. } => None,
             Self::Cancelled => Some(CANCELLED_FOR),
             Self::Marked { .. } => Some(MARKED_FOR),
@@ -294,6 +309,12 @@ pub enum Next {
         /// for. A rewrite replaces the selection exactly, so it gets neither.
         dictated: bool,
     },
+    /// Puts the new text of recent dictation `id` on the clipboard, and
+    /// pastes nothing.
+    Copy {
+        text: String,
+        id: u32,
+    },
     Send(Command),
 }
 
@@ -332,8 +353,35 @@ pub struct Dictated {
     #[cfg_attr(test, ts(type = "number"))]
     pub at: u64,
     pub text: String,
+    /// The words before its mode wrote them, to write again in another.
+    /// `null` for a rewrite of selected text.
+    pub heard: Option<String>,
+    /// The mode that wrote it, by id, and the app it was said in.
+    pub mode: Option<u32>,
+    pub app: Option<String>,
+    /// Why the mode's language model did not write it, when `text` is as
+    /// heard instead.
+    pub unwritten: Option<String>,
     /// How its last paste went. `null` while it is being pasted.
     pub pasted: Option<Pasted>,
+    /// The last time it was written again in another mode, if it was.
+    pub again: Option<Again>,
+}
+
+/// How writing a dictation again is going.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub enum Again {
+    /// In mode `mode`.
+    Writing { mode: u32 },
+    /// Done: the new text replaced the old, and is on the clipboard.
+    Copied,
+    /// The new text replaced the old, but the clipboard did not take it.
+    NotCopied,
+    /// The old text is unchanged.
+    Failed { why: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +393,8 @@ pub struct Dictation {
     pub pill_seq: u32,
     /// The words of the text being pasted, for the pill after.
     words: u32,
+    /// Whether they are as heard because their mode could not write them.
+    as_heard: bool,
     /// Newest first, at most [`RECENT`]. The one being pasted is first.
     pub recent: VecDeque<Dictated>,
     next_id: u32,
@@ -352,6 +402,12 @@ pub struct Dictation {
     command: Option<CommandRun>,
     /// Where the dictation under way started, if this is one.
     origin: Option<Origin>,
+    /// The mode of the dictation under way, or of the last one, whose pill
+    /// may still show. `None` until the desktop says which app it is in, and
+    /// for a command.
+    pub using: Option<Using>,
+    /// The modes picked earlier that their apps keep.
+    pub kept: Kept,
     next_run: u32,
 }
 
@@ -362,12 +418,40 @@ impl Default for Dictation {
             pill: None,
             pill_seq: 0,
             words: 0,
+            as_heard: false,
             recent: VecDeque::new(),
             next_id: 1,
             command: None,
             origin: None,
+            using: None,
+            kept: Kept::default(),
             next_run: 1,
         }
+    }
+}
+
+impl Dictated {
+    fn new(text: String) -> Self {
+        let at = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            });
+        Self {
+            id: 0,
+            at,
+            text,
+            heard: None,
+            mode: None,
+            app: None,
+            unwritten: None,
+            pasted: None,
+            again: None,
+        }
+    }
+
+    fn is_being_written(&self) -> bool {
+        matches!(self.again, Some(Again::Writing { .. }))
     }
 }
 
@@ -501,6 +585,7 @@ impl Dictation {
     fn start(&mut self, hold: Hold) -> Command {
         self.origin = Some(Origin::Asking(self.next_run));
         self.next_run += 1;
+        self.using = None;
         self.listen(hold, false);
         Command::StartDictation
     }
@@ -514,10 +599,101 @@ impl Dictation {
         }
     }
 
-    /// The desktop said dictation `run` started in `window`, or would not.
-    pub fn started_in(&mut self, run: u32, window: Option<Target>) {
-        if self.origin == Some(Origin::Asking(run)) {
-            self.origin = Some(Origin::Known(window));
+    /// The desktop said what was in front as dictation `run` started, or
+    /// would not. Its app picks the mode, unless the user already has.
+    /// Returns whether the mode is now settled.
+    pub fn started_in(&mut self, run: u32, front: Front, modes: &Modes) -> bool {
+        if self.origin != Some(Origin::Asking(run)) {
+            return false;
+        }
+        self.origin = Some(Origin::Known(front.window));
+        if !self.takes_mode() {
+            return false;
+        }
+        match &mut self.using {
+            Some(using) if using.picked => using.app = front.app,
+            using => {
+                let listed = using.as_ref().is_some_and(|using| using.listed);
+                *using = Some(Using {
+                    listed,
+                    ..Using::start(modes, &self.kept, front.app)
+                });
+            }
+        }
+        self.pill_seq += 1;
+        true
+    }
+
+    /// Listening to a dictation, so its mode can still change.
+    pub fn takes_mode(&self) -> bool {
+        matches!(self.phase, Phase::Listening { .. }) && self.command.is_none()
+    }
+
+    /// The list of modes is open. It goes with the listening, however that
+    /// ends, since a mode cannot be picked after it.
+    pub fn lists_modes(&self) -> bool {
+        self.takes_mode() && self.using.as_ref().is_some_and(|using| using.listed)
+    }
+
+    /// The mode of this dictation. Everyday, if the desktop has not said
+    /// which app it is in yet.
+    pub fn mode<'a>(&mut self, modes: &'a Modes) -> &'a DictationMode {
+        modes.get(self.using(modes).mode)
+    }
+
+    fn using(&mut self, modes: &Modes) -> &mut Using {
+        self.using
+            .get_or_insert_with(|| Using::start(modes, &self.kept, None))
+    }
+
+    /// The change-mode key: opens the list of modes, then moves down it.
+    /// Returns whether the mode changed.
+    pub fn change_mode(&mut self, modes: &Modes) -> bool {
+        if !self.takes_mode() {
+            return false;
+        }
+        let using = self.using(modes);
+        if !using.listed {
+            return self.list_modes(modes);
+        }
+        using.mode = modes.after(using.mode);
+        using.picked = true;
+        self.pill_seq += 1;
+        true
+    }
+
+    /// Opens the list of modes, or closes it. Never changes the mode.
+    pub fn list_modes(&mut self, modes: &Modes) -> bool {
+        if self.takes_mode() {
+            let using = self.using(modes);
+            using.listed = !using.listed;
+            self.pill_seq += 1;
+        }
+        false
+    }
+
+    /// Uses mode `id` and closes the list. Returns whether it could.
+    pub fn pick_mode(&mut self, id: u32, modes: &Modes) -> bool {
+        if !self.takes_mode() {
+            return false;
+        }
+        let using = self.using(modes);
+        using.mode = modes.get(id).id;
+        using.picked = true;
+        using.listed = false;
+        self.pill_seq += 1;
+        true
+    }
+
+    /// Keeps a mode picked for this dictation for later ones in its app, if
+    /// the settings ask for that.
+    fn keep_mode(&mut self, modes: &Modes) {
+        if modes.keep_picked
+            && let Some(using) = &self.using
+            && using.picked
+            && let Some(app) = &using.app
+        {
+            self.kept.set(modes, app, using.mode);
         }
     }
 
@@ -527,6 +703,7 @@ impl Dictation {
             return None;
         };
         self.origin = None;
+        self.using = None;
         self.command = Some(CommandRun {
             id: self.next_run,
             provider,
@@ -622,9 +799,9 @@ impl Dictation {
                     .take()
                     .and_then(|run| run.selection)
                     .and_then(|(_, window)| window);
-                self.keep(rewritten.text.clone());
+                self.keep(Dictated::new(rewritten.text.clone()));
                 Some(Next::Paste {
-                    text: self.pasting(),
+                    text: self.pasting(false),
                     into: Destination::Window(window),
                     dictated: false,
                 })
@@ -641,9 +818,13 @@ impl Dictation {
     }
 
     fn stop(&mut self) -> Command {
+        self.transcribe();
+        Command::StopDictation
+    }
+
+    fn transcribe(&mut self) {
         self.phase = Phase::Transcribing;
         self.show(Some(Pill::Transcribing));
-        Command::StopDictation
     }
 
     fn listen(&mut self, hold: Hold, loading: bool) {
@@ -656,7 +837,7 @@ impl Dictation {
 
     /// Follows the engine. Returns the text to paste, or for a command
     /// the rewrite to ask for, once there is one.
-    pub fn apply(&mut self, event: &DictationEvent) -> Option<Next> {
+    pub fn apply(&mut self, event: &DictationEvent, modes: &Modes) -> Option<Next> {
         match event {
             DictationEvent::Listening { loading } => {
                 if let Phase::Listening { hold, .. } = self.phase {
@@ -665,18 +846,17 @@ impl Dictation {
             }
             DictationEvent::Transcribing => {
                 if matches!(self.phase, Phase::Listening { .. }) {
-                    self.phase = Phase::Transcribing;
-                    self.show(Some(Pill::Transcribing));
+                    self.transcribe();
                 }
             }
-            DictationEvent::Cleaning => {
+            DictationEvent::Writing => {
                 if self.phase == Phase::Transcribing {
-                    self.show(Some(Pill::Cleaning));
+                    self.show(Some(Pill::Writing));
                 }
             }
             DictationEvent::Level(_) => {}
             // The end of a dictation cancelled here. Its text is dropped.
-            DictationEvent::Done { .. } | DictationEvent::Cancelled | DictationEvent::Failed(_)
+            DictationEvent::Done(_) | DictationEvent::Cancelled | DictationEvent::Failed(_)
                 if self.phase == Phase::Cancelling =>
             {
                 if !self.command.as_ref().is_some_and(|run| run.rewriting) {
@@ -685,10 +865,10 @@ impl Dictation {
                 }
             }
             // No dictation is waiting for an end.
-            DictationEvent::Done { .. } | DictationEvent::Cancelled | DictationEvent::Failed(_)
+            DictationEvent::Done(_) | DictationEvent::Cancelled | DictationEvent::Failed(_)
                 if !matches!(self.phase, Phase::Listening { .. } | Phase::Transcribing) => {}
-            DictationEvent::Done { text } => {
-                let text = text.trim();
+            DictationEvent::Done(dictated) => {
+                let text = dictated.text.trim();
                 if text.is_empty() {
                     self.end(Pill::Silence);
                 } else if let Some(run) = &mut self.command {
@@ -703,9 +883,17 @@ impl Dictation {
                         Some(Origin::Known(window)) => window,
                         Some(Origin::Asking(_)) | None => None,
                     };
-                    self.keep(text.to_owned());
+                    self.keep_mode(modes);
+                    let using = self.using.as_ref();
+                    self.keep(Dictated {
+                        heard: Some(dictated.heard.clone()),
+                        mode: using.map(|using| using.mode),
+                        app: using.and_then(|using| using.app.clone()),
+                        unwritten: dictated.unwritten.clone(),
+                        ..Dictated::new(text.to_owned())
+                    });
                     return Some(Next::Paste {
-                        text: self.pasting(),
+                        text: self.pasting(dictated.unwritten.is_some()),
                         into: Destination::Window(window),
                         dictated: true,
                     });
@@ -732,7 +920,8 @@ impl Dictation {
         if let Some(last) = self.recent.front_mut() {
             last.pasted = None;
         }
-        Some(self.pasting())
+        self.using = None;
+        Some(self.pasting(false))
     }
 
     /// The newest dictation's text.
@@ -740,31 +929,92 @@ impl Dictation {
         self.recent.front().map(|last| last.text.as_str())
     }
 
-    /// Forgets every dictation, except one being pasted.
+    /// Forgets every dictation, except one being pasted or written again.
     pub fn clear(&mut self) {
-        let keep = usize::from(self.phase == Phase::Pasting);
-        self.recent.truncate(keep);
+        let mut pasting = self.phase == Phase::Pasting;
+        self.recent
+            .retain(|dictated| std::mem::take(&mut pasting) || dictated.is_being_written());
     }
 
-    fn keep(&mut self, text: String) {
-        let at = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |since| {
-                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    /// Writes recent dictation `id` again in `mode`, as `writing` says. One
+    /// at a time, and not while the user dictates.
+    pub fn write_again(&mut self, id: u32, mode: u32, writing: Option<Writing>) -> Option<Command> {
+        if self.phase != Phase::Idle || self.recent.iter().any(Dictated::is_being_written) {
+            return None;
+        }
+        let dictated = self.recent.iter_mut().find(|dictated| dictated.id == id)?;
+        let heard = dictated.heard.clone()?;
+        dictated.again = Some(Again::Writing { mode });
+        Some(Command::WriteAgain { heard, writing })
+    }
+
+    /// Follows [`Self::write_again`]. Returns the new text to copy. It is
+    /// never pasted: the first text is already in the app.
+    pub fn apply_again(&mut self, event: &WriteAgainEvent) -> Option<Next> {
+        let (dictated, mode) =
+            self.recent
+                .iter_mut()
+                .find_map(|dictated| match dictated.again {
+                    Some(Again::Writing { mode }) => Some((dictated, mode)),
+                    _ => None,
+                })?;
+        match event {
+            // Filler tidies to nothing, which must not replace the text.
+            WriteAgainEvent::Done(text) if text.trim().is_empty() => {
+                let why = "nothing is left of it in that mode".into();
+                dictated.again = Some(Again::Failed { why });
+                None
+            }
+            WriteAgainEvent::Done(text) => {
+                let text = text.trim().to_owned();
+                dictated.text.clone_from(&text);
+                dictated.mode = Some(mode);
+                dictated.unwritten = None;
+                // Says nothing until the clipboard has it.
+                dictated.again = None;
+                Some(Next::Copy {
+                    text,
+                    id: dictated.id,
+                })
+            }
+            WriteAgainEvent::Cancelled => {
+                dictated.again = None;
+                None
+            }
+            WriteAgainEvent::Failed(why) => {
+                dictated.again = Some(Again::Failed { why: why.clone() });
+                None
+            }
+        }
+    }
+
+    /// Says whether the new text of dictation `id` reached the clipboard,
+    /// unless it is already being written yet again.
+    pub fn copied_again(&mut self, id: u32, copied: bool) {
+        if let Some(dictated) = self.recent.iter_mut().find(|dictated| dictated.id == id)
+            && !dictated.is_being_written()
+        {
+            dictated.again = Some(if copied {
+                Again::Copied
+            } else {
+                Again::NotCopied
             });
+        }
+    }
+
+    fn keep(&mut self, dictated: Dictated) {
         self.recent.push_front(Dictated {
             id: self.next_id,
-            at,
-            text,
-            pasted: None,
+            ..dictated
         });
         self.recent.truncate(RECENT);
         self.next_id += 1;
     }
 
     /// Starts pasting the newest dictation, and returns its text.
-    fn pasting(&mut self) -> String {
+    fn pasting(&mut self, as_heard: bool) -> String {
         let text = self.last().unwrap_or_default().to_owned();
+        self.as_heard = as_heard;
         self.phase = Phase::Pasting;
         self.words = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
         text
@@ -778,7 +1028,10 @@ impl Dictation {
             last.pasted = Some(outcome);
         }
         self.end(match outcome {
-            Pasted::Sent => Pill::Pasted { words: self.words },
+            Pasted::Sent => Pill::Pasted {
+                words: self.words,
+                as_heard: self.as_heard,
+            },
             Pasted::Copied => Pill::Copied,
             Pasted::Blocked => Pill::Blocked,
             Pasted::NoTool => Pill::NoPasteTool,
@@ -826,7 +1079,260 @@ mod tests {
     use monday_core::notes::{Author, ProviderKind};
     use monday_core::rewrite::{RewriteError, Rewritten};
 
+    use monday_core::dictation::Dictated as Said;
+
     use super::*;
+    use crate::modes::{EVERYDAY, Why};
+
+    fn done(text: &str) -> DictationEvent {
+        DictationEvent::Done(Said {
+            text: text.into(),
+            heard: text.into(),
+            unwritten: None,
+        })
+    }
+
+    fn front(app: Option<&str>) -> Front {
+        Front {
+            window: Some(Target::fake()),
+            app: app.map(str::to_owned),
+        }
+    }
+
+    /// Chat, which Slack uses, and Email.
+    fn modes() -> Modes {
+        let mut modes = Modes::default();
+        for (id, name) in [(1, "Chat"), (2, "Email")] {
+            modes
+                .save(DictationMode {
+                    id,
+                    name: name.into(),
+                    ..DictationMode::default()
+                })
+                .unwrap();
+        }
+        modes.give_app("Slack.exe", 1);
+        modes
+    }
+
+    /// Dictates into `app`, with `pick` while listening.
+    fn dictate(d: &mut Dictation, modes: &Modes, app: &str, pick: impl Fn(&mut Dictation)) -> u32 {
+        d.toggle();
+        let run = d.origin_wanted().unwrap();
+        assert!(d.started_in(run, front(Some(app)), modes));
+        pick(d);
+        d.toggle();
+        d.apply(&done("Hello."), modes);
+        d.pasted(Pasted::Sent);
+        d.recent[0].mode.unwrap()
+    }
+
+    #[test]
+    fn the_app_picks_the_mode_and_the_key_moves_down_the_list() {
+        let modes = modes();
+        let mut d = Dictation::default();
+        assert!(!d.change_mode(&modes), "nothing is listening");
+        d.toggle();
+        let run = d.origin_wanted().unwrap();
+        // Already open when the desktop answers: the app still picks.
+        assert!(!d.change_mode(&modes), "opens the list");
+        assert!(d.started_in(run, front(Some("slack.exe")), &modes));
+        let using = d.using.clone().unwrap();
+        assert!(using.listed);
+        assert_eq!((using.mode, using.why(&modes, &d.kept)), (1, Why::App));
+
+        let seq = d.pill_seq;
+        assert!(d.change_mode(&modes));
+        assert!(d.pill_seq > seq, "the overlay hears of it");
+        assert_eq!(d.mode(&modes).name, "Email");
+        assert!(d.change_mode(&modes));
+        assert_eq!(d.mode(&modes).id, EVERYDAY);
+        assert!(d.pick_mode(2, &modes));
+        assert!(!d.using.as_ref().unwrap().listed);
+
+        d.toggle();
+        assert!(!d.change_mode(&modes), "too late");
+        d.apply(&done("Hello."), &modes);
+        assert_eq!(d.recent[0].mode, Some(2));
+        assert_eq!(d.recent[0].app.as_deref(), Some("slack.exe"));
+
+        // A command has no mode.
+        d.pasted(Pasted::Sent);
+        d.toggle_command(Some(Provider::Claude { model: None }));
+        assert!(!d.change_mode(&modes));
+        assert_eq!(d.using, None);
+    }
+
+    #[test]
+    fn the_list_closes_however_listening_ends() {
+        let modes = modes();
+        let ends: [fn(&mut Dictation, &Modes); 4] = [
+            |d, _| {
+                d.cancel();
+            },
+            |d, _| {
+                d.toggle();
+            },
+            |d, modes| {
+                d.apply(&done(""), modes);
+            },
+            |d, modes| {
+                let error = DictationError::NoMic("gone".into());
+                d.apply(&DictationEvent::Failed(error), modes);
+            },
+        ];
+        for end in ends {
+            let mut d = Dictation::default();
+            d.toggle();
+            d.change_mode(&modes);
+            assert!(d.lists_modes());
+            end(&mut d, &modes);
+            assert!(!d.lists_modes());
+        }
+    }
+
+    #[test]
+    fn writing_again_never_leaves_nothing() {
+        let modes = modes();
+        let mut d = Dictation::default();
+        dictate(&mut d, &modes, "Slack.exe", |_| {});
+        let id = d.recent[0].id;
+        d.write_again(id, 2, None).unwrap();
+        assert_eq!(d.apply_again(&WriteAgainEvent::Done(" ".into())), None);
+        assert_eq!(d.recent[0].text, "Hello.");
+        assert!(matches!(d.recent[0].again, Some(Again::Failed { .. })));
+    }
+
+    #[test]
+    fn a_mode_picked_before_the_desktop_answers_stays() {
+        let modes = modes();
+        let mut d = Dictation::default();
+        d.toggle();
+        let run = d.origin_wanted().unwrap();
+        d.pick_mode(2, &modes);
+        d.started_in(run, front(Some("Slack.exe")), &modes);
+        assert_eq!(d.mode(&modes).name, "Email");
+        // A desktop that never answers leaves Everyday.
+        let mut silent = Dictation::default();
+        silent.toggle();
+        assert_eq!(silent.mode(&modes).id, EVERYDAY);
+    }
+
+    #[test]
+    fn a_picked_mode_is_used_once_unless_the_app_keeps_it() {
+        let mut modes = modes();
+        let mut d = Dictation::default();
+        let email = |modes: &Modes| {
+            let modes = modes.clone();
+            move |d: &mut Dictation| assert!(d.pick_mode(2, &modes))
+        };
+        assert_eq!(dictate(&mut d, &modes, "Slack.exe", email(&modes)), 2);
+        assert_eq!(dictate(&mut d, &modes, "Slack.exe", |_| {}), 1);
+
+        modes.keep_picked = true;
+        assert_eq!(dictate(&mut d, &modes, "Slack.exe", email(&modes)), 2);
+        assert_eq!(dictate(&mut d, &modes, "Slack.exe", |_| {}), 2);
+        assert_eq!(dictate(&mut d, &modes, "Notepad.exe", |_| {}), EVERYDAY);
+
+        // One that was cancelled is not kept.
+        d.toggle();
+        let run = d.origin_wanted().unwrap();
+        d.started_in(run, front(Some("Notepad.exe")), &modes);
+        d.pick_mode(1, &modes);
+        d.cancel();
+        d.apply(&DictationEvent::Cancelled, &modes);
+        assert_eq!(dictate(&mut d, &modes, "Notepad.exe", |_| {}), EVERYDAY);
+    }
+
+    #[test]
+    fn words_a_model_could_not_write_are_pasted_and_the_pill_says_so() {
+        let modes = modes();
+        let mut d = Dictation::default();
+        d.toggle();
+        d.toggle();
+        let unwritten = DictationEvent::Done(Said {
+            text: "um hello".into(),
+            heard: "um hello".into(),
+            unwritten: Some("Claude took too long".into()),
+        });
+        assert!(matches!(
+            d.apply(&unwritten, &modes),
+            Some(Next::Paste { text, .. }) if text == "um hello"
+        ));
+        d.pasted(Pasted::Sent);
+        let pill = d.pill.unwrap();
+        assert_eq!(
+            pill,
+            Pill::Pasted {
+                words: 2,
+                as_heard: true
+            }
+        );
+        assert!(pill.always_shows());
+        assert_eq!(
+            d.recent[0].unwritten.as_deref(),
+            Some("Claude took too long")
+        );
+    }
+
+    #[test]
+    fn a_recent_dictation_is_written_again_and_only_copied() {
+        let modes = modes();
+        let mut d = Dictation::default();
+        dictate(&mut d, &modes, "Slack.exe", |_| {});
+        let id = d.recent[0].id;
+        let before = d.recent[0].clone();
+        assert_eq!(
+            d.write_again(id, 2, None),
+            Some(Command::WriteAgain {
+                heard: "Hello.".into(),
+                writing: None
+            })
+        );
+        assert_eq!(d.write_again(id, 1, None), None, "one at a time");
+        d.clear();
+        assert_eq!(d.recent.len(), 1, "it is still being written");
+        // A failure leaves the dictation as it was.
+        assert_eq!(
+            d.apply_again(&WriteAgainEvent::Failed("no answer".into())),
+            None
+        );
+        assert_eq!(
+            d.recent[0],
+            Dictated {
+                again: Some(Again::Failed {
+                    why: "no answer".into()
+                }),
+                ..before
+            }
+        );
+        d.write_again(id, 2, None).unwrap();
+        assert_eq!(
+            d.apply_again(&WriteAgainEvent::Done("Hello,\n\nSam".into())),
+            Some(Next::Copy {
+                text: "Hello,\n\nSam".into(),
+                id
+            })
+        );
+        assert_eq!(d.recent[0].mode, Some(2));
+        assert_eq!(d.recent[0].again, None, "the clipboard has not answered");
+        d.copied_again(id, false);
+        assert_eq!(d.recent[0].again, Some(Again::NotCopied));
+        d.copied_again(id, true);
+        assert_eq!(d.recent[0].again, Some(Again::Copied));
+        // What was heard stays, so it can be written yet again.
+        assert!(d.write_again(id, 1, None).is_some());
+        d.copied_again(id, true);
+        assert_eq!(
+            d.recent[0].again,
+            Some(Again::Writing { mode: 1 }),
+            "a late answer is about the text before"
+        );
+        d.apply_again(&WriteAgainEvent::Cancelled);
+        assert_eq!(d.recent[0].again, None);
+        d.toggle();
+        assert_eq!(d.write_again(id, 1, None), None, "the user is dictating");
+    }
 
     fn later(ms: u64) -> Instant {
         Instant::now() + Duration::from_millis(ms)
@@ -847,9 +1353,7 @@ mod tests {
         assert_eq!(d.release(now + TAP * 3), Some(Command::StopDictation));
         assert_eq!(d.phase, Phase::Transcribing);
         assert_eq!(
-            d.apply(&DictationEvent::Done {
-                text: " Book the flights to Lisbon. ".into()
-            }),
+            d.apply(&done(" Book the flights to Lisbon. "), &Modes::default()),
             Some(Next::Paste {
                 text: "Book the flights to Lisbon.".into(),
                 into: Destination::Window(None),
@@ -860,22 +1364,27 @@ mod tests {
         // Another press waits for the paste.
         assert_eq!(d.press(later(0)), None);
         d.pasted(Pasted::Sent);
-        assert_eq!(d.pill, Some(Pill::Pasted { words: 5 }));
+        assert_eq!(
+            d.pill,
+            Some(Pill::Pasted {
+                words: 5,
+                as_heard: false
+            })
+        );
         assert!(!d.is_active());
     }
 
     #[test]
     fn a_dictation_is_pasted_only_into_the_window_it_started_in() {
-        let done = |text: &str| DictationEvent::Done { text: text.into() };
         let mut d = Dictation::default();
         assert_eq!(d.origin_wanted(), None);
         d.toggle();
         let run = d.origin_wanted().unwrap();
-        d.started_in(run, Some(Target::fake()));
+        d.started_in(run, front(None), &Modes::default());
         assert_eq!(d.origin_wanted(), None, "asked once");
         d.toggle();
         assert_eq!(
-            d.apply(&done("Hello.")),
+            d.apply(&done("Hello."), &Modes::default()),
             Some(Next::Paste {
                 text: "Hello.".into(),
                 into: Destination::Window(Some(Target::fake())),
@@ -890,11 +1399,11 @@ mod tests {
         d.toggle();
         let newer = d.origin_wanted().unwrap();
         assert_ne!(newer, run);
-        d.started_in(run, Some(Target::fake()));
+        d.started_in(run, front(None), &Modes::default());
         d.toggle();
         // The desktop has not answered yet: the window is unknown.
         assert_eq!(
-            d.apply(&done("Again.")),
+            d.apply(&done("Again."), &Modes::default()),
             Some(Next::Paste {
                 text: "Again.".into(),
                 into: Destination::Window(None),
@@ -922,7 +1431,10 @@ mod tests {
             })
         );
         // The model finishing its load keeps it hands-free.
-        d.apply(&DictationEvent::Listening { loading: false });
+        d.apply(
+            &DictationEvent::Listening { loading: false },
+            &Modes::default(),
+        );
         assert!(matches!(
             d.phase,
             Phase::Listening {
@@ -987,12 +1499,7 @@ mod tests {
         assert_eq!(d.press(later(100)), None);
         assert_eq!(d.toggle(), None);
         assert!(!d.can_cancel());
-        assert_eq!(
-            d.apply(&DictationEvent::Done {
-                text: "too late".into()
-            }),
-            None
-        );
+        assert_eq!(d.apply(&done("too late"), &Modes::default()), None);
         assert_eq!(d.phase, Phase::Idle);
         assert_eq!(d.pill, Some(Pill::Cancelled));
         assert!(d.recent.is_empty());
@@ -1002,20 +1509,24 @@ mod tests {
         let mut next = Dictation::default();
         next.toggle();
         next.cancel();
-        next.apply(&DictationEvent::Cancelled);
+        next.apply(&DictationEvent::Cancelled, &Modes::default());
         assert_eq!(next.toggle(), Some(Command::StartDictation));
-        next.apply(&DictationEvent::Listening { loading: false });
+        next.apply(
+            &DictationEvent::Listening { loading: false },
+            &Modes::default(),
+        );
         assert!(next.can_cancel());
-        next.apply(&DictationEvent::Cancelled);
+        next.apply(&DictationEvent::Cancelled, &Modes::default());
         assert_eq!(next.phase, Phase::Idle);
         assert_eq!(next.pill, Some(Pill::Cancelled));
 
         // Stray end events while idle change nothing.
         let mut idle = Dictation::default();
-        idle.apply(&DictationEvent::Cancelled);
-        idle.apply(&DictationEvent::Failed(DictationError::NoMic(
-            "gone".into(),
-        )));
+        idle.apply(&DictationEvent::Cancelled, &Modes::default());
+        idle.apply(
+            &DictationEvent::Failed(DictationError::NoMic("gone".into())),
+            &Modes::default(),
+        );
         assert_eq!(idle.pill, None);
     }
 
@@ -1023,14 +1534,23 @@ mod tests {
     fn nothing_heard_and_failures_paste_nothing() {
         let mut d = Dictation::default();
         d.toggle();
-        assert_eq!(d.apply(&DictationEvent::Done { text: "  ".into() }), None);
+        assert_eq!(d.apply(&done("  "), &Modes::default()), None);
         assert_eq!(d.pill, Some(Pill::Silence));
         d.toggle();
-        d.apply(&DictationEvent::Failed(DictationError::MeetingRecording));
+        d.apply(
+            &DictationEvent::Failed(DictationError::MeetingRecording),
+            &Modes::default(),
+        );
         assert_eq!(d.pill, Some(Pill::MeetingRecording));
         assert!(!d.is_active());
         assert!(Pill::MeetingRecording.is_problem());
-        assert!(!Pill::Pasted { words: 1 }.is_problem());
+        assert!(
+            !Pill::Pasted {
+                words: 1,
+                as_heard: false
+            }
+            .is_problem()
+        );
     }
 
     #[test]
@@ -1040,9 +1560,7 @@ mod tests {
         for n in 0..=RECENT {
             d.toggle();
             d.toggle();
-            d.apply(&DictationEvent::Done {
-                text: format!("note {n}"),
-            });
+            d.apply(&done(&format!("note {n}")), &Modes::default());
             assert_eq!(d.recent[0].pasted, None);
             d.pasted(if n == RECENT {
                 Pasted::Blocked
@@ -1057,7 +1575,7 @@ mod tests {
         assert_eq!(d.recent[RECENT - 1].text, "note 1");
         // Nothing heard keeps nothing.
         d.toggle();
-        d.apply(&DictationEvent::Done { text: " ".into() });
+        d.apply(&done(" "), &Modes::default());
         assert_eq!(d.recent.len(), RECENT);
     }
 
@@ -1066,9 +1584,7 @@ mod tests {
         let mut d = Dictation::default();
         d.toggle();
         d.toggle();
-        d.apply(&DictationEvent::Done {
-            text: "kubectl rollout restart".into(),
-        });
+        d.apply(&done("kubectl rollout restart"), &Modes::default());
         d.pasted(Pasted::Blocked);
         assert_eq!(d.paste_last(), Some("kubectl rollout restart".into()));
         assert_eq!(d.phase, Phase::Pasting);
@@ -1077,7 +1593,13 @@ mod tests {
         assert_eq!(d.cancel(), None);
         d.pasted(Pasted::Sent);
         assert_eq!(d.recent[0].pasted, Some(Pasted::Sent));
-        assert_eq!(d.pill, Some(Pill::Pasted { words: 3 }));
+        assert_eq!(
+            d.pill,
+            Some(Pill::Pasted {
+                words: 3,
+                as_heard: false
+            })
+        );
         // Not while dictating.
         d.toggle();
         assert_eq!(d.paste_last(), None);
@@ -1113,12 +1635,7 @@ mod tests {
         let run = d.selection_wanted().unwrap();
         assert_eq!(d.selection_wanted(), None);
         // The instruction is in first; the rewrite waits for the selection.
-        assert_eq!(
-            d.apply(&DictationEvent::Done {
-                text: " make it shorter ".into()
-            }),
-            None
-        );
+        assert_eq!(d.apply(&done(" make it shorter "), &Modes::default()), None);
         assert_eq!(
             d.pill,
             Some(Pill::Rewriting {
@@ -1155,9 +1672,7 @@ mod tests {
         assert_eq!(early.selected(run, Selected::Text("Hi".into()), None), None);
         early.toggle_command(Some(claude()));
         assert!(matches!(
-            early.apply(&DictationEvent::Done {
-                text: "translate to French".into()
-            }),
+            early.apply(&done("translate to French"), &Modes::default()),
             Some(Next::Send(Command::Rewrite { .. }))
         ));
     }
@@ -1181,7 +1696,7 @@ mod tests {
         assert_eq!(d.pill, Some(Pill::NoSelection));
         // The key waits for the engine to end the instruction.
         assert_eq!(d.toggle_command(Some(claude())), None);
-        d.apply(&DictationEvent::Cancelled);
+        d.apply(&DictationEvent::Cancelled, &Modes::default());
         assert_eq!(d.phase, Phase::Idle);
         assert_eq!(d.pill, Some(Pill::NoSelection));
 
@@ -1191,9 +1706,7 @@ mod tests {
         let again = d.selection_wanted().unwrap();
         assert_ne!(again, run);
         d.toggle_command(Some(claude()));
-        d.apply(&DictationEvent::Done {
-            text: "shorter".into(),
-        });
+        d.apply(&done("shorter"), &Modes::default());
         assert_eq!(
             d.selected(again, Selected::Unreadable(Pasted::NoTool), None),
             None
@@ -1218,9 +1731,7 @@ mod tests {
             let run = d.selection_wanted().unwrap();
             d.selected(run, Selected::Text("Hello.".into()), None);
             d.toggle_command(Some(claude()));
-            d.apply(&DictationEvent::Done {
-                text: "shorter".into(),
-            });
+            d.apply(&done("shorter"), &Modes::default());
             d
         };
         let mut d = rewriting();
@@ -1246,7 +1757,7 @@ mod tests {
     fn a_timer_hides_only_its_own_pill() {
         let mut d = Dictation::default();
         d.toggle();
-        d.apply(&DictationEvent::Done { text: "hi".into() });
+        d.apply(&done("hi"), &Modes::default());
         d.pasted(Pasted::Blocked);
         let blocked = d.pill_seq;
         assert_eq!(Pill::Blocked.lasts(), Some(NOT_PASTED_FOR));

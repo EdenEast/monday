@@ -19,6 +19,7 @@ use crate::dictation::{Dictation, Next};
 use crate::hotkeys::{PortalState, PortalTriggers, Shortcuts, ShortcutsMode};
 use crate::library::{Library, Selection};
 use crate::look::Look;
+use crate::modes::Modes;
 use crate::settings::{
     CalendarLinks, PerShortcut, Settings, SettingsChange, Shortcut, calendar_links_path,
 };
@@ -361,7 +362,11 @@ impl AppState {
         if self.models.installed.contains(&pack) {
             return None;
         }
-        if self.models.download.is_some_and(|(active, _)| active == pack) {
+        if self
+            .models
+            .download
+            .is_some_and(|(active, _)| active == pack)
+        {
             return None;
         }
         if self.models.download.is_some() {
@@ -735,6 +740,7 @@ impl AppState {
             }
             Event::ModelsDeleted(pack) => self.models.installed.retain(|m| m != pack),
             Event::Rewrite(event) => reaction.dictation = self.dictation.apply_rewrite(event),
+            Event::WriteAgain(event) => reaction.dictation = self.dictation.apply_again(event),
             Event::CalendarRefreshed { events } => {
                 let word = if *events == 1 { "event" } else { "events" };
                 self.calendar.status = Some(format!("Loaded {events} {word}."));
@@ -751,7 +757,7 @@ impl AppState {
             }
 
             Event::Dictation(event) => {
-                reaction.dictation = self.dictation.apply(event);
+                reaction.dictation = self.dictation.apply(event, &self.settings.modes);
                 // The microphone has closed. A recording starting cancels
                 // dictation, and must not record its chime.
                 let closed = matches!(
@@ -881,14 +887,15 @@ impl AppState {
         }
     }
 
-    /// Changes the dictation with `f`, as a key or command asks. A start the
-    /// app cannot handle while a meeting is starting or the speech models
-    /// are missing is refused before the dictation chime plays.
-    pub fn dictate(
-        &mut self,
-        f: impl FnOnce(&mut Dictation) -> Option<Command>,
-    ) -> Option<Command> {
-        let command = f(&mut self.dictation)?;
+    /// Changes the dictation with `f`, as a key or command asks. Returns what
+    /// to send the engine, in order. A start the app cannot handle while a
+    /// meeting is starting or the speech models are missing is refused before
+    /// the dictation chime plays.
+    pub fn dictate(&mut self, f: impl FnOnce(&mut Dictation) -> Option<Command>) -> Vec<Command> {
+        let takes_mode = self.dictation.takes_mode();
+        let Some(command) = f(&mut self.dictation) else {
+            return Vec::new();
+        };
         let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
         let refused = if !opens_mic {
             None
@@ -901,11 +908,65 @@ impl AppState {
         };
         match refused {
             Some(error) => {
-                self.dictation.apply(&DictationEvent::Failed(error));
-                None
+                self.dictation
+                    .apply(&DictationEvent::Failed(error), &self.settings.modes);
+                Vec::new()
             }
-            None => Some(command),
+            // The desktop may not have said which app this is in yet.
+            None if takes_mode && command == Command::StopDictation => {
+                vec![self.use_mode(), command]
+            }
+            None => vec![command],
         }
+    }
+
+    /// Has the engine make the dictation as its mode says.
+    fn use_mode(&mut self) -> Command {
+        let mode = self.dictation.mode(&self.settings.modes);
+        Command::UseRecipe(self.settings.recipe(mode))
+    }
+
+    /// Changes the mode of the dictation with `f`, which says whether it did.
+    pub fn choose_mode(
+        &mut self,
+        f: impl FnOnce(&mut Dictation, &Modes) -> bool,
+    ) -> Option<Command> {
+        f(&mut self.dictation, &self.settings.modes).then(|| self.use_mode())
+    }
+
+    /// Writes a recent dictation again, in another mode.
+    pub fn write_again(&mut self, dictation: u32, mode: u32) -> Option<Command> {
+        let mode = self.settings.modes.get(mode);
+        let writing = self.settings.recipe(mode).writing;
+        self.dictation.write_again(dictation, mode.id, writing)
+    }
+
+    /// The modes that need `pack`, by name.
+    pub fn modes_needing(&self, pack: Pack) -> Vec<String> {
+        self.settings
+            .modes
+            .all()
+            .filter(|mode| mode.needs(pack))
+            .map(|mode| mode.name.clone())
+            .collect()
+    }
+
+    /// Deletes a downloaded model, unless a mode needs it.
+    pub fn delete_models(&mut self, pack: Pack) -> Option<Command> {
+        let modes = self.modes_needing(pack);
+        if modes.is_empty() {
+            return Some(Command::DeleteModels(pack));
+        }
+        let name = match pack {
+            Pack::Speech(speech) => speech.name(),
+            Pack::Cleanup(cleanup) => cleanup.name(),
+        };
+        self.problem(format!(
+            "{name} is used by the {} {}. Pick another model there before you delete it.",
+            modes.join(", "),
+            if modes.len() == 1 { "mode" } else { "modes" }
+        ));
+        None
     }
 
     /// What pauses the recording, or resumes a paused one. Without a
@@ -992,6 +1053,7 @@ impl AppState {
         let old = self.settings.clone();
         let old_calendar = old.calendar_source(&self.calendar.links);
         let mut links_changed = false;
+        let mut refused = None;
         let new = &mut self.settings;
         match change {
             SettingsChange::Mic(mic) => new.mic = mic,
@@ -1106,11 +1168,18 @@ impl AppState {
                     speech.id().clone_into(&mut new.speech_model);
                 }
             }
-            SettingsChange::Cleanup(on) => new.cleanup = on,
-            SettingsChange::CleanupModel(model) => {
-                model.id().clone_into(&mut new.cleanup_model);
+            SettingsChange::SaveMode(mode) => refused = new.modes.save(mode).err(),
+            SettingsChange::DeleteMode(id) => new.modes.delete(id),
+            // Settled in the settings, so a mode picked before no longer stays.
+            SettingsChange::GiveApp { app, mode } => {
+                self.dictation.kept.forget(&app);
+                new.modes.give_app(&app, mode);
             }
-            SettingsChange::CleanupStyle(style) => new.cleanup_style = style,
+            SettingsChange::TakeApp { app } => {
+                self.dictation.kept.forget(&app);
+                new.modes.take_app(&app);
+            }
+            SettingsChange::KeepPickedMode(on) => new.modes.keep_picked = on,
             SettingsChange::RecordDictationInMeeting(on) => new.record_dictation_in_meeting = on,
             SettingsChange::SetupCompleted(done) => {
                 new.setup_completed = done;
@@ -1147,10 +1216,6 @@ impl AppState {
             log::info!("speech model: {}", new.speech_model());
             commands.push(Command::UseSpeechModel(new.speech_model()));
         }
-        if new.cleanup() != old.cleanup() {
-            log::info!("dictation cleanup: {:?}", new.cleanup());
-            commands.push(Command::UseCleanup(new.cleanup()));
-        }
         if new.record_dictation_in_meeting != old.record_dictation_in_meeting {
             log::info!(
                 "record dictation in meeting: {}",
@@ -1176,6 +1241,10 @@ impl AppState {
         }
         if let Err(error) = new.save(path) {
             self.problem(format!("could not save settings: {error}"));
+        }
+        self.dictation.kept.follow(&self.settings.modes);
+        if let Some(refused) = refused {
+            self.problem(refused);
         }
         commands
     }
@@ -1253,12 +1322,13 @@ pub fn clock(seconds: u64) -> String {
 mod tests {
     use std::time::Duration;
 
-    use monday_core::cleanup::{Cleanup, Style};
+    use monday_core::dictation::{Dictated, Recipe};
     use monday_core::meeting::Source;
     use monday_core::models::{CleanupModel, SpeechModel};
 
     use super::*;
     use crate::dictation::Pill;
+    use crate::modes::{DictationMode, LanguageModel, Way};
 
     const M1: MeetingId = MeetingId::new(1);
 
@@ -1600,17 +1670,16 @@ mod tests {
     fn dictating_shows_a_ring_and_pastes_what_was_said() {
         let (_dir, mut state) = state(true);
         state.settings.chimes = true;
-        assert_eq!(
-            state.dictate(Dictation::toggle),
-            Some(Command::StartDictation)
-        );
+        assert_eq!(state.dictate(Dictation::toggle), [Command::StartDictation]);
         assert_eq!(state.look(), Look::Dictating);
         assert_eq!(state.summary(), "Monday: dictating");
         let closed = state.apply(&Event::Dictation(DictationEvent::Transcribing));
         assert_eq!(closed.chime, Some(Chime::Stop));
-        let done = state.apply(&Event::Dictation(DictationEvent::Done {
+        let done = state.apply(&Event::Dictation(DictationEvent::Done(Dictated {
             text: "Hello there.".into(),
-        }));
+            heard: "hello there".into(),
+            unwritten: None,
+        })));
         assert_eq!(
             done.dictation,
             Some(Next::Paste {
@@ -1632,28 +1701,22 @@ mod tests {
 
         // While a recording is starting up, dictation is refused.
         state.starting = true;
-        assert_eq!(state.dictate(Dictation::toggle), None);
+        assert_eq!(state.dictate(Dictation::toggle), []);
         assert_eq!(state.dictation.pill, Some(Pill::MeetingRecording));
         assert!(!state.dictation.is_active());
         state.starting = false;
 
         // Once recording, dictation works during the meeting (#64).
-        assert_eq!(
-            state.dictate(Dictation::toggle),
-            Some(Command::StartDictation)
-        );
+        assert_eq!(state.dictate(Dictation::toggle), [Command::StartDictation]);
         state.apply(&Event::Dictation(DictationEvent::Cancelled));
 
         // Without speech models, dictation waits until they are ready.
         state.apply(&Event::RecordingStopped { meeting: M1 });
         state.models.installed.clear();
-        assert_eq!(state.dictate(Dictation::toggle), None);
+        assert_eq!(state.dictate(Dictation::toggle), []);
         assert_eq!(state.dictation.pill, Some(Pill::ModelsMissing));
         state.apply(&Event::ModelsReady(SpeechModel::default().into()));
-        assert_eq!(
-            state.dictate(Dictation::toggle),
-            Some(Command::StartDictation)
-        );
+        assert_eq!(state.dictate(Dictation::toggle), [Command::StartDictation]);
     }
 
     #[test]
@@ -1769,40 +1832,119 @@ mod tests {
         );
     }
 
+    /// Saves a mode "Chat" for Slack, which tidies with Qwen 3.5 2B.
+    fn chat(state: &mut AppState, path: &std::path::Path) -> DictationMode {
+        let chat = DictationMode {
+            id: 1,
+            name: "Chat".into(),
+            way: Way::Tidy,
+            voice: Some(SpeechModel::ParakeetV2.id().into()),
+            language: LanguageModel {
+                model: CleanupModel::Qwen2b.id().into(),
+                ..LanguageModel::default()
+            },
+            ..DictationMode::default()
+        };
+        let app = "Slack.exe".into();
+        state.apply_settings(SettingsChange::SaveMode(chat.clone()), None, path);
+        state.apply_settings(SettingsChange::GiveApp { app, mode: 1 }, None, path);
+        chat
+    }
+
     #[test]
-    fn cleanup_is_sent_only_while_on() {
+    fn the_engine_hears_the_mode_before_the_dictation_stops() {
+        let (dir, mut state) = state(true);
+        let chat = chat(&mut state, &crate::settings::path(dir.path()));
+        let front = |app: &str| crate::paste::Front {
+            window: None,
+            app: Some(app.into()),
+        };
+        let use_chat = Command::UseRecipe(state.settings.recipe(&chat));
+        assert_eq!(state.dictate(Dictation::toggle), [Command::StartDictation]);
+        let run = state.dictation.origin_wanted().unwrap();
+        assert_eq!(
+            state.choose_mode(|d, modes| d.started_in(run, front("slack.exe"), modes)),
+            Some(use_chat.clone())
+        );
+        assert_eq!(
+            state.dictate(Dictation::toggle),
+            [use_chat, Command::StopDictation]
+        );
+        state.apply(&Event::Dictation(DictationEvent::Cancelled));
+
+        // One that stops before the desktop answers uses Everyday.
+        let everyday = Recipe::exact(state.settings.speech_model());
+        state.dictate(Dictation::toggle);
+        let run = state.dictation.origin_wanted().unwrap();
+        assert_eq!(
+            state.dictate(Dictation::toggle),
+            [Command::UseRecipe(everyday), Command::StopDictation]
+        );
+        assert_eq!(
+            state.choose_mode(|d, modes| d.started_in(run, front("slack.exe"), modes)),
+            None
+        );
+        // Cancelling and commands need no recipe.
+        state.apply(&Event::Dictation(DictationEvent::Cancelled));
+        state.dictate(Dictation::toggle);
+        assert_eq!(state.dictate(Dictation::cancel), [Command::CancelDictation]);
+    }
+
+    #[test]
+    fn giving_an_app_a_mode_replaces_the_one_it_kept() {
         let (dir, mut state) = state(true);
         let path = crate::settings::path(dir.path());
-        let mut change = |change| state.apply_settings(change, None, &path);
-        let email = Style {
-            context: monday_core::cleanup::Context::Email,
-            ..Style::default()
+        chat(&mut state, &path);
+        state.apply_settings(SettingsChange::KeepPickedMode(true), None, &path);
+        let slack = || Some("slack.exe".to_owned());
+        let used = |state: &AppState| {
+            crate::modes::Using::start(&state.settings.modes, &state.dictation.kept, slack()).mode
         };
-        let mut expected = Cleanup {
-            model: CleanupModel::Qwen2b,
-            style: email,
-        };
-        // Off, a new model or style changes nothing the engine uses.
-        assert_eq!(change(SettingsChange::CleanupStyle(email)), []);
-        assert_eq!(change(SettingsChange::CleanupModel(expected.model)), []);
-        assert_eq!(
-            change(SettingsChange::Cleanup(true)),
-            [Command::UseCleanup(Some(expected))]
+        for change in [
+            SettingsChange::GiveApp {
+                app: "Slack.exe".into(),
+                mode: 1,
+            },
+            SettingsChange::TakeApp {
+                app: "Slack.exe".into(),
+            },
+        ] {
+            let modes = &state.settings.modes;
+            let settled = if modes.of_app(Some("slack.exe")).id == 1 {
+                crate::modes::EVERYDAY
+            } else {
+                1
+            };
+            state.dictation.kept.set(modes, "slack.exe", settled);
+            assert_eq!(used(&state), settled, "the pick is kept");
+            state.apply_settings(change, None, &path);
+            assert_eq!(
+                used(&state),
+                state.settings.modes.of_app(Some("slack.exe")).id
+            );
+        }
+    }
+
+    #[test]
+    fn a_model_a_mode_needs_is_not_deleted() {
+        let (dir, mut state) = state(true);
+        let path = crate::settings::path(dir.path());
+        let mut chat = chat(&mut state, &path);
+        let (qwen, v2) = (
+            Pack::Cleanup(CleanupModel::Qwen2b),
+            Pack::Speech(SpeechModel::ParakeetV2),
         );
-        expected.style = Style::default();
-        assert_eq!(
-            change(SettingsChange::CleanupStyle(expected.style)),
-            [Command::UseCleanup(Some(expected))]
-        );
-        expected.model = CleanupModel::S1Mini;
-        assert_eq!(
-            change(SettingsChange::CleanupModel(expected.model)),
-            [Command::UseCleanup(Some(expected))]
-        );
-        assert_eq!(
-            change(SettingsChange::Cleanup(false)),
-            [Command::UseCleanup(None)]
-        );
+        for pack in [qwen, v2] {
+            state.problems.clear();
+            assert_eq!(state.delete_models(pack), None);
+            assert!(state.problems[0].contains("Chat"), "{:?}", state.problems);
+        }
+        // Exact words need no language model.
+        chat.way = Way::Exact;
+        state.apply_settings(SettingsChange::SaveMode(chat), None, &path);
+        assert_eq!(state.delete_models(qwen), Some(Command::DeleteModels(qwen)));
+        state.apply_settings(SettingsChange::DeleteMode(1), None, &path);
+        assert_eq!(state.delete_models(v2), Some(Command::DeleteModels(v2)));
     }
 
     /// Refuses any keys but the ones it was given.

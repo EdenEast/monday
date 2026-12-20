@@ -37,13 +37,15 @@ npm.cmd run tauri -- dev
 - Tag a meeting with a project or client under its title, or right-click it in the list (long-press on a phone). Tags appear under the search field; pick one to show only its meetings, as with a folder. It combines with a search.
 - `monday.exe toggle`, `monday.exe pause` and `monday.exe mark` do the same to the running app.
 - **Dictate into any app** with `Ctrl+Alt+D`. Hold it while you talk and let go to paste the text where you are typing. A short tap starts hands-free; tap again to finish. Escape cancels. A small overlay shows when it is listening and transcribing.
-- **Settings → Dictation** picks the paste keys, a trailing space, pressing Enter, the overlay and where it sits, and how long the speech model stays loaded. Its Cleanup section turns on a small language model, which tidies each dictation on this device: no filler words, fixed punctuation, and lists when you list things. `monday.exe dictate` and `monday.exe cancel` start, finish and cancel from a script.
+- **Settings → Dictation** picks the paste keys, a trailing space, pressing Enter, the overlay and where it sits, and how long the speech model stays loaded. `monday.exe dictate` and `monday.exe cancel` start, finish and cancel from a script.
+- **Dictation modes** change how your words are written, by app. Everyday covers every app until you add others on the **Dictation** page, such as Chat for Slack. A mode types your exact words, tidies them in a style, or follows your own instructions. Each one has its own voice model and language model: one on this device, Ollama, or your own Claude, Codex or Gemini command. Monday says when a mode sends your words away.
+- Press `Ctrl+Alt+S` while you dictate to see the modes, and again to move down the list. The whole dictation is written in the mode you end on. It is used once, unless **Keep the mode I pick** is on in Dictation settings. `monday.exe change-mode` does the same from a script.
 - **Paste key per app**, in Dictation settings, adds an override for an application. Choose Ctrl+V, Ctrl+Shift+V, Shift+Insert or Copy only. It applies to dictation and Paste last. Change the choice beside an app or choose Remove to use the default again.
 - In the application field, choose an open app from the dropdown or type a name, then choose its paste key and Add. The list refreshes each time you open it. Use an executable name on Windows, such as `WindowsTerminal.exe`, or a Wayland app ID on Linux, such as `org.wezfurlong.wezterm`. Names ignore case and the `.exe` or `.desktop` suffix. A short name such as `wezterm` also matches the last part of a Wayland app ID, and an exact match takes priority.
 - Linux app detection uses `hyprctl` on Hyprland, `swaymsg` on Sway, `niri` on Niri and `kdotool` on KDE. These tools must be on Monday's PATH. Builds made in the Nix development shell retain the full path to `kdotool`, so KDE detection also works when launched outside that shell. Desktops that hide the focused app, including stock GNOME Wayland, use the default paste mode. Missing tools, failed queries and queries that take longer than 500 ms also use the default.
-- **Settings → Models** downloads, switches and deletes every model in one place: the speech models (Parakeet, Cohere Transcribe 2, Moonshine and Whisper) and the cleanup models (S1-mini by Superwhisper, Spokenly Cleanup 1 and Qwen 3.5).
+- **Settings → Models** downloads, switches and deletes every model in one place: the speech models (Parakeet, Cohere Transcribe 2, Moonshine and Whisper) and the language models that clean up dictation (S1-mini by Superwhisper, Spokenly Cleanup 1 and Qwen 3.5). It says which modes use each one.
 - **Settings → Words** fixes names and jargon the model gets wrong, such as "cube ernetes" for Kubernetes, in meetings and dictation. Snippets, below them, turn a phrase such as "insert my address" into longer text when you dictate. A meeting transcribed before a word was added offers **Update transcript**.
-- The **Dictation** mode lists your last 10 dictations, in memory only, with Copy. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
+- The **Dictation** page lists your last 10 dictations, in memory only, with Copy and **Write again as…**, which writes one in another mode and copies it. `Win+Alt+V` pastes the last one again, and the tray menu can copy it.
 - Windows does not let Monday paste into an app run as administrator. The text then stays on the clipboard, and the overlay says so.
 
 ## Run it without your meetings
@@ -83,6 +85,7 @@ It is not a member of the root Cargo workspace, so building the rest of Monday n
 npm.cmd run build        # type-checks the page
 npm.cmd run test:import  # UI import lifecycle checks, using Edge or Playwright Chromium
 npm.cmd run test:shell   # modes, notes, panels, phone drawers and Settings
+npm.cmd run test:modes   # dictation modes, and the overlay's list of them
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

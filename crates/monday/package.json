@@ -12,6 +12,7 @@
     "test:redo": "node verify/redo-ui.mjs",
     "test:ledger": "node verify/ledger-ui.mjs",
     "test:people": "node verify/people-ui.mjs",
+    "test:modes": "node verify/modes-ui.mjs",
     "test:shell": "node verify/shell-ui.mjs",
     "tauri": "tauri"
   },

@@ -1,15 +1,17 @@
 // The dictation overlay: one pill per state, in its own window that
 // never takes focus. Rust shows and hides the window; this page only says
-// what the latest `pill` event holds. ✕ stops and pastes nothing.
+// what the latest `pill` event holds. ✕ stops and pastes nothing. The mode's
+// name opens the list of dictation modes, which grows away from the edge of
+// the screen the overlay is at.
 import "@fontsource-variable/inter";
 import "./styles/overlay.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { AudioLines, Bookmark, Check, Clipboard, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
+import { AudioLines, Bookmark, Check, ChevronDown, Clipboard, Cloud, Ear, Hourglass, MicOff, Sparkles, TriangleExclamationPoint, X } from "lucide-react";
 import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { OverlayView, Pasted, Pill, Recipient } from "./bindings";
-import { clock } from "./text";
+import type { ModeChoice, OverlayMode, OverlayView, Pasted, Pill } from "./bindings";
+import { appName, clock, keyLabel, sentTo } from "./text";
 
 const BARS = 7;
 /** Each bar's share of the level, so they do not move as one. */
@@ -55,7 +57,50 @@ function Overlay() {
   }, []);
 
   if (view === null) return null;
-  return <PillView view={view} level={level} since={listeningSince} />;
+  return (
+    <div className="stage" data-at={view.at}>
+      <div className="list-area">
+        {view.choices && view.mode && <ModeList choices={view.choices} mode={view.mode} keys={view.changeKeys} />}
+      </div>
+      <div className="pill-area"><PillView view={view} level={level} since={listeningSince} /></div>
+    </div>
+  );
+}
+
+/** Why a dictation uses its mode. */
+function why(mode: OverlayMode): string {
+  const app = mode.app === null ? null : appName(mode.app);
+  switch (mode.why) {
+    case "everyday": return "Used everywhere else";
+    case "app": return app === null ? "Picked by the app" : `Picked for ${app}`;
+    case "kept": return app === null ? "Kept" : `Stays for ${app}`;
+    case "picked": return "Just this time";
+  }
+}
+
+function ModeList({ choices, mode, keys }: { choices: ModeChoice[]; mode: OverlayMode; keys: string }) {
+  const current = useRef<HTMLButtonElement>(null);
+  useEffect(() => { current.current?.scrollIntoView({ block: "nearest" }); }, [mode.id]);
+  return (
+    <div className="modelist">
+      <ul aria-label="Dictation modes">
+        {choices.map((choice) => {
+          const on = choice.id === mode.id;
+          return (
+            <li key={choice.id}>
+              <button ref={on ? current : undefined} type="button" aria-current={on || undefined}
+                onClick={() => void invoke("pick_mode", { mode: choice.id })}>
+                <span className="name">{choice.name}</span>
+                {choice.to !== "thisDevice" && <Cloud size={13} role="img" aria-label={sentTo(choice.to)} />}
+                <small>{on ? why(mode) : choice.apps.map(appName).join(", ")}</small>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p>{keys === "" ? "Click one to use it." : <><kbd>{keyLabel(keys)}</kbd> for the next one.</>} Keep talking.</p>
+    </div>
+  );
 }
 
 /** When the current listening began, so the timer counts from there. */
@@ -68,7 +113,7 @@ function useListeningSince(pill: Pill | undefined) {
 }
 
 function PillView({ view, level, since }: { view: OverlayView; level: number; since: number | null }) {
-  const { pill, escape, holdToTalk } = view;
+  const { pill, escape, holdToTalk, mode } = view;
   const stop = (
     <>
       {escape && <kbd aria-hidden="true">Esc</kbd>}
@@ -87,13 +132,30 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
       return (
         <Shell icon={<span className="live-dot" />} label={label}
           hint={pill.loading ? `Keep talking. ${finish}.` : finish}
-          end={<><Bars level={level} />{since !== null && <Timer since={since} />}{stop}</>} />
+          end={(
+            <>
+              <Bars level={level} />
+              {since !== null && !pill.loading && <Timer since={since} />}
+              {mode && (
+                <button type="button" className="modechip" aria-expanded={view.choices !== null} aria-label={`Mode: ${mode.name}`}
+                  title={mode.to === "thisDevice" ? why(mode) : `${why(mode)}. ${sentTo(mode.to)}.`}
+                  onClick={() => void invoke("list_modes")}>
+                  {mode.to !== "thisDevice" && <Cloud size={13} aria-hidden="true" />}
+                  <span>{mode.name}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+              )}
+              {stop}
+            </>
+          )} />
       );
     }
     case "transcribing":
       return <Shell icon={<><AudioLines size={16} aria-hidden="true" /><span className="busy" /></>} label="Writing it down…" end={stop} />;
-    case "cleaning":
-      return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>} label="Tidying up…" end={stop} />;
+    case "writing":
+      return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>}
+        label={mode ? `${mode.way === "instructions" ? "Writing" : "Tidying up"} as ${mode.name}…` : "Tidying up…"}
+        hint={mode && mode.to !== "thisDevice" ? sentTo(mode.to) : undefined} end={stop} />;
     case "rewriting":
       return <Shell icon={<><Sparkles size={16} aria-hidden="true" /><span className="busy" /></>} label="Rewriting…"
         hint={sentTo(pill.to)} end={stop} />;
@@ -118,7 +180,8 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
 
     case "pasted":
       return <Shell tone="ok" icon={<Check size={17} aria-hidden="true" />}
-        label={`Paste sent · ${pill.words} ${pill.words === 1 ? "word" : "words"}`} />;
+        label={`${pill.asHeard ? "Pasted as you said it" : "Paste sent"} · ${pill.words} ${pill.words === 1 ? "word" : "words"}`}
+        hint={pill.asHeard ? `${mode ? `${mode.name}’s language model` : "The language model"} couldn’t write it.` : mode?.name} />;
     case "marked":
       return <Shell tone="ok" icon={<Bookmark size={16} aria-hidden="true" />}
         label={`Marked · ${clock(pill.at)}`} />;
@@ -159,16 +222,6 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
   }
 }
 
-/** Where a rewrite's text goes, so a cloud provider is never a surprise. */
-function sentTo(to: Recipient): string {
-  switch (to) {
-    case "thisDevice": return "On this device";
-    case "anotherComputer": return "Sent to Ollama on another computer";
-    case "anthropic": return "Sent to Anthropic";
-    case "openAi": return "Sent to OpenAI";
-  }
-}
-
 /** Why the copy keys could not be pressed. */
 function unreadable(why: Pasted): string {
   switch (why) {
@@ -181,7 +234,6 @@ function unreadable(why: Pasted): string {
 }
 
 function Shell({ icon, label, hint, end, tone }: {
-
   icon: ReactNode;
   label: string;
   hint?: string;

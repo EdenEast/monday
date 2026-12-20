@@ -17,7 +17,7 @@ use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
-use super::{Cleaner, Prompt, Style};
+use super::{Cleaner, Prompt, Task};
 use crate::BoxError;
 use crate::memory::{self, Tracked};
 use crate::models::{CleanupModel, CleanupPrompt};
@@ -198,8 +198,10 @@ impl Llama {
 
     /// Reads the part of the prompt before the dictation, unless it is
     /// `ready` from an earlier one, and returns the tokens of the rest.
-    fn prepare(&mut self, text: &str, style: Style) -> Result<Vec<LlamaToken>, CleanupError> {
-        let (fixed, rest) = self.prompt(super::prompt(self.format, style, text))?;
+    fn prepare(&mut self, text: &str, task: &Task) -> Result<Vec<LlamaToken>, CleanupError> {
+        let prompt = super::prompt(self.format, task, text)
+            .ok_or_else(|| CleanupError("this model cannot follow instructions".into()))?;
+        let (fixed, rest) = self.prompt(prompt)?;
         let vocab = self.loaded.model.vocab();
         let tokens = vocab.tokenize(fixed.as_bytes(), false, true);
         let rest = vocab.tokenize(rest.as_bytes(), false, true);
@@ -249,9 +251,14 @@ impl Llama {
     }
 
     /// The cleaned text. Greedy decoding, so the same input gives the same output.
-    pub fn clean(&mut self, text: &str, style: Style) -> Result<String, CleanupError> {
+    pub fn clean(
+        &mut self,
+        text: &str,
+        task: &Task,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<String, CleanupError> {
         let before = memory::snapshot_if(log::Level::Info);
-        let rest = self.prepare(text, style)?;
+        let rest = self.prepare(text, task)?;
         let Some(ready) = &self.ready else {
             return Err(CleanupError("the instructions were not read".into()));
         };
@@ -259,8 +266,13 @@ impl Llama {
         let fixed_len = i32::try_from(ready.tokens.len()).map_err(fail)?;
         let rest_len = i32::try_from(rest.len()).map_err(fail)?;
         let prompt_len = fixed_len.saturating_add(rest_len);
-        // The reply should be about as long as the input; allow plenty more.
-        let max_reply = rest_len.saturating_mul(2).saturating_add(64);
+        // A tidied reply is about as long as the input; allow plenty more.
+        // Instructions may ask for a greeting, a heading or a list besides.
+        let extra = match task {
+            Task::Tidy(_) => 64,
+            Task::Follow(_) => 256,
+        };
+        let max_reply = rest_len.saturating_mul(2).saturating_add(extra);
         let mut context = self.context(prompt_len, max_reply, rest.len())?;
         memory::log_delta(log::Level::Debug, "cleanup context allocated", before);
         context.state_seq_set(&ready.state, 0).map_err(fail)?;
@@ -271,6 +283,9 @@ impl Llama {
         let mut pos = prompt_len;
         let mut finished = false;
         while pos < prompt_len + max_reply {
+            if stop() {
+                return Err(CleanupError("it was stopped".into()));
+            }
             let token = sampler.sample(&context, batch.n_tokens() - 1);
             if vocab.is_eog(token) {
                 finished = true;
@@ -358,18 +373,19 @@ fn read(
 }
 
 impl Cleaner for Llama {
-    fn prepare(&mut self, style: Style) -> Result<(), BoxError> {
-        Llama::prepare(self, "", style)?;
+    fn prepare(&mut self, task: &Task) -> Result<(), BoxError> {
+        Llama::prepare(self, "", task)?;
         Ok(())
     }
 
-    fn clean(&mut self, text: &str, style: Style) -> Result<String, BoxError> {
-        let tidied = Llama::clean(self, text, style)?;
-        if super::keeps_the_words(text, &tidied) {
-            Ok(tidied)
-        } else {
-            Err("the reply was not the dictation, tidied".into())
-        }
+    fn clean(
+        &mut self,
+        text: &str,
+        task: &Task,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<String, BoxError> {
+        let reply = Llama::clean(self, text, task, stop)?;
+        super::checked(task, text, reply)
     }
 }
 

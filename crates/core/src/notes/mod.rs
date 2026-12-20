@@ -4,6 +4,8 @@
 //! - [`Provider`] says which model writes them: Ollama on this device, or the
 //!   user's own `claude` or `codex` command, which signs in with their
 //!   subscription. Only a local Ollama keeps the transcript on the device.
+//!   Dictation modes also offer Gemini, through the `agy` command.
+//! - [`harness`] says which of those commands are ready, and their models.
 //! - [`templates`] are the prompts to choose from, which the user may edit.
 //! - [`expand`] fills a prompt from a meeting, and [`parse_reply`]
 //!   turns the model's JSON into notes. Both are pure, so they are tested
@@ -17,17 +19,19 @@
 //! dropped, so a model cannot invent a source.
 
 mod cli;
+pub mod harness;
 pub mod ollama;
 pub mod templates;
 
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::meeting::{MeetingId, MeetingState, NoteId, SegmentId, format_utc};
@@ -136,6 +140,7 @@ pub enum ProviderKind {
     Ollama,
     Claude,
     Codex,
+    Gemini,
 }
 
 impl ProviderKind {
@@ -144,6 +149,7 @@ impl ProviderKind {
             Self::Ollama => "Ollama",
             Self::Claude => "Claude",
             Self::Codex => "Codex",
+            Self::Gemini => "Gemini",
         }
     }
 
@@ -153,6 +159,7 @@ impl ProviderKind {
             Self::Ollama => None,
             Self::Claude => Some("Anthropic"),
             Self::Codex => Some("OpenAI"),
+            Self::Gemini => Some("Google"),
         }
     }
 
@@ -162,11 +169,12 @@ impl ProviderKind {
             Self::Ollama => "ollama",
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Gemini => "gemini",
         }
     }
 
     pub(crate) fn from_key(key: &str) -> Option<Self> {
-        [Self::Ollama, Self::Claude, Self::Codex]
+        [Self::Ollama, Self::Claude, Self::Codex, Self::Gemini]
             .into_iter()
             .find(|kind| kind.key() == key)
     }
@@ -183,6 +191,42 @@ pub enum Provider {
     /// The user's `codex` command, signed in with their own account. `None`
     /// uses its default model.
     Codex { model: Option<String> },
+    /// The user's `agy` command (Google Antigravity), signed in with their
+    /// own account. `None` uses its default model.
+    Gemini { model: Option<String> },
+}
+
+/// How long a model thinks before it answers. Less is quicker. Gemini takes
+/// this as part of the model's name, and Ollama is always asked not to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Thinking {
+    Low,
+    Medium,
+    High,
+}
+
+impl Thinking {
+    /// Its name on the `claude` and `codex` command lines.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+impl FromStr for Thinking {
+    type Err = String;
+
+    /// Parses an [`id`](Self::id).
+    fn from_str(id: &str) -> Result<Self, String> {
+        [Self::Low, Self::Medium, Self::High]
+            .into_iter()
+            .find(|thinking| thinking.id() == id)
+            .ok_or_else(|| format!("unknown thinking level {id:?}; try low, medium or high"))
+    }
 }
 
 impl Provider {
@@ -191,6 +235,7 @@ impl Provider {
             Self::Ollama { .. } => ProviderKind::Ollama,
             Self::Claude { .. } => ProviderKind::Claude,
             Self::Codex { .. } => ProviderKind::Codex,
+            Self::Gemini { .. } => ProviderKind::Gemini,
         }
     }
 
@@ -199,7 +244,7 @@ impl Provider {
     pub fn stays_on_device(&self) -> bool {
         match self {
             Self::Ollama { url, .. } => is_loopback(url),
-            Self::Claude { .. } | Self::Codex { .. } => false,
+            Self::Claude { .. } | Self::Codex { .. } | Self::Gemini { .. } => false,
         }
     }
 }
@@ -453,6 +498,12 @@ pub(crate) struct Ask<'a> {
     pub schema: Value,
     /// How long the model may take before the request fails.
     pub timeout: Duration,
+    /// `None` leaves it to the model's own setting.
+    pub thinking: Option<Thinking>,
+    /// Leaves out the user's Codex configuration, which may start slow MCP
+    /// servers. It may also say how to reach the model, so only dictation,
+    /// where every second counts, does without it.
+    pub skip_config: bool,
 }
 
 /// How long a model may take to write notes. Small models on a CPU are slow
@@ -470,6 +521,7 @@ pub(crate) fn ask(
         Provider::Ollama { url, model } => ollama::chat(url, model, ask, stop),
         Provider::Claude { model } => cli::claude(model.as_deref(), ask, stop),
         Provider::Codex { model } => cli::codex(model.as_deref(), ask, stop),
+        Provider::Gemini { model } => cli::gemini(model.as_deref(), ask, stop),
     }
 }
 
@@ -499,6 +551,8 @@ pub fn write(
             message: &request,
             schema: schema(),
             timeout: NOTES_TIMEOUT,
+            thinking: None,
+            skip_config: false,
         },
         stop,
     )?;

@@ -60,6 +60,7 @@ pub trait Shortcuts {
     /// registered, if they can.
     fn set(&mut self, which: Shortcut, text: &str) -> Result<(), String>;
 
+    /// Whether Monday has working keys for `which`.
     fn is_registered(&self, which: Shortcut) -> bool;
 }
 
@@ -71,6 +72,8 @@ pub struct Hotkeys {
     keys: PerShortcut<Option<HotKey>>,
     /// Escape, while it cancels a dictation.
     escape: Option<HotKey>,
+    /// The change-mode keys are registered: a dictation's mode can change.
+    changing: bool,
 }
 
 impl Hotkeys {
@@ -84,6 +87,7 @@ impl Hotkeys {
                     manager,
                     keys: PerShortcut::default(),
                     escape: None,
+                    changing: false,
                 };
                 for which in Shortcut::ALL {
                     *errors.get_mut(which) = hotkeys.set(which, settings.hotkey(which)).err();
@@ -126,6 +130,28 @@ impl Hotkeys {
         }
     }
 
+    /// Takes the change-mode keys from every app while `on`, when there is a
+    /// dictation whose mode they can change.
+    pub fn hold_change_mode(&mut self, on: bool) {
+        let Some(keys) = self.keys.change_mode.filter(|_| on != self.changing) else {
+            return;
+        };
+        let held = if on {
+            self.manager.register(keys)
+        } else {
+            self.manager.unregister(keys)
+        };
+        match held {
+            Ok(()) => self.changing = on,
+            Err(error) => log::warn!("change-mode shortcut: {error}"),
+        }
+    }
+
+    /// Whether `which` is registered whenever Monday has keys for it.
+    fn is_held(&self, which: Shortcut) -> bool {
+        which != Shortcut::ChangeMode || self.changing
+    }
+
     /// Whether a hotkey event is for Escape.
     pub fn is_escape(&self, id: u32) -> bool {
         self.escape.is_some_and(|escape| escape.id() == id)
@@ -146,18 +172,31 @@ impl Shortcuts for Hotkeys {
         if old == Some(new) {
             return Ok(());
         }
-        if let Some(old) = old
+        // The system says so too, but not of keys held only at times.
+        if let Some(other) = Shortcut::ALL
+            .into_iter()
+            .find(|&other| other != which && *self.keys.get(other) == Some(new))
+        {
+            return Err(format!("it is the {}", other.name()));
+        }
+        let held = self.is_held(which);
+        if let Some(old) = old.filter(|_| held)
             && let Err(error) = self.manager.unregister(old)
         {
             log::error!("could not unregister {old}: {error}");
         }
         match self.manager.register(new) {
             Ok(()) => {
+                // Registered only to find out that it can be.
+                if !held && let Err(error) = self.manager.unregister(new) {
+                    log::error!("could not give {new} back: {error}");
+                }
                 *self.keys.get_mut(which) = Some(new);
                 Ok(())
             }
             Err(error) => {
-                *self.keys.get_mut(which) = old.filter(|&old| self.manager.register(old).is_ok());
+                *self.keys.get_mut(which) =
+                    old.filter(|&old| !held || self.manager.register(old).is_ok());
                 Err(error.to_string())
             }
         }

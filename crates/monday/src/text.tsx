@@ -1,4 +1,4 @@
-import type { LineVoice, MeetingItem, MeetingState, Models, Processing, Redoing, Speaker, Term } from "./bindings";
+import type { LineVoice, MeetingItem, MeetingState, Models, Processing, Recipient, Redoing, Speaker, Term } from "./bindings";
 
 /** Durations always read `h:mm:ss` (e.g. `0:15:03`), so they never look like a clock time. */
 export function clock(ms: number) {
@@ -123,6 +123,25 @@ export function stateLabel(meeting: MeetingItem, processing: readonly Processing
     failed: "Processing failed",
   };
   return labels[meeting.state.kind];
+}
+
+/** An app's name to read: "slack.exe" is "Slack", and "OUTLOOK.EXE" is "Outlook". */
+export function appName(app: string) {
+  const name = app.replace(/\.(exe|desktop)$/i, "");
+  if (name === app && name !== name.toLowerCase()) return name;
+  const oneCase = name === name.toLowerCase() || name === name.toUpperCase();
+  return oneCase ? name.charAt(0).toUpperCase() + name.slice(1).toLowerCase() : name;
+}
+
+/** Where words go to be written, so leaving this device is never a surprise. */
+export function sentTo(to: Recipient): string {
+  switch (to) {
+    case "thisDevice": return "On this device";
+    case "anotherComputer": return "Sent to Ollama on another computer";
+    case "anthropic": return "Sent to Anthropic";
+    case "openAi": return "Sent to OpenAI";
+    case "google": return "Sent to Google";
+  }
 }
 
 /** The speech model in use. */

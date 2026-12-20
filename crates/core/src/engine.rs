@@ -27,7 +27,7 @@
 //!   device (D4);
 //! - the dictation thread turns speech into text for other apps (see
 //!   [`crate::dictation`]). It keeps its own speech model, and the cleanup
-//!   model when cleanup is on, loaded between dictations. Starting a
+//!   model if it used one, loaded between dictations. Starting a
 //!   recording cancels any dictation and unloads those models. Dictation
 //!   during a meeting shares the recording's speech model. The dictation
 //!   thread also hears command mode's spoken instruction (#82);
@@ -55,10 +55,12 @@ use crate::calendar::{
 };
 use crate::capture::cpal::CpalSource;
 use crate::capture::{self, Capture, CaptureSource, Feed, Notice, Sinks};
-use crate::cleanup::Cleanup;
 use crate::clock::MeetingClock;
 use crate::data_dir::DataDir;
-use crate::dictation::{self, AudioInput, Dictation, DictationError, DictationEvent};
+use crate::dictation::{
+    self, AudioInput, Dictation, DictationError, DictationEvent, Mic, Recipe, WriteAgainEvent,
+    Writing,
+};
 use crate::import;
 use crate::meeting::{
     MeetingId, MeetingState, Moment, MomentId, NoteId, Segment, SegmentId, Source, Span, SpeakerId,
@@ -80,6 +82,9 @@ const COMMAND_CAPACITY: usize = 16;
 /// Queued events. Senders wait when this is full, so drain the receiver.
 const EVENT_CAPACITY: usize = 256;
 
+/// How long deleting a model waits for dictation to let go of it.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Engine settings.
 #[derive(Clone)]
 pub struct Config {
@@ -99,9 +104,6 @@ pub struct Config {
     /// How long dictation keeps its speech model loaded when unused;
     /// `None`, the default, keeps it loaded.
     pub keep_speech_model: Option<Duration>,
-    /// Tidies dictations with this model and style, once the model is
-    /// downloaded. `None`, the default, pastes them as heard.
-    pub cleanup: Option<Cleanup>,
     /// Whether dictation during a meeting is also recorded into the meeting's
     /// mic track (labeled as dictation). `false`, the default, mutes the
     /// meeting's mic track while dictating (#64).
@@ -136,7 +138,6 @@ impl Config {
             notes: NotesSetup::default(),
             calendar: CalendarSource::Off,
             keep_speech_model: None,
-            cleanup: None,
             record_dictation_in_meeting: false,
             obsidian: None,
         }
@@ -175,12 +176,6 @@ impl Config {
     #[must_use]
     pub fn with_keep_speech_model(mut self, keep: Option<Duration>) -> Self {
         self.keep_speech_model = keep;
-        self
-    }
-
-    #[must_use]
-    pub fn with_cleanup(mut self, cleanup: Option<Cleanup>) -> Self {
-        self.cleanup = cleanup;
         self
     }
 
@@ -253,11 +248,12 @@ pub enum Command {
     /// Stops the running download. Its finished files are kept, and a
     /// part-downloaded file resumes next time.
     CancelDownload,
-    /// Transcribes with this model from the next recording, import or
-    /// dictation on. A recording in progress keeps its model.
+    /// Transcribes with this model from the next recording or import on. A
+    /// recording in progress keeps its model. Dictation uses it when its
+    /// recipe's own model is not downloaded.
     UseSpeechModel(SpeechModel),
-    /// Deletes a pack's own files. Not the speech model in use, nor the
-    /// cleanup model in use while cleanup is on, nor one downloading.
+    /// Deletes a pack's own files. Not the speech model recordings use, nor
+    /// one the dictation going on needs, nor one downloading.
     DeleteModels(Pack),
     RenameMeeting {
         meeting: MeetingId,
@@ -342,13 +338,27 @@ pub enum Command {
     MyNotesTyped(MeetingId),
     /// Listens to the microphone for dictation. Works while a meeting
     /// records too (#64). Its outcome arrives as [`Event::Dictation`].
+    /// Follow it with `UseRecipe`: until then speech is kept but not
+    /// transcribed. Stopped without one, it gives the words as heard.
     StartDictation,
+    /// Says how to make the dictation that is listening. Sent again, it
+    /// replaces the last one, for everything said so far too.
+    UseRecipe(Recipe),
+    /// Writes what an earlier dictation heard
+    /// ([`Dictated::heard`](crate::dictation::Dictated)) in another way. Its
+    /// outcome arrives as [`Event::WriteAgain`]. A new dictation, or
+    /// `CancelDictation`, ends it.
+    WriteAgain {
+        heard: String,
+        /// `None` keeps the words as heard.
+        writing: Option<Writing>,
+    },
     /// Stops listening and turns what was said into text.
     StopDictation,
     /// Stops listening and keeps nothing.
     CancelDictation,
     /// Listens for a command-mode instruction (#82), as `StartDictation`
-    /// does, but with no cleanup and without snippets. `StopDictation` and
+    /// does, but keeps it as heard and without snippets. `StopDictation` and
     /// `CancelDictation` end it, and its text arrives as
     /// [`DictationEvent::Done`].
     StartInstruction,
@@ -366,10 +376,6 @@ pub enum Command {
     /// Unloads dictation's speech model after this long unused; `None`
     /// keeps it loaded.
     KeepSpeechModel(Option<Duration>),
-    /// Tidies dictations in this style from the next one on; `None` pastes
-    /// them as heard. Without the cleanup model, dictations are pasted as
-    /// heard either way.
-    UseCleanup(Option<Cleanup>),
     /// Controls whether dictation during a meeting is recorded into the
     /// meeting's mic track (labeled as dictation) or muted from it (#64).
     RecordDictationInMeeting(bool),
@@ -488,6 +494,9 @@ pub enum Event {
     ModelsDeleted(Pack),
     /// A dictation's progress and its text.
     Dictation(DictationEvent),
+    /// How writing a dictation again ended. Every `WriteAgain` ends in
+    /// exactly one.
+    WriteAgain(WriteAgainEvent),
     /// How a rewrite ended. Every `Rewrite` ends in exactly one.
     Rewrite(RewriteEvent),
     /// A calendar refresh succeeded; `events` is the number of `VEVENT` entries.
@@ -1243,8 +1252,12 @@ impl EngineThread {
                 self.dictate(dictation::Request::Keep(keep));
                 Ok(())
             }
-            Command::UseCleanup(cleanup) => {
-                self.use_cleanup(cleanup);
+            Command::UseRecipe(recipe) => {
+                self.dictate(dictation::Request::UseRecipe(recipe));
+                Ok(())
+            }
+            Command::WriteAgain { heard, writing } => {
+                self.dictate(dictation::Request::WriteAgain { heard, writing });
                 Ok(())
             }
             Command::RecordDictationInMeeting(on) => {
@@ -1270,7 +1283,7 @@ impl EngineThread {
             let input = if session.clock.paused_at().is_some() {
                 AudioInput::Capture(self.config.capture.clone())
             } else {
-                let (tap_tx, tap_rx) = mpsc::sync_channel(capture::DICTATION_QUEUE);
+                let (tap_tx, tap_rx) = mpsc::sync_channel(capture::QUEUE);
                 if session
                     .mic_control
                     .send(MicControl::StartDictation { sink: tap_tx })
@@ -1294,14 +1307,12 @@ impl EngineThread {
             (AudioInput::Capture(self.config.capture.clone()), None)
         };
         self.dictate(dictation::Request::Start {
-            input,
+            mic: Mic::open(input),
             speech: self.config.speech,
             compute: self.config.compute,
             transcriber,
-            cleanup: self.config.cleanup.filter(|cleanup| {
-                words == Use::Dictation
-                    && self.config.models.missing(cleanup.model.into()).is_empty()
-            }),
+            // An instruction is kept as heard. A dictation is told how.
+            recipe: (words == Use::Instruction).then(|| Recipe::exact(self.config.speech)),
             words,
         });
     }
@@ -1347,24 +1358,22 @@ impl EngineThread {
         }
     }
 
-    fn use_cleanup(&mut self, cleanup: Option<Cleanup>) {
-        if cleanup.map(|c| c.model) != self.config.cleanup.map(|c| c.model) {
-            // Frees its memory, and its file for deleting.
-            self.dictate(dictation::Request::UnloadCleaner);
-        }
-        self.config.cleanup = cleanup;
-    }
-
     fn dictate(&self, request: dictation::Request) {
         match &self.dictation {
             Some(dictation) => dictation.send(request),
-            None => {
-                if matches!(request, dictation::Request::Start { .. }) {
+            None => match request {
+                dictation::Request::Start { .. } => {
                     self.emit(Event::Dictation(DictationEvent::Failed(
                         DictationError::Transcription("dictation could not start".into()),
                     )));
                 }
-            }
+                dictation::Request::WriteAgain { .. } => {
+                    self.emit(Event::WriteAgain(WriteAgainEvent::Failed(
+                        "dictation could not start".into(),
+                    )));
+                }
+                _ => {}
+            },
         }
     }
 
@@ -1904,20 +1913,27 @@ impl EngineThread {
         Ok(())
     }
 
-    fn delete_models(&self, pack: Pack) -> Result<(), EngineError> {
-        let in_use = match pack {
-            Pack::Speech(speech) => speech == self.config.speech,
-            Pack::Cleanup(model) => self.config.cleanup.is_some_and(|c| c.model == model),
+    /// Has dictation let go of a model's file, which Windows will not delete
+    /// while it is open. False if dictation still needs it.
+    fn release(&self, pack: Pack) -> bool {
+        let Some(dictation) = &self.dictation else {
+            return true;
         };
-        if in_use {
-            return Err(EngineError::NotAllowed(match pack {
-                Pack::Speech(_) => {
-                    format!("{pack} is in use; pick another model before deleting it")
-                }
-                Pack::Cleanup(_) => format!(
-                    "{pack} is in use; pick another model or turn cleanup off before deleting it"
-                ),
-            }));
+        let (released, answer) = mpsc::channel();
+        dictation.send(dictation::Request::Release { pack, released });
+        match answer.recv_timeout(RELEASE_TIMEOUT) {
+            Ok(free) => free,
+            // Still loading a model, which takes a few seconds.
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => true,
+        }
+    }
+
+    fn delete_models(&self, pack: Pack) -> Result<(), EngineError> {
+        if pack == Pack::Speech(self.config.speech) {
+            return Err(EngineError::NotAllowed(format!(
+                "{pack} is in use; pick another model before deleting it"
+            )));
         }
         if self
             .download
@@ -1926,6 +1942,11 @@ impl EngineThread {
         {
             return Err(EngineError::NotAllowed(format!(
                 "{pack} is downloading; cancel it before deleting it"
+            )));
+        }
+        if !self.release(pack) {
+            return Err(EngineError::NotAllowed(format!(
+                "dictation is using {pack}; try again when it has finished"
             )));
         }
         pack.delete(&self.config.data_dir.models())

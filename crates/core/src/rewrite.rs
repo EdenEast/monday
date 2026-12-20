@@ -107,9 +107,8 @@ impl From<NotesError> for RewriteError {
     }
 }
 
-/// Reads the model's reply. The selection's leading and trailing whitespace
-/// is put back, since models drop it and the paste replaces it.
-pub fn parse_reply(reply: &str, selection: &str) -> Result<String, RewriteError> {
+/// The text in a reply that follows [`schema`].
+pub(crate) fn reply_text(reply: &str) -> Result<String, RewriteError> {
     #[derive(Deserialize)]
     struct Wire {
         text: String,
@@ -119,9 +118,16 @@ pub fn parse_reply(reply: &str, selection: &str) -> Result<String, RewriteError>
         (Some(start), Some(end)) if start < end => &reply[start..=end],
         _ => return Err(RewriteError::BadReply("it contained no JSON".into())),
     };
-    let wire: Wire =
-        serde_json::from_str(json).map_err(|error| RewriteError::BadReply(error.to_string()))?;
-    let text = wire.text.trim();
+    serde_json::from_str::<Wire>(json)
+        .map(|wire| wire.text)
+        .map_err(|error| RewriteError::BadReply(error.to_string()))
+}
+
+/// Reads the model's reply. The selection's leading and trailing whitespace
+/// is put back, since models drop it and the paste replaces it.
+pub fn parse_reply(reply: &str, selection: &str) -> Result<String, RewriteError> {
+    let text = reply_text(reply)?;
+    let text = text.trim();
     if text.is_empty() {
         return Err(RewriteError::BadReply("it held no text".into()));
     }
@@ -148,6 +154,8 @@ pub fn rewrite(
             message: &request,
             schema: schema(),
             timeout: TIMEOUT,
+            thinking: None,
+            skip_config: false,
         },
         stop,
     )?;

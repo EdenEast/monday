@@ -19,7 +19,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::chime::Chime;
-use crate::dictation::{Dictation, Next, Pasted, Pill};
+use crate::dictation::{Dictation, Next, Pasted};
 #[cfg(target_os = "linux")]
 use crate::hotkeys::PortalState;
 #[cfg(target_os = "linux")]
@@ -27,11 +27,12 @@ use crate::hotkeys::portal::{self, PortalAction, PortalHandle, PortalSink};
 use crate::hotkeys::{Hotkeys, Shortcuts, ShortcutsMode};
 use crate::library::Library;
 use crate::look::Look;
+use crate::modes::Modes;
 #[cfg(desktop)]
-use crate::overlay;
-use crate::paste::{self, Destination, Paste};
+use crate::overlay::{self, Place};
+use crate::paste::{self, Destination, Front, Paste};
 use crate::settings::{
-    self, NotesChoice, OverlayAt, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
+    self, NotesChoice, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
 };
 use crate::state::{AppState, Playhead, Start, WelcomeLaunch};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -40,7 +41,7 @@ use monday_core::audio::playback;
 use monday_core::capture::mic_test::MicTest;
 use monday_core::capture::replay::{Pace, ReplaySource};
 use monday_core::data_dir::DataDir;
-use monday_core::dictation::DictationEvent;
+use monday_core::dictation::{DictationEvent, WriteAgainEvent};
 use monday_core::obsidian::ObsidianEvent;
 use monday_core::rewrite::RewriteEvent;
 
@@ -75,6 +76,11 @@ pub struct Shell {
     /// Applies engine events. Ends when the engine does.
     bridge: Mutex<Option<JoinHandle<()>>>,
     ui: Mutex<Ui>,
+    /// Held while a dictation changes and the engine is told, so the engine
+    /// hears of changes in the order they were made. Taken before `ui` and
+    /// `engine`, and never by the bridge thread, which must not wait for a
+    /// sender.
+    dictating: Mutex<()>,
     player: Mutex<Player<playback::Playback>>,
     /// The microphone test in settings, while it runs, and the number the
     /// window gave the latest start, so an older request never touches a
@@ -107,8 +113,17 @@ struct Ui {
     shown: Option<(Look, String, bool)>,
     /// The dictation pill the overlay was last told about.
     pill_seq: u32,
-    /// Escape is taken from other apps, to cancel a dictation.
+    /// Keys taken from other apps while dictating.
+    held: HeldKeys,
+}
+
+/// Keys that Monday takes from other apps only while a dictation uses them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct HeldKeys {
+    /// Cancels it.
     escape: bool,
+    /// The change-mode shortcut.
+    change_mode: bool,
 }
 
 /// `MONDAY_REPLAY_MIC` and `MONDAY_REPLAY_SYSTEM` replay two WAV files in
@@ -156,7 +171,6 @@ impl Shell {
             .with_obsidian(settings.obsidian_setup())
             .with_keep_speech_model(settings.keep_speech_model())
             .with_speech(settings.speech_model())
-            .with_cleanup(settings.cleanup())
             .with_record_dictation_in_meeting(settings.record_dictation_in_meeting);
         let config = match replay {
             Some(files) => {
@@ -174,9 +188,7 @@ impl Shell {
         // unreadable/damaged settings file skip the first-run wizard so Skip
         // cannot overwrite the file with fallback defaults.
         if !settings.setup_completed
-            && (settings_problem.is_some()
-                || !installed.is_empty()
-                || !library.meetings.is_empty())
+            && (settings_problem.is_some() || !installed.is_empty() || !library.meetings.is_empty())
         {
             settings.setup_completed = true;
         }
@@ -212,7 +224,7 @@ impl Shell {
                 seq: 0,
                 shown: None,
                 pill_seq: 0,
-                escape: false,
+                held: HeldKeys::default(),
             }),
             player: Mutex::new(Player::new()),
             mic_test: Mutex::new((0, None)),
@@ -220,6 +232,7 @@ impl Shell {
             tray: Tray::new(app)?,
             #[cfg(target_os = "linux")]
             portal: Mutex::new(None),
+            dictating: Mutex::new(()),
             data_dir: data_dir.clone(),
             settings_path,
             replaying,
@@ -234,8 +247,7 @@ impl Shell {
     /// preferred model first.
     pub fn first_run(&self) {
         let missing = self.read(|state| {
-            (!state.show_welcome() && !state.models_ready())
-                .then(|| state.settings.speech_model())
+            (!state.show_welcome() && !state.models_ready()).then(|| state.settings.speech_model())
         });
         if let Some(speech) = missing {
             log::info!("{speech} missing: downloading");
@@ -481,31 +493,28 @@ impl Shell {
             ui.shown = Some(tray.clone());
         }
         let dictation = &ui.state.dictation;
-        let pill = (dictation.pill_seq != ui.pill_seq).then_some((
-            dictation.pill_seq,
-            dictation.pill,
-            ui.state.settings.dictation_overlay,
-            ui.state.settings.overlay_at,
-            ui.state.shortcuts_mode,
-        ));
-        if let Some((seq, ..)) = pill {
-            ui.pill_seq = seq;
-        }
-        // Escape is taken from other apps only while it cancels.
-        let escape =
-            ui.state.shortcuts_mode == ShortcutsMode::Own && ui.state.dictation.can_cancel();
-        let escape_changed = escape != ui.escape;
-        ui.escape = escape;
+        let pill_seq = dictation.pill_seq;
+        let pill = (pill_seq != ui.pill_seq).then(|| OverlayView::new(&ui.state));
+        let overlay_on = ui.state.settings.dictation_overlay;
+        let own = ui.state.shortcuts_mode == ShortcutsMode::Own;
+        let held = HeldKeys {
+            escape: own && dictation.can_cancel(),
+            change_mode: own && dictation.takes_mode(),
+        };
+        let held_changed = held != ui.held;
+        ui.pill_seq = pill_seq;
+        ui.held = held;
         drop(ui);
         before_emit(&result);
-        if let Some((seq, pill, overlay_on, at, shortcuts_mode)) = pill {
-            self.show_pill(seq, pill, overlay_on, at, shortcuts_mode);
+        if let Some(view) = pill {
+            self.show_pill(pill_seq, view, overlay_on);
         }
-        if escape_changed {
+        if held_changed {
             self.on_main_thread(move |_| {
                 HOTKEYS.with_borrow_mut(|hotkeys| {
                     if let Some(hotkeys) = hotkeys {
-                        hotkeys.hold_escape(escape);
+                        hotkeys.hold_escape(held.escape);
+                        hotkeys.hold_change_mode(held.change_mode);
                     }
                 });
             });
@@ -528,6 +537,7 @@ impl Shell {
         result
     }
 
+    #[expect(clippy::too_many_lines, reason = "one reaction after another")]
     fn on_engine_event(&self, event: &Event) {
         // Transcripts and dictations stay out of the log.
         match event {
@@ -540,10 +550,17 @@ impl Shell {
                 return;
             }
             Event::Segment(_) => log::info!("engine: Segment"),
-            Event::Dictation(DictationEvent::Done { text }) => log::info!(
-                "engine: dictation done, {} words",
-                text.split_whitespace().count()
+            Event::Dictation(DictationEvent::Done(dictated)) => log::info!(
+                "engine: dictation done, {} words{}",
+                dictated.text.split_whitespace().count(),
+                dictated
+                    .unwritten
+                    .as_ref()
+                    .map_or_else(String::new, |why| format!(", as heard: {why}"))
             ),
+            Event::WriteAgain(WriteAgainEvent::Done(_)) => {
+                log::info!("engine: a dictation was written again");
+            }
             Event::Rewrite(RewriteEvent::Done(rewritten)) => {
                 log::info!("engine: rewrite done by {}", rewritten.author);
             }
@@ -631,6 +648,13 @@ impl Shell {
                 into,
                 dictated,
             }) => self.paste(text, into, dictated),
+            Some(Next::Copy { text, id }) => {
+                let app = self.app.clone();
+                Self::copy(text, move |copied| {
+                    app.state::<Self>()
+                        .change(|state| state.dictation.copied_again(id, copied));
+                });
+            }
             Some(Next::Send(command)) => self.send_now(command),
             None => {}
         }
@@ -687,7 +711,15 @@ impl Shell {
             // Under the Wayland portal, `paste.rs` cannot poll physical key
             // state, so trigger Paste Last on release after modifiers clear.
             (Shortcut::PasteLast, pressed) if pressed != paste_on_release => self.paste_last(),
-            (Shortcut::Record | Shortcut::Pause | Shortcut::Mark | Shortcut::PasteLast, _) => {}
+            (Shortcut::ChangeMode, true) => self.change_mode(),
+            (
+                Shortcut::Record
+                | Shortcut::Pause
+                | Shortcut::Mark
+                | Shortcut::PasteLast
+                | Shortcut::ChangeMode,
+                _,
+            ) => {}
         }
     }
 
@@ -719,6 +751,21 @@ impl Shell {
     /// Stops a dictation or command and pastes nothing.
     pub fn cancel_dictation(&self) {
         self.dictate(Dictation::cancel);
+    }
+
+    /// Opens the list of modes while dictating, then moves down it, as
+    /// `monday change-mode` does.
+    pub fn change_mode(&self) {
+        self.choose_mode(Dictation::change_mode);
+    }
+
+    /// Changes the mode of the dictation under way with `f`, which says
+    /// whether it did.
+    pub fn choose_mode(&self, f: impl FnOnce(&mut Dictation, &Modes) -> bool) {
+        let _in_order = locked(&self.dictating);
+        if let Some(command) = self.change(|state| state.choose_mode(f)) {
+            self.send_now(command);
+        }
     }
 
     /// Pastes the last dictation again, where the user is typing now.
@@ -764,9 +811,14 @@ impl Shell {
     /// Copies the last dictation, for the tray. Clicking the tray moves
     /// focus away from the app the user was in, so it does not paste.
     pub fn copy_last(&self) {
-        let Some(text) = self.read(|state| state.dictation.last().map(str::to_owned)) else {
-            return;
-        };
+        if let Some(text) = self.read(|state| state.dictation.last().map(str::to_owned)) {
+            Self::copy(text, |_| {});
+        }
+    }
+
+    /// Puts a dictation on the clipboard, on a thread of its own, which
+    /// then tells `done` whether it worked.
+    fn copy(text: String, done: impl FnOnce(bool) + Send + 'static) {
         let request = Paste {
             text,
             with: PasteWith::CopyOnly,
@@ -775,11 +827,13 @@ impl Shell {
             enter: false,
             into: Destination::Focused,
         };
-        let spawned = thread::Builder::new()
-            .name("copy".into())
-            .spawn(move || log::info!("copy last dictation: {:?}", paste::paste(&request)));
+        let spawned = thread::Builder::new().name("copy".into()).spawn(move || {
+            let outcome = paste::paste(&request);
+            log::info!("copy a dictation: {outcome:?}");
+            done(outcome == Pasted::Copied);
+        });
         if let Err(error) = spawned {
-            log::error!("could not copy the last dictation: {error}");
+            log::error!("could not copy a dictation: {error}");
         }
     }
 
@@ -790,12 +844,7 @@ impl Shell {
 
     /// What the dictation overlay shows now, for its page as it loads.
     pub fn overlay_view(&self) -> Option<OverlayView> {
-        self.read(|state| {
-            state
-                .dictation
-                .pill
-                .map(|pill| overlay_view(pill, state.shortcuts_mode))
-        })
+        self.read(OverlayView::new)
     }
 
     /// Opens the desktop's native shortcut configuration dialog on Wayland
@@ -840,40 +889,51 @@ impl Shell {
     }
 
     fn dictate(&self, f: impl FnOnce(&mut Dictation) -> Option<Command>) {
-        let Some(command) = self.change(|state| state.dictate(f)) else {
-            return;
-        };
-        if matches!(command, Command::StartDictation) {
+        let in_order = locked(&self.dictating);
+        let mut started = false;
+        for command in self.change(|state| state.dictate(f)) {
+            let dictation = command == Command::StartDictation;
+            started |= dictation;
+            // The chime plays as the microphone opens, except while a meeting
+            // records so it does not play into the meeting's system audio.
+            let opens_mic = dictation || command == Command::StartInstruction;
+            if opens_mic && self.read(|state| state.settings.chimes && !state.is_recording()) {
+                self.play_chime(Chime::Start);
+            }
+            self.send_now(command);
+        }
+        drop(in_order);
+        // After the start, which the mode it finds must follow.
+        if started {
             self.note_origin();
         }
-        // The chime plays as the microphone opens, except while a meeting
-        // records so it does not play into the meeting's system audio.
-        let opens_mic = matches!(command, Command::StartDictation | Command::StartInstruction);
-        if opens_mic && self.read(|state| state.settings.chimes && !state.is_recording()) {
-            self.play_chime(Chime::Start);
-        }
-        self.send_now(command);
     }
 
     /// Asks the desktop, on a thread of its own, which window the dictation
-    /// starting now is in, so its text goes nowhere else.
+    /// starting now is in, so its text goes nowhere else, and which app that
+    /// is, which picks its mode.
     fn note_origin(&self) {
         let Some(run) = self.read(|state| state.dictation.origin_wanted()) else {
             return;
         };
         let app = self.app.clone();
         let spawned = thread::Builder::new().name("origin".into()).spawn(move || {
-            let window = paste::target();
+            let front = paste::front();
             log::info!(
-                "dictation: window {}",
-                if window.is_some() { "known" } else { "unknown" }
+                "dictation: window {}, app {:?}",
+                if front.window.is_some() {
+                    "known"
+                } else {
+                    "unknown"
+                },
+                front.app
             );
             app.state::<Self>()
-                .change(|state| state.dictation.started_in(run, window));
+                .choose_mode(|dictation, modes| dictation.started_in(run, front, modes));
         });
         if let Err(error) = spawned {
             log::error!("could not ask which window is in front: {error}");
-            self.change(|state| state.dictation.started_in(run, None));
+            self.choose_mode(|dictation, modes| dictation.started_in(run, Front::default(), modes));
         }
     }
 
@@ -910,26 +970,22 @@ impl Shell {
         mobile,
         expect(unused_variables, clippy::unused_self, reason = "desktop only")
     )]
-    fn show_pill(
-        &self,
-        seq: u32,
-        pill: Option<Pill>,
-        overlay_on: bool,
-        at: OverlayAt,
-        shortcuts_mode: ShortcutsMode,
-    ) {
+    fn show_pill(&self, seq: u32, view: Option<OverlayView>, overlay_on: bool) {
         #[cfg(desktop)]
         {
-            let shown = pill.filter(|pill| overlay_on || pill.always_shows());
-            if let Some(pill) = shown
-                && let Err(error) =
-                    self.app
-                        .emit_to(overlay::LABEL, "pill", overlay_view(pill, shortcuts_mode))
+            let lasts = view.as_ref().and_then(|view| view.pill.lasts());
+            let shown = view.filter(|view| overlay_on || view.always_shows());
+            let place = shown.as_ref().map(|view| Place {
+                at: view.at,
+                tall: view.choices.is_some(),
+            });
+            if let Some(view) = shown
+                && let Err(error) = self.app.emit_to(overlay::LABEL, "pill", view)
             {
                 log::error!("could not update the dictation overlay: {error}");
             }
-            self.on_main_thread(move |shell| overlay::show(&shell.app, shown.map(|_| at)));
-            if let Some(lasts) = pill.and_then(Pill::lasts) {
+            self.on_main_thread(move |shell| overlay::show(&shell.app, place));
+            if let Some(lasts) = lasts {
                 let app = self.app.clone();
                 let spawned = thread::Builder::new()
                     .name("pill-timer".into())
@@ -1435,14 +1491,6 @@ impl Shell {
         if let Err(error) = queued {
             log::error!("the main thread is gone: {error}");
         }
-    }
-}
-
-fn overlay_view(pill: Pill, shortcuts: ShortcutsMode) -> OverlayView {
-    OverlayView {
-        pill,
-        escape: shortcuts == ShortcutsMode::Own,
-        hold_to_talk: shortcuts != ShortcutsMode::External,
     }
 }
 

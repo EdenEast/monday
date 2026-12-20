@@ -553,7 +553,8 @@
   justify-content: space-between;
   gap: 8px 16px;
 }
-.choice.model { padding-left: 44px; }
+.choice.model:has(.model-pick) { padding-left: 44px; }
+.provider-field .notready { margin-top: 10px; }
 .model-top { align-items: baseline; margin-bottom: 3px; }
 /* The radio's label covers the card, so a click anywhere picks the model. */
 .model-pick .radio { position: absolute; left: 14px; top: 12px; }

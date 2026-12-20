@@ -4,8 +4,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import appIcon from "../src-tauri/icons/icon.svg";
 import { api } from "./api";
 import type { CleanupModel, Devices, Overview, Pack, SettingChange, SpeechModel } from "./bindings";
+import { languageName, useHarnesses } from "./providers";
 import { DeviceSelect, MicTest, ShortcutControl, useShortcutCapture } from "./SetupControls";
-import { fileSize, keyLabel, percent } from "./text";
+import { fileSize, keyLabel, percent, sentTo } from "./text";
 import type { AppearanceMode, AppearancePrefs } from "./theme";
 
 /** Curated first-run speech models shown before expanding the full catalogue. */
@@ -64,8 +65,18 @@ export function WelcomeSetup({
   const [stepIndex, setStepIndex] = useState(0);
   const [speech, setSpeech] = useState<SpeechModel>(overview.models.inUse);
   const [showAllSpeech, setShowAllSpeech] = useState(false);
-  const [cleanupOn, setCleanupOn] = useState<boolean>(overview.settings.dictation.cleanup);
-  const [cleanupModel, setCleanupModel] = useState<CleanupModel>(overview.settings.dictation.cleanupModel);
+  // The guide sets up Everyday, the mode used wherever no other is.
+  const { mode: everyday, to: everydayTo } = overview.settings.dictation.modes[0]!;
+  // What writes Everyday now. The guide offers the models on this device, and
+  // a provider only to keep the one in use.
+  const writesNow: CleanupModel | "provider" | undefined = everyday.language.runsOn === "device"
+    ? overview.models.cleanup.find(({ id }) => id === everyday.language.model)?.id
+    : everyday.way === "exact" ? undefined : "provider";
+  const firstChoice = writesNow ?? overview.models.cleanup[0]?.id ?? "s1-mini";
+  const { list: harnesses } = useHarnesses(open && writesNow === "provider");
+  const providerName = languageName(everyday.language, overview.models.cleanup, harnesses);
+  const [cleanupOn, setCleanupOn] = useState<boolean>(everyday.way !== "exact");
+  const [cleanupModel, setCleanupModel] = useState<CleanupModel | "provider">(firstChoice);
   const [devices, setDevices] = useState<Devices>({ inputs: [], outputs: [] });
   const [practiceText, setPracticeText] = useState("");
 
@@ -77,8 +88,8 @@ export function WelcomeSetup({
     setStepIndex(0);
     setSpeech(overview.models.inUse);
     setShowAllSpeech(false);
-    setCleanupOn(overview.settings.dictation.cleanup);
-    setCleanupModel(overview.settings.dictation.cleanupModel);
+    setCleanupOn(everyday.way !== "exact");
+    setCleanupModel(firstChoice);
     setPracticeText("");
     let active = true;
     api.devices().then((list) => { if (active) setDevices(list); }, () => {});
@@ -112,7 +123,9 @@ export function WelcomeSetup({
   }, [overview.models.speech, showAllSpeech, featuredIds, speech]);
 
   const selectedSpeechInfo = overview.models.speech.find((m) => m.id === speech) ?? overview.models.speech[0];
-  const selectedCleanupInfo = overview.models.cleanup.find((m) => m.id === cleanupModel) ?? overview.models.cleanup[0];
+  /** `undefined` for a provider, which has nothing to download. */
+  const selectedCleanupInfo = cleanupModel === "provider" ? undefined
+    : overview.models.cleanup.find((m) => m.id === cleanupModel) ?? overview.models.cleanup[0];
 
   const anySpeechInstalled = overview.models.speech.some((m) => m.installed);
   const needsShared = !anySpeechInstalled;
@@ -151,18 +164,23 @@ export function WelcomeSetup({
       await api.changeSetting({ kind: "speechModelWhenReady", speech });
     }
     if (!mobile) {
-      if (cleanupOn !== overview.settings.dictation.cleanup) {
-        await api.changeSetting({ kind: "cleanup", on: cleanupOn });
-      }
-      if (cleanupOn && cleanupModel !== overview.settings.dictation.cleanupModel) {
-        const canSwitchCleanup = Boolean(
-          selectedCleanupInfo?.installed
-          || willDownload
-          || !overview.settings.dictation.cleanup,
-        );
-        if (canSwitchCleanup) {
-          await api.changeSetting({ kind: "cleanupModel", model: cleanupModel });
-        }
+      const wasOn = everyday.way !== "exact";
+      // A model that still has to download does not replace one that works.
+      // It does replace a provider, since the words must stay here from now on.
+      const switchTo = cleanupOn && cleanupModel !== "provider" && cleanupModel !== writesNow
+        && (selectedCleanupInfo?.installed || willDownload || !wasOn || writesNow === "provider")
+        ? cleanupModel : undefined;
+      if (cleanupOn !== wasOn || switchTo) {
+        // Everyday keeps its instructions, if the model can follow them.
+        const followsOwn = everyday.way === "instructions" && (!switchTo || selectedCleanupInfo?.followsInstructions);
+        await api.changeSetting({
+          kind: "saveMode",
+          mode: {
+            ...everyday,
+            way: !cleanupOn ? "exact" : followsOwn ? "instructions" : "tidy",
+            language: switchTo ? { runsOn: "device", model: switchTo, thinking: null } : everyday.language,
+          },
+        });
       }
     }
   }
@@ -174,8 +192,8 @@ export function WelcomeSetup({
       if (speechNeedsDownload) {
         await api.downloadModels(speech);
       }
-      if (cleanupNeedsDownload) {
-        await api.downloadModels(cleanupModel);
+      if (cleanupNeedsDownload && selectedCleanupInfo) {
+        await api.downloadModels(selectedCleanupInfo.id);
       }
     };
     run(work());
@@ -196,8 +214,8 @@ export function WelcomeSetup({
         if (speechNeedsDownload) {
           await api.downloadModels(speech);
         }
-        if (cleanupNeedsDownload) {
-          await api.downloadModels(cleanupModel);
+        if (cleanupNeedsDownload && selectedCleanupInfo) {
+          await api.downloadModels(selectedCleanupInfo.id);
         }
       }
     };
@@ -515,6 +533,30 @@ export function WelcomeSetup({
                   <div className="welcome-section-label">Default cleanup model</div>
                   <fieldset className="welcome-radio-group">
                     <legend className="sr-only">Default cleanup model</legend>
+                    {writesNow === "provider" && (
+                      <label className={cleanupModel === "provider" ? "welcome-radio-card on" : "welcome-radio-card"}>
+                        <input
+                          type="radio"
+                          name="welcome-cleanup"
+                          value="provider"
+                          checked={cleanupModel === "provider"}
+                          onChange={() => setCleanupModel("provider")}
+                        />
+                        <span className="welcome-radio-dot" aria-hidden="true" />
+                        <span className="welcome-radio-body">
+                          <span className="welcome-model-row">
+                            <span className="welcome-choice-title">
+                              {providerName}
+                              <span className="welcome-tag">In use now</span>
+                            </span>
+                            <span className="welcome-choice-meta">{sentTo(everydayTo)}</span>
+                          </span>
+                          <span className="welcome-choice-desc">
+                            {everydayTo === "thisDevice" ? "Keeps what Everyday uses now." : "Keeps what Everyday uses now. Pick a model below to keep your words on this device."}
+                          </span>
+                        </span>
+                      </label>
+                    )}
                     {overview.models.cleanup.map((model) => {
                       const selected = cleanupModel === model.id;
                       return (
@@ -658,8 +700,8 @@ export function WelcomeSetup({
                   <div className="welcome-sum-row">
                     <span>Dictation cleanup</span>
                     <span className="welcome-sum-val">
-                      {cleanupOn
-                        ? `${selectedCleanupInfo?.name}${selectedCleanupInfo?.installed ? " (installed)" : ` (${fileSize(selectedCleanupInfo?.size ?? 0)})`}`
+                      {cleanupOn && cleanupModel === "provider" ? `${providerName} · ${sentTo(everydayTo)}`
+                        : cleanupOn ? `${selectedCleanupInfo?.name}${selectedCleanupInfo?.installed ? " (installed)" : ` (${fileSize(selectedCleanupInfo?.size ?? 0)})`}`
                         : "Off"}
                     </span>
                   </div>

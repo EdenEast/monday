@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  CalendarListing, Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
-  PersonMeetingView, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
+  CalendarListing, Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
+  PersonMeetingView, Redo, Runner, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -83,7 +83,7 @@ export const api = {
   /** Downloads what this speech or cleanup model still needs. One download runs at a time. */
   downloadModels: (pack: Pack) => invoke<void>("download_models", { pack }),
   cancelModelDownload: () => invoke<void>("cancel_model_download"),
-  /** Not the speech model in use, nor the cleanup model in use while cleanup is on; ask the user first. */
+  /** Not the speech model in use, nor one a dictation mode uses; ask the user first. */
   deleteModels: (pack: Pack) => invoke<void>("delete_models", { pack }),
   chooseImport: () => invoke<void>("choose_import"),
   cancelImport: () => invoke<void>("cancel_import"),
@@ -98,7 +98,17 @@ export const api = {
   cancelDictation: () => invoke<void>("cancel_dictation"),
   /** Forgets the recent dictations. */
   clearDictations: () => invoke<void>("clear_dictations"),
-  /** Applications with open windows, to suggest for per-app paste overrides. */
+  /** Uses another mode for the dictation under way. */
+  pickMode: (mode: number) => invoke<void>("pick_mode", { mode }),
+  /** Opens the overlay's list of modes, or closes it. */
+  listModes: () => invoke<void>("list_modes"),
+  /** Writes a recent dictation again in another mode, and copies it. The outcome arrives in the overview. */
+  writeAgain: (dictation: number, mode: number) => invoke<void>("write_again", { dictation, mode }),
+  /** The commands that can write for a mode, and their models. Takes a few seconds. */
+  harnesses: () => invoke<HarnessView[]>("harnesses"),
+  /** Opens a command's own sign-in, and does not wait for it. */
+  signIn: (runner: Runner) => invoke<void>("sign_in", { runner }),
+  /** Applications with open windows, to suggest for modes and per-app paste overrides. */
   openApps: () => invoke<string[]>("open_apps"),
 
   wordRules: () => invoke<WordRule[]>("word_rules"),

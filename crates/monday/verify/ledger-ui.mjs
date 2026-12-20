@@ -15,16 +15,16 @@ let overview = {
   meetings: [meeting(1, 'Roadmap sync'), meeting(2, 'Weekly design crit', { kind: 'processing' })],
   tags: [{ name: 'android', count: 2 }], starting: false, recording: null,
   processing: [{ meeting: 2, progress: 0.62 }], redoing: [], import: null,
-  models: { ready: true, cleanup: [{ id: 's1-mini', name: 'S1-mini', installed: false }], inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], download: null, failed: null },
+  models: { ready: true, cleanup: [{ id: 's1-mini', name: 'S1-mini', installed: false, followsInstructions: false, usedBy: [] }], inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true, usedBy: [] }], download: null, failed: null },
   problems: [], notice: null, playhead: { meeting: 1, at: 903000, playing: true, example: null },
   writingNotes: [], notesFailure: null, dictations: [], dictating: null,
-  settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, mark: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut,
+  settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, mark: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut, changeMode: shortcut,
     chimes: true, consentReminder: false, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
-      cleanup: false, cleanupModel: 's1-mini', cleanupStyle: { styling: 'formal', structure: 'prose', context: 'general' }, commandProvider: 'off',
+      modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', style: { styling: 'formal', structure: 'prose', context: 'general' }, instructions: '', voice: null, language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }], keepPicked: false, commandProvider: 'off',
       recordInMeeting: false } }
 };
 const speakers = [
@@ -54,6 +54,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   openApps: async () => [],
+  harnesses: async () => [],
   devices: async () => ({ inputs: ['Jabra Evolve2'], outputs: ['Realtek Audio'] }),
   overview: async () => overview,
   detail: async (id) => ({

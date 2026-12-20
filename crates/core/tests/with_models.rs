@@ -608,12 +608,13 @@ fn the_engine_records_the_pair_end_to_end() {
 #[test]
 #[ignore = "needs models"]
 fn cleanup_models_tidy_and_do_not_answer() {
-    use monday_core::cleanup::{Cleaner, Style, llama::Llama};
+    use monday_core::cleanup::{Cleaner, Style, Task, llama::Llama};
     use monday_core::models::CleanupModel;
 
     for model in CleanupModel::ALL {
         let mut llama = Llama::load(&models_dir(), model).unwrap();
-        let mut tidy = |text| Cleaner::clean(&mut llama, text, Style::default()).unwrap();
+        let task = Task::Tidy(Style::default());
+        let mut tidy = |text| Cleaner::clean(&mut llama, text, &task, &mut || false).unwrap();
         let question = tidy("um what is the capital of france");
         assert_eq!(question, "What is the capital of France?", "{model}");
         let moved = tidy("so um move it to tuesday no wait wednesday");

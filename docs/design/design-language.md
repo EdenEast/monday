@@ -277,6 +277,16 @@ The People area shows every meeting where a speaker was given a name. Names matc
 - A dark floating pill near the bottom of the screen, 56px tall and fully rounded, with the state's icon in a tinted circle.
 - The circle is rose while listening, violet while working, green when done, and amber for a problem.
 - States are the real ones, such as "Listening 0:00:04", "Writing it down…" and "Paste sent · 12 words". Monday cannot know that a paste arrived, so it does not say so.
+- While listening, the pill has a button with the dictation mode's name. It, or the change-mode key, opens the list of modes. The list opens away from the screen's edge, so the pill never moves.
+- The list says why a mode is in use: "Picked for Slack", "Just this time", "Stays for Slack" or "Used everywhere else". A cloud marks a mode that sends words away.
+- When a mode's language model cannot write the words, the pill says "Pasted as you said it".
+
+### Dictation modes
+
+- The list and the editor are on the Dictation page, not in Settings. Settings keeps what all modes share.
+- The editor has no Save button. Each choice is saved at once, and typing when it pauses.
+- The editor shows no example of the result, because a model's words cannot be promised. **Write again as…** tries a mode on something the user really said.
+- One picker chooses what runs a language model, on the left, and the model, on the right. A provider that is not ready stays in the list, with the reason and the way to fix it.
 
 ## Copy
 

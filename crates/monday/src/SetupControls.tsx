@@ -161,6 +161,7 @@ export function useShortcutCapture(settings: Overview["settings"], run: Run, act
     : settings.dictate.capturing ? "dictate"
     : settings.pasteLast.capturing ? "pasteLast"
     : settings.command.capturing ? "command"
+    : settings.changeMode.capturing ? "changeMode"
     : null;
   const [problem, setProblem] = useState<string>();
 

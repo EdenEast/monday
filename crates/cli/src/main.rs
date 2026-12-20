@@ -18,13 +18,14 @@ use monday_core::audio::wav::Wav;
 use monday_core::audio::{opus_file, playback};
 use monday_core::capture::cpal::{self, CpalSource};
 use monday_core::capture::replay::{Pace, ReplaySource};
-use monday_core::cleanup::{Cleanup, Style};
+use monday_core::cleanup::{Style, Task};
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
 use monday_core::models::{self, CleanupModel, Pack, Progress, SpeechEngine, SpeechModel};
+use monday_core::notes::harness::{self, Harness};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::redo::Redo;
@@ -109,6 +110,14 @@ Commands:
                           (default). Context: general (default) or email.
                           Needs `models download MODEL` and a build with
                           --features cleanup
+                          --instructions TEXT follows TEXT instead of
+                          tidying, which needs a qwen model
+  write PROVIDER TEXT [--thinking LEVEL]
+                          The same, but by a provider: ollama, claude, codex
+                          or gemini, with the options of notes and cleanup.
+                          LEVEL is low, medium or high
+  harnesses               Say whether claude, codex and gemini are ready, and
+                          list their models
   devices                 List audio devices
   play FILE [--device NAME]
                           Play a WAV or Opus file, for example into a
@@ -144,16 +153,10 @@ fn main() -> ExitCode {
     } else {
         Compute::Cpu
     };
-    let speech = match take_value(&mut args, "--speech").map(|id| id.parse()) {
-        None => SpeechModel::default(),
-        Some(Ok(speech)) => speech,
-        Some(Err(error)) => {
-            eprintln!("error: {error}");
-            return ExitCode::from(2);
-        }
-    };
-    let tidy = match cleanup_options(&mut args) {
-        Ok(tidy) => tidy,
+    let options =
+        speech_option(&mut args).and_then(|speech| Ok((speech, cleanup_options(&mut args)?)));
+    let (speech, tidy) = match options {
+        Ok(options) => options,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::from(2);
@@ -200,7 +203,14 @@ fn main() -> ExitCode {
             [redo @ ("retranscribe" | "detect-speakers"), id, range @ ..] => parse_id(id)
                 .and_then(|id| redo_meeting(&data_dir, speech, compute, id, redo, range)),
             ["search", query @ ..] => search(&data_dir, &query.join(" ")),
-            ["cleanup", text @ ..] if !text.is_empty() => cleanup(&data_dir, &text.join(" "), tidy),
+            ["cleanup", text @ ..] if !text.is_empty() => {
+                cleanup(&data_dir, &text.join(" "), tidy.0, &tidy.1)
+            }
+            ["write", provider, rest @ ..] => write(provider, rest, &tidy.1),
+            ["harnesses"] => {
+                harnesses();
+                Ok(())
+            }
             ["devices"] => devices(),
             ["play", file] => play(Path::new(file), None),
             ["play", file, "--device", device] => play(Path::new(file), Some(device)),
@@ -220,6 +230,11 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Reads `--speech`, or the default model.
+fn speech_option(args: &mut Vec<String>) -> Result<SpeechModel> {
+    take_value(args, "--speech").map_or_else(|| Ok(SpeechModel::default()), |id| Ok(id.parse()?))
 }
 
 /// Removes `--name` from `args` and says whether it was there.
@@ -771,8 +786,11 @@ fn provider<'a>(name: &str, args: &[&'a str]) -> Result<(Provider, Vec<&'a str>)
         },
         "claude" => Provider::Claude { model },
         "codex" => Provider::Codex { model },
+        "gemini" => Provider::Gemini { model },
         other => {
-            return Err(format!("unknown provider {other}: use ollama, claude or codex").into());
+            return Err(
+                format!("unknown provider {other}: use ollama, claude, codex or gemini").into(),
+            );
         }
     };
     Ok((provider, left))
@@ -1010,8 +1028,8 @@ fn devices() -> Result {
     Ok(())
 }
 
-/// The style the cleanup flags pick, from the default.
-fn cleanup_options(args: &mut Vec<String>) -> std::result::Result<Cleanup, String> {
+/// The model and task the cleanup flags pick.
+fn cleanup_options(args: &mut Vec<String>) -> std::result::Result<(CleanupModel, Task), String> {
     let mut model = CleanupModel::default();
     // `notes` and `rewrite` have a `--model` of their own.
     if args.first().is_some_and(|command| command == "cleanup")
@@ -1029,11 +1047,46 @@ fn cleanup_options(args: &mut Vec<String>) -> std::result::Result<Cleanup, Strin
     if let Some(value) = take_value(args, "--context") {
         style.context = value.parse()?;
     }
-    Ok(Cleanup { model, style })
+    let task = match take_value(args, "--instructions") {
+        Some(instructions) => Task::Follow(instructions),
+        None => Task::Tidy(style),
+    };
+    Ok((model, task))
+}
+
+/// Has a provider write `text`, as dictation modes do.
+fn write(provider_name: &str, args: &[&str], task: &Task) -> Result {
+    let mut args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+    let thinking = take_value(&mut args, "--thinking")
+        .map(|level| level.parse())
+        .transpose()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (provider, text) = provider(provider_name, &args)?;
+    let started = Instant::now();
+    let written = monday_core::cleanup::provider::write(
+        &provider,
+        thinking,
+        task,
+        &text.join(" "),
+        &AtomicBool::new(false),
+    )?;
+    eprintln!("written in {:.2?}", started.elapsed());
+    println!("{written}");
+    Ok(())
+}
+
+fn harnesses() {
+    for harness in Harness::ALL {
+        let status = harness::check(harness);
+        println!("{}: {:?}", harness.kind().name(), status.readiness);
+        for model in status.models {
+            println!("  {:<28} {}", model.id, model.name);
+        }
+    }
 }
 
 /// Loads the model, then cleans `text` and says how long each step took.
-fn cleanup(data_dir: &DataDir, text: &str, Cleanup { model, style }: Cleanup) -> Result {
+fn cleanup(data_dir: &DataDir, text: &str, model: CleanupModel, task: &Task) -> Result {
     let models = LocalModels {
         dir: data_dir.models(),
     };
@@ -1047,10 +1100,10 @@ fn cleanup(data_dir: &DataDir, text: &str, Cleanup { model, style }: Cleanup) ->
     let mut cleaner = models.cleaner(model)?;
     eprintln!("loaded in {:.2?}", started.elapsed());
     let started = Instant::now();
-    cleaner.prepare(style)?;
+    cleaner.prepare(task)?;
     eprintln!("ready in {:.2?}", started.elapsed());
     let started = Instant::now();
-    let tidied = cleaner.clean(text, style)?;
+    let tidied = cleaner.clean(text, task, &mut || false)?;
     eprintln!("cleaned in {:.2?}", started.elapsed());
     println!("{tidied}");
     Ok(())

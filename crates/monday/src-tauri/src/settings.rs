@@ -16,15 +16,14 @@ use std::time::Duration;
 use global_hotkey::hotkey::HotKey;
 use monday_core::calendar::{CalendarSource, url_host};
 use monday_core::capture::cpal::CpalSource;
-#[cfg(test)]
-use monday_core::cleanup::Styling;
-use monday_core::cleanup::{Cleanup, Style};
-use monday_core::models::{CleanupModel, SpeechModel};
+use monday_core::models::SpeechModel;
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, ProviderKind, TemplateId};
 use monday_core::obsidian::{NamePattern, ObsidianSetup, VaultFolder, VaultName};
 
 use monday_core::{Compute, NotesSetup};
 use serde::{Deserialize, Serialize};
+
+use crate::modes::{DictationMode, Modes, OldCleanup};
 
 /// The recording shortcut until the user picks another.
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+R";
@@ -39,11 +38,13 @@ pub const DEFAULT_COMMAND_HOTKEY: &str = "Ctrl+Alt+E";
 /// The paste-last shortcut until the user picks another: Win+Alt+V, beside
 /// Windows' own Win+V for clipboard history.
 pub const DEFAULT_PASTE_LAST_HOTKEY: &str = "Alt+Super+V";
+/// The change-mode shortcut until the user picks another: S for switch.
+pub const DEFAULT_CHANGE_MODE_HOTKEY: &str = "Ctrl+Alt+S";
 
 /// Whether Monday registers its shortcuts itself. Wayland gives global
 /// shortcuts only to the compositor, so on Linux the user binds keys there
 /// to `monday toggle`, `monday pause`, `monday dictate`, `monday command`,
-/// `monday cancel` and `monday paste-last` instead, and the hotkey settings
+/// `monday change-mode`, `monday cancel` and `monday paste-last` instead, and the hotkey settings
 /// are unused. Android has no global shortcuts.
 pub const OWN_SHORTCUT: bool = cfg!(not(any(target_os = "linux", mobile)));
 
@@ -67,16 +68,20 @@ pub enum Shortcut {
     /// Rewrites the selected text as a spoken instruction asks (#82).
     /// Held or tapped like [`Self::Dictate`].
     Command,
+    /// Opens the list of dictation modes, then moves down it. Taken from
+    /// other apps only while dictating.
+    ChangeMode,
 }
 
 impl Shortcut {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Record,
         Self::Pause,
         Self::Mark,
         Self::Dictate,
         Self::PasteLast,
         Self::Command,
+        Self::ChangeMode,
     ];
 
     pub fn default_keys(self) -> &'static str {
@@ -87,6 +92,7 @@ impl Shortcut {
             Self::Dictate => DEFAULT_DICTATE_HOTKEY,
             Self::PasteLast => DEFAULT_PASTE_LAST_HOTKEY,
             Self::Command => DEFAULT_COMMAND_HOTKEY,
+            Self::ChangeMode => DEFAULT_CHANGE_MODE_HOTKEY,
         }
     }
 
@@ -99,6 +105,7 @@ impl Shortcut {
             Self::Dictate => "dictation shortcut",
             Self::PasteLast => "paste-last shortcut",
             Self::Command => "command shortcut",
+            Self::ChangeMode => "change-mode shortcut",
         }
     }
 }
@@ -112,6 +119,7 @@ pub struct PerShortcut<T> {
     pub dictate: T,
     pub paste_last: T,
     pub command: T,
+    pub change_mode: T,
 }
 
 impl<T> PerShortcut<T> {
@@ -123,6 +131,7 @@ impl<T> PerShortcut<T> {
             Shortcut::Dictate => &self.dictate,
             Shortcut::PasteLast => &self.paste_last,
             Shortcut::Command => &self.command,
+            Shortcut::ChangeMode => &self.change_mode,
         }
     }
 
@@ -134,6 +143,7 @@ impl<T> PerShortcut<T> {
             Shortcut::Dictate => &mut self.dictate,
             Shortcut::PasteLast => &mut self.paste_last,
             Shortcut::Command => &mut self.command,
+            Shortcut::ChangeMode => &mut self.change_mode,
         }
     }
 }
@@ -433,9 +443,19 @@ pub enum SettingsChange {
     /// Internal: switches to `speech` only if it is still the pending download
     /// switch and installed, checked atomically inside `apply_settings`.
     ActivatePendingSpeech(SpeechModel),
-    Cleanup(bool),
-    CleanupModel(CleanupModel),
-    CleanupStyle(Style),
+    /// Adds a dictation mode, or changes the one with its id.
+    SaveMode(DictationMode),
+    DeleteMode(u32),
+    /// Makes an app use a mode, and no other.
+    GiveApp {
+        app: String,
+        mode: u32,
+    },
+    /// Makes an app use Everyday again.
+    TakeApp {
+        app: String,
+    },
+    KeepPickedMode(bool),
     RecordDictationInMeeting(bool),
     SetupCompleted(bool),
 }
@@ -465,6 +485,8 @@ pub struct Settings {
     pub paste_last_hotkey: String,
     /// The global shortcut that rewrites the selected text (#82).
     pub command_hotkey: String,
+    /// The shortcut that changes the mode of a dictation.
+    pub change_mode_hotkey: String,
     /// Legacy theme preference, preserved when saving existing settings.
     pub theme: ThemeMode,
     /// Runs speech and diarization on the graphics card (#34). Off by
@@ -525,14 +547,9 @@ pub struct Settings {
     /// The speech-to-text model, by id. Text, so a model this version does
     /// not know is kept.
     pub speech_model: String,
-    /// Tidies dictations, once the cleanup model is downloaded.
-    pub cleanup: bool,
-    /// The cleanup model, by id. Text, as `speech_model` is.
-    pub cleanup_model: String,
-    /// How it tidies them. A style a later version wrote, which this
-    /// one does not know, is the default.
-    #[serde(deserialize_with = "or_default")]
-    pub cleanup_style: Style,
+    /// The dictation modes. A file without them says how dictations were
+    /// tidied before: see [`OldCleanup`].
+    pub modes: Modes,
     /// Records dictation into the meeting's mic track (labeled as dictation)
     /// while a meeting records; `false` mutes the meeting's mic during dictation (#64).
     pub record_dictation_in_meeting: bool,
@@ -548,7 +565,7 @@ const fn default_true() -> bool {
 }
 
 /// `T`, or its default if the value is not one this version knows.
-fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -568,6 +585,7 @@ impl Default for Settings {
             dictate_hotkey: DEFAULT_DICTATE_HOTKEY.to_owned(),
             paste_last_hotkey: DEFAULT_PASTE_LAST_HOTKEY.to_owned(),
             command_hotkey: DEFAULT_COMMAND_HOTKEY.to_owned(),
+            change_mode_hotkey: DEFAULT_CHANGE_MODE_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
             gpu: false,
             export_folder: None,
@@ -595,9 +613,7 @@ impl Default for Settings {
             // not hold ~680 MB of private RAM forever when unused (#78).
             unload_speech_model: Some(30),
             speech_model: SpeechModel::default().id().to_owned(),
-            cleanup: false,
-            cleanup_model: CleanupModel::default().id().to_owned(),
-            cleanup_style: Style::default(),
+            modes: Modes::default(),
             record_dictation_in_meeting: false,
             setup_completed: false,
         }
@@ -622,6 +638,7 @@ impl Settings {
             Shortcut::Dictate => &self.dictate_hotkey,
             Shortcut::PasteLast => &self.paste_last_hotkey,
             Shortcut::Command => &self.command_hotkey,
+            Shortcut::ChangeMode => &self.change_mode_hotkey,
         }
     }
 
@@ -633,6 +650,7 @@ impl Settings {
             Shortcut::Dictate => &mut self.dictate_hotkey,
             Shortcut::PasteLast => &mut self.paste_last_hotkey,
             Shortcut::Command => &mut self.command_hotkey,
+            Shortcut::ChangeMode => &mut self.change_mode_hotkey,
         }
     }
 
@@ -644,20 +662,6 @@ impl Settings {
             .ok()
             .filter(|speech: &SpeechModel| speech.is_available())
             .unwrap_or_default()
-    }
-
-    /// The cleanup model to run. One this version does not know is the
-    /// default.
-    pub fn cleanup_model(&self) -> CleanupModel {
-        self.cleanup_model.parse().unwrap_or_default()
-    }
-
-    /// What tidies dictations, and how; `None` while cleanup is off.
-    pub fn cleanup(&self) -> Option<Cleanup> {
-        self.cleanup.then(|| Cleanup {
-            model: self.cleanup_model(),
-            style: self.cleanup_style,
-        })
     }
 
     /// Adds or updates a per-app paste override. Blank names are ignored.
@@ -819,7 +823,7 @@ impl Settings {
                 );
             }
         };
-        match serde_json::from_str(&text) {
+        match Self::parse(&text) {
             Ok(settings) => (settings, None),
             Err(error) => (
                 Self::default(),
@@ -828,6 +832,16 @@ impl Settings {
                 )),
             ),
         }
+    }
+
+    fn parse(text: &str) -> serde_json::Result<Self> {
+        let value: serde_json::Value = serde_json::from_str(text)?;
+        let old = value.get("modes").is_none().then(|| value.clone());
+        let mut settings: Self = serde_json::from_value(value)?;
+        if let Some(old) = old {
+            settings.modes = serde_json::from_value::<OldCleanup>(old)?.into();
+        }
+        Ok(settings)
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -852,37 +866,38 @@ pub fn normalize_app(name: &str) -> String {
         .to_owned()
 }
 
-/// Resolves the paste key for `app` against per-app `overrides`, falling back
-/// to `default` if `app` is unknown or no override matches.
+/// The entry for `app` in a list of things the user set for some apps, or
+/// `None` if `app` is unknown or not in it.
 ///
 /// Matches case-insensitively and ignores `.exe` / `.desktop` suffixes. If no
 /// exact match exists and `app` is a reverse-DNS Wayland `app_id` (such as
-/// `org.wezfurlong.wezterm`), an override without dots matches its last
-/// segment (`wezterm`).
+/// `org.wezfurlong.wezterm`), an entry without dots matches its last segment
+/// (`wezterm`).
+pub fn app_entry<'a, T>(
+    entries: &'a [T],
+    app: Option<&str>,
+    name: impl Fn(&T) -> &str,
+) -> Option<&'a T> {
+    let detected = app.map(normalize_app).filter(|name| !name.is_empty())?;
+    let find = |wanted: &str| {
+        entries
+            .iter()
+            .find(|entry| normalize_app(name(entry)) == wanted)
+    };
+    find(&detected).or_else(|| {
+        // A tail has no dots, so it only matches an entry without any.
+        let (_, tail) = detected.rsplit_once('.')?;
+        (!tail.is_empty()).then(|| find(tail)).flatten()
+    })
+}
+
+/// The paste key for `app`: its own in `overrides`, or `default`.
 pub fn paste_with_for_app(
     overrides: &[PasteApp],
     app: Option<&str>,
     default: PasteWith,
 ) -> PasteWith {
-    let Some(detected) = app.map(normalize_app).filter(|name| !name.is_empty()) else {
-        return default;
-    };
-    if let Some(entry) = overrides
-        .iter()
-        .find(|entry| normalize_app(&entry.app) == detected)
-    {
-        return entry.with;
-    }
-    if let Some((_, tail)) = detected.rsplit_once('.')
-        && !tail.is_empty()
-        && let Some(entry) = overrides.iter().find(|entry| {
-            let key = normalize_app(&entry.app);
-            !key.contains('.') && key == tail
-        })
-    {
-        return entry.with;
-    }
-    default
+    app_entry(overrides, app, |entry| &entry.app).map_or(default, |entry| entry.with)
 }
 
 /// The default Ollama address for a platform: localhost on desktop, none on
@@ -973,7 +988,13 @@ pub fn shortcut(held: Held, key: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use monday_core::cleanup::{Style, Styling, Task};
+    use monday_core::dictation::{Recipe, Writer, Writing};
+    use monday_core::models::CleanupModel;
+    use monday_core::notes::Thinking;
+
     use super::*;
+    use crate::modes::{AppMode, LanguageModel, Runner, Way};
 
     #[test]
     fn missing_and_damaged_files_give_defaults() {
@@ -991,17 +1012,63 @@ mod tests {
 
     #[test]
     fn an_unknown_model_runs_the_default_but_is_kept() {
-        let settings: Settings = serde_json::from_str(
-            r#"{"speech_model": "whisper-9", "cleanup_model": "s9", "cleanup_style": {"styling": "pirate"}}"#,
-        )
-        .unwrap();
-        assert_eq!(settings.cleanup_style, Style::default());
+        let settings: Settings = serde_json::from_str(r#"{"speech_model": "whisper-9"}"#).unwrap();
         assert_eq!(settings.speech_model(), SpeechModel::ParakeetUltra);
         assert_eq!(settings.speech_model, "whisper-9");
-        assert_eq!(settings.cleanup_model(), CleanupModel::S1Mini);
-        assert_eq!(settings.cleanup_model, "s9");
         let chosen: Settings = serde_json::from_str(r#"{"speech_model": "parakeet-v2"}"#).unwrap();
         assert_eq!(chosen.speech_model(), SpeechModel::ParakeetV2);
+    }
+
+    #[test]
+    fn a_file_from_before_modes_dictates_as_it_did() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        let load = |text: &str| {
+            fs::write(&file, text).unwrap();
+            let (settings, problem) = Settings::load(&file);
+            assert_eq!(problem, None);
+            settings
+        };
+        let recipe = |settings: &Settings| settings.recipe(settings.modes.of_app(None));
+        let settings = load(
+            r#"{"cleanup": true, "cleanup_model": "qwen2b", "cleanup_style": {"styling": "casual"}}"#,
+        );
+        let style = Style {
+            styling: Styling::Casual,
+            ..Style::default()
+        };
+        assert_eq!(
+            recipe(&settings),
+            Recipe {
+                speech: SpeechModel::default(),
+                writing: Some(Writing {
+                    task: Task::Tidy(style),
+                    writer: Writer::Device(CleanupModel::Qwen2b),
+                }),
+            }
+        );
+        settings.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).0, settings, "read once");
+
+        // Off, the words stay as heard, and the style waits.
+        let off = load(r#"{"cleanup": false, "cleanup_style": {"styling": "casual"}}"#);
+        assert_eq!(recipe(&off), Recipe::exact(SpeechModel::default()));
+        assert_eq!(off.modes.everyday.style, style);
+        let unknown = load(r#"{"cleanup": true, "cleanup_style": {"styling": "pirate"}}"#);
+        assert_eq!(unknown.modes.everyday.style, Style::default());
+    }
+
+    #[test]
+    fn a_mode_from_a_later_version_still_loads() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"modes": {"others": [{"id": 4, "name": "Verse", "way": "rhyme",
+                "language": {"runsOn": "mainframe", "model": "s9", "thinking": "deep"}}]}}"#,
+        )
+        .unwrap();
+        let verse = settings.modes.get(4);
+        assert_eq!(verse.name, "Verse");
+        assert_eq!(verse.way, Way::Exact);
+        assert_eq!(verse.language.model, "s9", "kept as text");
     }
 
     #[test]
@@ -1044,6 +1111,7 @@ mod tests {
             dictate_hotkey: "Ctrl+Super+D".to_owned(),
             paste_last_hotkey: "Ctrl+Super+L".to_owned(),
             command_hotkey: "Ctrl+Super+E".to_owned(),
+            change_mode_hotkey: "Ctrl+Super+S".to_owned(),
             theme: ThemeMode::Light,
             gpu: true,
             export_folder: Some(PathBuf::from("Notes/Meetings")),
@@ -1087,11 +1155,26 @@ mod tests {
             overlay_at: OverlayAt::Top,
             unload_speech_model: Some(5),
             speech_model: "orukeet".to_owned(),
-            cleanup: true,
-            cleanup_model: "qwen2b".to_owned(),
-            cleanup_style: Style {
-                styling: Styling::Casual,
-                ..Style::default()
+            modes: Modes {
+                others: vec![DictationMode {
+                    id: 3,
+                    name: "Chat".into(),
+                    way: Way::Instructions,
+                    instructions: "Write one to-do.".into(),
+                    voice: Some("orukeet".into()),
+                    language: LanguageModel {
+                        runs_on: Runner::Codex,
+                        model: "gpt-6-luna".into(),
+                        thinking: Some(Thinking::Low),
+                    },
+                    ..DictationMode::default()
+                }],
+                apps: vec![AppMode {
+                    app: "Slack.exe".into(),
+                    mode: 3,
+                }],
+                keep_picked: true,
+                ..Modes::default()
             },
             record_dictation_in_meeting: true,
             setup_completed: true,

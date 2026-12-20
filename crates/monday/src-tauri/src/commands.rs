@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use monday_core::Command;
 use monday_core::meeting::{MeetingId, MomentId, SegmentId, Span, SpeakerId};
+use monday_core::notes::harness::{self, Harness};
 use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
 use monday_core::search::Query;
 use monday_core::transcript::{Format, Loaded};
@@ -19,11 +20,14 @@ use monday_core::word_list::{NewRule, RuleId};
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
+use crate::dictation::Dictation;
 use crate::library::Selection;
+use crate::modes::Runner;
 use crate::shell::Shell;
 use crate::views::{
-    Detail, Devices, ExportFormat, Found, HeardPreview, HeldKeys, OverlayView, Overview, Pack,
-    People, PersonMeetingView, Placeholder, Redo, SettingChange, ShortcutName, TemplateText, WordKind, WordRule,
+    Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, OverlayView,
+    Overview, Pack, People, PersonMeetingView, Placeholder, Redo, SettingChange, ShortcutName,
+    TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.
@@ -377,7 +381,9 @@ pub fn cancel_model_download(shell: State<'_, Shell>) {
 /// The window asks the user first.
 #[tauri::command(async)]
 pub fn delete_models(shell: State<'_, Shell>, pack: Pack) {
-    shell.send(Command::DeleteModels(pack.into()));
+    if let Some(command) = shell.change(|state| state.delete_models(pack.into())) {
+        shell.send(command);
+    }
 }
 
 /// Asks for an audio file and imports it.
@@ -588,6 +594,28 @@ pub fn ollama_models(shell: State<'_, Shell>) -> Answer<Vec<String>> {
         return Err("Enter an Ollama server address first.".into());
     };
     monday_core::notes::ollama::models(&url).map_err(text)
+}
+
+/// The commands that can write for a mode: whether each is ready, and its
+/// models. Looks at them all at once, which takes a few seconds.
+#[tauri::command(async)]
+pub fn harnesses() -> Vec<HarnessView> {
+    std::thread::scope(|scope| {
+        Harness::ALL
+            .map(|harness| scope.spawn(move || harness::check(harness)))
+            .into_iter()
+            .filter_map(|check| check.join().ok())
+            .map(HarnessView::from)
+            .collect()
+    })
+}
+
+/// Opens the sign-in of the command behind `runner`. Does not wait for it.
+#[tauri::command(async)]
+pub fn sign_in(runner: Runner) -> Answer<()> {
+    let harness = runner.harness().ok_or("There is nothing to sign in to.")?;
+    harness::sign_in(harness)
+        .map_err(|error| format!("Could not start {}: {error}", harness.program()))
 }
 
 /// Why the graphics card cannot be used. The first call tries it, and the
@@ -836,8 +864,28 @@ pub fn clear_dictations(shell: State<'_, Shell>) {
     shell.clear_dictations();
 }
 
-/// Lists applications with open windows, to suggest for per-app paste
-/// overrides.
+/// Uses a mode for the dictation under way, from the overlay's list.
+#[tauri::command(async)]
+pub fn pick_mode(shell: State<'_, Shell>, mode: u32) {
+    shell.choose_mode(|dictation, modes| dictation.pick_mode(mode, modes));
+}
+
+/// Opens the overlay's list of modes, or closes it.
+#[tauri::command(async)]
+pub fn list_modes(shell: State<'_, Shell>) {
+    shell.choose_mode(Dictation::list_modes);
+}
+
+/// Writes a recent dictation again in another mode, and copies it.
+#[tauri::command(async)]
+pub fn write_again(shell: State<'_, Shell>, dictation: u32, mode: u32) {
+    if let Some(command) = shell.change(|state| state.write_again(dictation, mode)) {
+        shell.send(command);
+    }
+}
+
+/// Lists applications with open windows, to suggest for modes and per-app
+/// paste overrides.
 #[tauri::command(async)]
 pub fn open_apps() -> Vec<String> {
     crate::paste::open_apps()

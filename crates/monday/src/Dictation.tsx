@@ -1,10 +1,11 @@
 import { Check, Copy, Lock, Mic, Settings as SettingsIcon, TriangleExclamationPoint, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { api } from "./api";
-import type { Dictated, LiveDictation, Overview, Pasted } from "./bindings";
+import type { Dictated, LiveDictation, ModeInfo, Overview, Pasted } from "./bindings";
+import { ModesArea } from "./Modes";
 import type { NoteBoxHandle } from "./NoteEditor";
 import { DrawerFoot, SideHead, SwipeHint, useShell } from "./shell";
-import { keyLabel } from "./text";
+import { appName, keyLabel, sentTo } from "./text";
 
 type Run = (request: Promise<unknown>) => void;
 
@@ -81,7 +82,7 @@ export function DictationStrip({ live, run }: { live: LiveDictation; run: Run })
 
 /**
  * Dictation: the recent ones in the sidebar, so one whose paste failed can
- * still be copied, and a box to practise in.
+ * still be copied, the modes, and a box to practise in.
  */
 export function DictationArea({ overview, run, bar }: {
   overview: Overview;
@@ -94,6 +95,10 @@ export function DictationArea({ overview, run, bar }: {
   const hasKey = settings.shortcuts !== "external" && settings.dictate.keys !== "";
   const dictateKeys = keyLabel(settings.dictate.keys);
   const practice = useRef<HTMLTextAreaElement>(null);
+  const { modes } = settings.dictation;
+  // Only one is written again at a time, and not while the person talks.
+  const busy = overview.dictating !== null || dictations.some(({ again }) => again?.kind === "writing");
+  const away = modes.filter(({ to }) => to !== "thisDevice");
 
   return (
     <>
@@ -104,7 +109,9 @@ export function DictationArea({ overview, run, bar }: {
             <p className="no-results">Nothing yet. Your last 10 dictations appear here, so you can copy one again.</p>
           ) : (
             <ul className="recent">
-              {dictations.map((dictated) => <RecentDictation key={dictated.id} dictated={dictated} />)}
+              {dictations.map((dictated) => (
+                <RecentDictation key={dictated.id} dictated={dictated} modes={modes} busy={busy} run={run} />
+              ))}
             </ul>
           )}
         </div>
@@ -122,6 +129,7 @@ export function DictationArea({ overview, run, bar }: {
         <div className="note-scroll">
         <SwipeHint text="Swipe right for recent dictations." />
         <div className="note-doc">
+        <ModesArea overview={overview} run={run} home={(modesList) => <>
         <div className="doc-head">
           <h1>Dictation</h1>
           <button type="button" className="btn ghost" onClick={() => openSettings("dictation")}>
@@ -131,6 +139,8 @@ export function DictationArea({ overview, run, bar }: {
         <p className="lead">{hasKey
           ? <>Hold <kbd>{dictateKeys}</kbd> in any app and talk. Monday types what you say.</>
           : "Set a Dictate shortcut to talk instead of typing, in any app."}</p>
+
+        {modesList}
 
         <div className="try">
           <div className="try-head">
@@ -159,8 +169,13 @@ export function DictationArea({ overview, run, bar }: {
         </section>
         <p className="privacy">
           <Lock size={13} aria-hidden="true" />
-          <span>Monday turns your speech into text on this device.</span>
+          <span>
+            Monday turns your speech into text on this device.{" "}
+            {away.length === 0 ? "The text stays here too."
+              : `Then these modes send the text away to be written: ${away.map(({ mode, to }) => `${mode.name} (${sentTo(to).replace("Sent to ", "to ")})`).join(", ")}.`}
+          </span>
         </p>
+        </>} />
         </div>
         </div>
       </main>
@@ -168,7 +183,13 @@ export function DictationArea({ overview, run, bar }: {
   );
 }
 
-function RecentDictation({ dictated }: { dictated: Dictated }) {
+function RecentDictation({ dictated, modes, busy, run }: {
+  dictated: Dictated;
+  modes: readonly ModeInfo[];
+  /** Nothing can be written again just now. */
+  busy: boolean;
+  run: Run;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -177,10 +198,21 @@ function RecentDictation({ dictated }: { dictated: Dictated }) {
   }, [copied]);
   const time = new Date(dictated.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const why = notPasted(dictated.pasted);
+  const { again, unwritten } = dictated;
+  // Chosen first and sent with the button: moving through the choices with
+  // the arrow keys must not send anything.
+  const [chosen, setChosen] = useState<number>();
+  const target = modes.find(({ mode }) => mode.id === chosen);
+  const awayTo = (to: ModeInfo["to"]) => to === "thisDevice" ? "" : ` · ${sentTo(to)}`;
+  const nameOf = (id: number | null) => modes.find(({ mode }) => mode.id === id)?.mode.name;
+  const place = [dictated.app !== null && appName(dictated.app), nameOf(dictated.mode)].filter(Boolean).join(" · ");
 
   return (
     <li>
-      <time dateTime={new Date(dictated.at).toISOString()}>{time}</time>
+      <div className="recent-when">
+        <time dateTime={new Date(dictated.at).toISOString()}>{time}</time>
+        {place && <span>{place}</span>}
+      </div>
       <div>
         <p>{dictated.text}</p>
         {dictated.pasted === null && <div className="meta"><span>Pasting…</span></div>}
@@ -191,6 +223,34 @@ function RecentDictation({ dictated }: { dictated: Dictated }) {
           <div className="meta">
             <span className="badge fail"><TriangleExclamationPoint size={12} aria-hidden="true" /> Not pasted</span>
             <span>{why}</span>
+          </div>
+        )}
+        {unwritten !== null && (
+          <div className="meta">
+            <span className="badge fail"><TriangleExclamationPoint size={12} aria-hidden="true" /> As you said it</span>
+            <span>The language model did not write it: {unwritten}</span>
+          </div>
+        )}
+        {dictated.heard !== null && (
+          <div className="meta">
+            <select aria-label={`Write the dictation from ${time} again as`} value={target?.mode.id ?? ""} disabled={busy}
+              onChange={({ currentTarget }) => setChosen(Number(currentTarget.value))}>
+              <option value="" disabled>Write again as…</option>
+              {modes.map(({ mode, to }) => <option key={mode.id} value={mode.id}>{mode.name}{awayTo(to)}</option>)}
+            </select>
+            {target && (
+              <button type="button" className="btn" disabled={busy} onClick={() => {
+                setChosen(undefined);
+                run(api.writeAgain(dictated.id, target.mode.id));
+              }}>Write</button>
+            )}
+            <span role="status">
+              {again?.kind === "writing" ? `Writing as ${nameOf(again.mode) ?? "a deleted mode"}…`
+                : again?.kind === "copied" ? "Copied. Paste it where you want it."
+                : again?.kind === "notCopied" ? "Written, but Monday couldn’t use the clipboard. Press Copy to try again."
+                : again?.kind === "failed" ? `It did not work: ${again.why}`
+                : ""}
+            </span>
           </div>
         )}
       </div>

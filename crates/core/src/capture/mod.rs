@@ -22,11 +22,6 @@ use crate::meeting::Source;
 /// them. One WASAPI buffer is about 10 ms, so this is about 5 s (S2).
 pub const QUEUE: usize = 512;
 
-/// The same for dictation, about a minute. Dictation transcribes on the
-/// thread that takes the buffers, and a large speech model can need longer
-/// than [`QUEUE`] for one chunk. Audio dropped then would be words lost.
-pub const DICTATION_QUEUE: usize = QUEUE * 12;
-
 /// A block of device-rate samples from one track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Buffer {

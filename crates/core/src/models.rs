@@ -565,6 +565,12 @@ impl CleanupModel {
         self.spec().name
     }
 
+    /// Whether it can follow a user's own instructions. The small models
+    /// were trained only to tidy.
+    pub fn follows_instructions(self) -> bool {
+        self.spec().prompt == CleanupPrompt::Instructions
+    }
+
     pub fn file(self) -> ModelFile {
         self.spec().file
     }

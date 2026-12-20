@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dictation modes prototype</title>
+<style>
+/* Monday's tokens, copied from crates/monday/src/styles/tokens.css and overlay.css. */
+:root {
+  --bg2:#fff; --side:#f6f6f6; --rib:#f2f2f2; --sunk:#eaeaea; --t:#282828; --t2:#666; --ln:#e3e3e3; --ctl:#909090;
+  --ac:#6842c7; --acs:#eee9fc; --btnp:#7149cb; --btnh:#8158dc; --desk:#c9ced8; --bar:#e9ebf0;
+  --sans:"Inter Variable",Inter,"Segoe UI",system-ui,sans-serif;
+  --pill:#22202b; --pill-ink:#faf9ff; --pill-ink-2:#bdb8c9; --pill-line:#514b62; --pill-busy:#c3abff; --pill-busy-bg:#3a3350;
+  --pill-rec:#ff999e; --pill-rec-bg:#512e3b; --pill-ok:#80e3c2; --pill-ok-bg:#233c37;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg2:#1e1e1e; --side:#262626; --rib:#292929; --sunk:#333; --t:#e0e0e0; --t2:#aaa; --ln:#373737; --ctl:#777;
+    --ac:#b6a0ff; --acs:#383246; --desk:#3b4150; --bar:#2b2e37; color-scheme:dark; }
+}
+* { box-sizing:border-box; }
+body { margin:0; font:14px/1.5 var(--sans); }
+h1,h2,h3,p,ul { margin:0; padding:0; }
+ul { list-style:none; }
+button,input,select,textarea { font:inherit; color:inherit; }
+button { cursor:pointer; }
+[hidden] { display:none !important; }
+:focus-visible { outline:2px solid var(--ac); outline-offset:2px; }
+kbd { font:500 11.5px/1.4 var(--sans); color:var(--t2); padding:1px 5px; border:1px solid var(--ln); border-radius:4px; background:var(--sunk); white-space:nowrap; }
+svg { flex:none; }
+.sp { flex:1; }
+
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:34px; padding:0 12px; border-radius:6px; border:1px solid var(--ln); background:var(--side); font-weight:500; color:var(--t); white-space:nowrap; }
+.btn:hover { background:var(--sunk); }
+.btn.ghost { background:none; border-color:transparent; color:var(--t2); }
+.btn.primary { background:var(--btnp); border-color:transparent; color:#fff; }
+.btn.primary:hover { background:var(--btnh); }
+.btn.primary kbd { background:none; color:#fff; border-color:rgba(255,255,255,.45); }
+.btn.sm { height:28px; padding:0 9px; font-size:12.5px; }
+.seg { display:inline-flex; flex-wrap:wrap; padding:3px; gap:2px; border-radius:9px; background:var(--sunk); border:1px solid var(--ln); }
+.seg button { padding:5px 11px; border-radius:7px; border:1px solid transparent; background:none; font-size:13px; font-weight:520; color:var(--t2); }
+.seg button[aria-pressed=true] { background:var(--bg2); color:var(--ac); border-color:var(--ac); font-weight:620; }
+
+/* The frame around the prototype. Not part of the product. */
+.proto { display:flex; align-items:center; gap:10px 14px; flex-wrap:wrap; margin-bottom:12px; }
+.proto small { color:var(--muted-foreground,var(--t2)); }
+.variant { margin:12px 0 0; min-height:42px; font-size:13.5px; max-width:68ch; color:var(--foreground,var(--t)); }
+
+/* ---------- the pretend desktop ---------- */
+.desktop { position:relative; height:500px; border-radius:10px; overflow:hidden; background:var(--desk); color:var(--t); }
+.win { position:absolute; inset:20px 24px 128px; display:flex; flex-direction:column; border-radius:9px; overflow:hidden; background:var(--bg2); border:1px solid var(--ln); box-shadow:0 8px 28px rgba(0,0,0,.2); }
+.win-bar { display:flex; align-items:center; height:34px; padding:0 14px; background:var(--side); border-bottom:1px solid var(--ln); font-size:13px; color:var(--t2); }
+.win-body { flex:1; min-height:0; padding:16px 18px; display:flex; flex-direction:column; gap:10px; overflow:auto; }
+.msg b { font-size:13px; } .msg p { font-size:14px; }
+.fieldrow { display:flex; gap:10px; padding-bottom:8px; border-bottom:1px solid var(--ln); font-size:13.5px; }
+.fieldrow span { color:var(--t2); width:52px; }
+.target { white-space:pre-wrap; flex:1; min-height:84px; padding:10px 12px; font-size:14.5px; line-height:1.55; overflow-wrap:anywhere; }
+.slack .target { border:1px solid var(--ctl); border-radius:8px; margin-top:auto; flex:none; }
+.notepad .target { font-family:Consolas,ui-monospace,monospace; }
+.caret { display:inline-block; width:1.5px; height:1.15em; vertical-align:-.2em; background:var(--t); animation:blink 1.1s steps(1) infinite; }
+.fresh { background:var(--acs); border-radius:3px; animation:settle 1.8s forwards; }
+.taskbar { position:absolute; inset:auto 0 0; height:46px; display:flex; justify-content:center; align-items:center; gap:6px; background:var(--bar); border-top:1px solid var(--ln); }
+.taskbar button { height:34px; padding:0 13px; border:0; border-radius:6px; background:none; font-size:13px; border-bottom:2px solid transparent; }
+.taskbar button:hover { background:var(--sunk); }
+.taskbar button[aria-pressed=true] { background:var(--bg2); border-bottom-color:var(--ac); font-weight:600; }
+@keyframes blink { 50% { opacity:0; } }
+@keyframes settle { to { background:transparent; } }
+
+/* ---------- the overlay pill ---------- */
+.overlay { position:absolute; inset:auto 8px 58px; display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none; }
+.overlay > * { pointer-events:auto; }
+.pill,.modelist { background:var(--pill); color:var(--pill-ink); border:1px solid var(--pill-line); box-shadow:0 8px 24px rgba(0,0,0,.35); }
+.pill { display:inline-flex; flex-direction:column; border-radius:30px; font-weight:600; max-width:100%; }
+.enter { animation:rise .16s ease-out; }
+.pill-row { display:flex; align-items:center; gap:10px; min-height:54px; padding:8px 12px 8px 9px; white-space:nowrap; }
+.pill.done .pill-row { padding-right:20px; }
+.ico { position:relative; width:38px; height:38px; border-radius:50%; display:grid; place-items:center; flex:none; background:var(--pill-busy-bg); color:var(--pill-busy); }
+.ico.rec { background:var(--pill-rec-bg); color:var(--pill-rec); } .ico.ok { background:var(--pill-ok-bg); color:var(--pill-ok); }
+.live { width:10px; height:10px; border-radius:50%; background:var(--pill-rec); animation:pulse 1.6s infinite; }
+.busy { position:absolute; inset:0; border-radius:50%; border:2px solid transparent; border-top-color:currentColor; animation:spin .9s linear infinite; }
+.lbl { display:flex; flex-direction:column; line-height:1.25; }
+.lbl small { font-size:12.5px; font-weight:450; color:var(--pill-ink-2); }
+.bars { display:flex; align-items:center; gap:2px; height:20px; }
+.bars i { width:3px; height:3px; border-radius:2px; background:var(--pill-busy); transition:height 80ms linear; }
+.modechip { display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 10px; border-radius:15px; border:1px solid var(--pill-line); background:var(--pill-busy-bg); color:var(--pill-ink); font-weight:600; font-size:13px; max-width:150px; }
+.modechip span { overflow:hidden; text-overflow:ellipsis; }
+.modechip:hover { border-color:var(--pill-busy); }
+.modechip.bump { animation:bump .24s; }
+.xbtn { width:28px; height:28px; border:0; border-radius:50%; background:none; color:var(--pill-ink-2); display:grid; place-items:center; padding:0; }
+.xbtn:hover { background:rgba(255,255,255,.1); }
+.pill kbd,.modelist kbd { background:none; color:var(--pill-ink-2); border-color:var(--pill-line); }
+.modelist { width:270px; padding:6px; border-radius:14px; }
+.modelist button { display:flex; align-items:center; gap:8px; width:100%; min-height:36px; padding:4px 10px; border:0; border-radius:9px; background:none; color:var(--pill-ink); text-align:left; font-weight:550; }
+.modelist button:hover { background:rgba(255,255,255,.07); }
+.modelist button[aria-current=true] { background:var(--pill-busy-bg); }
+.modelist small { color:var(--pill-ink-2); font-weight:450; }
+.modelist p { padding:6px 10px 4px; font-size:12.5px; color:var(--pill-ink-2); border-top:1px solid var(--pill-line); margin-top:4px; }
+@keyframes rise { from { opacity:0; transform:translateY(8px); } }
+@keyframes bump { 40% { transform:scale(1.07); border-color:var(--pill-busy); } }
+@keyframes spin { to { transform:rotate(360deg); } }
+@keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(255,153,158,.55); } 70%,100% { box-shadow:0 0 0 8px rgba(255,153,158,0); } }
+
+.controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
+.controls .btn { user-select:none; touch-action:none; }
+.said { margin-top:12px; padding:12px 14px; border-radius:9px; background:var(--side); border:1px solid var(--ln); color:var(--t); min-height:76px; }
+.said b { display:block; font-size:12.5px; color:var(--t2); font-weight:600; }
+.said .todo { color:var(--t2); opacity:.55; }
+
+/* ---------- Monday's Dictation screen ---------- */
+.app { display:grid; grid-template-columns:48px minmax(0,1fr); min-height:820px; border:1px solid var(--ln); border-radius:10px; overflow:hidden; background:var(--bg2); color:var(--t); container:app / inline-size; }
+.plainapp { display:block; min-height:380px; }
+.ribbon { display:flex; flex-direction:column; align-items:center; gap:5px; padding:8px 4px 10px; background:var(--rib); border-right:1px solid var(--ln); color:var(--t2); }
+.ribbon span { width:36px; height:36px; display:grid; place-items:center; border-radius:6px; }
+.ribbon .on { background:var(--acs); color:var(--ac); }
+.cols { display:grid; grid-template-columns:minmax(0,1fr); min-height:0; }
+.recents { display:none; flex-direction:column; min-height:0; background:var(--side); border-right:1px solid var(--ln); }
+.recents h2 { font-size:15px; font-weight:600; padding:12px 16px; }
+.cols[data-pane=recents] .recents { display:flex; }
+.cols[data-pane=recents] .main { display:none; }
+@container app (min-width:900px) {
+  .cols { grid-template-columns:280px minmax(0,1fr); }
+  .cols .recents, .cols[data-pane=recents] .main { display:flex; }
+  .areas, [data-areas] { display:none; }
+}
+.main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.mainbar { flex:none; display:flex; align-items:center; gap:6px; min-height:44px; padding:0 10px; border-bottom:1px solid var(--ln); background:var(--bg2); }
+.scroll { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; }
+.doc { max-width:720px; margin:0 auto; padding:30px clamp(16px,4vw,44px) 44px; display:flex; flex-direction:column; gap:18px; }
+.doc h1 { font-size:30px; line-height:1.2; font-weight:600; letter-spacing:-.02em; }
+.doc h2 { font-size:19px; line-height:1.3; font-weight:600; }
+.lead { font-size:15.5px; line-height:1.6; color:var(--t2); }
+.head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.back { color:var(--ac) !important; }
+.modes { border-radius:12px; background:var(--side); overflow:hidden; }
+.modes li + li { border-top:1px solid var(--ln); }
+.modes button { display:flex; align-items:center; gap:14px; width:100%; padding:13px 16px; border:0; background:none; text-align:left; }
+.modes button:hover { background:var(--sunk); }
+.modes button > div { flex:1; min-width:0; }
+.modes strong { font-weight:600; display:block; }
+.modes small { color:var(--t2); font-size:13px; display:block; }
+.modes .where { flex:none; max-width:42%; text-align:right; font-size:13px; color:var(--t2); }
+.recent { overflow:auto; padding:0 8px; }
+.recent li { padding:11px 8px; border-top:1px solid var(--ln); display:grid; gap:5px; }
+.recent li:first-child { border:0; }
+.recent .meta { display:flex; justify-content:space-between; font-size:12.5px; color:var(--t2); gap:8px; }
+.recent p { font-size:14.5px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+.recent .acts { display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12.5px; color:var(--t2); }
+select,input[type=text],textarea { background:var(--bg2); border:1px solid var(--ctl); border-radius:6px; padding:0 10px; height:34px; max-width:100%; }
+.recent select { height:28px; font-size:12.5px; padding:0 4px; }
+textarea { height:auto; min-height:96px; width:100%; padding:10px 12px; line-height:1.55; resize:vertical; }
+.nameinput { width:100%; border:1px solid transparent !important; padding:0 !important; height:42px !important; font-size:30px; font-weight:600; letter-spacing:-.02em; background:none !important; }
+.fields { border-radius:12px; background:var(--side); }
+.field { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 18px; padding:13px 16px; }
+.field + .field { border-top:1px solid var(--ln); }
+.field > div:first-child { flex:1 1 220px; }
+.field strong { font-weight:600; display:block; } .field small { color:var(--t2); font-size:13px; display:block; }
+.toggle { position:relative; width:40px; height:24px; border-radius:12px; border:0; background:var(--ctl); padding:0; }
+.pickbtn { background:var(--bg2); border-color:var(--ctl); max-width:100%; }
+.picker { flex:1 1 100%; display:grid; grid-template-columns:150px minmax(0,1fr); border:1px solid var(--ctl); border-radius:9px; background:var(--bg2); overflow:hidden; min-height:270px; }
+.rail { padding:6px; background:var(--side); border-right:1px solid var(--ln); display:flex; flex-direction:column; gap:2px; }
+.rail button { border:0; background:none; border-radius:6px; padding:8px 10px; text-align:left; font-weight:500; }
+.rail button:hover,.mrow:hover:not(:disabled) { background:var(--sunk); }
+.rail button[aria-pressed=true] { background:var(--acs); color:var(--ac); font-weight:600; }
+.rail .off { color:var(--t2); } .field .rail small { font-size:12px; }
+.mlist { padding:8px; min-width:0; } .mlist input { width:100%; margin-bottom:6px; border-color:var(--ln); }
+.mrow { display:flex; align-items:center; gap:8px; width:100%; min-height:36px; padding:4px 10px; border:0; border-radius:6px; background:none; text-align:left; }
+.mrow span { flex:1; } .mrow[aria-pressed=true] { background:var(--acs); color:var(--ac); font-weight:600; } .mrow:disabled { opacity:.55; cursor:default; }
+.olderbtn { color:var(--t2); }
+.notready { padding:18px 14px; display:grid; gap:8px; justify-items:start; } .notready p { color:var(--t2); }
+.sdot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; border:1.5px solid var(--t2); } .sdot.ok { background:#3f9a68; border-color:#3f9a68; }
+.toggle:disabled { opacity:.45; cursor:default; }
+.toggle::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff; transition:transform .12s; }
+.toggle[aria-checked=true] { background:var(--btnp); } .toggle[aria-checked=true]::after { transform:translateX(16px); }
+.preview { border:1px solid var(--ln); border-radius:9px; display:grid; }
+.preview > div { padding:12px 16px; } .preview > div:first-child { background:var(--acs); border-radius:8px 8px 0 0; }
+.preview b { font-size:12.5px; color:var(--t2); font-weight:600; } .preview p { white-space:pre-wrap; line-height:1.6; }
+.apps { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.appchip { display:inline-flex; align-items:center; gap:4px; height:34px; padding:0 4px 0 12px; border:1px solid var(--ln); background:var(--side); border-radius:6px; font-weight:500; }
+.appchip button { border:0; background:none; width:26px; height:26px; display:grid; place-items:center; padding:0; color:var(--t2); border-radius:4px; }
+.moved { font-size:13px; color:var(--t2); }
+@media (max-width:560px) {
+  .picker { grid-template-columns:108px minmax(0,1fr); }
+  .desktop { height:540px; } .win { inset:10px 8px 142px; } .modes .where { display:none; }
+  .pill .esc,.pill .bars { display:none; }
+}
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
+</style>
+</head>
+<body>
+<div class="proto">
+  <div class="seg" id="scenes" role="group" aria-label="Scene">
+    <button data-scene="talk" aria-pressed="true">1. Talking</button>
+    <button data-scene="modes" aria-pressed="false">2. Setting up modes</button>
+    <button data-scene="settings" aria-pressed="false">3. Settings</button>
+  </div>
+  <small>Clickable mock. The speech and results are scripted.</small>
+</div>
+
+<section id="talk" aria-label="Talking">
+  <div class="desktop">
+    <div id="win"></div>
+    <div class="overlay" id="overlay" role="status"></div>
+    <div class="taskbar" id="taskbar" role="group" aria-label="App in front"></div>
+  </div>
+  <div class="controls">
+    <button class="btn primary" id="hold">Hold to talk <kbd>D</kbd></button>
+    <button class="btn" id="switch">Change mode <kbd>S</kbd></button>
+    <button class="btn" id="cancel">Cancel <kbd>Esc</kbd></button>
+    <span class="sp"></span>
+    <button class="btn" id="play">Play it for me</button>
+  </div>
+  <p class="variant">The app in front picks the mode. To change it, press Change mode while you talk. Press it again to move down the list.</p>
+  <div class="said"><b>What you say</b><span id="said"></span></div>
+</section>
+
+<section id="modes" aria-label="Setting up modes" hidden>
+  <div class="app">
+    <nav class="ribbon" aria-hidden="true" id="ribbon"></nav>
+    <div class="cols" id="cols" data-pane="main">
+      <aside class="recents"><div class="mainbar areas" data-areas></div><h2>Recent dictations</h2><ul class="recent" id="recent"></ul></aside>
+      <div class="main"><div class="mainbar" id="mainbar"></div><div class="scroll" id="scroll"><div class="doc" id="doc"></div></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="settings" aria-label="Settings" hidden>
+  <div class="app plainapp"><div class="doc">
+    <h1>Dictation</h1>
+    <h2>Modes</h2>
+    <div class="fields"><div class="field"><div><strong>Keep the mode I pick</strong><small>Off: a mode you pick while talking is used once. On: that app keeps it until you pick another, or Monday quits.</small></div><button class="toggle" role="switch" aria-checked="false" aria-label="Keep the mode I pick" id="keep"></button></div></div>
+    <p class="lead">Turn it on, then pick another mode twice in “1. Talking” to feel the difference.</p>
+    <h2>Language model providers</h2>
+    <div class="fields" id="providers"></div>
+    <p class="lead">Set up once here, then pick any of them in any mode. Monday uses your own sign-in and never holds a key.</p>
+  </div></div>
+</section>
+
+<script>
+(() => {
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const svg = (d, n = 18) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  x:'<path d="M18 6 6 18M6 6l12 12"/>', check:'<path d="M20 6 9 17l-5-5"/>', down:'<path d="m6 9 6 6 6-6"/>', right:'<path d="m9 18 6-6-6-6"/>', left:'<path d="m15 18-6-6 6-6"/>',
+  spark:'<path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"/>',
+  wave:'<path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/>', book:'<path d="M4 4h16v16H4zM8 4v16M12 8h5M12 12h5"/>',
+  users:'<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6"/>', cal:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/>', plus:'<path d="M12 5v14M5 12h14"/>',
+};
+
+/* ---------- the model: a mode is a name, one way of writing, and its apps ---------- */
+const RAW = "hey um sam can you uh send me the the budget by friday no wait thursday i'm gonna review it this weekend thanks";
+// Speech and device models as in crates/core/src/models.rs. Harness models, and which are older, as in T3 Code's model manifest.
+const VOICES = { ultra:["Parakeet Ultra","25 European languages. Fast."], cohere:["Cohere Transcribe 2","14 languages. The most accurate, but slower."], turbo:["Whisper Large v3 Turbo","99 languages."] };
+const RUNNERS = {
+  device:{ name:"On this device", note:"Your words stay on this device.", ready:true, status:"Ready", pick:"s1", models:[["s1","S1-mini"],["cleanup1","Spokenly Cleanup 1"],["qwen4b","Qwen 3.5 4B"]], older:[] },
+  ollama:{ name:"Ollama", note:"Your words stay on this device. Uses the Ollama server set in Meeting notes.", ready:true, status:"Connected", pick:"gemma", models:[["gemma","gemma (example)"],["qwen","qwen (example)"]], older:[] },
+  claude:{ name:"Claude", note:"Your words are sent to Anthropic, through your own Claude Code.", pill:"Sent to Anthropic", thinks:true, ready:true, status:"Ready · Claude Code 2.1.353", pick:"haiku-5.5", models:[["haiku-5.5","Claude Haiku 5.5"],["sonnet-5.5","Claude Sonnet 5.5"],["opus-5.5","Claude Opus 5.5"],["fable-5.2","Claude Fable 5.2"]], older:[["sonnet-5","Claude Sonnet 5"],["opus-5","Claude Opus 5"],["haiku-4.5","Claude Haiku 4.5"]] },
+  codex:{ name:"Codex", note:"Your words are sent to OpenAI, through your own Codex.", pill:"Sent to OpenAI", thinks:true, ready:true, status:"Ready · Codex 0.179.0", pick:"gpt-6-luna", models:[["gpt-6-luna","GPT-6 Luna"],["gpt-6.1-terra","GPT-6.1 Terra"],["gpt-6.2-sol","GPT-6.2 Sol"],["gpt-6.3-astra","GPT-6.3 Astra"]], older:[["gpt-6.2-astra","GPT-6.2 Astra"],["gpt-6.1-sol","GPT-6.1 Sol"],["gpt-6-sol","GPT-6 Sol"]] },
+  gemini:{ name:"Gemini", note:"Your words are sent to Google, through your own Antigravity.", pill:"Sent to Google", thinks:true, ready:false, status:"Not signed in · Antigravity 1.6.1", pick:"gemini-3.8-flash", models:[["gemini-3.8-flash","Gemini 3.8 Flash"],["gemini-4-argon","Gemini 4 Argon"],["gemini-4-carbon","Gemini 4 Carbon"]], older:[["gemini-3.7-flash","Gemini 3.7 Flash"],["gemini-3.1-pro","Gemini 3.1 Pro"]] },
+};
+const LEVELS = [["low","Low"],["medium","Medium"],["high","High"]];
+// What a small device model cannot do.
+const ownOk = ({ runs, model }) => runs !== "device" || model === "qwen4b";
+const plain = ({ runs, model }) => runs === "device" && model === "cleanup1";
+const S1 = { runs:"device", model:"s1" };
+const modelName = ({ runs, model }) => [...RUNNERS[runs].models, ...RUNNERS[runs].older].find(([k]) => k === model)[1];
+const langName = (l) => modelName(l) + (l.runs === "device" ? "" : ` (${RUNNERS[l.runs].name})`);
+const tidy = (styling, email = false, lists = true) => ({ way:"tidy", styling, email, lists });
+const TODO = "Turn what I say into one to-do. Start with who does it.";
+let modes = [
+  { id:1, name:"Everyday", writes:tidy("semi-formal"), voice:"ultra", lang:{ ...S1 }, apps:[], everyday:true },
+  { id:2, name:"Chat", writes:tidy("casual", false, false), voice:"ultra", lang:{ ...S1 }, apps:["Slack", "Discord"] },
+  { id:3, name:"Email", writes:tidy("semi-formal", true), voice:"ultra", lang:{ ...S1 }, apps:["Outlook"] },
+  { id:4, name:"To-do", writes:{ way:"own", text:TODO }, voice:"cohere", lang:{ runs:"codex", model:"gpt-6-luna", thinking:"low" }, apps:[] },
+];
+let nextId = 5;
+const STYLES = [["casual","Casual"],["semi-casual","Semi-casual"],["semi-formal","Semi-formal"],["formal","Formal"]];
+const everyday = () => modes.find((m) => m.everyday);
+const modeFor = (app) => modes.find((m) => m.apps.includes(app)) ?? everyday();
+// The setting, and the modes it kept, by app. Forgotten when Monday quits.
+let keepPicked = false, kept = {};
+const startMode = (app) => modes.find((m) => m.id === kept[app]) ?? modeFor(app);
+
+const BODY = {
+  "casual":["hey sam","can you send me the budget by thursday im gonna review it this weekend","thanks"],
+  "semi-casual":["Hey Sam","can you send me the budget by Thursday? I'm gonna review it this weekend.","Thanks"],
+  "semi-formal":["Hey Sam","can you send me the budget by Thursday? I'm going to review it this weekend.","Thanks"],
+  "formal":["Hey Sam","can you send me the budget by Thursday? I am going to review it this weekend.","Thanks"],
+};
+function write({ writes:w, lang }) {
+  if (w.way === "exact") return "Hey, um, Sam, can you, uh, send me the the budget by Friday? No, wait, Thursday. I'm gonna review it this weekend. Thanks.";
+  if (w.way === "own") return w.text === TODO ? "- [ ] Sam: send the budget by Thursday" : "(The model follows your instructions here.)";
+  const [hi, body, bye] = BODY[w.styling];
+  if (w.email && !plain(lang)) return `${hi},\n\n${w.styling === "casual" ? body : body[0].toUpperCase() + body.slice(1)}\n\n${bye}`;
+  return w.styling === "casual" ? `${hi} ${body} ${bye}` : `${hi}, ${body} ${bye}.`;
+}
+function describe({ writes:w }) {
+  if (w.way === "exact") return "Exact words";
+  if (w.way === "own") return "Your instructions";
+  return ["Tidied", STYLES.find(([k]) => k === w.styling)[1].toLowerCase(), w.email && "email layout", w.lists && "lists"].filter(Boolean).join(" · ");
+}
+
+const modelsOf = (m) => VOICES[m.voice][0] + (m.writes.way === "exact" ? "" : ` + ${langName(m.lang)}`);
+
+/* ---------- scene 1: talking ---------- */
+const APPS = {
+  Slack:(t) => `<div class="win slack"><div class="win-bar">Slack · #finance</div><div class="win-body"><div class="msg"><b>Sam</b><p>Morning! Anything you need from me this week?</p></div><div class="target">${t}</div></div></div>`,
+  Outlook:(t) => `<div class="win"><div class="win-bar">Outlook · New message</div><div class="win-body"><div class="fieldrow"><span>To</span>Sam Okafor</div><div class="fieldrow"><span>Subject</span>Budget</div><div class="target">${t}</div></div></div>`,
+  Notepad:(t) => `<div class="win notepad"><div class="win-bar">Notepad · Untitled</div><div class="win-body"><div class="target">${t}</div></div></div>`,
+};
+let app = "Slack", phase = "idle", mode = null, listOpen = false, typed = "", said = 0, pressedAt = 0, handsFree = false, loaded = "ultra", loading = false;
+let timers = [], run = 0;
+const recents = [];
+const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+const stopTimers = () => { timers.forEach(clearTimeout); timers = []; clearInterval(speech); };
+let speech;
+
+function drawDesktop() {
+  $("#win").innerHTML = APPS[app](`${typed ? `<span class="fresh">${esc(typed)}</span>` : ""}<i class="caret"></i>`);
+  $("#taskbar").innerHTML = Object.keys(APPS).map((a) => `<button data-app="${a}" aria-pressed="${a === app}">${a}</button>`).join("");
+}
+function drawSaid() {
+  const words = RAW.split(" ");
+  $("#said").innerHTML = `${esc(words.slice(0, said).join(" "))} <span class="todo">${esc(words.slice(said).join(" "))}</span>`;
+}
+const why = () => kept[app] === mode.id ? `Kept for ${app}` : mode === modeFor(app) ? (mode.everyday ? "Used everywhere else" : `Picked for ${app}`) : keepPicked ? `Stays for ${app}` : "Just this time";
+function drawPill(bump) {
+  const o = $("#overlay");
+  const x = `<kbd class="esc">Esc</kbd><button class="xbtn" data-cancel aria-label="Stop and paste nothing">${svg(I.x, 15)}</button>`;
+  const row = (ico, cls, label, hint, end = "") => `<div class="pill-row"><span class="ico ${cls}">${ico}</span><span class="lbl">${label}${hint ? `<small>${hint}</small>` : ""}</span>${end}</div>`;
+  const busy = '<i class="busy"></i>';
+  let html = "";
+  if (phase === "listening") {
+    const finish = handsFree ? "Tap again to finish" : "Let go to paste";
+    const bars = `<span class="bars" aria-hidden="true">${"<i></i>".repeat(7)}</span>`;
+    const chip = `<button class="modechip ${bump ? "bump" : ""}" data-list title="${why()}"><span>${esc(mode.name)}</span>${svg(I.down, 13)}</button>`;
+    if (listOpen) html += `<div class="modelist">${modes.map((m) => `<button data-pick="${m.id}" aria-current="${m === mode}">${esc(m.name)}<span class="sp"></span><small>${m === mode ? why() : esc(m.apps.join(", "))}</small></button>`).join("")}<p><kbd>S</kbd> for the next one. Keep talking.</p></div>`;
+    html += `<div class="pill">${row('<i class="live"></i>', "rec", loading ? "Listening · loading the model" : "Listening", loading ? `Keep talking. ${finish}.` : finish, bars + chip + x)}</div>`;
+  }
+  if (phase === "waiting") html = `<div class="pill">${row(svg(I.wave, 16) + busy, "", `Loading ${VOICES[mode.voice][0]}…`, "Then it writes down what you said", x)}</div>`;
+  if (phase === "writing") html = `<div class="pill">${row(svg(I.wave, 16) + busy, "", "Writing it down…", "", x)}</div>`;
+  if (phase === "tidying") {
+    const w = mode.writes;
+    html = `<div class="pill">${row(svg(I.spark, 16) + busy, "", `${w.way === "own" ? "Writing" : "Tidying up"} as ${esc(mode.name)}…`, RUNNERS[mode.lang.runs].pill ?? "", x)}</div>`;
+  }
+  if (phase === "pasted") html = `<div class="pill done">${row(svg(I.check, 17), "ok", `Paste sent · ${typed.split(/\s+/).filter(Boolean).length} words`, esc(mode.name))}</div>`;
+  if (phase === "cancelled") html = `<div class="pill done">${row(svg(I.x, 16), "", "Stopped · nothing pasted")}</div>`;
+  // Only what just appeared slides in, so changing mode does not flicker.
+  const had = { pill:o.querySelector(".pill"), modelist:o.querySelector(".modelist") };
+  o.innerHTML = html;
+  for (const part in had) if (!had[part]) o.querySelector(`.${part}`)?.classList.add("enter");
+  $("#hold").firstChild.textContent = phase === "listening" && handsFree ? "Finish " : "Hold to talk ";
+}
+function start() {
+  if (!["idle", "pasted", "cancelled"].includes(phase)) return;
+  stopTimers();
+  mode = startMode(app); phase = "listening"; listOpen = false; handsFree = false; said = 0; typed = "";
+  speech = setInterval(() => {
+    if (said < RAW.split(" ").length) said++;
+    drawSaid();
+    document.querySelectorAll(".bars i").forEach((b) => { b.style.height = `${3 + Math.random() * 15}px`; });
+  }, 190);
+  drawDesktop(); load(); drawPill(); drawSaid();
+}
+/** Gets the mode's voice model ready. What is said meanwhile is kept. */
+function load() {
+  const want = mode.voice;
+  clearTimeout(load.timer);
+  loading = loaded !== want;
+  if (loading) load.timer = setTimeout(() => { loaded = want; loading = false; if (phase === "listening") drawPill(); else if (phase === "waiting") send(); }, 1500);
+}
+function finish() {
+  if (phase !== "listening") return;
+  clearInterval(speech); said = RAW.split(" ").length; drawSaid(); listOpen = false;
+  send();
+}
+function send() {
+  if (loading) { phase = "waiting"; return drawPill(); }
+  phase = "writing"; drawPill();
+  later(() => { if (mode.writes.way !== "exact") { phase = "tidying"; drawPill(); later(paste, mode.lang.runs === "device" ? 650 : 1800); } else paste(); }, 450);
+}
+function paste() {
+  if (keepPicked) { if (mode === modeFor(app)) delete kept[app]; else kept[app] = mode.id; }
+  typed = write(mode); phase = "pasted"; drawDesktop(); drawPill();
+  recents.unshift({ text:typed, mode:mode.name, app, time:new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" }) });
+  recents.length = Math.min(recents.length, 10);
+  later(() => { phase = "idle"; drawPill(); }, 5000);
+}
+function cancel() {
+  if (["idle", "pasted", "cancelled"].includes(phase)) return;
+  stopTimers(); clearTimeout(load.timer); phase = "cancelled"; listOpen = false; drawPill();
+  later(() => { phase = "idle"; drawPill(); }, 2000);
+}
+function pick(id) {
+  mode = modes.find((m) => m.id === id) ?? mode;
+  listOpen = false; load(); drawPill(true);
+}
+function change() {
+  if (phase !== "listening") return;
+  if (!listOpen) { listOpen = true; return drawPill(); }
+  mode = modes[(modes.indexOf(mode) + 1) % modes.length]; load(); drawPill(true);
+}
+function down() {
+  stopDemo();
+  if (phase === "listening") return finish();
+  start(); pressedAt = performance.now();
+}
+function up() {
+  if (phase !== "listening" || handsFree || !pressedAt) return;
+  if (performance.now() - pressedAt < 300) { handsFree = true; drawPill(); } else finish();
+  pressedAt = 0;
+}
+
+const front = (a) => { stopTimers(); clearTimeout(load.timer); app = a; phase = "idle"; typed = ""; said = 0; listOpen = false; drawDesktop(); drawPill(); drawSaid(); };
+let demo = [];
+const stopDemo = () => { demo.forEach(clearTimeout); demo = []; };
+function play() {
+  stopDemo(); front("Slack");
+  let at = 500;
+  const then = (fn, ms) => { demo.push(setTimeout(fn, at)); at += ms; };
+  then(start, 2600); then(finish, 3700);
+  then(() => front("Outlook"), 900); then(start, 2600); then(finish, 3700);
+  then(() => front("Notepad"), 900); then(start, 1300);
+  then(change, 900); then(change, 420); then(change, 420); then(change, 1000);
+  then(finish, 100);
+}
+
+const hold = $("#hold");
+hold.addEventListener("pointerdown", (e) => { if (e.button === 0) { hold.setPointerCapture(e.pointerId); down(); } });
+hold.addEventListener("pointerup", up);
+hold.addEventListener("pointercancel", up);
+hold.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); down(); } });
+hold.addEventListener("keyup", (e) => { if (e.key === "Enter" || e.key === " ") up(); });
+$("#switch").addEventListener("click", () => { stopDemo(); change(); });
+$("#cancel").addEventListener("click", () => { stopDemo(); cancel(); });
+$("#play").addEventListener("click", play);
+$("#taskbar").addEventListener("click", (e) => { const a = e.target.dataset.app; if (a) { stopDemo(); front(a); } });
+$("#overlay").addEventListener("click", (e) => {
+  stopDemo();
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.pick) pick(Number(b.dataset.pick));
+  else if ("list" in b.dataset) { listOpen = !listOpen; drawPill(); }
+  else cancel();
+});
+addEventListener("keydown", (e) => {
+  if ($("#talk").hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "d") down();
+  if (k === "s") { stopDemo(); change(); }
+  if (k === "escape") { stopDemo(); cancel(); }
+});
+addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "d") up(); });
+
+/* ---------- scene 2: setting up modes ---------- */
+let screen = { at:"home" }, moved = "", modelNote = "", picker = null;
+$("#ribbon").innerHTML = `<span>${svg(I.book)}</span><span class="on">${svg(I.wave)}</span><span>${svg(I.users)}</span><span>${svg(I.cal)}</span>`;
+const areas = () => `<div class="seg areas">${[["recents","Recent"],["main","Dictation"]].map(([p, l]) => `<button data-pane="${p}" aria-pressed="${$("#cols").dataset.pane === p}">${l}</button>`).join("")}</div>`;
+const STARTERS = [
+  ["Chat", "Relaxed and lowercase, for quick messages.", () => tidy("casual", false, false)],
+  ["Email", "A greeting and a sign-off on lines of their own.", () => tidy("semi-formal", true)],
+  ["Exact words", "Every word as you said it, “um” included.", () => ({ way:"exact" })],
+  ["My own instructions", "Tell a model how to write it.", () => ({ way:"own", text:"" })],
+];
+function go(to) { screen = to; moved = modelNote = ""; picker = null; drawModes(); $("#scroll").scrollTop = 0; }
+function drawRecents() {
+  $("#recent").innerHTML = recents.length ? recents.map((r, i) => `<li><div class="meta"><span>${r.time} · ${r.app}</span><span>${esc(r.mode)}</span></div><p>${esc(r.text)}</p><div class="acts"><button class="btn sm" data-copy>Copy</button><select data-redo="${i}" aria-label="Write again as"><option value="">Write again as…</option>${modes.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select>${r.redone ? "<span>Copied</span>" : ""}</div></li>`).join("") : `<li><p>Nothing yet. Go to “1. Talking” and dictate something first.</p></li>`;
+}
+function drawModes() {
+  document.querySelector("[data-areas]").innerHTML = areas();
+  drawRecents();
+  const back = `<button class="btn ghost sm back" data-go="home">${svg(I.left, 15)} Dictation</button>`;
+  if (screen.at === "home") {
+    $("#mainbar").innerHTML = areas();
+    $("#doc").innerHTML = `<h1>Dictation</h1><p class="lead">Hold <kbd>Ctrl+Alt+D</kbd> in any app and talk. The app you are in picks the mode.</p>
+      <div class="head"><h2>Modes</h2><button class="btn" data-go="new">${svg(I.plus, 15)} Add a mode</button></div>
+      <ul class="modes">${modes.map((m) => `<li><button data-edit="${m.id}"><div><strong>${esc(m.name)}</strong><small>${describe(m)}</small><small>${esc(modelsOf(m))}</small></div><span class="where">${m.everyday ? "Everywhere else" : esc(m.apps.join(", ")) || "When you pick it"}</span>${svg(I.right, 16)}</button></li>`).join("")}</ul>
+      <p class="lead">To use another mode once, press <kbd>Ctrl+Alt+S</kbd> while you talk.</p>`;
+  } else if (screen.at === "new") {
+    $("#mainbar").innerHTML = back;
+    $("#doc").innerHTML = `<h1>Add a mode</h1><p class="lead">Pick the closest one. You can change everything after.</p><ul class="modes">${STARTERS.map(([n, d], i) => `<li><button data-starter="${i}"><div><strong>${n}</strong><small>${d}</small></div>${svg(I.right, 16)}</button></li>`).join("")}</ul>`;
+  } else drawEditor(back);
+}
+function drawEditor(back) {
+  const m = modes.find((m) => m.id === screen.id), w = m.writes;
+  const WAYS = { exact:["Exact words","Types what it heard, “um” included."], tidy:["Tidy up","Removes “um”, repeats and things you took back. Keeps your words."], own:["My instructions","A model rewrites what you said, the way you ask."] };
+  const toggle = (key, t, d) => `<div class="field"><div><strong>${t}</strong><small>${d}</small></div><button class="toggle" role="switch" aria-label="${t}" aria-checked="${w[key] && !plain(m.lang)}" ${plain(m.lang) ? "disabled" : ""} data-toggle="${key}"></button></div>`;
+  $("#mainbar").innerHTML = `${back}<span class="sp"></span>${m.everyday ? "" : '<button class="btn ghost sm" data-delete>Delete mode</button>'}`;
+  $("#doc").innerHTML = `<input class="nameinput" type="text" aria-label="Mode name" id="mname" value="${esc(m.name)}">
+    <h2>Use it in</h2>
+    ${m.everyday ? '<p class="lead">Every app that no other mode has claimed.</p>' : `<div class="apps">${m.apps.map((a) => `<span class="appchip">${esc(a)}<button data-unapp="${esc(a)}" aria-label="Remove ${esc(a)}">${svg(I.x, 13)}</button></span>`).join("")}
+      <select id="addapp" aria-label="Add an app"><option value="">Add an app…</option>${["Slack","Outlook","Notepad","Discord","Word","VS Code"].filter((a) => !m.apps.includes(a)).map((a) => { const o = modes.find((x) => x.apps.includes(a)); return `<option value="${a}">${a}${o ? ` (now in ${esc(o.name)})` : ""}</option>`; }).join("")}</select></div>
+      ${moved ? `<p class="moved" role="status">${esc(moved)}</p>` : m.apps.length ? "" : '<p class="moved">With no apps, you pick this mode while you talk.</p>'}`}
+    <h2>How Monday writes it</h2>
+    <div><div class="seg">${Object.entries(WAYS).map(([k, [t]]) => `<button data-way="${k}" aria-pressed="${w.way === k}">${t}</button>`).join("")}</div><p class="moved" style="margin-top:6px">${WAYS[w.way][1]}</p></div>
+    ${w.way === "tidy" ? `<div class="fields"><div class="field"><div><strong>Style</strong><small>From how you talk to how you would write a letter.</small></div><div class="seg">${STYLES.map(([k, l]) => `<button data-style="${k}" aria-pressed="${w.styling === k}">${l}</button>`).join("")}</div></div>${toggle("lists","Make lists","Three or more things become bullet points.")}${toggle("email","Write as an email","Puts a greeting and a sign-off on lines of their own.")}</div>` : ""}
+    ${w.way === "own" ? `<div><label for="own"><strong>Instructions</strong></label><textarea id="own" placeholder="For example: Turn what I say into one to-do.">${esc(w.text)}</textarea></div>` : ""}
+    <h2>Models</h2>
+    <div class="fields"><div class="field"><div><strong>Voice model</strong><small>Turns your voice into text. ${VOICES[m.voice][1]}</small></div><select id="voice" aria-label="Voice model">${Object.entries(VOICES).map(([k, [n]]) => `<option value="${k}" ${m.voice === k ? "selected" : ""}>${n}</option>`).join("")}<option value="more">Get more models…</option></select></div>
+    ${w.way === "exact" ? '<div class="field"><div><strong>Language model</strong><small>Not used. Exact words go straight to your app.</small></div></div>' : `<div class="field"><div><strong>Language model</strong><small>${plain(m.lang) ? "This model does not make lists or lay out emails. " : ""}${RUNNERS[m.lang.runs].note}</small></div><button class="btn pickbtn" id="lang" data-picker aria-expanded="${!!picker}">${langName(m.lang)} ${svg(I.down, 14)}</button>${picker ? drawPicker(m) : ""}</div>
+    ${RUNNERS[m.lang.runs].thinks ? `<div class="field"><div><strong>Thinking</strong><small>Low is the quickest, and enough for most dictation.</small></div><div class="seg">${LEVELS.map(([k, l]) => `<button data-think="${k}" aria-pressed="${m.lang.thinking === k}">${l}</button>`).join("")}</div></div>` : ""}`}</div>
+    ${modelNote ? `<p class="moved" role="status">${modelNote}</p>` : ""}
+    <h2>What you get</h2>
+    <div class="preview"><div><b>Monday writes</b><p id="out"></p></div><div><b>You say</b><p>${esc(RAW)}${w.way === "tidy" ? "\n\nwe need uh pens paper and glue" : ""}</p></div></div>`;
+  drawOut(m);
+}
+/** One picker for harness and model: harnesses on the left, the models of the one in view on the right. */
+function drawPicker(m) {
+  const { view, older } = picker, at = RUNNERS[view];
+  const rows = (list) => list.map(([k, n]) => {
+    const no = m.writes.way === "own" && !ownOk({ runs:view, model:k }), on = m.lang.runs === view && m.lang.model === k;
+    const tag = no ? "Only tidies" : view !== "device" && view !== "ollama" && k === at.pick ? "Quick" : "";
+    return `<button class="mrow" data-model="${k}" aria-pressed="${on}" ${no ? "disabled" : ""}><span>${n}</span><small>${tag}</small>${on ? svg(I.check, 15) : ""}</button>`;
+  }).join("");
+  const right = at.ready
+    ? `<input type="text" id="msearch" placeholder="Search models" aria-label="Search models"><div class="mrows">${rows(at.models)}${at.older.length ? `<button class="mrow olderbtn" data-older aria-expanded="${older}">${svg(older ? I.down : I.right, 14)} Older models</button>${older ? rows(at.older) : ""}` : ""}${view === "device" ? '<button class="mrow olderbtn" data-more>Get more models…</button>' : ""}</div>`
+    : `<div class="notready"><strong>${at.name} is not signed in</strong><p>Monday uses your own Antigravity. Sign in once, and its models show here.</p><button class="btn primary" data-signin="${view}">Sign in</button></div>`;
+  return `<div class="picker" role="group" aria-label="Choose a language model"><div class="rail">${Object.entries(RUNNERS).map(([k, x]) => `<button data-view="${k}" aria-pressed="${k === view}" class="${x.ready ? "" : "off"}">${x.name}${x.ready ? "" : "<small>Not signed in</small>"}</button>`).join("")}</div><div class="mlist">${right}</div></div>`;
+}
+function drawProviders() {
+  $("#providers").innerHTML = Object.entries(RUNNERS).filter(([k]) => k !== "device").map(([k, x]) => `<div class="field"><div><strong>${x.name}</strong><small><i class="sdot ${x.ready ? "ok" : ""}"></i>${x.status}</small></div>${x.ready ? "" : `<button class="btn" data-signin="${k}">Sign in</button>`}</div>`).join("");
+}
+/** The real one opens the harness's own browser sign-in. */
+function signIn(k) { RUNNERS[k].ready = true; RUNNERS[k].status = RUNNERS[k].status.replace("Not signed in", "Ready"); drawProviders(); }
+function drawOut(m) {
+  const w = m.writes, c = w.styling === "casual";
+  const extra = w.way !== "tidy" ? "" : "\n\n" + (w.lists && !plain(m.lang) ? (c ? "we need:\n- pens\n- paper\n- glue" : "We need:\n- Pens\n- Paper\n- Glue") : (c ? "we need pens paper and glue" : "We need pens, paper and glue."));
+  $("#out").textContent = write(m) + extra;
+}
+/** Instructions need a model that can follow them. */
+function fit(m) { if (m.writes.way === "own" && !ownOk(m.lang)) m.lang = { runs:"device", model:"qwen4b" }; }
+const editing = () => modes.find((m) => m.id === screen.id);
+$("#modes").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (d.pane) { $("#cols").dataset.pane = d.pane; return drawModes(); }
+  if (d.go) return go({ at:d.go });
+  if (d.edit) return go({ at:"edit", id:Number(d.edit) });
+  if (d.starter) {
+    const [name, , make] = STARTERS[d.starter];
+    let n = name === "My own instructions" ? "New mode" : name, i = 2; const base = n;
+    while (modes.some((m) => m.name === n)) n = `${base} ${i++}`;
+    modes.push({ id:nextId, name:n, writes:make(), voice:everyday().voice, lang:{ ...everyday().lang }, apps:[] });
+    fit(modes.at(-1));
+    return go({ at:"edit", id:nextId++ });
+  }
+  if ("copy" in d) { b.textContent = "Copied"; return; }
+  if ("delete" in d) { modes = modes.filter((m) => m.id !== screen.id); return go({ at:"home" }); }
+  const m = editing(); if (!m) return; const top = $("#scroll").scrollTop;
+  if (d.unapp) { m.apps = m.apps.filter((a) => a !== d.unapp); moved = `${d.unapp} uses ${everyday().name} again.`; }
+  if (d.way && d.way !== m.writes.way) m.writes = d.way === "tidy" ? tidy("semi-formal") : d.way === "own" ? { way:"own", text:"" } : { way:"exact" };
+  if (d.way) { modelNote = ""; fit(m); }
+  if ("picker" in d) picker = picker ? null : { view:m.lang.runs, older:RUNNERS[m.lang.runs].older.some(([k]) => k === m.lang.model) };
+  if (d.view) picker = { view:d.view, older:false };
+  if ("older" in d) picker.older = !picker.older;
+  if ("more" in d) modelNote = "This opens Settings → Models, where you download them.";
+  if (d.signin) signIn(d.signin);
+  if (d.model) { m.lang = { runs:picker.view, model:d.model, ...(RUNNERS[picker.view].thinks && { thinking:m.lang.thinking ?? "low" }) }; picker = null; modelNote = ""; }
+  if (d.think) m.lang.thinking = d.think;
+  if (d.style) m.writes.styling = d.style;
+  if (d.toggle) m.writes[d.toggle] = !m.writes[d.toggle];
+  drawModes(); $("#scroll").scrollTop = top;
+});
+$("#modes").addEventListener("change", (e) => {
+  const t = e.target, m = editing(), top = $("#scroll").scrollTop;
+  if (t.dataset.redo) { const r = recents[t.dataset.redo], to = modes.find((x) => x.id === Number(t.value)); if (to) { r.text = write(to); r.mode = to.name; r.redone = true; drawRecents(); } return; }
+  if (!m) return;
+  if (t.id === "addapp" && t.value) { const from = modes.find((x) => x.apps.includes(t.value)); if (from) from.apps = from.apps.filter((a) => a !== t.value); m.apps.push(t.value); moved = from ? `${t.value} moved here from ${from.name}. An app uses one mode.` : ""; }
+  else if (t.id === "voice" && t.value === "more") modelNote = "This opens Settings → Models, where you download them.";
+  else if (t.id === "voice") { m.voice = t.value; modelNote = ""; }
+  else return;
+  drawModes(); $("#scroll").scrollTop = top;
+});
+$("#modes").addEventListener("input", (e) => {
+  const m = editing(); if (!m) return;
+  if (e.target.id === "mname") m.name = e.target.value.trim() || "Untitled";
+  if (e.target.id === "msearch") for (const row of document.querySelectorAll("[data-model]")) row.hidden = !row.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase());
+  if (e.target.id === "own") { m.writes.text = e.target.value; drawOut(m); }
+});
+drawProviders();
+$("#providers").addEventListener("click", (e) => { if (e.target.dataset.signin) signIn(e.target.dataset.signin); });
+$("#keep").addEventListener("click", ({ currentTarget }) => {
+  keepPicked = !keepPicked; kept = {}; currentTarget.setAttribute("aria-checked", keepPicked);
+});
+$("#scenes").addEventListener("click", (e) => {
+  const s = e.target.dataset.scene; if (!s) return;
+  stopDemo(); front(app);
+  for (const id of ["talk", "modes", "settings"]) $(`#${id}`).hidden = s !== id;
+  document.querySelectorAll("#scenes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.scene === s));
+  if (s === "modes") drawModes();
+});
+front("Slack");
+})();
+</script>
+</body>
+</html>

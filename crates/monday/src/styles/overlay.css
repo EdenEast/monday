@@ -26,11 +26,15 @@ html, body {
   user-select: none;
 }
 
-#root {
-  height: 100%;
-  display: grid;
-  place-items: center;
-}
+#root { height: 100%; }
+
+/* The pill stays in the 120px by the screen's edge (HEIGHT in overlay.rs).
+   The list of modes takes the rest once the window is taller. */
+.stage { height: 100%; display: flex; flex-direction: column; }
+.stage[data-at="top"] { flex-direction: column-reverse; }
+.pill-area { flex: none; height: 120px; max-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
+.list-area { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; overflow: hidden; }
+.stage[data-at="top"] .list-area { justify-content: flex-start; }
 
 .pill {
   display: inline-flex;
@@ -46,6 +50,7 @@ html, body {
   box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
   font-weight: 600;
   white-space: nowrap;
+  max-width: calc(100% - 24px);
 }
 .pill:not(:has(.end)) { padding-right: 20px; }
 
@@ -72,10 +77,10 @@ html, body {
   animation: spin .9s linear infinite;
 }
 
-.lbl { display: flex; flex-direction: column; line-height: 1.25; }
+.lbl { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; white-space: normal; }
 .lbl small { font-size: 12.5px; font-weight: 450; color: var(--pill-ink-2); white-space: normal; max-width: 320px; }
 
-.end { display: flex; align-items: center; gap: 6px; padding-left: 4px; }
+.end { flex: none; display: flex; align-items: center; gap: 6px; padding-left: 4px; }
 .tm { font-variant-numeric: tabular-nums; color: var(--pill-ink-2); font-weight: 500; min-width: 30px; text-align: right; }
 kbd {
   font: 500 11px/1 "Inter Variable", system-ui, sans-serif;
@@ -85,6 +90,63 @@ kbd {
   border-bottom-width: 2px;
   border-radius: 5px;
 }
+.modechip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  max-width: 140px;
+  padding: 0 10px;
+  border: 1px solid var(--pill-line);
+  border-radius: 15px;
+  background: var(--pill-busy-bg);
+  color: var(--pill-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.modechip:hover { border-color: var(--pill-busy); }
+.modechip span { overflow: hidden; text-overflow: ellipsis; }
+.modechip svg, .modelist svg { flex: none; }
+
+.modelist {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 320px;
+  max-height: calc(100% - 12px);
+  min-height: 0;
+  padding: 6px;
+  border: 1px solid var(--pill-line);
+  border-radius: 14px;
+  background: var(--pill);
+  color: var(--pill-ink);
+}
+.modelist ul { margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin; }
+.modelist button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.modelist button:hover { background: rgba(255, 255, 255, .07); }
+.modelist button[aria-current] { background: var(--pill-busy-bg); }
+.modelist .name, .modelist small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modelist .name { flex: 0 1 auto; font-weight: 600; }
+.modelist small { flex: 1 1 0; min-width: 45%; text-align: right; font-size: 12.5px; font-weight: 450; color: var(--pill-ink-2); }
+.modelist p { margin: 4px 0 0; padding: 6px 10px 4px; border-top: 1px solid var(--pill-line); font-size: 12.5px; font-weight: 450; color: var(--pill-ink-2); }
+:is(.modechip, .modelist button, button.x):focus-visible { outline: 2px solid var(--pill-busy); outline-offset: 1px; }
+
 button.x {
   width: 28px;
   height: 28px;

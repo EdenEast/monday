@@ -7,9 +7,10 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::dictation::{Dictated, LiveDictation, Pill};
+use crate::dictation::{Dictated, LiveDictation, Pill, Recipient};
 use crate::hotkeys::ShortcutsMode;
 use crate::library;
+use crate::modes::{DictationMode, LanguageModel, Runner, Way, Why};
 use crate::settings::{
     self, CalendarChoice, NotesChoice, OverlayAt, PasteApp, PasteWith, SecretUrl, SettingsChange,
     Shortcut,
@@ -17,9 +18,11 @@ use crate::settings::{
 use crate::state::AppState;
 use monday_core::audio::opus_file;
 use monday_core::capture::{cpal, mic_test};
+#[cfg(test)]
 use monday_core::cleanup;
 use monday_core::meeting::{self, Voice};
 use monday_core::models;
+use monday_core::notes::harness::{self, Harness};
 use monday_core::notes::{self, TemplateId};
 use monday_core::obsidian;
 use monday_core::transcript::{self, Row};
@@ -315,8 +318,7 @@ pub struct Models {
     pub shared_size: u64,
     /// Every speech model Monday offers here, in order.
     pub speech: Vec<SpeechModelInfo>,
-    /// Every dictation cleanup model, in order. The settings say which one
-    /// is in use.
+    /// Every model that tidies dictations on this device, in order.
     pub cleanup: Vec<CleanupModelInfo>,
     pub download: Option<ModelDownload>,
     /// Packs queued to download after the active one finishes.
@@ -339,6 +341,7 @@ impl Models {
                     credit: speech.files()[0].credit.to_owned(),
                     size: speech.size(),
                     installed: state.models.installed.contains(&speech.into()),
+                    used_by: state.modes_needing(speech.into()),
                 })
                 .collect(),
             cleanup: models::CleanupModel::ALL
@@ -351,6 +354,8 @@ impl Models {
                     credit: cleanup.file().credit.to_owned(),
                     size: cleanup.file().size,
                     installed: state.models.installed.contains(&cleanup.into()),
+                    follows_instructions: cleanup.follows_instructions(),
+                    used_by: state.modes_needing(cleanup.into()),
                 })
                 .collect(),
             download: state.models.download.map(|(pack, progress)| ModelDownload {
@@ -358,7 +363,13 @@ impl Models {
                 done: progress.done,
                 total: progress.total,
             }),
-            queued: state.models.queued.iter().copied().map(Pack::from).collect(),
+            queued: state
+                .models
+                .queued
+                .iter()
+                .copied()
+                .map(Pack::from)
+                .collect(),
             failed: state
                 .models
                 .failed
@@ -512,6 +523,10 @@ pub struct CleanupModelInfo {
     #[cfg_attr(test, ts(type = "number"))]
     pub size: u64,
     pub installed: bool,
+    /// It can follow a mode's own instructions. The others only tidy.
+    pub follows_instructions: bool,
+    /// The modes that need it, by name. It is not deleted while there are any.
+    pub used_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -529,6 +544,8 @@ pub struct SpeechModelInfo {
     #[cfg_attr(test, ts(type = "number"))]
     pub size: u64,
     pub installed: bool,
+    /// The modes that need it, by name. It is not deleted while there are any.
+    pub used_by: Vec<String>,
 }
 
 /// In bytes.
@@ -581,6 +598,8 @@ pub struct Settings {
     pub paste_last: ShortcutSetting,
     /// Rewrites the selected text as a spoken instruction asks (#82).
     pub command: ShortcutSetting,
+    /// Changes the mode while dictating.
+    pub change_mode: ShortcutSetting,
     /// Portal-managed shortcut that cancels dictation on Wayland.
     pub cancel: ShortcutSetting,
     pub dictation: DictationSettings,
@@ -753,11 +772,10 @@ pub struct DictationSettings {
     pub overlay_at: OverlayAt,
     /// Minutes; `null` keeps the speech model loaded.
     pub unload_speech_model: Option<u16>,
-    /// Tidies dictations, once the cleanup model is downloaded.
-    pub cleanup: bool,
-    /// The cleanup model in use, whether or not it is installed.
-    pub cleanup_model: CleanupModel,
-    pub cleanup_style: CleanupStyle,
+    /// Everyday first. The overlay lists them in the same order.
+    pub modes: Vec<ModeInfo>,
+    /// A mode picked while talking stays for that app until Monday quits.
+    pub keep_picked: bool,
     /// Who rewrites selected text in command mode.
     pub command_provider: NotesChoice,
     /// Who receives the selected text, when it leaves the device.
@@ -768,12 +786,16 @@ pub struct DictationSettings {
 }
 
 /// How a dictation is tidied. Mirrors `monday_core::cleanup::Style`,
-/// whose values serialize the same.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+/// whose values serialize the same. Only its TypeScript is used.
+#[cfg(test)]
+#[derive(TS)]
+#[ts(export, export_to = "../../src/bindings.ts")]
+#[expect(dead_code, reason = "only its type is used")]
 pub struct CleanupStyle {
-    #[cfg_attr(test, ts(type = r#""casual" | "semi-casual" | "semi-formal" | "formal""#))]
+    #[cfg_attr(
+        test,
+        ts(type = r#""casual" | "semi-casual" | "semi-formal" | "formal""#)
+    )]
     pub styling: cleanup::Styling,
     #[cfg_attr(test, ts(type = r#""prose" | "lists""#))]
     pub structure: cleanup::Structure,
@@ -781,28 +803,163 @@ pub struct CleanupStyle {
     pub context: cleanup::Context,
 }
 
-impl From<cleanup::Style> for CleanupStyle {
-    fn from(style: cleanup::Style) -> Self {
+/// A dictation mode, and what it means here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct ModeInfo {
+    pub mode: DictationMode,
+    /// Covers every app no other mode has, and cannot be deleted.
+    pub everyday: bool,
+    /// The apps that use it.
+    pub apps: Vec<String>,
+    /// Who reads the words.
+    pub to: Recipient,
+}
+
+impl ModeInfo {
+    fn all(settings: &settings::Settings) -> Vec<Self> {
+        let modes = &settings.modes;
+        modes
+            .all()
+            .map(|mode| Self {
+                mode: mode.clone(),
+                everyday: mode.id == modes.everyday.id,
+                apps: modes.apps_of(mode.id),
+                to: settings.mode_recipient(mode),
+            })
+            .collect()
+    }
+}
+
+/// A command Monday can have write text, and the models it offers.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct HarnessView {
+    pub id: Runner,
+    pub name: String,
+    /// Who receives the text.
+    pub company: String,
+    /// The command it runs.
+    pub program: String,
+    pub readiness: Readiness,
+    /// Empty if it would not list them.
+    pub models: Vec<HarnessModel>,
+    /// Quick enough for dictation.
+    pub suggested: LanguageModel,
+    /// The thinking level is chosen beside the model.
+    pub has_thinking: bool,
+    /// It stores the text on this computer, and Monday cannot delete all of it.
+    pub keeps_copy: bool,
+}
+
+/// Whether a harness can be asked to write.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub enum Readiness {
+    Ready,
+    SignedOut,
+    NotInstalled,
+    Unknown { why: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct HarnessModel {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<harness::HarnessStatus> for HarnessView {
+    fn from(status: harness::HarnessStatus) -> Self {
+        let harness = status.harness;
+        let kind = harness.kind();
+        let runs_on = runner(harness);
+        let (model, thinking) = harness.suggested();
         Self {
-            styling: style.styling,
-            structure: style.structure,
-            context: style.context,
+            id: runs_on,
+            name: kind.name().to_owned(),
+            company: kind.company().unwrap_or_default().to_owned(),
+            program: harness.program().to_owned(),
+            readiness: match status.readiness {
+                harness::Readiness::Ready => Readiness::Ready,
+                harness::Readiness::SignedOut => Readiness::SignedOut,
+                harness::Readiness::NotInstalled => Readiness::NotInstalled,
+                harness::Readiness::Unknown(why) => Readiness::Unknown { why },
+            },
+            models: status
+                .models
+                .into_iter()
+                .map(|model| HarnessModel {
+                    id: model.id,
+                    name: model.name,
+                })
+                .collect(),
+            suggested: LanguageModel {
+                runs_on,
+                model: model.unwrap_or_default().to_owned(),
+                thinking,
+            },
+            has_thinking: harness.has_thinking(),
+            keeps_copy: harness == Harness::Gemini,
         }
     }
 }
 
-impl From<CleanupStyle> for cleanup::Style {
-    fn from(style: CleanupStyle) -> Self {
-        Self {
-            styling: style.styling,
-            structure: style.structure,
-            context: style.context,
-        }
+fn runner(harness: Harness) -> Runner {
+    match harness {
+        Harness::Claude => Runner::Claude,
+        Harness::Codex => Runner::Codex,
+        Harness::Gemini => Runner::Gemini,
     }
+}
+
+impl Runner {
+    /// The command behind it, if it is one.
+    pub fn harness(self) -> Option<Harness> {
+        Harness::ALL
+            .into_iter()
+            .find(|&harness| runner(harness) == self)
+    }
+}
+
+/// The mode of the dictation the overlay shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct OverlayMode {
+    pub id: u32,
+    pub name: String,
+    pub way: Way,
+    pub why: Why,
+    /// The app it started in, if the desktop said.
+    pub app: Option<String>,
+    /// Who reads the words.
+    pub to: Recipient,
+}
+
+/// A line of the overlay's list of modes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct ModeChoice {
+    pub id: u32,
+    pub name: String,
+    pub apps: Vec<String>,
+    /// Who reads the words.
+    pub to: Recipient,
 }
 
 /// What the dictation overlay shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
@@ -812,6 +969,68 @@ pub struct OverlayView {
     pub escape: bool,
     /// Whether Monday receives key release events for hold-to-talk dictation.
     pub hold_to_talk: bool,
+    /// The edge of the screen it is at. The list grows away from it.
+    pub at: OverlayAt,
+    /// `null` for a command, and until the desktop says which app is in front.
+    pub mode: Option<OverlayMode>,
+    /// The list to pick from, while it is open.
+    pub choices: Option<Vec<ModeChoice>>,
+    /// The keys that move down the list. Empty if Monday does not know them.
+    pub change_keys: String,
+}
+
+impl OverlayView {
+    /// `None` hides the overlay.
+    pub fn new(state: &AppState) -> Option<Self> {
+        let settings = &state.settings;
+        let modes = &settings.modes;
+        let dictation = &state.dictation;
+        let using = dictation.using.as_ref();
+        Some(Self {
+            pill: dictation.pill?,
+            escape: state.shortcuts_mode == ShortcutsMode::Own,
+            hold_to_talk: state.shortcuts_mode != ShortcutsMode::External,
+            at: settings.overlay_at,
+            mode: using.map(|using| {
+                let mode = modes.get(using.mode);
+                OverlayMode {
+                    id: mode.id,
+                    name: mode.name.clone(),
+                    way: mode.way,
+                    why: using.why(modes, &dictation.kept),
+                    app: using.app.clone(),
+                    to: settings.mode_recipient(mode),
+                }
+            }),
+            choices: dictation.lists_modes().then(|| {
+                modes
+                    .all()
+                    .map(|mode| ModeChoice {
+                        id: mode.id,
+                        name: mode.name.clone(),
+                        apps: modes.apps_of(mode.id),
+                        to: settings.mode_recipient(mode),
+                    })
+                    .collect()
+            }),
+            change_keys: shortcut_keys(state, Shortcut::ChangeMode),
+        })
+    }
+
+    /// Shown even with the overlay turned off: a problem, or a list the user
+    /// opened.
+    pub fn always_shows(&self) -> bool {
+        self.pill.always_shows() || self.choices.is_some()
+    }
+}
+
+/// The keys of a shortcut, where Monday or the desktop's portal knows them.
+fn shortcut_keys(state: &AppState, which: Shortcut) -> String {
+    match state.shortcuts_mode {
+        ShortcutsMode::Portal => state.portal_triggers.shortcuts.get(which).clone(),
+        ShortcutsMode::Own => state.settings.hotkey(which).to_owned(),
+        ShortcutsMode::External => String::new(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1163,6 +1382,7 @@ pub enum ShortcutName {
     Dictate,
     PasteLast,
     Command,
+    ChangeMode,
 }
 
 /// A preference the window may set directly. A new shortcut and the export
@@ -1262,14 +1482,24 @@ pub enum SettingChange {
     SpeechModelWhenReady {
         speech: SpeechModel,
     },
-    Cleanup {
+    /// Adds the mode if no mode has its id.
+    SaveMode {
+        mode: DictationMode,
+    },
+    DeleteMode {
+        id: u32,
+    },
+    /// Makes an app use a mode, and no other.
+    GiveApp {
+        app: String,
+        mode: u32,
+    },
+    /// Makes an app use Everyday again.
+    TakeApp {
+        app: String,
+    },
+    KeepPickedMode {
         on: bool,
-    },
-    CleanupModel {
-        model: CleanupModel,
-    },
-    CleanupStyle {
-        style: CleanupStyle,
     },
     RecordDictationInMeeting {
         on: bool,
@@ -1309,6 +1539,7 @@ impl From<ShortcutName> for Shortcut {
             ShortcutName::Dictate => Self::Dictate,
             ShortcutName::PasteLast => Self::PasteLast,
             ShortcutName::Command => Self::Command,
+            ShortcutName::ChangeMode => Self::ChangeMode,
         }
     }
 }
@@ -1367,9 +1598,11 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::SpeechModelWhenReady { speech } => {
                 Self::SpeechModelWhenReady(speech.into())
             }
-            SettingChange::Cleanup { on } => Self::Cleanup(on),
-            SettingChange::CleanupModel { model } => Self::CleanupModel(model.into()),
-            SettingChange::CleanupStyle { style } => Self::CleanupStyle(style.into()),
+            SettingChange::SaveMode { mode } => Self::SaveMode(mode),
+            SettingChange::DeleteMode { id } => Self::DeleteMode(id),
+            SettingChange::GiveApp { app, mode } => Self::GiveApp { app, mode },
+            SettingChange::TakeApp { app } => Self::TakeApp { app },
+            SettingChange::KeepPickedMode { on } => Self::KeepPickedMode(on),
             SettingChange::RecordDictationInMeeting { on } => Self::RecordDictationInMeeting(on),
             SettingChange::SetupCompleted { done } => Self::SetupCompleted(done),
         }
@@ -1542,6 +1775,7 @@ impl Settings {
             dictate: shortcut(Shortcut::Dictate),
             paste_last: shortcut(Shortcut::PasteLast),
             command: shortcut(Shortcut::Command),
+            change_mode: shortcut(Shortcut::ChangeMode),
             cancel,
             dictation: DictationSettings {
                 paste_with: settings.paste_with,
@@ -1551,9 +1785,8 @@ impl Settings {
                 overlay: settings.dictation_overlay,
                 overlay_at: settings.overlay_at,
                 unload_speech_model: settings.unload_speech_model,
-                cleanup: settings.cleanup,
-                cleanup_model: settings.cleanup_model().into(),
-                cleanup_style: settings.cleanup_style.into(),
+                modes: ModeInfo::all(settings),
+                keep_picked: settings.modes.keep_picked,
                 command_provider: settings.command_provider,
                 command_recipient: settings.recipient(settings.command_provider),
                 record_in_meeting: settings.record_dictation_in_meeting,
@@ -2082,6 +2315,7 @@ mod tests {
                     dictate: "Ctrl+Alt+D".to_owned(),
                     paste_last: "Meta+Alt+V".to_owned(),
                     command: "Ctrl+Alt+E".to_owned(),
+                    change_mode: "Ctrl+Alt+S".to_owned(),
                 },
                 cancel: "Ctrl+Alt+X".to_owned(),
             },
@@ -2140,7 +2374,11 @@ mod tests {
                 .iter()
                 .map(|m| (m.id, m.at))
                 .collect::<Vec<_>>(),
-            [(m1.id.get(), 2_000), (m2.id.get(), 12_000), (m3.id.get(), 30_000)]
+            [
+                (m1.id.get(), 2_000),
+                (m2.id.get(), 12_000),
+                (m3.id.get(), 30_000)
+            ]
         );
         let kinds: Vec<_> = detail
             .rows

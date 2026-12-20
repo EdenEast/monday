@@ -87,9 +87,22 @@ impl Target {
     }
 }
 
-/// The window in front now, if the desktop says.
-pub fn target() -> Option<Target> {
-    platform::window().map(Target)
+/// The window in front and the app it belongs to, as far as the desktop
+/// tells. Asked together, so both are of one window.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Front {
+    pub window: Option<Target>,
+    /// Executable name on Windows, `app_id` / `WM_CLASS` on Linux.
+    pub app: Option<String>,
+}
+
+/// What is in front now.
+pub fn front() -> Front {
+    let (window, app) = platform::front();
+    Front {
+        window: window.map(Target),
+        app,
+    }
 }
 
 /// Pastes on the calling thread, which it blocks for a moment.
@@ -99,7 +112,7 @@ pub fn paste(paste: &Paste) -> Pasted {
         text.push(' ');
     }
     if let Destination::Window(from) = &paste.into {
-        let refused = match (from, target()) {
+        let refused = match (from, front().window) {
             (Some(from), Some(now)) if *from == now => None,
             (Some(_), _) => Some(Pasted::WindowChanged),
             (None, _) => Some(Pasted::UnknownWindow),
@@ -142,7 +155,7 @@ fn resolve_with(default: PasteWith, overrides: &[PasteApp]) -> PasteWith {
     if overrides.is_empty() {
         return default;
     }
-    let target = focused_app();
+    let target = front().app;
     let resolved = settings::paste_with_for_app(overrides, target.as_deref(), default);
     if resolved != default
         && let Some(target) = target.as_deref()
@@ -150,12 +163,6 @@ fn resolve_with(default: PasteWith, overrides: &[PasteApp]) -> PasteWith {
         log::info!("dictation paste override for {target}: {resolved:?}");
     }
     resolved
-}
-
-/// Identifies the application that currently has focus, if the desktop
-/// exposes it (executable name on Windows, `app_id` / `WM_CLASS` on Linux).
-pub fn focused_app() -> Option<String> {
-    platform::focused_app()
 }
 
 /// Lists applications with open windows, to suggest in settings. Empty where
@@ -339,22 +346,22 @@ mod platform {
     /// another app is not taken for it.
     pub type Window = (usize, u32);
 
-    pub fn window() -> Option<Window> {
+    pub fn front() -> (Option<Window>, Option<String>) {
         let window = unsafe { GetForegroundWindow() };
         if window.is_null() {
-            return None;
+            return (None, None);
         }
         let mut process_id = 0;
         unsafe { GetWindowThreadProcessId(window, &raw mut process_id) };
-        Some((window.addr(), process_id))
+        (Some((window.addr(), process_id)), window_app_name(window))
     }
 
     pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Option<Window>) {
         // The copy keys must not mix with the shortcut's keys still held.
         if !wait_for_keys_up() {
-            return (Selected::Unreadable(Pasted::KeysHeld), window());
+            return (Selected::Unreadable(Pasted::KeysHeld), front().0);
         }
-        let front = window();
+        let front = front().0;
         let keys: &[VIRTUAL_KEY] = match resolve_with(with, overrides) {
             PasteWith::CtrlShiftV => &[VK_CONTROL, VK_SHIFT, VK_C],
             PasteWith::ShiftInsert => &[VK_CONTROL, VK_INSERT],
@@ -500,14 +507,6 @@ mod platform {
         }
     }
 
-    pub fn focused_app() -> Option<String> {
-        let window = unsafe { GetForegroundWindow() };
-        if window.is_null() {
-            return None;
-        }
-        window_app_name(window)
-    }
-
     pub fn open_apps() -> Vec<String> {
         let mut state = (std::process::id(), Vec::<String>::new());
         unsafe {
@@ -633,39 +632,61 @@ mod platform {
     /// The window in front, by the id its compositor or X server gives it.
     pub type Window = String;
 
-    /// The id of the window in front. `None` where the desktop does not say,
-    /// such as stock GNOME.
-    pub fn window() -> Option<Window> {
+    /// The id of the window in front and its app, from the running compositor
+    /// or an X11 tool. `None` where the desktop does not say, such as stock
+    /// GNOME on Wayland.
+    pub fn front() -> (Option<Window>, Option<String>) {
+        type Parse = fn(&str) -> Option<String>;
+        let told = |tool: &str, args: &[&str], id: Parse, app: Parse| {
+            run_output(tool, args).map_or((None, None), |json| (id(&json), app(&json)))
+        };
         if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            return run_output("hyprctl", &["activewindow", "-j"])
-                .as_deref()
-                .and_then(linux_parse::hyprland_window_id);
+            return told(
+                "hyprctl",
+                &["activewindow", "-j"],
+                linux_parse::hyprland_window_id,
+                linux_parse::hyprland_window,
+            );
         }
         if env::var_os("SWAYSOCK").is_some() {
-            return run_output("swaymsg", &["-t", "get_tree"])
-                .as_deref()
-                .and_then(linux_parse::sway_focused_id);
+            return told(
+                "swaymsg",
+                &["-t", "get_tree"],
+                linux_parse::sway_focused_id,
+                linux_parse::sway_focused,
+            );
         }
         if env::var_os("NIRI_SOCKET").is_some() {
-            return run_output("niri", &["msg", "-j", "focused-window"])
-                .as_deref()
-                .and_then(linux_parse::niri_window_id);
+            return told(
+                "niri",
+                &["msg", "-j", "focused-window"],
+                linux_parse::niri_window_id,
+                linux_parse::niri_window,
+            );
         }
         let tool = if env::var_os("WAYLAND_DISPLAY").is_some() {
             KDOTOOL
         } else if env::var_os("DISPLAY").is_some() {
             "xdotool"
         } else {
-            return None;
+            return (None, None);
         };
-        run_output(tool, &["getactivewindow"])
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
+        let line = |args: &[&str]| {
+            run_output(tool, args)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        let window = line(&["getactivewindow"]);
+        // Of that window, not of whichever is in front by now.
+        let app = window
+            .as_deref()
+            .and_then(|window| line(&["getwindowclassname", window]));
+        (window, app)
     }
 
     pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Option<Window>) {
         std::thread::sleep(KEYS_SETTLE);
-        let front = window();
+        let front = front().0;
         // ydotool takes Linux key codes: Ctrl 29, Shift 42, C 46, Insert 110.
         let (wtype, ydotool): (&[&str], &[&str]) = match resolve_with(with, overrides) {
             PasteWith::CtrlShiftV => (
@@ -875,38 +896,6 @@ mod platform {
                 }
             }
         }
-    }
-
-    /// Identifies the focused app through the running compositor or X11 tool.
-    /// Compositors that hide window focus (such as stock GNOME Wayland) return
-    /// `None`, falling back to the global paste mode.
-    pub fn focused_app() -> Option<String> {
-        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            return run_output("hyprctl", &["activewindow", "-j"])
-                .as_deref()
-                .and_then(linux_parse::hyprland_window);
-        }
-        if env::var_os("SWAYSOCK").is_some() {
-            return run_output("swaymsg", &["-t", "get_tree"])
-                .as_deref()
-                .and_then(linux_parse::sway_focused);
-        }
-        if env::var_os("NIRI_SOCKET").is_some() {
-            return run_output("niri", &["msg", "-j", "focused-window"])
-                .as_deref()
-                .and_then(linux_parse::niri_window);
-        }
-        if env::var_os("WAYLAND_DISPLAY").is_some() {
-            return run_output(KDOTOOL, &["getactivewindow", "getwindowclassname"])
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-        }
-        if env::var_os("DISPLAY").is_some() {
-            return run_output("xdotool", &["getactivewindow", "getwindowclassname"])
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-        }
-        None
     }
 
     pub fn open_apps() -> Vec<String> {
@@ -1129,16 +1118,12 @@ mod platform {
         Pasted::NoTool
     }
 
-    pub fn window() -> Option<Window> {
-        None
+    pub fn front() -> (Option<Window>, Option<String>) {
+        (None, None)
     }
 
     pub fn read_selection(_: PasteWith, _: &[PasteApp]) -> (Selected, Option<Window>) {
         (Selected::Unreadable(Pasted::NoTool), None)
-    }
-
-    pub fn focused_app() -> Option<String> {
-        None
     }
 
     pub fn open_apps() -> Vec<String> {

@@ -27,6 +27,7 @@ mod hotkeys;
 mod library;
 mod logging;
 mod look;
+mod modes;
 #[cfg(desktop)]
 mod overlay;
 mod paste;
@@ -93,7 +94,7 @@ pub fn run() {
                     Some("mark") => shell.mark_moment(),
                     Some("dictate") => shell.toggle_dictation(),
                     Some("command") => shell.toggle_command(),
-
+                    Some("change-mode") => shell.change_mode(),
                     Some("cancel") => shell.cancel_dictation(),
                     Some("paste-last") => shell.paste_last(),
                     Some("--welcome") => shell.open_welcome(WelcomeLaunch::Force),
@@ -166,6 +167,8 @@ pub fn run() {
             commands::devices,
             commands::ollama_models,
             commands::gpu_problem,
+            commands::harnesses,
+            commands::sign_in,
             commands::change_setting,
             commands::dismiss_welcome,
             commands::choose_export_folder,
@@ -182,6 +185,9 @@ pub fn run() {
             commands::finish_dictation,
             commands::cancel_dictation,
             commands::clear_dictations,
+            commands::pick_mode,
+            commands::list_modes,
+            commands::write_again,
             commands::open_apps,
             commands::word_rules,
             commands::save_word_rule,
