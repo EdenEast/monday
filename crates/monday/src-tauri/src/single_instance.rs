@@ -47,14 +47,14 @@ pub fn acquire_in(dir: &Path) -> io::Result<Option<InstanceLock>> {
     }
 }
 
-/// On Windows the lock lives in the same folder as the meetings.
-#[cfg(windows)]
+/// On Windows and macOS the lock lives in the same folder as the meetings.
+#[cfg(any(windows, target_os = "macos"))]
 fn state_dir() -> io::Result<PathBuf> {
     monday_core::data_dir::DataDir::default_root()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no per-user data folder"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn state_dir() -> io::Result<PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)

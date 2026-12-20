@@ -13,7 +13,7 @@ import { isImportRunning } from "./Import";
 import { LiveTimer } from "./Recording";
 import { DrawerFoot, SideHead } from "./shell";
 import { hasTag, NewTagDialog } from "./Tags";
-import { dateGroup, durationLabel, listWhen, relativeDay, Snippet, stateLabel, time, type DateBucket } from "./text";
+import { dateGroup, durationLabel, isMac, listWhen, relativeDay, Snippet, stateLabel, time, type DateBucket } from "./text";
 
 /** A meeting in the list, with its matching lines in time order and snippets of its matching notes. */
 export type Result = { meeting: MeetingItem; hits: readonly Hit[]; notes: readonly string[] };
@@ -43,7 +43,7 @@ type Props = {
 const bucketOrder: readonly DateBucket[] = ["Today", "Yesterday", "Previous 7 days", "Earlier"];
 
 /** The search shortcut as this platform writes it. */
-const searchKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+const searchKeys = isMac ? "⌘ K" : "Ctrl K";
 
 export function Library({
   overview, query, setQuery, searchRef, tag, setTag, toName, clearToName, results, resultsFor,

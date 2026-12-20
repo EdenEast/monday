@@ -12,6 +12,9 @@
 //!
 //! Platform focus handling:
 //! - Windows: shown with `SWP_NOACTIVATE` so it never becomes the active window.
+//! - macOS: ordered to the front without activating Monday, on every space
+//!   and over full-screen apps. A click on it still brings Monday to the
+//!   front, so [`clicked`] gives the front back to the app it was shown over.
 //! - Linux (Wayland): initialized as a `wlr-layer-shell` overlay surface via
 //!   `gtk-layer-shell` (`Layer::Overlay`, `KeyboardMode::None`, anchored top or
 //!   bottom) before the GTK window is realized. Regular Wayland `xdg_toplevel`
@@ -133,6 +136,8 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .focusable(false)
         .focused(false)
+        // On macOS the first click on a window without focus is dropped.
+        .accept_first_mouse(true)
         .visible(false)
         .build()?;
     platform::configure(&window)?;
@@ -216,11 +221,21 @@ fn place_by_coordinates(
         OverlayAt::Bottom => area.position.y + height - pixels(place.height()) - pixels(MARGIN),
         OverlayAt::Top => area.position.y + pixels(MARGIN),
     };
-    window.set_position(PhysicalPosition::new(x, y))?;
+    // The size first: macOS keeps a window's bottom left corner in place.
     window.set_size(LogicalSize::new(
         f64::from(WIDTH),
         f64::from(place.height()),
-    ))
+    ))?;
+    window.set_position(PhysicalPosition::new(x, y))
+}
+
+/// Call when `window` was clicked. If it is the overlay, the app the user is
+/// typing in gets the keys again.
+#[cfg(target_os = "macos")]
+pub fn clicked(window: &WebviewWindow) {
+    if window.label() == LABEL {
+        platform::give_front_back();
+    }
 }
 
 #[cfg(windows)]
@@ -341,15 +356,42 @@ mod platform {
     }
 }
 
-/// Elsewhere (macOS) the window cannot take focus, and the OS decides the rest.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "AppKit's window behind Tauri's")]
 mod platform {
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    use objc2_app_kit::{
+        NSApplicationActivationOptions, NSRunningApplication, NSStatusWindowLevel, NSWindow,
+        NSWindowCollectionBehavior, NSWorkspace,
+    };
     use tauri::{AppHandle, WebviewWindow};
 
     use super::Place;
 
-    pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
+    /// The process of the app in front when the overlay was last shown.
+    static SHOWN_OVER: AtomicI32 = AtomicI32::new(0);
+
+    fn with_window(window: &WebviewWindow, act: impl FnOnce(&NSWindow)) -> tauri::Result<()> {
+        let window = window.ns_window()?.cast::<NSWindow>();
+        // SAFETY: Tauri gives its live `NSWindow`, and this module is called
+        // on the main thread.
+        if let Some(window) = unsafe { window.as_ref() } {
+            act(window);
+        }
         Ok(())
+    }
+
+    pub fn configure(window: &WebviewWindow) -> tauri::Result<()> {
+        with_window(window, |window| {
+            window.setLevel(NSStatusWindowLevel);
+            window.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+        })
     }
 
     pub fn place(app: &AppHandle, window: &WebviewWindow, place: Place) -> tauri::Result<()> {
@@ -357,11 +399,28 @@ mod platform {
     }
 
     pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
-        window.show()
+        let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+        SHOWN_OVER.store(
+            front.map_or(0, |app| app.processIdentifier()),
+            Ordering::Relaxed,
+        );
+        with_window(window, NSWindow::orderFrontRegardless)
     }
 
+    /// Hidden the same way, since Tauri does not know it is shown.
     pub fn hide(window: &WebviewWindow) -> tauri::Result<()> {
-        window.hide()
+        with_window(window, |window| window.orderOut(None))
+    }
+
+    pub fn give_front_back() {
+        let over = SHOWN_OVER.load(Ordering::Relaxed);
+        // Monday itself, or not known.
+        if over <= 0 || i32::try_from(std::process::id()) == Ok(over) {
+            return;
+        }
+        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(over) {
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
     }
 }
 

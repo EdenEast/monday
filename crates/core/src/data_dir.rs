@@ -25,8 +25,10 @@ impl DataDir {
         Self { root: root.into() }
     }
 
-    /// The per-user data folder (ARCHITECTURE D11), if the OS supplies one.
-    /// On Windows, keep large models and audio local rather than roaming.
+    /// The per-user data folder (ARCHITECTURE D11), if the OS supplies one:
+    /// `%LOCALAPPDATA%\monday` on Windows, `~/Library/Application
+    /// Support/monday` on macOS, the XDG data folder on Linux. On Windows,
+    /// keep large models and audio local rather than roaming.
     pub fn default_root() -> Option<PathBuf> {
         dirs::data_local_dir().map(|dir| dir.join("monday"))
     }

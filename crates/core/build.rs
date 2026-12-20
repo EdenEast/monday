@@ -1,6 +1,6 @@
-//! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux
-//! and Android. On Linux, programs look for them in their own folder (see
-//! `.cargo/config.toml`). On Windows transcribe.cpp's own build script copies
+//! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux,
+//! Android and macOS. On Linux and macOS, programs look for them in their own
+//! folder (see `.cargo/config.toml`). On Windows transcribe.cpp's own build script copies
 //! its DLLs there. On Linux and Android this also gathers them in
 //! `<profile>/transcribe-libs`, which Linux packaging and Android Gradle/adb
 //! recipes copy from.
@@ -14,10 +14,12 @@ use std::path::{Path, PathBuf};
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os != "linux" && target_os != "android" {
-        return Ok(());
-    }
+    // On macOS the code for each kind of processor is a `.so` as well.
+    let kinds: &[&str] = match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux" | "android") => &[".so"],
+        Ok("macos") => &[".so", ".dylib"],
+        _ => return Ok(()),
+    };
     // `<profile>/build/<crate>/out`: the programs go in `<profile>`, and the
     // tests in its `deps`.
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
@@ -41,7 +43,7 @@ fn main() -> io::Result<()> {
             let Some(file) = path.file_name().and_then(OsStr::to_str) else {
                 continue;
             };
-            if file.contains(".so") {
+            if kinds.iter().any(|kind| file.contains(kind)) {
                 libs.insert(file.to_owned(), path);
             }
         }
@@ -51,6 +53,10 @@ fn main() -> io::Result<()> {
             fs::create_dir_all(&to)?;
             copy(path, &to.join(file))?;
         }
+    }
+    // A Mac keeps the libraries in Monday.app, not in this folder.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        return Ok(());
     }
     // The AppImage takes this whole folder (ARCHITECTURE Deployment (Linux)),
     // so it holds each library once, under the name the loader asks for:

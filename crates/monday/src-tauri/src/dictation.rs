@@ -144,6 +144,8 @@ pub enum Pill {
     /// Windows kept Monday from pasting into an app run as administrator.
     /// The text is on the clipboard.
     Blocked,
+    /// macOS does not let Monday press keys yet. The text is on the clipboard.
+    NotAllowed,
     /// No typing tool is installed (Wayland). The text is on the clipboard.
     NoPasteTool,
     /// The keys could not be sent: the desktop refused them. The text is on
@@ -220,6 +222,7 @@ impl Pill {
             Self::Cancelled => Some(CANCELLED_FOR),
             Self::Marked { .. } => Some(MARKED_FOR),
             Self::Blocked
+            | Self::NotAllowed
             | Self::NoPasteTool
             | Self::NotPasted
             | Self::KeysHeld
@@ -281,17 +284,23 @@ pub enum Pasted {
         expect(dead_code, reason = "only Windows checks elevated apps")
     )]
     Blocked,
+    /// macOS drops Monday's key presses until the user allows them.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only macOS asks the user")
+    )]
+    NotAllowed,
     /// No typing tool to press the keys (Wayland).
     #[cfg_attr(
-        all(windows, not(test)),
-        expect(dead_code, reason = "Windows presses keys itself")
+        all(any(windows, target_os = "macos"), not(test)),
+        expect(dead_code, reason = "Windows and macOS press keys themselves")
     )]
     NoTool,
     Refused,
     /// Keys were still held; the text was left on the clipboard.
     #[cfg_attr(
-        not(windows),
-        expect(dead_code, reason = "only Windows waits for keys")
+        not(any(windows, target_os = "macos")),
+        expect(dead_code, reason = "only Windows and macOS wait for keys")
     )]
     KeysHeld,
     NoClipboard,
@@ -1045,6 +1054,7 @@ impl Dictation {
             },
             Pasted::Copied => Pill::Copied,
             Pasted::Blocked => Pill::Blocked,
+            Pasted::NotAllowed => Pill::NotAllowed,
             Pasted::NoTool => Pill::NoPasteTool,
             Pasted::Refused => Pill::NotPasted,
             Pasted::KeysHeld => Pill::KeysHeld,

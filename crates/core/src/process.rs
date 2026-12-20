@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -41,6 +41,18 @@ impl fmt::Display for RunError {
     }
 }
 
+/// A command for `program`, which is looked for on the PATH.
+pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new(program);
+        command.env("PATH", macos::search_path());
+        command
+    }
+    #[cfg(not(target_os = "macos"))]
+    Command::new(program)
+}
+
 /// Runs `program` with `args`, writing `input` to its stdin, in `folder`
 /// (or the current folder). Stops it when `stop` is set or it runs past
 /// `timeout`. No shell is involved, so arguments reach it as given.
@@ -52,7 +64,7 @@ pub(crate) fn run(
     timeout: Duration,
     stop: &AtomicBool,
 ) -> Result<Output, RunError> {
-    let mut command = Command::new(program);
+    let mut command = command(program);
     command
         .args(args)
         .stdin(if input.is_some() {
@@ -109,11 +121,25 @@ pub(crate) fn run(
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
+    let status = wait(&mut child, timeout, stop)?;
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+/// Waits for `child`, and stops it when `stop` is set or it runs past
+/// `timeout`.
+fn wait(child: &mut Child, timeout: Duration, stop: &AtomicBool) -> Result<ExitStatus, RunError> {
     let deadline = Instant::now() + timeout;
     let mut pause = Duration::from_millis(2);
-    let status = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => return Ok(status),
             Ok(None) => {}
             Err(error) => return Err(RunError::Wait(error)),
         }
@@ -130,13 +156,85 @@ pub(crate) fn run(
         // Short at first, so a 10 ms command is not held for 100 ms.
         thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_millis(100));
-    };
-    if let Some(writer) = writer {
-        let _ = writer.join();
     }
-    Ok(Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
+}
+
+/// An app opened from the Finder or the Dock gets a PATH with little more than
+/// `/usr/bin`, not the one the user's shell sets up. Programs from Homebrew,
+/// npm or an installer are not on it.
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::io::IsTerminal;
+    use std::sync::OnceLock;
+
+    use super::{AtomicBool, Command, Duration, Stdio, joined, wait};
+
+    /// Long enough for a slow shell setup.
+    const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// The PATH to run programs with, worked out once.
+    pub(super) fn search_path() -> &'static str {
+        static PATH: OnceLock<String> = OnceLock::new();
+        PATH.get_or_init(|| {
+            let own = std::env::var("PATH").unwrap_or_default();
+            // Started from a terminal, it has the shell's PATH already.
+            if std::io::stderr().is_terminal() {
+                return own;
+            }
+            let shell = shell_path().unwrap_or_else(|| {
+                log::warn!("the login shell did not give its PATH");
+                String::new()
+            });
+            let home = std::env::home_dir()
+                .map_or_default(|home| home.join(".local/bin").display().to_string());
+            joined(&[&shell, &own, "/opt/homebrew/bin:/usr/local/bin", &home])
+        })
+    }
+
+    /// What the user's shell has as its PATH in a terminal. It goes through a
+    /// file, as a shell's setup may print things, or leave programs running
+    /// that keep its output open.
+    fn shell_path() -> Option<String> {
+        let file = std::env::temp_dir().join(format!("monday-path-{}", std::process::id()));
+        let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+        let mut child = Command::new(shell)
+            .args(["-l", "-i", "-c"])
+            .arg("/usr/bin/printenv PATH > \"$MONDAY_PATH_FILE\"")
+            .env("MONDAY_PATH_FILE", &file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let ended = wait(&mut child, SHELL_TIMEOUT, &AtomicBool::new(false));
+        let path = std::fs::read_to_string(&file);
+        let _ = std::fs::remove_file(&file);
+        ended.ok()?;
+        path.ok().filter(|path| !path.trim().is_empty())
+    }
+}
+
+/// The folders of several PATHs as one, each folder once, where it is first.
+#[cfg(any(target_os = "macos", test))]
+fn joined(paths: &[&str]) -> String {
+    let mut folders: Vec<&str> = Vec::new();
+    for folder in paths.iter().flat_map(|path| path.trim().split(':')) {
+        if !folder.is_empty() && !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders.join(":")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joined;
+
+    #[test]
+    fn joins_paths_in_order_without_repeats() {
+        assert_eq!(
+            joined(&["/opt/bin:/usr/bin\n", "/usr/bin:/bin", "", "/opt/bin:/late"]),
+            "/opt/bin:/usr/bin:/bin:/late"
+        );
+    }
 }

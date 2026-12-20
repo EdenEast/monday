@@ -22,7 +22,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 monday-core = { path = "../../core" }
-tauri = { version = "2", features = ["tray-icon"] }
+# macos-private-api: a see-through window, for the dictation overlay. It goes
+# with `macOSPrivateApi` in tauri.conf.json and does nothing elsewhere.
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-dialog = "2"
 global-hotkey = "=0.11.0"
 log = "=0.4.35"
@@ -60,6 +62,30 @@ windows-sys = { version = "=0.59.0", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+arboard = { version = "=3.7.0", default-features = false }
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "libc",
+  "NSPasteboard",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSWindow",
+  "NSWorkspace",
+] }
+objc2-application-services = { version = "=0.3.2", default-features = false, features = ["std", "HIServices", "AXUIElement"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "CGEvent",
+  "CGEventSource",
+  "CGEventTypes",
+  "CGRemoteOperation",
+  "CGWindow",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

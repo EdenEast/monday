@@ -9,6 +9,10 @@ GGML_CCACHE = "OFF"
 # Keep quantized GGUF weights in their mmap'd file instead of repacking a
 # ~205 MB private copy in RAM on AVX2/NEON CPUs (#78).
 GGML_CPU_REPACK = "OFF"
+# llama.cpp runs on the processor everywhere. On a Mac it would add Metal.
+GGML_METAL = "OFF"
+# The first macOS that can record what one output device plays.
+MACOSX_DEPLOYMENT_TARGET = "14.6"
 
 # For the speech models that run on transcribe.cpp.
 [target.'cfg(target_os = "linux")']
@@ -20,4 +24,12 @@ rustflags = [
     # `../lib` from it, where the AppImage keeps them (ARCHITECTURE
     # Deployment (Linux)).
     "-C", "link-arg=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib",
+]
+
+[target.'cfg(target_os = "macos")']
+rustflags = [
+    # Find transcribe.cpp's libraries in the program's own folder, or in
+    # Monday.app's Frameworks folder.
+    "-C", "link-arg=-Wl,-rpath,@executable_path",
+    "-C", "link-arg=-Wl,-rpath,@executable_path/../Frameworks",
 ]

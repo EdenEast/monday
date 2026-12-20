@@ -150,7 +150,7 @@ pub fn check(harness: Harness) -> HarnessStatus {
 /// Opens the harness's own sign-in, which goes on in the browser. Monday
 /// never sees the account. Does not wait for it to finish.
 pub fn sign_in(harness: Harness) -> std::io::Result<()> {
-    let mut command = std::process::Command::new(harness.program());
+    let mut command = process::command(harness.program());
     command.args(harness.sign_in_args());
     #[cfg(windows)]
     {

@@ -1,5 +1,6 @@
-# `nix develop` (or direnv) for working on Monday, and `nix develop .#android`
-# for the Android app, which the justfile's Android recipes enter themselves.
+# `nix develop` (or direnv) for working on Monday, `nix develop .#android`
+# for the Android app, and `nix develop .#macos` to check the macOS code. The
+# justfile's Android recipes and `just macos-check` enter theirs themselves.
 {inputs, ...}: {
   perSystem = {
     lib,
@@ -34,6 +35,22 @@
           export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH:$XDG_DATA_DIRS"
         '';
       };
+
+      # The desktop shell plus Rust for Apple silicon and a C compiler for
+      # macOS, to check the macOS code without a Mac: `just macos-check`.
+      macos = let
+        inherit (self'.devShells) default;
+      in
+        pkgs.mkShell {
+          inputsFrom = [default];
+          # Listed before the desktop shell's toolchain, so it comes first.
+          packages = [
+            (rustToolchain.override {targets = ["aarch64-apple-darwin"];})
+            pkgs.cargo-zigbuild
+            pkgs.zig
+          ];
+          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL;
+        };
 
       # The desktop shell plus the Android SDK, NDK and emulator. Build
       # scripts such as libopus's and transcribe.cpp's still run on the host,

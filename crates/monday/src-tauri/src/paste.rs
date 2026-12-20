@@ -11,13 +11,16 @@
 //! - Linux (Wayland): `wl-copy` holds the clipboard, and `wtype` presses the
 //!   keys, or `ydotool` where the desktop refuses `wtype`, as GNOME does.
 //!   Untested so far.
+//! - macOS: ⌘V as a key event, also once every key is up. macOS drops it
+//!   unless the user allows Monday under Accessibility, so Monday asks for
+//!   that first and leaves the text on the clipboard. Untested so far.
 //!
 //! Only the text is restored: an image on the clipboard is lost. Nor is it
 //! restored if something else was copied meanwhile: that is the user's now.
 //!
 //! Command mode (#82) also reads the selection: it presses the app's copy
 //! keys, which match its paste keys (Ctrl+Shift+C where Ctrl+Shift+V
-//! pastes, so a terminal is not sent Ctrl+C), takes what was copied, and
+//! pastes, so a terminal is not sent Ctrl+C; always ⌘C on macOS), takes what was copied, and
 //! puts the old clipboard text back.
 //!
 //! A dictation or a rewrite is pasted only into the window it started in.
@@ -30,18 +33,12 @@ use crate::dictation::Pasted;
 use crate::settings::{self, PasteApp, PasteWith};
 
 /// How long an app gets to copy its selection after the copy keys.
-#[cfg_attr(
-    not(any(windows, target_os = "linux")),
-    expect(dead_code, reason = "desktop only")
-)]
+#[cfg_attr(mobile, expect(dead_code, reason = "desktop only"))]
 const COPY_WITHIN: Duration = Duration::from_millis(500);
 
 /// How long the app gets to read the clipboard before the old text returns.
 /// Apps read it when they handle the keys, which can take a moment.
-#[cfg_attr(
-    not(any(windows, target_os = "linux")),
-    expect(dead_code, reason = "desktop only")
-)]
+#[cfg_attr(mobile, expect(dead_code, reason = "desktop only"))]
 const SETTLE: Duration = Duration::from_millis(250);
 
 /// Text to paste, and how.
@@ -73,8 +70,8 @@ pub enum Destination {
 }
 
 /// The window in front, as far as the desktop tells: the window handle on
-/// Windows, and on Linux the window id that Hyprland, Sway, niri, kdotool
-/// or xdotool gives. An app name is not enough, since two windows of one
+/// Windows, the window number on macOS, and on Linux the window id that
+/// Hyprland, Sway, niri, kdotool or xdotool gives. An app name is not enough, since two windows of one
 /// app would look the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target(platform::Window);
@@ -92,7 +89,8 @@ impl Target {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Front {
     pub window: Option<Target>,
-    /// Executable name on Windows, `app_id` / `WM_CLASS` on Linux.
+    /// Executable name on Windows, the name in the Dock on macOS, `app_id` /
+    /// `WM_CLASS` on Linux.
     pub app: Option<String>,
 }
 
@@ -147,10 +145,7 @@ pub fn read_selection(with: PasteWith, overrides: &[PasteApp]) -> (Selected, Opt
 }
 
 /// Resolves the effective paste mode for the currently focused application.
-#[cfg_attr(
-    not(any(windows, target_os = "linux")),
-    expect(dead_code, reason = "desktop only")
-)]
+#[cfg_attr(mobile, expect(dead_code, reason = "desktop only"))]
 fn resolve_with(default: PasteWith, overrides: &[PasteApp]) -> PasteWith {
     if overrides.is_empty() {
         return default;
@@ -173,10 +168,7 @@ pub fn open_apps() -> Vec<String> {
 
 /// Sorts application names without case and removes duplicates and Monday
 /// itself.
-#[cfg_attr(
-    not(any(windows, target_os = "linux", test)),
-    expect(dead_code, reason = "desktop only")
-)]
+#[cfg_attr(all(mobile, not(test)), expect(dead_code, reason = "desktop only"))]
 fn dedup_sorted(apps: Vec<String>) -> Vec<String> {
     let mut cleaned: Vec<String> = apps
         .into_iter()
@@ -1102,8 +1094,13 @@ mod linux_parse {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "macOS' window list and Accessibility APIs")]
+#[path = "paste/macos.rs"]
+mod platform;
+
 /// Dictation is desktop only for now.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(mobile)]
 mod platform {
     use super::{PasteApp, PasteWith, Pasted, Selected};
 

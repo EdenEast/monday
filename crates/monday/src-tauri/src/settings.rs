@@ -36,8 +36,13 @@ pub const DEFAULT_DICTATE_HOTKEY: &str = "Ctrl+Alt+D";
 /// The command-mode shortcut until the user picks another (#82): E for edit.
 pub const DEFAULT_COMMAND_HOTKEY: &str = "Ctrl+Alt+E";
 /// The paste-last shortcut until the user picks another: Win+Alt+V, beside
-/// Windows' own Win+V for clipboard history.
-pub const DEFAULT_PASTE_LAST_HOTKEY: &str = "Alt+Super+V";
+/// Windows' own Win+V for clipboard history. On a Mac that would be ⌥⌘V, which
+/// moves files in the Finder, so there it goes with the other shortcuts.
+pub const DEFAULT_PASTE_LAST_HOTKEY: &str = if cfg!(target_os = "macos") {
+    "Ctrl+Alt+V"
+} else {
+    "Alt+Super+V"
+};
 /// The change-mode shortcut until the user picks another: S for switch.
 pub const DEFAULT_CHANGE_MODE_HOTKEY: &str = "Ctrl+Alt+S";
 
@@ -360,7 +365,8 @@ pub enum NotesChoice {
     Codex,
 }
 
-/// The keys that paste dictated text.
+/// The keys that paste dictated text. A Mac has one set, ⌘V, so there all but
+/// [`Self::CopyOnly`] mean that.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -381,8 +387,8 @@ pub enum PasteWith {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct PasteApp {
-    /// Executable name on Windows (such as `WindowsTerminal.exe`), or
-    /// Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
+    /// Executable name on Windows (such as `WindowsTerminal.exe`), the name
+    /// in the Dock on macOS (such as `Terminal`), or Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
     /// `org.wezfurlong.wezterm`).
     pub app: String,
     pub with: PasteWith,
@@ -1003,12 +1009,17 @@ pub struct Held {
 /// Turns a key press into a shortcut, as the settings window records it.
 /// `key` is the key's name in any case, such as "R", "F5" or "Space".
 ///
-/// A shortcut needs Ctrl, Alt or the Windows key: a global shortcut takes
+/// A shortcut needs Ctrl, Alt or the Windows or Command key: a global shortcut takes
 /// the key away from every other app, so a bare letter (or Shift plus one)
 /// would stop the user typing it.
 pub fn shortcut(held: Held, key: &str) -> Result<String, String> {
     if !(held.control || held.alt || held.platform) {
-        return Err("Hold Ctrl, Alt or the Windows key with the key.".to_owned());
+        let advice = if cfg!(target_os = "macos") {
+            "Hold Control, Option or Command with the key."
+        } else {
+            "Hold Ctrl, Alt or the Windows key with the key."
+        };
+        return Err(advice.to_owned());
     }
     if matches!(
         key,

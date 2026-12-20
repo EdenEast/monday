@@ -259,6 +259,7 @@ function RecentDictation({ dictated, modes, busy, run }: {
 function notPasted(pasted: Pasted | null): string | null {
   switch (pasted) {
     case "blocked": return "That app runs as administrator, so Windows blocked the paste. The text was left on the clipboard.";
+    case "notAllowed": return "macOS doesn’t let Monday paste yet, so the text was left on the clipboard. Allow Monday in System Settings → Privacy & Security → Accessibility.";
     case "noTool": return "Install wtype or ydotool to paste. The text was left on the clipboard.";
     case "refused": return "Your desktop blocked the paste, so the text was left on the clipboard.";
     case "keysHeld": return "Keys were still held down, so the text was left on the clipboard.";

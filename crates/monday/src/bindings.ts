@@ -627,21 +627,22 @@ export type Pack = SpeechModel | CleanupModel;
  */
 export type PasteApp = { 
 /**
- * Executable name on Windows (such as `WindowsTerminal.exe`), or
- * Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
+ * Executable name on Windows (such as `WindowsTerminal.exe`), the name
+ * in the Dock on macOS (such as `Terminal`), or Wayland `app_id` / X11 `WM_CLASS` on Linux (such as `Alacritty` or
  * `org.wezfurlong.wezterm`).
  */
 app: string, with: PasteWith, };
 
 /**
- * The keys that paste dictated text.
+ * The keys that paste dictated text. A Mac has one set, ⌘V, so there all but
+ * [`Self::CopyOnly`] mean that.
  */
 export type PasteWith = "ctrlV" | "ctrlShiftV" | "shiftInsert" | "copyOnly";
 
 /**
  * How pasting went.
  */
-export type Pasted = "sent" | "copied" | "blocked" | "noTool" | "refused" | "keysHeld" | "noClipboard" | "windowChanged" | "unknownWindow";
+export type Pasted = "sent" | "copied" | "blocked" | "notAllowed" | "noTool" | "refused" | "keysHeld" | "noClipboard" | "windowChanged" | "unknownWindow";
 
 /**
  * Everyone named when labelling speakers.
@@ -711,7 +712,7 @@ export type Pill = { "kind": "listening", handsFree: boolean, loading: boolean, 
  * The mode's language model did not write it, so these are the
  * words as heard.
  */
-asHeard: boolean, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "noSelection" } | { "kind": "selectionUnreadable", why: Pasted, } | { "kind": "noCommandProvider" } | { "kind": "rewriteFailed" } | { "kind": "windowChanged" } | { "kind": "unknownWindow" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" } | { "kind": "marked", at: number, };
+asHeard: boolean, } | { "kind": "copied" } | { "kind": "blocked" } | { "kind": "notAllowed" } | { "kind": "noPasteTool" } | { "kind": "notPasted" } | { "kind": "keysHeld" } | { "kind": "noClipboard" } | { "kind": "noSelection" } | { "kind": "selectionUnreadable", why: Pasted, } | { "kind": "noCommandProvider" } | { "kind": "rewriteFailed" } | { "kind": "windowChanged" } | { "kind": "unknownWindow" } | { "kind": "silence" } | { "kind": "noMic" } | { "kind": "failed" } | { "kind": "cancelled" } | { "kind": "modelsMissing" } | { "kind": "meetingRecording" } | { "kind": "marked", at: number, };
 
 /**
  * Text in a prompt that is replaced when notes are written.

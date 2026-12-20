@@ -10,15 +10,29 @@ test-obsidian-js:
     node --test crates/core/src/obsidian/note.test.mjs
 
 # Build Monday
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 build:
     npm install --no-audit --no-fund
     npm run tauri -- build --no-bundle -- --locked
 
+# Build Monday
+[macos]
+build:
+    cd crates/monday && npm install --no-audit --no-fund && npm run tauri -- build --bundles app -- --locked
+
 # Build Monday and run it on your meetings
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 run: build
     ../../target/release/monday
+
+# Build Monday and run it on your meetings
+[macos]
+run: build
+    open target/release/bundle/macos/Monday.app
 
 # Build the Windows installer, in target/release/bundle/nsis/
 [windows]
@@ -34,12 +48,21 @@ appimage: build
     npm run tauri -- bundle --bundles appimage --config src-tauri/tauri.appimage.conf.json
 
 # Build Monday in debug mode (pass `--no-default-features` to skip llama.cpp)
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 build-debug *args:
     npm install --no-audit --no-fund
     npm run tauri -- build --debug --no-bundle -- --locked {{ args }}
 
+# Build Monday in debug mode (pass `--no-default-features` to skip llama.cpp)
+[macos]
+build-debug *args:
+    cd crates/monday && npm install --no-audit --no-fund && npm run tauri -- build --debug --bundles app -- --locked {{ args }}
+
 # Build Monday in debug mode and run it on your meetings
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 run-debug *args: (build-debug args)
     ../../target/debug/monday
@@ -48,31 +71,61 @@ run-debug *args: (build-debug args)
 build-debug-fast: (build-debug "--no-default-features")
 
 # Build and run Monday in debug mode without llama.cpp
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 run-debug-fast: build-debug-fast
     ../../target/debug/monday
+
+# Build and run Monday in debug mode without llama.cpp
+[macos]
+run-debug-fast: build-debug-fast
+    open target/debug/bundle/macos/Monday.app
+
+# Build Monday in debug mode and run it on your meetings
+[macos]
+run-debug *args: (build-debug args)
+    open target/debug/bundle/macos/Monday.app
 
 [working-directory: 'crates/monday']
 debug: run-debug
 
 # Run Monday in debug mode and open the quick setup guide (saves choices)
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 welcome: build-debug
     ../../target/debug/monday --welcome
 
+# Run Monday in debug mode and open the quick setup guide (saves choices)
+[macos]
+welcome: build-debug
+    open -n target/debug/bundle/macos/Monday.app --args --welcome
+
 # Run Monday in debug mode and preview the quick setup guide without saving changes
+[linux]
+[windows]
 [working-directory: 'crates/monday']
 welcome-preview: build-debug
     ../../target/debug/monday --welcome-preview
+
+# Run Monday in debug mode and preview the quick setup guide without saving changes
+[macos]
+welcome-preview: build-debug
+    open -n target/debug/bundle/macos/Monday.app --args --welcome-preview
 
 # Run Monday in debug mode against a fresh temporary data folder and isolated WebView profile
 [windows]
 welcome-clean: build-debug
     $dir = Join-Path (Get-Location) ("target/tmp-welcome-" + [guid]::NewGuid().ToString("N").Substring(0, 8)); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $env:MONDAY_DATA_DIR = $dir; $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"; ./target/debug/monday.exe
 
-[unix]
+[linux]
 welcome-clean: build-debug
     dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && MONDAY_DATA_DIR="$dir" ./target/debug/monday
+
+[macos]
+welcome-clean: build-debug
+    dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && open -n --env MONDAY_DATA_DIR="$dir" target/debug/bundle/macos/Monday.app
 
 # Serve the user guide website, reloading as you edit (needs node)
 [working-directory: 'docs']
@@ -106,6 +159,29 @@ screenshots-publish remote="origin": screenshots
     fi
     commit="$(git commit-tree "$tree" -m "media: screenshots for the README and docs")"
     git push --force "{{ remote }}" "$commit:refs/heads/media"
+
+# Check the macOS code from Linux. It compiles Rust and llama.cpp for a Mac, but links nothing and runs nothing
+[linux]
+macos-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target="$PWD/target/macos-check"
+    # transcribe.cpp does not build without Apple's SDK, and a check does not
+    # link it, so empty files stand in for its libraries.
+    transcribe="$target/transcribe"
+    mkdir -p "$transcribe/lib" "$transcribe/include"
+    touch "$transcribe/lib/libtranscribe.0.dylib" "$transcribe/lib/libggml-cpu.so"
+    echo '{"shared":true,"lib_dir":"lib","include_dir":"include","module_dir":"lib","libraries":["transcribe"]}' \
+        > "$transcribe/lib/transcribe-link.json"
+    check() {
+        TRANSCRIBE_DIR="$transcribe" CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON CARGO_TARGET_DIR="$target" \
+            nix develop .#macos --command \
+            cargo-zigbuild clippy --locked --target aarch64-apple-darwin "$@"
+    }
+    check -p monday-cli -p monday-core --all-features
+    # Tauri embeds the built page.
+    [ -d crates/monday/dist ] || (cd crates/monday && npm install --no-audit --no-fund && npm run build)
+    check --manifest-path crates/monday/src-tauri/Cargo.toml
 
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"

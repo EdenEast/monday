@@ -17,7 +17,7 @@ import { NotReady, checkHarnesses, languageName, readinessText, useHarnesses } f
 import { DeviceSelect, MicTest, PortalShortcutControl, ShortcutControl, useShortcutCapture } from "./SetupControls";
 import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
-import { fileSize, keyLabel, percent, sentTo } from "./text";
+import { fileSize, isMac, keyLabel, percent, sentTo } from "./text";
 import type { AppearancePrefs } from "./theme";
 import { SettingsTransferSection } from "./SettingsTransfer";
 import { WordsPage } from "./Words";
@@ -621,12 +621,23 @@ function ModelRow({ model, on = false, tag, about, models, run, group, pick, chi
   );
 }
 
-const pasteChoices: readonly { value: PasteWith; label: string }[] = [
-  { value: "ctrlV", label: "Ctrl+V" },
-  { value: "ctrlShiftV", label: "Ctrl+Shift+V" },
-  { value: "shiftInsert", label: "Shift+Insert" },
-  { value: "copyOnly", label: "Copy only" },
-];
+/** Every app on a Mac pastes with ⌘V. */
+const pasteChoices: readonly { value: PasteWith; label: string }[] = isMac
+  ? [
+    { value: "ctrlV", label: "⌘V" },
+    { value: "copyOnly", label: "Copy only" },
+  ]
+  : [
+    { value: "ctrlV", label: "Ctrl+V" },
+    { value: "ctrlShiftV", label: "Ctrl+Shift+V" },
+    { value: "shiftInsert", label: "Shift+Insert" },
+    { value: "copyOnly", label: "Copy only" },
+  ];
+
+/** The choice that shows `value`. One this platform does not offer, such as
+ * from settings copied to a Mac, pastes like the first. */
+const pasteChoice = (value: PasteWith) =>
+  (pasteChoices.find((choice) => choice.value === value) ?? pasteChoices[0]!).value;
 
 /** Minutes unused before the speech model unloads; `null` keeps it loaded. */
 const unloadChoices: readonly { minutes: number | null; label: string }[] = [
@@ -661,9 +672,11 @@ function DictationPage({ settings, models, change, run, openModes, openModels }:
       <div className="field">
         <div>
           <strong>Paste key</strong>
-          <small>Most terminals need Ctrl+Shift+V. “Copy only” leaves text on the clipboard.</small>
+          <small>{isMac
+            ? "“Copy only” leaves text on the clipboard. To press ⌘V, allow Monday in System Settings → Privacy & Security → Accessibility."
+            : "Most terminals need Ctrl+Shift+V. “Copy only” leaves text on the clipboard."}</small>
         </div>
-        <select aria-label="Paste key" value={dictation.pasteWith}
+        <select aria-label="Paste key" value={pasteChoice(dictation.pasteWith)}
           onChange={({ currentTarget }) => change({ kind: "pasteWith", with: currentTarget.value as PasteWith })}>
           {pasteChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
@@ -761,13 +774,16 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
   change: (change: SettingChange) => void;
 }) {
   const [app, setApp] = useState("");
-  const [withKey, setWithKey] = useState<PasteWith>(pasteWith === "ctrlV" ? "ctrlShiftV" : "ctrlV");
+  const [withKey, setWithKey] = useState<PasteWith>(
+    pasteChoice(pasteWith) !== "ctrlV" ? "ctrlV" : isMac ? "copyOnly" : "ctrlShiftV");
 
   return (
     <div className="field paste-apps-field">
       <div>
         <strong>Paste key per app</strong>
-        <small>Overrides the paste key for specific apps.</small>
+        <small>{isMac
+          ? "Only copy, or only paste, in specific apps."
+          : "Overrides the paste key for specific apps."}</small>
       </div>
       <div className="paste-apps">
         {pasteApps.length > 0 && (
@@ -775,7 +791,7 @@ function PasteAppsSection({ pasteWith, pasteApps, change }: {
             {pasteApps.map((entry) => (
               <li key={entry.app}>
                 <span className="paste-app-name">{entry.app}</span>
-                <select aria-label={`Paste key for ${entry.app}`} value={entry.with}
+                <select aria-label={`Paste key for ${entry.app}`} value={pasteChoice(entry.with)}
                   onChange={({ currentTarget }) => change({
                     kind: "setPasteApp",
                     app: entry.app,
