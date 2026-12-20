@@ -26,7 +26,9 @@ Gemini is not offered for meeting notes yet. It is available in [dictation modes
 2. In its notes panel, check the provider and template. They start as your defaults, and you can pick others for this meeting. If the meeting already has notes, the template starts as the one that wrote them.
 3. Choose **Write notes**. If the meeting already has notes, the button says **Rewrite notes**.
 
-When the transcript would leave your computer, the button says where it goes instead, such as **Send to Claude**. This includes **Send to Ollama** when Ollama runs on another computer.
+With Claude or Codex, the button says where the transcript goes instead, such as **Send to Claude**. With Ollama on another computer, it says **Send to Ollama**.
+
+With an Ollama cloud model on your own computer, the button still says **Write notes**, even though the transcript goes to Ollama's servers.
 
 Writing notes again replaces the notes Monday wrote. **My notes** are never changed.
 

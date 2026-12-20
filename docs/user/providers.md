@@ -74,10 +74,12 @@ You can type a model's name, so a new model works before Monday lists it.
 Claude, Codex and Gemini send your text to Anthropic, OpenAI or Google. Monday always tells you first:
 
 - Settings name the company that gets your text.
-- A meeting's button says where its transcript goes, such as **Send to Claude**.
+- A meeting's button says where its transcript goes, such as **Send to Claude**. It does this for Claude, Codex and Ollama on another computer.
 - The dictation overlay says when a mode sends your words away. If you turn the overlay off, check the mode in **Settings → Dictation** instead.
 
-Monday never sends a meeting away without a click.
+Monday never sends a meeting to these providers without a click.
+
+The one exception is an Ollama cloud model on Ollama on your own computer. Monday cannot tell it apart from a local model. It shows no warning, and **Write notes automatically** can send each transcript to Ollama's servers without a click.
 
 Antigravity keeps a copy of each text on your computer. Monday cannot delete all of it.
 
