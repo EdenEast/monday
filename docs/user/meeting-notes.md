@@ -28,7 +28,7 @@ Gemini is not offered for meeting notes yet. It is available in [dictation modes
 
 With Claude or Codex, the button says where the transcript goes instead, such as **Send to Claude**. With Ollama on another computer, it says **Send to Ollama**.
 
-With an Ollama cloud model on your own computer, the button still says **Write notes**, even though the transcript goes to Ollama's servers.
+With an Ollama cloud model on your own computer, the button still says **Write notes** or **Rewrite notes**, even though the transcript goes to Ollama's servers.
 
 Writing notes again replaces the notes Monday wrote. **My notes** are never changed.
 

@@ -71,15 +71,22 @@ You can type a model's name, so a new model works before Monday lists it.
 
 ## When your text leaves your computer
 
-Claude, Codex and Gemini send your text to Anthropic, OpenAI or Google. Monday always tells you first:
+Claude, Codex and Gemini send your text to Anthropic, OpenAI or Google.
+
+Monday warns you when your text goes to Claude, Codex, Gemini or Ollama on another computer:
 
 - Settings name the company that gets your text.
-- A meeting's button says where its transcript goes, such as **Send to Claude**. It does this for Claude, Codex and Ollama on another computer.
+- A meeting's button says where its transcript goes, such as **Send to Claude**.
 - The dictation overlay says when a mode sends your words away. If you turn the overlay off, check the mode in **Settings → Dictation** instead.
 
 Monday never sends a meeting to these providers without a click.
 
-The one exception is an Ollama cloud model on Ollama on your own computer. Monday cannot tell it apart from a local model. It shows no warning, and **Write notes automatically** can send each transcript to Ollama's servers without a click.
+**Ollama cloud models are the exception.** Monday cannot tell a cloud model on your own Ollama from a local one. With a cloud model, your text goes to Ollama's servers with no warning:
+
+- Meeting notes, including **Write notes automatically**, which sends without a click.
+- Dictation modes and command mode.
+
+Use a local Ollama model if your text must stay on your computer.
 
 Antigravity keeps a copy of each text on your computer. Monday cannot delete all of it.
 

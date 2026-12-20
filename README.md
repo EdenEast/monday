@@ -2,14 +2,14 @@
 
 Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
 
-Everything runs on your own computer. Your meetings never leave it unless you choose to send them.
+Everything runs on your own computer by default. Your meetings only leave it if you choose a cloud provider.
 
 ## Why Monday
 
 - **Private by default.** Speech recognition, speaker detection and dictation all run on your device. The only download is the models.
 - **Works with any call app.** Monday records your microphone and your computer's audio. Zoom, Teams, Meet or a phone call through your computer all work, with no bot joining the call.
 - **Knows who said what.** Your microphone is "Me". Other voices are told apart after the meeting, and you name them.
-- **Use the AI you already have.** Run language models locally through Ollama, or use your own Claude, Codex or Gemini subscription. Monday never holds an API key, and nothing is sent without your say.
+- **Use the AI you already have.** Run language models locally through Ollama, or use your own Claude, Codex or Gemini subscription. Monday never holds an API key. See [what can leave your computer](docs/user/privacy-and-data.md#what-leaves-your-computer).
 - **Built for reading.** A calm transcript layout, with dyslexia-friendly fonts and adjustable spacing.
 - **Open source.** MIT licensed.
 

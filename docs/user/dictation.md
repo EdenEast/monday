@@ -42,7 +42,7 @@ A tidying mode removes filler words such as "um", fixes punctuation, and can tur
 
 It uses a small language model on your computer. S1-mini is the default. See [Models](models.md#dictation-models) for the others.
 
-A mode can also use Ollama, or your own Claude, Codex or Gemini account. Monday says whenever a mode sends your words away. See [Providers](providers.md).
+A mode can also use Ollama, or your own Claude, Codex or Gemini account. Monday says when a mode sends your words away. It cannot tell for an Ollama cloud model on your own computer. See [Providers](providers.md#when-your-text-leaves-your-computer).
 
 If a model fails or is too slow, Monday pastes your words as you said them. You never lose a dictation.
 

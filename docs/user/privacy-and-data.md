@@ -14,15 +14,20 @@ Other network use happens only when you choose it:
 - **Ollama cloud models.** Even through Ollama on your own computer, a cloud model sends your text to Ollama's servers. Use a local model to keep it on your computer.
 - **A calendar subscription link.** Monday fetches the link over HTTPS.
 
-Monday tells you when words would leave your computer:
+Monday warns you when your text goes to Claude, Codex, Gemini or Ollama on another computer:
 
 - Settings name the company that gets your text.
-- A meeting's button names where its transcript goes, for Claude, Codex and Ollama on another computer.
+- A meeting's button says where its transcript goes, such as **Send to Claude**.
 - The dictation overlay says when a mode sends your words away. If you turn the overlay off, check the mode in **Settings → Dictation** instead.
 
-Monday never sends a meeting to Claude, Codex or Ollama on another computer without a click.
+Monday never sends a meeting to these providers without a click.
 
-The one exception is an Ollama cloud model on Ollama on your own computer. Monday cannot tell it apart from a local model. It shows no warning, and **Write notes automatically** can send each transcript to Ollama's servers without a click.
+**Ollama cloud models are the exception.** Monday cannot tell a cloud model on your own Ollama from a local one. With a cloud model, your text goes to Ollama's servers with no warning:
+
+- Meeting notes, including **Write notes automatically**, which sends without a click.
+- Dictation modes and command mode.
+
+Use a local Ollama model if your text must stay on your computer.
 
 ## Where your data lives
 
