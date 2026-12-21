@@ -94,9 +94,9 @@ jobs:
   linux:
     name: Linux AppImage
     needs: version
-    # The oldest supported Ubuntu, so the AppImage runs on distributions
-    # with a glibc as old as 2.35.
-    runs-on: ubuntu-22.04
+    # The AppImage runs where glibc is as new as this Ubuntu's (2.39).
+    # 22.04's PipeWire is too old for the `libspa` crate.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
