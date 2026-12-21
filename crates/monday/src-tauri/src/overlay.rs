@@ -177,6 +177,10 @@ mod platform {
 
     use super::Place;
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the same signature on every platform, and Linux's can fail"
+    )]
     pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
         Ok(())
     }

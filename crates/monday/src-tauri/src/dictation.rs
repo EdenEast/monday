@@ -282,7 +282,10 @@ pub enum Pasted {
     )]
     Blocked,
     /// No typing tool to press the keys (Wayland).
-    #[cfg_attr(windows, expect(dead_code, reason = "Windows presses keys itself"))]
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "Windows presses keys itself")
+    )]
     NoTool,
     Refused,
     /// Keys were still held; the text was left on the clipboard.
