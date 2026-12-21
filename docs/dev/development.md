@@ -25,16 +25,16 @@ docs/
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
 - CMake, to build libopus, and for the `cleanup` and `transcribe` features, llama.cpp and transcribe.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
-- On Linux, the libraries in `flake.nix`: pkg-config, PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator, which are in the flake.
-- For the app: Node.js 22.12+ and [just](https://just.systems). The flake provides neither.
+- On Linux: pkg-config, PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator.
+- For the app: Node.js 22.12+ and [just](https://just.systems).
 
-On Linux with Nix, the flake gives a shell with the libraries, CMake and `rustup`:
+On Linux with Nix, the flake's shell has all of these, with the Rust version from `rust-toolchain.toml`:
 
 ```sh
 direnv allow        # or: nix develop
 ```
 
-The first Rust build fetches a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes. Set `ORT_LIB_PATH` for offline builds. That prebuilt runtime needs an AVX2 CPU.
+The first Rust build fetches a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes. Set `ORT_LIB_PATH` for offline builds. The Nix shell sets it to the copy the flake fetched. That prebuilt runtime needs an AVX2 CPU.
 
 ## Build
 
@@ -47,6 +47,34 @@ just run-debug
 just installer              # the Windows installer
 just appimage               # the Linux AppImage
 ```
+
+## Nix
+
+The flake builds Monday as a Nix package, and gives the development shells. `flake.nix` only lists its inputs. Everything else is in `nix/`, one [flake-parts](https://flake.parts) module per file, which [import-tree](https://github.com/vic/import-tree) loads. Files whose names start with `_` are plain Nix files that the modules import.
+
+```
+nix/
+  args.nix                 pkgs with rust-overlay, and the pinned Rust toolchain
+  shells.nix               the default and android shells
+  packages/monday.nix      the app (also the default package)
+  packages/monday-cli.nix  the CLI, with the cleanup and transcribe features
+  packages/_onnxruntime.nix  the prebuilt ONNX Runtime `ort` would download
+  overlays.nix             overlays.default, adding both packages
+  formatter.nix            nix fmt
+```
+
+```sh
+nix build                  # the app, in result/
+nix run                    # build and start it
+nix build .#monday-cli
+nix fmt                    # format the Nix files
+nix flake check            # check their formatting and lints
+```
+
+- The packages read their versions from the Cargo manifests, and their dependencies from `Cargo.lock` and `package-lock.json`. A dependency update needs no change in `nix/`.
+- The Rust version comes from `rust-toolchain.toml`, through [rust-overlay](https://github.com/oxalica/rust-overlay). After raising it, run `nix flake update rust-overlay` if the flake cannot find the new version.
+- After an `ort` update, update the version and hashes in `nix/packages/_onnxruntime.nix`. Its header says where to find them.
+- The tests do not run in the package build. CI runs them.
 
 ## The CLI
 
@@ -126,6 +154,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+After changing the Nix files, run `nix flake check`, and `nix build` to see that the package still builds.
 
 CI runs these, [the app's checks](../../crates/monday/README.md#checks) except `verify.mjs`, and the Obsidian script test on every pull request, on Linux. It also runs the app's clippy on Windows, which is reported but not required. Each job runs only when its files change. See [ci.yml](../../.github/workflows/ci.yml).
 

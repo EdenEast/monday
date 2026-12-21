@@ -107,7 +107,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The libraries flake.nix provides that the runner lacks. CMake, OpenSSL
+      # The libraries the Nix flake provides that the runner lacks. CMake, OpenSSL
       # and clang (with the libclang bindgen loads) are on it already.
       - name: Install system libraries
         run: |
@@ -138,7 +138,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As for `core`, plus Tauri's libraries from flake.nix. WebKitGTK's
+      # As for `core`, plus Tauri's libraries from the Nix flake. WebKitGTK's
       # brings GTK 3 and libsoup 3 with it.
       - name: Install system libraries
         run: |

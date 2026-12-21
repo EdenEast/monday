@@ -75,6 +75,8 @@ To build and start Monday without installing it, on Windows or Linux:
 just run
 ```
 
+On Linux with Nix flakes, `nix run github:EdenEast/monday` builds and starts it.
+
 On first run, the setup guide offers to download the speech models. The default setup is about 1.1 GB.
 
 See [Install Monday](docs/user/install.md) for Linux setup and more detail.

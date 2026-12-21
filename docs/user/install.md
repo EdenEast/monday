@@ -42,15 +42,33 @@ This builds Monday and starts it straight away.
 
 ## Linux
 
-Linux support needs Wayland and PipeWire. X11 is not supported. There are no Linux packages yet.
+Linux support needs Wayland and PipeWire. X11 is not supported.
 
-### What you need
+### With Nix
+
+If you use [Nix](https://nixos.org) with flakes, you can run Monday without building it by hand:
+
+```sh
+nix run github:EdenEast/monday
+```
+
+To keep it installed:
+
+```sh
+nix profile add github:EdenEast/monday
+```
+
+On NixOS or with Home Manager, add the repository as a flake input. Then add its `packages.<system>.default` to your packages, or use its overlay, which adds `monday`.
+
+The first build takes a while, since Monday is built from source.
+
+### What you need to build it yourself
 
 - Rust, CMake, Node.js and just, as on Windows.
 - pkg-config, PipeWire, ALSA, OpenSSL and clang.
 - For the app window: WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator.
 
-With Nix, the repository's flake provides all of these except Node.js and just. With [direnv](https://direnv.net), allow the folder once and the tools load whenever you enter it:
+With Nix, the repository's flake provides all of these. With [direnv](https://direnv.net), allow the folder once and the tools load whenever you enter it:
 
 ```sh
 direnv allow        # or: nix develop
