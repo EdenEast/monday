@@ -1,9 +1,11 @@
-# Builds the Windows installer and puts it in a draft GitHub Release.
+# Builds the Windows installer and the Linux AppImage, and puts them in a
+# draft GitHub Release.
 #
 # Push a tag such as `v0.2.0` to release: see "Release" in
 # docs/dev/development.md. A pull request that changes this file, or a run
 # started by hand, builds the installer as a workflow artifact and makes no
-# release, so a change here is proven before the next tag needs it.
+# release, so a change here is proven before the next tag needs it. The
+# files are then workflow artifacts.
 name: Release
 
 on:
@@ -82,28 +84,56 @@ jobs:
       # The same recipe as a local release: the build, the VC++ runtime from
       # the runner's Visual Studio, and the NSIS bundle.
       - run: just installer
-      - name: Checksum
-        working-directory: target/release/bundle/nsis
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          installer="Monday_${VERSION}_x64-setup.exe"
-          test -f "$installer"
-          sha256sum "$installer" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-installer
-          path: |
-            target/release/bundle/nsis/Monday_${{ needs.version.outputs.version }}_x64-setup.exe
-            target/release/bundle/nsis/SHA256SUMS.txt
+          path: target/release/bundle/nsis/Monday_${{ needs.version.outputs.version }}_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux AppImage
+    needs: version
+    # The oldest supported Ubuntu, so the AppImage runs on distributions
+    # with a glibc as old as 2.35.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The libraries flake.nix provides that the runner lacks.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y --no-install-recommends \
+            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev \
+            libwebkit2gtk-4.1-dev libgtk-layer-shell-dev libayatana-appindicator3-dev
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: just
+      - run: rustup toolchain install --profile minimal
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/monday/package-lock.json
+      - run: just appimage
+        env:
+          # Tauri's AppImage tools are AppImages themselves. Unpacked, they
+          # run without FUSE, which the runner lacks.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-appimage
+          path: target/release/bundle/appimage/Monday_${{ needs.version.outputs.version }}_amd64.AppImage
           if-no-files-found: error
           retention-days: 14
 
   # Only this short job can write. It never runs the code it publishes.
   release:
     name: Draft the release
-    needs: [version, windows]
+    needs: [version, windows, linux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -115,13 +145,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-installer
           path: dist
-      # Lets anyone check the installer came from this workflow and tag:
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      # Lets anyone check a file came from this workflow and tag:
       # `gh attestation verify <file> --repo EdenEast/monday`.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.exe
+          subject-path: |
+            dist/*.exe
+            dist/*.AppImage
       # Run again, it replaces the files of the draft it made before.
       - name: Create or update the draft release
         env:

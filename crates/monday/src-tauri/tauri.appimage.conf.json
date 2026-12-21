@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "targets": ["appimage"],
+    "resources": {
+      "../../../target/release/libtranscribe.so.0.6": "libtranscribe.so.0.6",
+      "../../../target/release/libggml.so.1": "libggml.so.1",
+      "../../../target/release/libggml-base.so.1": "libggml-base.so.1",
+      "../../../target/release/libggml-cpu-*.so": "./"
+    }
+  }
+}

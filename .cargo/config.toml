@@ -13,6 +13,8 @@ rustflags = [
     # llama.cpp is linked into the program and has its own version of ggml.
     # Left visible, transcribe.cpp's library would call that one and crash.
     "-C", "link-arg=-Wl,--exclude-libs,ALL",
-    # Find transcribe.cpp's libraries in the program's own folder.
-    "-C", "link-arg=-Wl,-rpath,$ORIGIN",
+    # Find transcribe.cpp's libraries in the program's own folder, or in
+    # `../lib/Monday` from it, where a package puts them (ARCHITECTURE
+    # Deployment (Linux)).
+    "-C", "link-arg=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/Monday",
 ]
