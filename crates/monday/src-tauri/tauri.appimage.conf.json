@@ -2,12 +2,31 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "active": true,
-    "targets": ["appimage"],
-    "resources": {
-      "../../../target/release/libtranscribe.so.0.6": "libtranscribe.so.0.6",
-      "../../../target/release/libggml.so.1": "libggml.so.1",
-      "../../../target/release/libggml-base.so.1": "libggml-base.so.1",
-      "../../../target/release/libggml-cpu-*.so": "./"
+    "targets": [
+      "appimage"
+    ],
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/lib/libtranscribe.so.0.6": "../../../target/release/libtranscribe.so.0.6",
+          "/usr/lib/libggml.so.1": "../../../target/release/libggml.so.1",
+          "/usr/lib/libggml-base.so.1": "../../../target/release/libggml-base.so.1",
+          "/usr/lib/libggml-cpu-alderlake.so": "../../../target/release/libggml-cpu-alderlake.so",
+          "/usr/lib/libggml-cpu-cannonlake.so": "../../../target/release/libggml-cpu-cannonlake.so",
+          "/usr/lib/libggml-cpu-cascadelake.so": "../../../target/release/libggml-cpu-cascadelake.so",
+          "/usr/lib/libggml-cpu-cooperlake.so": "../../../target/release/libggml-cpu-cooperlake.so",
+          "/usr/lib/libggml-cpu-haswell.so": "../../../target/release/libggml-cpu-haswell.so",
+          "/usr/lib/libggml-cpu-icelake.so": "../../../target/release/libggml-cpu-icelake.so",
+          "/usr/lib/libggml-cpu-ivybridge.so": "../../../target/release/libggml-cpu-ivybridge.so",
+          "/usr/lib/libggml-cpu-piledriver.so": "../../../target/release/libggml-cpu-piledriver.so",
+          "/usr/lib/libggml-cpu-sandybridge.so": "../../../target/release/libggml-cpu-sandybridge.so",
+          "/usr/lib/libggml-cpu-sapphirerapids.so": "../../../target/release/libggml-cpu-sapphirerapids.so",
+          "/usr/lib/libggml-cpu-skylakex.so": "../../../target/release/libggml-cpu-skylakex.so",
+          "/usr/lib/libggml-cpu-sse42.so": "../../../target/release/libggml-cpu-sse42.so",
+          "/usr/lib/libggml-cpu-x64.so": "../../../target/release/libggml-cpu-x64.so",
+          "/usr/lib/libggml-cpu-zen4.so": "../../../target/release/libggml-cpu-zen4.so"
+        }
+      }
     }
   }
 }
