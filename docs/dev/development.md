@@ -145,6 +145,30 @@ The test audio is not in this repository. `MONDAY_TEST_PAIR` is a folder with a 
 
 The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
 
+## Release
+
+The [Release workflow](../../.github/workflows/release.yml) builds the Windows installer when a `v*` tag is pushed. It runs `just installer` on GitHub's Windows runner and puts the installer and its checksum in a draft GitHub Release.
+
+1. Set the new version in `Cargo.toml`, `crates/monday/src-tauri/Cargo.toml`, `crates/monday/src-tauri/tauri.conf.json` and `crates/monday/package.json`.
+2. Update the lockfiles: run `cargo check` here and in `crates/monday/src-tauri`, and `npm install` in `crates/monday`.
+3. Merge that to `main`, then tag it:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+4. Wait for the workflow, about 30 to 45 minutes. It fails at once if a file's version does not match the tag.
+5. Open the draft on the Releases page, edit the generated notes, and publish it.
+
+Each installer has a build provenance attestation, so anyone can check that it came from this workflow:
+
+```sh
+gh attestation verify Monday_0.2.0_x64-setup.exe --repo EdenEast/monday
+```
+
+A pull request that changes the workflow builds the installer without releasing it. So does running it by hand from the Actions tab. The installer is then a workflow artifact.
+
 ## Screenshots
 
 The README and user guide show screenshots. They are not in `main`. They live on the `media` branch, which has one commit and no history, and the docs link to them there.

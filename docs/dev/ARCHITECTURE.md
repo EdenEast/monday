@@ -575,7 +575,7 @@ Interrupted ──finalise──► Processing
 
 ## Deployment (Windows)
 
-`just installer` builds an NSIS installer with Tauri's bundler. `tauri.installer.conf.json` lists its files, and `installer.nsh` adjusts Tauri's script. Bundling is a separate step after the build because Tauri checks that listed files exist before it compiles, and the build is what creates these DLLs.
+`just installer` builds an NSIS installer with Tauri's bundler. `tauri.installer.conf.json` lists its files, and `installer.nsh` adjusts Tauri's script. Bundling is a separate step after the build because Tauri checks that listed files exist before it compiles, and the build is what creates these DLLs. For a `v*` tag, the Release workflow runs the same recipe on GitHub's Windows runner and drafts a GitHub Release with the installer.
 
 The program goes in `%LOCALAPPDATA%\Programs\Monday`. Tauri's default, `%LOCALAPPDATA%\Monday`, is the data folder. Uninstalling never touches the data folder.
 
