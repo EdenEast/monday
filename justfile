@@ -27,6 +27,12 @@ installer: build
     ./scripts/vc-runtime.ps1
     npm run tauri -- bundle --config src-tauri/tauri.installer.conf.json
 
+# Build the Linux AppImage, in target/release/bundle/appimage/
+[linux]
+[working-directory: 'crates/monday']
+appimage: build
+    npm run tauri -- bundle --bundles appimage --config src-tauri/tauri.appimage.conf.json
+
 # Build Monday in debug mode
 [working-directory: 'crates/monday']
 build-debug:
