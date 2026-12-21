@@ -261,6 +261,8 @@ try {
   // The choices say who would read the words, and choosing one sends nothing.
   const claude = { runsOn: "claude", model: "claude-haiku-5-5", thinking: "low" };
   await page.evaluate((language) => window.modesTest.everyday({ language }), claude);
+  // The choices change once the page renders the new mode.
+  await again.first().locator("option", { hasText: "· Sent to Anthropic" }).waitFor({ state: "attached" });
   assert.match((await again.first().getByRole("option").allInnerTexts()).join("\n"), /· Sent to Anthropic/);
   await again.first().focus();
   await page.keyboard.press("ArrowDown");
