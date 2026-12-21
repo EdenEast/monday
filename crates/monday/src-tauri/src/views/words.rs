@@ -97,8 +97,7 @@ impl HeardPreview {
             meetings
                 .iter()
                 .find(|m| m.id == line.meeting)
-                .map(transcript::meeting_title)
-                .unwrap_or_default()
+                .map_or_default(transcript::meeting_title)
         };
         Self {
             matches: u32::try_from(found.matches).unwrap_or(u32::MAX),

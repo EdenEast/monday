@@ -902,26 +902,22 @@ mod platform {
         let apps = if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             run_output("hyprctl", &["clients", "-j"])
                 .as_deref()
-                .map(linux_parse::hyprland_clients)
-                .unwrap_or_default()
+                .map_or_default(linux_parse::hyprland_clients)
         } else if env::var_os("SWAYSOCK").is_some() {
             run_output("swaymsg", &["-t", "get_tree"])
                 .as_deref()
-                .map(linux_parse::sway_apps)
-                .unwrap_or_default()
+                .map_or_default(linux_parse::sway_apps)
         } else if env::var_os("NIRI_SOCKET").is_some() {
             run_output("niri", &["msg", "-j", "windows"])
                 .as_deref()
-                .map(linux_parse::niri_windows)
-                .unwrap_or_default()
+                .map_or_default(linux_parse::niri_windows)
         } else if env::var_os("WAYLAND_DISPLAY").is_some() {
             // Without %@, kdotool reads only the first window in the stack.
             run_output(
                 KDOTOOL,
                 &["search", "--class", ".", "getwindowclassname", "%@"],
             )
-            .map(|out| out.lines().map(str::to_owned).collect())
-            .unwrap_or_default()
+            .map_or_default(|out| out.lines().map(str::to_owned).collect())
         } else if env::var_os("DISPLAY").is_some() {
             run_output(
                 "xdotool",
@@ -934,8 +930,7 @@ mod platform {
                     "%@",
                 ],
             )
-            .map(|out| out.lines().map(str::to_owned).collect())
-            .unwrap_or_default()
+            .map_or_default(|out| out.lines().map(str::to_owned).collect())
         } else {
             Vec::new()
         };
