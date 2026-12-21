@@ -139,7 +139,7 @@ impl Diarizer for FakeDiarizer {
     fn flush(&mut self) -> Result<Vec<Turn>, BoxError> {
         if self
             .failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
         {
             return Err("diarizer exploded".into());
@@ -1745,15 +1745,13 @@ fn import_ended(e: &Event) -> bool {
 
 /// Scratch tracks of imports left in the audio folder.
 fn scratch_tracks(data: &DataDir) -> Vec<PathBuf> {
-    std::fs::read_dir(data.audio())
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.to_string_lossy().ends_with(".opus.part"))
-                .collect()
-        })
-        .unwrap_or_default()
+    std::fs::read_dir(data.audio()).map_or_default(|entries| {
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with(".opus.part"))
+            .collect()
+    })
 }
 
 /// A file with a loud stretch at 2–4 s, which the fake models hear as
@@ -2003,10 +2001,11 @@ fn only_stale_import_tracks_are_removed_at_start() {
 }
 
 /// Writes notes with the general template.
-fn write_notes(meeting: MeetingId) -> Command {
+fn write_notes(meeting: MeetingId, provider: Provider) -> Command {
     Command::WriteNotes {
         meeting,
         template: TemplateId::default(),
+        provider,
     }
 }
 
@@ -2160,7 +2159,9 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
 {{TRANSCRIPT}}",
     )
     .unwrap();
-    engine.send(write_notes(meeting)).unwrap();
+    engine
+        .send(write_notes(meeting, ollama.provider()))
+        .unwrap();
     until(&events, |e| matches!(e, Event::NotesReady { .. }));
     let rewritten = engine.store().notes(meeting).unwrap().unwrap();
     assert!(!rewritten.edited);
@@ -2183,6 +2184,7 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
         .send(Command::WriteNotes {
             meeting,
             template: TemplateId::Own(1),
+            provider: ollama.provider(),
         })
         .unwrap();
     let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
@@ -2216,6 +2218,7 @@ fn finding_speakers_again_keeps_the_notes() {
         .send(Command::WriteNotes {
             meeting,
             template: TemplateId::Own(1),
+            provider: ollama.provider(),
         })
         .unwrap();
     let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
@@ -2267,7 +2270,9 @@ fn notes_wait_to_be_asked_for(ollama: &FakeOllama, notes: NotesSetup) {
             ..NotesSetup::default()
         }))
         .unwrap();
-    engine.send(write_notes(meeting)).unwrap();
+    engine
+        .send(write_notes(meeting, ollama.provider()))
+        .unwrap();
     assert_eq!(
         until(&events, |e| matches!(e, Event::NotesReady { .. })),
         [
@@ -2276,19 +2281,6 @@ fn notes_wait_to_be_asked_for(ollama: &FakeOllama, notes: NotesSetup) {
         ]
     );
     assert_eq!(ollama.requests.lock().unwrap().len(), before + 1);
-
-    // Without a provider, asking fails and says why.
-    engine
-        .send(Command::UseNotes(NotesSetup::default()))
-        .unwrap();
-    engine.send(write_notes(meeting)).unwrap();
-    let seen = until(&events, |e| matches!(e, Event::NotesFailed { .. }));
-    assert!(
-        matches!(seen.last(), Some(Event::NotesFailed { error, .. }) if error.contains("settings")),
-        "{seen:?}"
-    );
-    // The notes already written are kept.
-    assert!(engine.store().notes(meeting).unwrap().is_some());
     engine.shutdown().unwrap();
 }
 
@@ -3220,7 +3212,10 @@ fn a_rewrite_sends_the_instruction_and_selection_and_returns_the_text() {
 
     engine
         .send(Command::Rewrite {
-            provider: ollama.provider(),
+            writer: Writer::Provider {
+                provider: ollama.provider(),
+                thinking: None,
+            },
             selection: "We are going to ship on Friday, I think.\n".into(),
             instruction: "make it shorter".into(),
         })
@@ -3232,7 +3227,8 @@ fn a_rewrite_sends_the_instruction_and_selection_and_returns_the_text() {
             author: Author {
                 provider: ProviderKind::Ollama,
                 model: Some("fake-model".into()),
-            },
+            }
+            .to_string(),
         })
     );
     let requests = ollama.requests.lock().unwrap().clone();
@@ -3253,7 +3249,10 @@ fn a_rewrite_can_be_cancelled_and_a_bad_reply_fails() {
     let silent = never_answers();
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     let rewrite = |provider: Provider| Command::Rewrite {
-        provider,
+        writer: Writer::Provider {
+            provider,
+            thinking: None,
+        },
         selection: "Hello.".into(),
         instruction: "translate to French".into(),
     };

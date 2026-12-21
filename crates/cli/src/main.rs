@@ -496,7 +496,7 @@ fn print_meeting(store: &Store, meeting: MeetingId) -> Result {
     let speakers = store.speakers(meeting)?;
     println!(
         "Meeting {meeting}{} ({})",
-        found.title.map(|t| format!(": {t}")).unwrap_or_default(),
+        found.title.map_or_default(|t| format!(": {t}")),
         state_name(&found.state)
     );
     for segment in store.transcript(meeting)? {

@@ -242,7 +242,10 @@ fn classify(code: Option<i32>, stdout: &str, stderr: &str, vault: Option<&VaultN
 
 /// The first line that is not blank, so a reason is never empty.
 fn first_line(text: &str) -> &str {
-    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
 }
 
 /// `1.15.1 (installer 1.14.5)` → `(1, 15, 1)`.

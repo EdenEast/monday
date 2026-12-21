@@ -1205,7 +1205,11 @@ fn rename_meeting_if_untitled_sets_once_and_keeps_manual_title() {
     let (_dir, _data, store) = open();
     let id = store.create_meeting(at(1)).unwrap();
 
-    assert!(store.rename_meeting_if_untitled(id, "Weekly Standup").unwrap());
+    assert!(
+        store
+            .rename_meeting_if_untitled(id, "Weekly Standup")
+            .unwrap()
+    );
     assert_eq!(
         store.meeting(id).unwrap().unwrap().title.as_deref(),
         Some("Weekly Standup")
@@ -1285,7 +1289,13 @@ fn an_older_database_gains_my_notes_and_keeps_its_meetings() {
         let id = store.create_meeting(at(1)).unwrap();
         store.rename_meeting(id, Some("Standup")).unwrap();
         store
-            .insert_segment(id, Source::Mic, Span::between(secs(0.0), secs(1.0)), "Budget.", &[])
+            .insert_segment(
+                id,
+                Source::Mic,
+                Span::between(secs(0.0), secs(1.0)),
+                "Budget.",
+                &[],
+            )
             .unwrap();
         if typed {
             store.set_my_notes(id, "Ask about launch").unwrap();

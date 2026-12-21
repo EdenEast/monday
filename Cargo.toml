@@ -21,6 +21,8 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+# `assert_eq!(x, [] as [T; 0])` reads worse than `assert!(x.is_empty())`.
+assert_is_empty = "allow"
 
 # Inference, resampling and codecs are far too slow unoptimised. Optimise
 # dependencies in dev builds; our own crates keep fast incremental builds.

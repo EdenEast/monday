@@ -29,7 +29,10 @@ pub struct SearchHit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    Line { segment: SegmentId, start: Duration },
+    Line {
+        segment: SegmentId,
+        start: Duration,
+    },
     Note(NoteId),
     /// What the person typed about the meeting.
     MyNotes,
