@@ -11,6 +11,7 @@ crates/
   monday/    monday          The Tauri app for desktop and Android. Not a workspace member.
 docs/
   user/      The user guide.
+  .vitepress/  Builds the user guide into a website with VitePress.
   dev/       Architecture, design language and this guide.
 ```
 
@@ -145,6 +146,22 @@ cargo test -p monday-core --test devices -- --ignored
 The test audio is not in this repository. `MONDAY_TEST_PAIR` is a folder with a synthetic two-track call: `mic.wav`, `system.wav` and `turns.csv` (who spoke when). `MONDAY_TEST_CALLS` holds `call-15m.wav` and `call-60m.wav` with their `.turns.csv` speaker turns. The header of `crates/core/tests/with_models.rs` lists every file the tests read.
 
 The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
+
+## User guide website
+
+The user guide in `docs/user/` is published at https://edeneast.github.io/monday/. [VitePress](https://vitepress.dev) builds it. Its settings, sidebar and theme are in `docs/.vitepress/`.
+
+```sh
+just docs                       # serve it, reloading as you edit
+cd docs && npm run build        # build it into target/docs/
+```
+
+- Add each new page to the sidebar in `docs/.vitepress/config.mts`, and as a card on the home page, `docs/user/index.md`. The build fails on a page missing from the sidebar, and on a dead link.
+- Link between pages with relative `.md` links.
+- The colours are the app's Default theme, copied into `docs/.vitepress/theme/monday.css`. Update them there when Default changes.
+- `{.light-only}` or `{.dark-only}` after an image shows it in one colour scheme only.
+- The logo is the app's own `icon.svg`. The config serves it from `crates/monday/src-tauri/icons/`, so there is no copy.
+- The [Docs workflow](../../.github/workflows/docs.yml) builds the site for pull requests that change it, and publishes it from `main`.
 
 ## Release
 
