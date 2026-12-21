@@ -11,7 +11,7 @@ crates/
   monday/    monday          The Tauri app for desktop and Android. Not a workspace member.
 docs/
   user/      The user guide.
-  book.toml  Builds the user guide into a website with mdBook.
+  .vitepress/  Builds the user guide into a website with VitePress.
   dev/       Architecture, design language and this guide.
 ```
 
@@ -148,16 +148,18 @@ The app has its own Rust, page and end-to-end checks. See [its checks](../../cra
 
 ## User guide website
 
-The user guide in `docs/user/` is published at https://edeneast.github.io/monday/. [mdBook](https://rust-lang.github.io/mdBook/) builds it, with its settings in `docs/book.toml`.
+The user guide in `docs/user/` is published at https://edeneast.github.io/monday/. [VitePress](https://vitepress.dev) builds it. Its settings, sidebar and theme are in `docs/.vitepress/`.
 
 ```sh
-just docs           # serve it at http://localhost:3000, rebuilding on change
-mdbook build docs   # build it into target/docs/
+just docs                       # serve it, reloading as you edit
+cd docs && npm run build        # build it into target/docs/
 ```
 
-- `docs/user/SUMMARY.md` is the sidebar. Add each new page to it. A page it lists that does not exist fails the build.
-- Link between pages with relative `.md` links. mdBook turns them into links to the pages.
-- The flake provides mdBook. Elsewhere, install the same version as CI with `cargo install mdbook --version 0.5.4`.
+- Add each new page to the sidebar in `docs/.vitepress/config.mts`, and as a card on the home page, `docs/user/index.md`. The build fails on a page missing from the sidebar, and on a dead link.
+- Link between pages with relative `.md` links.
+- The colours are the app's Default theme, copied into `docs/.vitepress/theme/monday.css`. Update them there when Default changes.
+- `{.light-only}` or `{.dark-only}` after an image shows it in one colour scheme only.
+- The logo is the app's own `icon.svg`. The config serves it from `crates/monday/src-tauri/icons/`, so there is no copy.
 - The [Docs workflow](../../.github/workflows/docs.yml) builds the site for pull requests that change it, and publishes it from `main`.
 
 ## Release

@@ -1,4 +1,4 @@
-# Builds the user guide website from docs/user/ with mdBook.
+# Builds the user guide website from docs/user/ with VitePress.
 #
 # Pull requests that change it build it, so a broken book shows before merge.
 # Pushes to main also publish it to GitHub Pages. This check is not required:
@@ -8,8 +8,11 @@ name: Docs
 on:
   pull_request:
     paths: &paths
-      - docs/book.toml
       - docs/user/**
+      - docs/.vitepress/**
+      - docs/package.json
+      - docs/package-lock.json
+      - crates/monday/src-tauri/icons/icon.svg
       - .github/workflows/docs.yml
   push:
     branches: [main]
@@ -24,10 +27,6 @@ concurrency:
   # Let a publish finish, so the site is never left half deployed.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # The version flake.nix's nixpkgs gives, so `just docs` builds the same site.
-  MDBOOK_VERSION: 0.5.4
-
 jobs:
   build:
     name: Build the user guide
@@ -37,13 +36,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install mdBook
-        run: |
-          mkdir -p "$RUNNER_TEMP/mdbook"
-          curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP/mdbook"
-          echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
-      - run: mdbook build docs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: docs
+      # Fails on a dead link, or a page missing from the sidebar.
+      - run: npm run build
+        working-directory: docs
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

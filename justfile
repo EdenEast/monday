@@ -60,9 +60,11 @@ welcome-clean: build-debug
 welcome-clean: build-debug
     dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && MONDAY_DATA_DIR="$dir" ./target/debug/monday
 
-# Build the user guide website and serve it at http://localhost:3000, rebuilding on change
+# Serve the user guide website, reloading as you edit (needs node)
+[working-directory: 'docs']
 docs:
-    mdbook serve docs --open
+    npm install --no-audit --no-fund
+    npm run dev -- --open
 
 # Take the README and docs screenshots, into target/screenshots
 [working-directory: 'crates/monday']

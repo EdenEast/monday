@@ -1,15 +1,50 @@
-# Monday user guide
+---
+layout: home
+title: Monday user guide
 
-Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
+hero:
+  name: Monday
+  text: Your meetings, written down
+  tagline: Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
+  image:
+    src: /icon.svg
+    alt: ""
+  actions:
+    - theme: brand
+      text: Install Monday
+      link: /install
+    - theme: alt
+      text: Record a meeting
+      link: /meetings
+
+features:
+  - title: Record and review meetings
+    details: Recording, import, speakers, search and export.
+    link: /meetings
+  - title: Meeting notes
+    details: Summaries, templates and Obsidian.
+    link: /meeting-notes
+  - title: Dictation
+    details: Speak into any app, modes, command mode and words.
+    link: /dictation
+  - title: Providers
+    details: Ollama, and your own Claude, Codex or Gemini account.
+    link: /providers
+  - title: Shortcuts
+    details: Keys, script commands and Linux setup.
+    link: /shortcuts
+  - title: Appearance and reading
+    details: Reading settings, themes and CSS snippets.
+    link: /appearance
+  - title: Models
+    details: The speech and language models, and their licences.
+    link: /models
+  - title: Privacy and your data
+    details: What leaves your computer, and where your data lives.
+    link: /privacy-and-data
+---
+
+![A meeting in Monday: notes with a summary, decisions and next steps, beside the transcript.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-light.png){.light-only}
+![A meeting in Monday: notes with a summary, decisions and next steps, beside the transcript.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-dark.png){.dark-only}
 
 Recording and speech recognition run on your own computer. See [Privacy and your data](privacy-and-data.md) for what can leave it.
-
-- [Install Monday](install.md): build, install and first run.
-- [Record and review meetings](meetings.md): recording, import, speakers, search and export.
-- [Meeting notes](meeting-notes.md): summaries, templates and Obsidian.
-- [Dictation](dictation.md): speak into any app, modes, command mode and words.
-- [Providers](providers.md): Ollama, and your own Claude, Codex or Gemini account.
-- [Shortcuts](shortcuts.md): keys, script commands and Linux setup.
-- [Appearance and reading](appearance.md): reading settings, themes and CSS snippets.
-- [Models](models.md): the speech and language models, and their licences.
-- [Privacy and your data](privacy-and-data.md): what leaves your computer, and where your data lives.

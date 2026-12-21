@@ -48,8 +48,6 @@
               cmake
               # KDE app detection for per-application dictation paste keys.
               kdotool
-              # Builds the user guide website (`just docs`).
-              mdbook
             ];
 
             buildInputs = with pkgs; [
