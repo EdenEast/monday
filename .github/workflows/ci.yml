@@ -1,0 +1,177 @@
+# Checks every pull request and every push to main.
+#
+# Each job runs only when its files change, so a docs-only change runs almost
+# nothing. Branch protection should require `ci-ok` alone: a job skipped here
+# counts as passing, while a workflow skipped by `on.paths` would leave its
+# checks pending forever.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A new push to a pull request replaces its old run. Runs on main finish,
+  # so they can save the caches pull requests start from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # paths-filter lists a pull request's files through the API.
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      core: ${{ steps.filter.outputs.core }}
+      page: ${{ steps.filter.outputs.page }}
+      obsidian: ${{ steps.filter.outputs.obsidian }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          # A change to this file runs every job.
+          filters: |
+            ci: &ci
+              - .github/workflows/ci.yml
+            rust:
+              - *ci
+              - '**/*.rs'
+              - rust-toolchain.toml
+            core:
+              - *ci
+              - crates/core/**
+              - crates/cli/**
+              - Cargo.toml
+              - Cargo.lock
+              - rust-toolchain.toml
+              - .cargo/**
+            page:
+              - *ci
+              - crates/monday/src/**
+              - crates/monday/verify/**
+              - crates/monday/*.html
+              - crates/monday/package.json
+              - crates/monday/package-lock.json
+              - crates/monday/tsconfig.json
+              - crates/monday/vite.config.ts
+            obsidian:
+              - *ci
+              - crates/core/src/obsidian/**
+
+  fmt:
+    name: Rust format
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the toolchain rust-toolchain.toml pins, without the docs.
+      - run: rustup toolchain install --profile minimal
+      - run: cargo fmt --all --check
+      # The app is its own workspace (crates/monday/README.md).
+      - run: cargo fmt --check --manifest-path crates/monday/src-tauri/Cargo.toml
+
+  core:
+    name: Core and CLI (Linux)
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The libraries flake.nix provides. CMake and clang are on the runner.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libssl-dev libclang-dev
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Pull requests reuse main's cache without filling the 10 GB limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Without the `cleanup` and `transcribe` features, so llama.cpp and
+      # transcribe.cpp are not compiled.
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  page:
+    name: Page and UI tests
+    needs: changes
+    if: needs.changes.outputs.page == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/monday
+    env:
+      # The runner's Chrome, so Playwright needs no browser download.
+      PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The oldest Node the app supports (crates/monday/README.md).
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/monday/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Type-check and build
+        run: npm run build
+      # The UI tests run the page against a mocked API: no Rust build needed.
+      - run: npm run test:import
+      - run: npm run test:speakers
+      - run: npm run test:redo
+      - run: npm run test:ledger
+      - run: npm run test:people
+      - run: npm run test:modes
+      - run: npm run test:shell
+      - run: npm run test:themes
+
+  obsidian:
+    name: Obsidian script
+    needs: changes
+    if: needs.changes.outputs.obsidian == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: node --test crates/core/src/obsidian/note.test.mjs
+
+  ci-ok:
+    name: CI OK
+    needs: [changes, fmt, core, page, obsidian]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail if any job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
