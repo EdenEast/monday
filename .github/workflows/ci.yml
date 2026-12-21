@@ -99,12 +99,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The libraries flake.nix provides. CMake and clang are on the runner.
+      # The libraries flake.nix provides that the runner lacks. CMake, OpenSSL
+      # and clang (with the libclang bindgen loads) are on it already.
       - name: Install system libraries
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Languages=none
           sudo apt-get install -y --no-install-recommends \
-            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libssl-dev libclang-dev
+            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
       - run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
