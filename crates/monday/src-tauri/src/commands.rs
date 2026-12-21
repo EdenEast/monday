@@ -25,6 +25,7 @@ use crate::library::Selection;
 use crate::modes::Runner;
 use crate::shell::Shell;
 use crate::themes::{self, CssFolder, UserCss};
+use crate::updates;
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, OverlayView,
     Overview, Pack, People, PersonMeetingView, Placeholder, Redo, SettingChange, ShortcutName,
@@ -921,6 +922,43 @@ pub fn open_css_folder(shell: State<'_, Shell>, folder: CssFolder) -> Answer<()>
         .map_err(|error| format!("Could not open {}: {error}", path.display()));
     #[cfg(mobile)]
     Err(format!("{} cannot be opened here.", path.display()))
+}
+
+/// Checks for a newer Monday now (ARCHITECTURE D28). The outcome shows in
+/// the overview.
+#[tauri::command(async)]
+pub fn check_for_updates(app: AppHandle) {
+    #[cfg(desktop)]
+    updates::check_now(&app);
+    #[cfg(mobile)]
+    drop(app);
+}
+
+/// Downloads the update found, then installs it and restarts once Monday is
+/// idle.
+#[tauri::command(async)]
+pub fn install_update(app: AppHandle) {
+    #[cfg(desktop)]
+    updates::install(&app);
+    #[cfg(mobile)]
+    drop(app);
+}
+
+/// "Later": hides the update banner until another version turns up.
+#[tauri::command(async)]
+pub fn dismiss_update(shell: State<'_, Shell>) {
+    shell.change(|state| state.update.dismiss());
+}
+
+/// Opens the releases page, to download Monday by hand when it cannot
+/// update itself.
+#[tauri::command(async)]
+pub fn open_releases() -> Answer<()> {
+    #[cfg(desktop)]
+    return updates::open_releases()
+        .map_err(|error| format!("Could not open {}: {error}", updates::RELEASES_URL));
+    #[cfg(mobile)]
+    Err(format!("Download Monday from {}", updates::RELEASES_URL))
 }
 
 fn load(shell: &Shell, meeting: u64) -> Answer<Loaded> {

@@ -11,6 +11,7 @@
 //! - Dictation turns speech into text for other apps: the engine
 //!   makes the text, [`paste`] puts it where the user types, and a second
 //!   window, the [`overlay`], says what is happening.
+//! - An installed copy updates itself from GitHub Releases ([`updates`]).
 //!
 //! Closing the window hides it, so a recording keeps going. Quit from the
 //! tray ends the app and waits for the engine.
@@ -43,10 +44,13 @@ mod state;
 mod themes;
 #[cfg(desktop)]
 mod tray;
+mod updates;
 mod views;
 
 use std::error::Error;
 use std::path::PathBuf;
+#[cfg(desktop)]
+use std::sync::{Mutex, PoisonError};
 
 use monday_core::data_dir::DataDir;
 use tauri::webview::WebviewWindowBuilder;
@@ -105,6 +109,10 @@ pub fn run() {
                 }
             }
         }));
+    }
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     #[cfg(mobile)]
     {
@@ -200,6 +208,10 @@ pub fn run() {
             commands::user_css,
             commands::copy_theme,
             commands::open_css_folder,
+            commands::check_for_updates,
+            commands::install_update,
+            commands::dismiss_update,
+            commands::open_releases,
         ])
         .setup(move |app| {
             if let Err(error) = start(app, test_folder) {
@@ -243,14 +255,20 @@ pub fn run() {
             if let Some(shell) = app.try_state::<Shell>() {
                 shell.shutdown();
             }
+            // A restart after an update starts the new Monday next, and it
+            // needs the lock.
+            #[cfg(desktop)]
+            if let Some(held) = app.try_state::<Held>() {
+                held.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+            }
         }
         _ => {}
     });
 }
 
-/// Held in Tauri's state until the process exits.
+/// Held in Tauri's state until the app exits.
 #[cfg(desktop)]
-struct Held(#[expect(dead_code, reason = "held, not read")] single_instance::InstanceLock);
+struct Held(Mutex<Option<single_instance::InstanceLock>>);
 
 fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     #[cfg(desktop)]
@@ -267,7 +285,7 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
             "Monday is already running with these meetings. Quit it from its tray icon, then \
              start this app again.",
         )?;
-        app.manage(Held(lock));
+        app.manage(Held(Mutex::new(Some(lock))));
     }
     let root = match test_folder {
         Some(folder) => folder,
@@ -296,6 +314,8 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
     app.state::<Shell>().start_portal_hotkeys();
     WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
     app.state::<Shell>().first_run();
+    #[cfg(desktop)]
+    updates::start(app.handle());
     log::info!("ready");
     Ok(())
 }

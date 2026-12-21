@@ -608,7 +608,7 @@ showWelcome: boolean,
 /**
  * Setup guide is open in non-destructive preview mode (`--welcome-preview`).
  */
-welcomePreview: boolean, };
+welcomePreview: boolean, update: Update, };
 
 /**
  * What downloads as one: a speech model with the files every speech model
@@ -782,7 +782,7 @@ export type Runner = "device" | "ollama" | "claude" | "codex" | "gemini";
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandModel", language: LanguageModel | null, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "saveMode", mode: DictationMode, } | { "kind": "deleteMode", id: number, } | { "kind": "giveApp", app: string, mode: number, } | { "kind": "takeApp", app: string, } | { "kind": "keepPickedMode", on: boolean, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandModel", language: LanguageModel | null, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "checkUpdates", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "saveMode", mode: DictationMode, } | { "kind": "deleteMode", id: number, } | { "kind": "giveApp", app: string, mode: number, } | { "kind": "takeApp", app: string, } | { "kind": "keepPickedMode", on: boolean, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -825,7 +825,11 @@ chimes: boolean,
 /**
  * "Let people know you're recording" when a recording starts.
  */
-consentReminder: boolean, };
+consentReminder: boolean, 
+/**
+ * Checks for a new version daily.
+ */
+checkUpdates: boolean, };
 
 export type ShortcutName = "record" | "pause" | "mark" | "dictate" | "pasteLast" | "command" | "changeMode";
 
@@ -933,6 +937,30 @@ dictation: boolean, } | { "kind": "pause", at: number,
  * `null` while still paused, or if the app stopped during it.
  */
 length: number | null, } | { "kind": "moment", id: number, at: number, };
+
+/**
+ * A newer version of Monday (ARCHITECTURE D28).
+ */
+export type Update = { 
+/**
+ * This copy's version.
+ */
+version: string, 
+/**
+ * An installed copy, which can replace itself: the Windows
+ * installer's or the `AppImage`.
+ */
+supported: boolean, status: UpdateStatus, banner: boolean, 
+/**
+ * Nothing is recording or busy, so Monday may restart to install.
+ */
+canRestart: boolean, };
+
+export type UpdateStatus = { "kind": "unchecked" } | { "kind": "checking" } | { "kind": "upToDate" } | { "kind": "available", version: string, } | { "kind": "downloading", version: string, 
+/**
+ * `null` while the size is unknown.
+ */
+percent: number | null, } | { "kind": "ready", version: string, } | { "kind": "checkFailed", error: string, } | { "kind": "installFailed", version: string, error: string, };
 
 /**
  * Everything in the themes and snippets folders that can be used.

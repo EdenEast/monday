@@ -432,6 +432,18 @@ It is an open source alternative to Granola.
 - **Write again as…** writes a recent dictation's heard words in another mode and copies the result. It never pastes, because the first text is already in the app. The choices say when words leave the device, and a button sends them, so that the arrow keys send nothing. No audio is kept, so the voice model cannot be changed afterwards.
 - Not yet: choosing by website (a browser is one app), a shortcut for each mode, and any check on Linux.
 
+### D28. Monday updates itself from GitHub Releases
+
+- **Tauri's updater plugin.** Once a day, Rust fetches `latest.json` from the newest published release (`releases/latest/download/latest.json`). It names each platform's file and its signature, under `windows-x86_64-nsis` and `linux-x86_64-appimage`. The page never touches the network. It renders `UpdateStatus` and asks through commands (`updates.rs`).
+- **Only an installed copy updates.** The bundler writes which bundle a program is into it, and `updates::supported` reads that. The Windows installer's copy runs the new installer, which restarts Monday. The AppImage replaces its own file, and Monday restarts. A copy from `just run` never checks, and Settings → Updates says so. A `.deb` or `.rpm` would be its package manager's to update.
+- **On by default, one setting to turn it off** (`check_updates`). The first check waits a minute after startup, then one runs every 24 hours. "Check now" in Settings → Updates checks at once. A failed automatic check is only logged; a failed check the user asked for shows its error.
+- **The user starts every update.** A new version shows a banner: **Update** or **Later**. "Later" hides it until a newer version turns up. Update downloads the file and checks its signature.
+- **Never restart while busy.** Monday installs and restarts only when `updates::can_restart`: nothing records, dictates, processes, imports, writes notes or downloads a model. Otherwise the update waits, downloaded, and **Restart now** is disabled until the work is done. The install runs on the main thread. On Windows, the plugin exits the process to run the installer, so its `on_before_exit` hook stops the engine first, as quitting does. On Linux, `RunEvent::Exit` stops the engine and releases the single-instance lock, so the new process can take it.
+- **A failed install points to the releases page.** An AppImage can only replace itself if the user can write to its file. One in a read-only folder, or run through NixOS's `appimage-run`, may fail. The banner then shows the error and a **Download page** button, which opens the releases page in the browser.
+- **Signed apart from the build.** Each file has a minisign signature, made with a private key in the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets. The release workflow signs in its own job, which runs only the Tauri CLI that `package-lock.json` pins, so no build script or dependency ever sees the key. The signature binds the version (`requireSignedVersion`), so a tampered `latest.json` cannot offer an old release as a new one. Before anything is published, the job checks each signature against the public key in `tauri.conf.json`.
+- **Not code signing.** The updater's signature is Monday's own. It does not remove Windows SmartScreen warnings.
+- Checked: the release job's signing on fake files, for a pull request, a tag with the right key, a tag with the wrong key and a tag with no key. Not yet: an update installed end to end, on Windows or Linux, which needs two published releases.
+
 ## Crate layout
 
 ```
@@ -575,7 +587,7 @@ Interrupted ──finalise──► Processing
 
 ## Deployment (Windows)
 
-`just installer` builds an NSIS installer with Tauri's bundler. `tauri.installer.conf.json` lists its files, and `installer.nsh` adjusts Tauri's script. Bundling is a separate step after the build because Tauri checks that listed files exist before it compiles, and the build is what creates these DLLs. For a `v*` tag, the Release workflow runs the same recipe on GitHub's Windows runner and drafts a GitHub Release with the installer.
+`just installer` builds an NSIS installer with Tauri's bundler. `tauri.installer.conf.json` lists its files, and `installer.nsh` adjusts Tauri's script. Bundling is a separate step after the build because Tauri checks that listed files exist before it compiles, and the build is what creates these DLLs. For a `v*` tag, the Release workflow runs the same recipe on GitHub's Windows runner and drafts a GitHub Release with the installer. The installed app updates itself through the same installer, run without questions (D28).
 
 The program goes in `%LOCALAPPDATA%\Programs\Monday`. Tauri's default, `%LOCALAPPDATA%\Monday`, is the data folder. Uninstalling never touches the data folder.
 
@@ -591,7 +603,7 @@ Building needs the MSVC tools and CMake (for libopus). The first build downloads
 
 ## Deployment (Linux)
 
-`just appimage` builds an AppImage with Tauri's bundler, which runs linuxdeploy. `tauri.appimage.conf.json` copies the folder `target/release/transcribe-libs` into the AppImage's `usr/lib`. `crates/core/build.rs` fills that folder with transcribe.cpp's libraries: `libtranscribe.so`, its own `libggml.so` and `libggml-base.so`, and every `libggml-cpu-*.so`.
+`just appimage` builds an AppImage with Tauri's bundler, which runs linuxdeploy. The AppImage updates itself by replacing its own file (D28). `tauri.appimage.conf.json` copies the folder `target/release/transcribe-libs` into the AppImage's `usr/lib`. `crates/core/build.rs` fills that folder with transcribe.cpp's libraries: `libtranscribe.so`, its own `libggml.so` and `libggml-base.so`, and every `libggml-cpu-*.so`.
 
 - **All in `usr/lib`.** linuxdeploy copies the libraries the program links to into `usr/lib` and sets the program's search path to `$ORIGIN/../lib`, replacing ours. transcribe.cpp loads its CPU libraries from the folder `libtranscribe.so` was loaded from, so they must sit beside it. Inside an AppImage `usr/lib` is Monday's alone, so another package's ggml cannot be picked up.
 - **Found while bundling.** `.cargo/config.toml` adds `$ORIGIN/../lib` to the program's search path. linuxdeploy follows it to find `libtranscribe.so`, and fails without it.

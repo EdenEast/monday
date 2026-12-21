@@ -165,7 +165,7 @@ cd docs && npm run build        # build it into target/docs/
 
 ## Release
 
-The [Release workflow](../../.github/workflows/release.yml) builds the Windows installer and the Linux AppImage when a `v*` tag is pushed. It runs `just installer` on GitHub's Windows runner and `just appimage` on its Ubuntu 24.04 runner, then puts both files and their checksums in a draft GitHub Release.
+The [Release workflow](../../.github/workflows/release.yml) builds the Windows installer and the Linux AppImage when a `v*` tag is pushed. It runs `just installer` on GitHub's Windows runner and `just appimage` on its Ubuntu 24.04 runner, then puts both files and their checksums in a draft GitHub Release. It also signs both files for the app's updater and writes `latest.json`, which installed copies read (ARCHITECTURE D28).
 
 1. Set the new version in `Cargo.toml`, `crates/monday/src-tauri/Cargo.toml`, `crates/monday/src-tauri/tauri.conf.json` and `crates/monday/package.json`.
 2. Update the lockfiles: run `cargo check` here and in `crates/monday/src-tauri`, and `npm install` in `crates/monday`.
@@ -177,7 +177,7 @@ The [Release workflow](../../.github/workflows/release.yml) builds the Windows i
    ```
 
 4. Wait for the workflow, about 30 to 45 minutes. It fails at once if a file's version does not match the tag.
-5. Open the draft on the Releases page, edit the generated notes, and publish it.
+5. Open the draft on the Releases page, edit the generated notes, and publish it. Installed copies see the new version within a day, once it is published. A draft is not offered.
 
 Each file has a build provenance attestation, so anyone can check that it came from this workflow:
 
@@ -185,7 +185,15 @@ Each file has a build provenance attestation, so anyone can check that it came f
 gh attestation verify Monday_0.2.0_x64-setup.exe --repo EdenEast/monday
 ```
 
-A pull request that changes the workflow builds both files without releasing them. So does running it by hand from the Actions tab. The files are then workflow artifacts.
+A pull request that changes the workflow builds both files without releasing them. So does running it by hand from the Actions tab. The files are then workflow artifacts, signed with a throwaway key.
+
+### The update signing key
+
+Updates are signed with one key pair, made once with `tauri signer generate`. The public key is in `crates/monday/src-tauri/tauri.conf.json`, under `plugins.updater.pubkey`. The private key and its password are the Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The maintainer keeps an encrypted copy of both in a private repository.
+
+A tag fails before anything is published if the secret is missing or does not match the public key.
+
+Anyone with the private key and password can push an update to every user. Lose them, and installed copies can no longer update: a new key means a new public key, which only a manual install brings.
 
 ## Screenshots
 

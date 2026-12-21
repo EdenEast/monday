@@ -157,6 +157,14 @@ export const api = {
   /** Copies a theme into the person's themes folder. The new theme's name. */
   copyTheme: (from: string, css: string) => invoke<string>("copy_theme", { from, css }),
   openCssFolder: (folder: CssFolder) => invoke<void>("open_css_folder", { folder }),
+  /** Checks for a newer Monday now. The outcome shows in the overview. Desktop only. */
+  checkForUpdates: () => invoke<void>("check_for_updates"),
+  /** Downloads the update found, then installs it and restarts once Monday is idle. */
+  installUpdate: () => invoke<void>("install_update"),
+  /** "Later": hides the update banner until another version turns up. */
+  dismissUpdate: () => invoke<void>("dismiss_update"),
+  /** Opens the releases page in the browser, to download Monday by hand. */
+  openReleases: () => invoke<void>("open_releases"),
 };
 
 type Events = {

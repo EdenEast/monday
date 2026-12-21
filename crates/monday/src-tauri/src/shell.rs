@@ -1475,6 +1475,11 @@ impl Shell {
         Ok((mix, speed, output))
     }
 
+    /// Whether [`Self::shutdown`] has stopped the engine.
+    pub fn is_shut_down(&self) -> bool {
+        locked(&self.engine).is_none()
+    }
+
     /// Stops and joins the engine, on the main thread. A recording is
     /// stopped and its queued speech transcribed first. Idempotent.
     pub fn shutdown(&self) {

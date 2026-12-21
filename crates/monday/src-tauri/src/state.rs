@@ -23,6 +23,7 @@ use crate::modes::Modes;
 use crate::settings::{
     CalendarLinks, PerShortcut, Settings, SettingsChange, Shortcut, calendar_links_path,
 };
+use crate::updates::UpdateState;
 
 /// Problems kept for the user, newest first.
 const MAX_PROBLEMS: usize = 5;
@@ -283,6 +284,8 @@ pub struct AppState {
     pub welcome_launch: WelcomeLaunch,
     /// Dismissed for this session (e.g. closing preview on a fresh profile).
     pub welcome_dismissed: bool,
+    /// A newer version of Monday, if one is found (ARCHITECTURE D28).
+    pub update: UpdateState,
 }
 
 /// What the shell should do after an event, beyond re-rendering.
@@ -340,6 +343,7 @@ impl AppState {
             dictation: Dictation::default(),
             welcome_launch: WelcomeLaunch::Auto,
             welcome_dismissed: false,
+            update: UpdateState::default(),
         }
     }
 
@@ -1136,6 +1140,7 @@ impl AppState {
             SettingsChange::PlaybackSpeed(percent) => new.playback_speed = percent,
             SettingsChange::Chimes(on) => new.chimes = on,
             SettingsChange::ConsentReminder(on) => new.consent_reminder = on,
+            SettingsChange::CheckUpdates(on) => new.check_updates = on,
             SettingsChange::PasteWith(with) => new.paste_with = with,
             SettingsChange::SetPasteApp { app, with } => new.set_paste_app(&app, with),
             SettingsChange::RemovePasteApp { app } => new.remove_paste_app(&app),

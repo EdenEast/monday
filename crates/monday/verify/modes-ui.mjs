@@ -26,6 +26,7 @@ let overview = {
   models: { ready: true, inUse: 'parakeet-ultra', sharedSize: 0, queued: [], download: null, failed: null,
     speech: [speech('parakeet-ultra', 'Parakeet Ultra', true), speech('cohere-v2', 'Cohere Transcribe 2', true), speech('whisper-small', 'Whisper Small', false)],
     cleanup: [cleanup('s1-mini', 'S1-mini', true, false), cleanup('cleanup1', 'Spokenly Cleanup 1', true, false), cleanup('qwen2b', 'Qwen 3.5 2B', false, true)] },
+  update: { version: '0.1.0', supported: true, status: { kind: 'upToDate' }, banner: false, canRestart: true },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictating: null,
   dictations: [
     { id: 2, at: now - 60000, text: 'can you send the budget', heard: 'um can you send the budget', mode: 1, app: 'Slack.exe', unwritten: null, pasted: 'sent', again: null },
@@ -34,7 +35,7 @@ let overview = {
   settings: { mobile: false, shortcuts: 'own', canConfigureShortcuts: false, shortcutsError: null, gpu: false, gpuSupported: false,
     record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'),
     command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'), cancel: shortcut('Escape'),
-    chimes: true, consentReminder: true, playbackSpeed: 100, mic: null, output: null, exportFolder: null, setupCompleted: true,
+    chimes: true, consentReminder: true, checkUpdates: true, playbackSpeed: 100, mic: null, output: null, exportFolder: null, setupCompleted: true,
     notes: { choice: 'off', ollamaUrl: 'http://localhost:11434', ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
