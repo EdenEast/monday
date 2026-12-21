@@ -109,8 +109,7 @@ fn stage(
     let text = transcript.save_into(folder, Format::Markdown)?;
     let stem = text
         .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|stem| stem.to_string_lossy().into_owned());
     let mut paths = vec![text];
     for track in tracks {
         let Some(label) = label(track.source, android) else {
