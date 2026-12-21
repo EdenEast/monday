@@ -2175,9 +2175,7 @@ fn run_notes(
                 }
                 (meeting, setup.template, setup.provider.clone())
             }
-            NotesRequest::Write(meeting, template, provider) => {
-                (meeting, template, Some(provider))
-            }
+            NotesRequest::Write(meeting, template, provider) => (meeting, template, Some(provider)),
         };
         if cancel.load(Ordering::Relaxed) {
             continue;

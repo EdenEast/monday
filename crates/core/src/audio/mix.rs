@@ -41,6 +41,7 @@ impl Mix {
     }
 
     /// Ends this mix after `duration`, measured in the original audio.
+    #[must_use]
     pub fn take(mut self, duration: Duration) -> Self {
         let frames = duration.as_nanos() * 48_000 / 1_000_000_000;
         self.remaining = usize::try_from(frames)

@@ -751,7 +751,9 @@ impl Settings {
     /// What rewrites selected text in command mode, if enabled.
     pub fn command_writer(&self) -> Option<monday_core::dictation::Writer> {
         let language = self.command_model.as_ref()?;
-        if language.runs_on == Runner::Ollama && (self.ollama_url().is_none() || language.model.trim().is_empty()) {
+        if language.runs_on == Runner::Ollama
+            && (self.ollama_url().is_none() || language.model.trim().is_empty())
+        {
             return None;
         }
         Some(self.writer(language))

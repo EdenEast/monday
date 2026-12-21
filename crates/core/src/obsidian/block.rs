@@ -214,7 +214,7 @@ fn named_speakers(loaded: &Loaded) -> Vec<String> {
 /// People for the note's frontmatter: named speakers of the recording, if
 /// any, then calendar attendees. Without case duplicates.
 pub(super) fn people(loaded: Option<&Loaded>, attendees: &[String]) -> Vec<String> {
-    let mut out = loaded.map(named_speakers).unwrap_or_default();
+    let mut out = loaded.map_or_default(named_speakers);
     for name in attendees.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
         if !out.iter().any(|n| n.to_lowercase() == name.to_lowercase()) {
             out.push(name.to_owned());

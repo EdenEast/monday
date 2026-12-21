@@ -199,7 +199,11 @@ impl Transcript<'_> {
         // apart from what a model wrote.
         let my_notes = self.my_notes.trim();
         if !my_notes.is_empty() {
-            out += if markdown { "## My notes\n\n" } else { "My notes\n" };
+            out += if markdown {
+                "## My notes\n\n"
+            } else {
+                "My notes\n"
+            };
             out += my_notes;
             out += "\n\n";
         }

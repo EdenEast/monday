@@ -53,12 +53,21 @@ mod plugin {
         /// Opens the share sheet with the meeting as Markdown, notes
         /// included, and each of `tracks` that has audio. Waits for the UI thread, so it
         /// must not run on it.
-        pub fn meeting(&self, cache: &Path, loaded: &Loaded, tracks: &[Track]) -> Result<(), String> {
+        pub fn meeting(
+            &self,
+            cache: &Path,
+            loaded: &Loaded,
+            tracks: &[Track],
+        ) -> Result<(), String> {
             let android = cfg!(target_os = "android");
             let paths = super::stage(&cache.join("share"), loaded, tracks, android)
                 .map_err(|error| format!("could not prepare the files to share: {error}"))?;
             // Text reaches the most apps: mail, chat and notes take it.
-            let mime = if paths.len() == 1 { "text/plain" } else { "*/*" };
+            let mime = if paths.len() == 1 {
+                "text/plain"
+            } else {
+                "*/*"
+            };
             let args = Args {
                 paths,
                 title: &meeting_title(&loaded.meeting),
@@ -176,6 +185,9 @@ mod tests {
 
     #[test]
     fn a_phone_meeting_shares_what_the_mic_heard_as_the_mic() {
-        assert_eq!(staged(true), [(" mic.opus".to_owned(), "system".to_owned())]);
+        assert_eq!(
+            staged(true),
+            [(" mic.opus".to_owned(), "system".to_owned())]
+        );
     }
 }

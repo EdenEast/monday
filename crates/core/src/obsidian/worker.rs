@@ -419,8 +419,7 @@ impl Worker<'_> {
             .calendar_event
             .as_ref()
             .and_then(|event| self.calendar.find(Find::Id(event.clone())))
-            .map(|event| event.attendees)
-            .unwrap_or_default();
+            .map_or_default(|event| event.attendees);
         let properties = Properties {
             day: note.day.clone(),
             people,
