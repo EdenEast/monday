@@ -1,0 +1,17 @@
+# The user guide website, built by mdBook from docs/user/.
+# Build it with `just docs`. The Docs workflow publishes it to GitHub Pages.
+[book]
+title = "Monday user guide"
+language = "en"
+src = "user"
+
+[build]
+build-dir = "../target/docs"
+# A page listed in SUMMARY.md but missing fails the build, instead of being
+# created empty.
+create-missing = false
+
+[output.html]
+site-url = "/monday/"
+git-repository-url = "https://github.com/EdenEast/monday"
+edit-url-template = "https://github.com/EdenEast/monday/edit/main/docs/{path}"

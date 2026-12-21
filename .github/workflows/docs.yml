@@ -1,0 +1,66 @@
+# Builds the user guide website from docs/user/ with mdBook.
+#
+# Pull requests that change it build it, so a broken book shows before merge.
+# Pushes to main also publish it to GitHub Pages. This check is not required:
+# `on.paths` skips the workflow for other changes (see the note in ci.yml).
+name: Docs
+
+on:
+  pull_request:
+    paths: &paths
+      - docs/book.toml
+      - docs/user/**
+      - .github/workflows/docs.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  # Let a publish finish, so the site is never left half deployed.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The version flake.nix's nixpkgs gives, so `just docs` builds the same site.
+  MDBOOK_VERSION: 0.5.4
+
+jobs:
+  build:
+    name: Build the user guide
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mdBook
+        run: |
+          mkdir -p "$RUNNER_TEMP/mdbook"
+          curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/mdbook"
+          echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
+      - run: mdbook build docs
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: target/docs
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment

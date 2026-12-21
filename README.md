@@ -81,7 +81,7 @@ See [Install Monday](docs/user/install.md) for Linux setup and more detail.
 
 ## Learn more
 
-- [User guide](docs/user/index.md): meetings, notes, dictation, shortcuts and themes.
+- [User guide](https://edeneast.github.io/monday/): meetings, notes, dictation, shortcuts and themes.
 - [Privacy and your data](docs/user/privacy-and-data.md): what leaves your computer, and where your data lives.
 - [Development](docs/dev/development.md): build, test and contribute.
 - [Architecture](docs/dev/ARCHITECTURE.md): how Monday works, and why.

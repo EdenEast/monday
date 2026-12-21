@@ -11,6 +11,7 @@ crates/
   monday/    monday          The Tauri app for desktop and Android. Not a workspace member.
 docs/
   user/      The user guide.
+  book.toml  Builds the user guide into a website with mdBook.
   dev/       Architecture, design language and this guide.
 ```
 
@@ -144,6 +145,20 @@ cargo test -p monday-core --test devices -- --ignored
 The test audio is not in this repository. `MONDAY_TEST_PAIR` is a folder with a synthetic two-track call: `mic.wav`, `system.wav` and `turns.csv` (who spoke when). `MONDAY_TEST_CALLS` holds `call-15m.wav` and `call-60m.wav` with their `.turns.csv` speaker turns. The header of `crates/core/tests/with_models.rs` lists every file the tests read.
 
 The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
+
+## User guide website
+
+The user guide in `docs/user/` is published at https://edeneast.github.io/monday/. [mdBook](https://rust-lang.github.io/mdBook/) builds it, with its settings in `docs/book.toml`.
+
+```sh
+just docs           # serve it at http://localhost:3000, rebuilding on change
+mdbook build docs   # build it into target/docs/
+```
+
+- `docs/user/SUMMARY.md` is the sidebar. Add each new page to it. A page it lists that does not exist fails the build.
+- Link between pages with relative `.md` links. mdBook turns them into links to the pages.
+- The flake provides mdBook. Elsewhere, install the same version as CI with `cargo install mdbook --version 0.5.4`.
+- The [Docs workflow](../../.github/workflows/docs.yml) builds the site for pull requests that change it, and publishes it from `main`.
 
 ## Release
 

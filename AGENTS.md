@@ -12,7 +12,8 @@ Monday is a local-first meeting recorder and dictation app. Rust core, Tauri app
 ## Keeping docs in sync
 
 - `docs/user/` is for people using Monday. Write plain, short sentences. No code internals.
-- `docs/user/` will be published as a static website. Link only to pages inside it. Use full GitHub URLs for anything else in the repository.
+- `docs/user/` is published as a website with mdBook. Link only to pages inside it. Use full GitHub URLs for anything else in the repository.
+- List every page of `docs/user/` in `docs/user/SUMMARY.md`, which is the site's sidebar.
 - `docs/dev/` is for people and agents working on Monday.
 - Code comments cite decisions as `ARCHITECTURE Dn`. When a change alters a decision, update it in `docs/dev/ARCHITECTURE.md` in the same change. Never renumber decisions.
 - When a change alters what users see, update the user guide page for it.
