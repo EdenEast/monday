@@ -44,6 +44,7 @@ just run                    # build and start the app
 just build-debug            # the app (debug)
 just run-debug
 just installer              # the Windows installer
+just appimage               # the Linux AppImage
 ```
 
 ## The CLI
@@ -147,7 +148,7 @@ The app has its own Rust, page and end-to-end checks. See [its checks](../../cra
 
 ## Release
 
-The [Release workflow](../../.github/workflows/release.yml) builds the Windows installer when a `v*` tag is pushed. It runs `just installer` on GitHub's Windows runner and puts the installer and its checksum in a draft GitHub Release.
+The [Release workflow](../../.github/workflows/release.yml) builds the Windows installer and the Linux AppImage when a `v*` tag is pushed. It runs `just installer` on GitHub's Windows runner and `just appimage` on its Ubuntu 24.04 runner, then puts both files and their checksums in a draft GitHub Release.
 
 1. Set the new version in `Cargo.toml`, `crates/monday/src-tauri/Cargo.toml`, `crates/monday/src-tauri/tauri.conf.json` and `crates/monday/package.json`.
 2. Update the lockfiles: run `cargo check` here and in `crates/monday/src-tauri`, and `npm install` in `crates/monday`.
@@ -161,13 +162,13 @@ The [Release workflow](../../.github/workflows/release.yml) builds the Windows i
 4. Wait for the workflow, about 30 to 45 minutes. It fails at once if a file's version does not match the tag.
 5. Open the draft on the Releases page, edit the generated notes, and publish it.
 
-Each installer has a build provenance attestation, so anyone can check that it came from this workflow:
+Each file has a build provenance attestation, so anyone can check that it came from this workflow:
 
 ```sh
 gh attestation verify Monday_0.2.0_x64-setup.exe --repo EdenEast/monday
 ```
 
-A pull request that changes the workflow builds the installer without releasing it. So does running it by hand from the Actions tab. The installer is then a workflow artifact.
+A pull request that changes the workflow builds both files without releasing them. So does running it by hand from the Actions tab. The files are then workflow artifacts.
 
 ## Screenshots
 
