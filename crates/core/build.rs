@@ -1,7 +1,10 @@
 //! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux.
 //! The programs look for them in their own folder (see `.cargo/config.toml`).
 //! On Windows transcribe.cpp's own build script copies its DLLs there.
+//! On Linux this also gathers them in `<profile>/transcribe-libs`, the folder
+//! the Linux package takes.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -23,7 +26,8 @@ fn main() -> io::Result<()> {
         .find(|dir| dir.file_name() == Some(OsStr::new("build")))
         .and_then(Path::parent)
         .expect("OUT_DIR is in the profile's build folder");
-    // The libraries, and the code for each kind of processor.
+    // The libraries, and the code for each kind of processor, by file name.
+    let mut libs = BTreeMap::new();
     for name in [
         "DEP_TRANSCRIBE_CPP_RUNTIME_DIR",
         "DEP_TRANSCRIBE_CPP_MODULE_DIR",
@@ -34,21 +38,52 @@ fn main() -> io::Result<()> {
         };
         for entry in fs::read_dir(from)? {
             let path = entry?.path();
-            let Some(file) = path.file_name() else {
+            let Some(file) = path.file_name().and_then(OsStr::to_str) else {
                 continue;
             };
-            if !file.to_string_lossy().contains(".so") {
-                continue;
-            }
-            for to in [profile.to_path_buf(), profile.join("deps")] {
-                fs::create_dir_all(&to)?;
-                let to = to.join(file);
-                // Replaced, not written over: a running Monday may have the
-                // old one open.
-                let _ = fs::remove_file(&to);
-                fs::copy(&path, to)?;
+            if file.contains(".so") {
+                libs.insert(file.to_owned(), path);
             }
         }
     }
+    for (file, path) in &libs {
+        for to in [profile.to_path_buf(), profile.join("deps")] {
+            fs::create_dir_all(&to)?;
+            copy(path, &to.join(file))?;
+        }
+    }
+    // The AppImage takes this whole folder (ARCHITECTURE Deployment (Linux)),
+    // so it holds each library once, under the name the loader asks for:
+    // `libggml.so.1`, not also `libggml.so` and `libggml.so.1.1.0`. That is
+    // the shortest numbered name, or the plain `.so` name for the CPU
+    // libraries, which have no other. Emptied first, so a
+    // library transcribe.cpp no longer builds does not stay in it.
+    let mut chosen: BTreeMap<&str, (usize, &str)> = BTreeMap::new();
+    for file in libs.keys() {
+        let (stem, version) = file.split_once(".so").expect("the name has .so");
+        let rank = match version.matches('.').count() {
+            0 => usize::MAX,
+            parts => parts,
+        };
+        if chosen.get(stem).is_none_or(|&(best, _)| rank < best) {
+            chosen.insert(stem, (rank, file));
+        }
+    }
+    let bundle = profile.join("transcribe-libs");
+    match fs::remove_dir_all(&bundle) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::create_dir_all(&bundle)?;
+    for (_, file) in chosen.values() {
+        copy(&libs[*file], &bundle.join(file))?;
+    }
     Ok(())
+}
+
+/// Replaces `to`, rather than writing over it: a running Monday may have the
+/// old one open.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let _ = fs::remove_file(to);
+    fs::copy(from, to).map(drop)
 }

@@ -591,11 +591,11 @@ Building needs the MSVC tools and CMake (for libopus). The first build downloads
 
 ## Deployment (Linux)
 
-`just appimage` builds an AppImage with Tauri's bundler, which runs linuxdeploy. `tauri.appimage.conf.json` places transcribe.cpp's libraries in the AppImage's `usr/lib`: `libtranscribe.so`, its own `libggml.so` and `libggml-base.so`, and every `libggml-cpu-*.so`.
+`just appimage` builds an AppImage with Tauri's bundler, which runs linuxdeploy. `tauri.appimage.conf.json` copies the folder `target/release/transcribe-libs` into the AppImage's `usr/lib`. `crates/core/build.rs` fills that folder with transcribe.cpp's libraries: `libtranscribe.so`, its own `libggml.so` and `libggml-base.so`, and every `libggml-cpu-*.so`.
 
 - **All in `usr/lib`.** linuxdeploy copies the libraries the program links to into `usr/lib` and sets the program's search path to `$ORIGIN/../lib`, replacing ours. transcribe.cpp loads its CPU libraries from the folder `libtranscribe.so` was loaded from, so they must sit beside it. Inside an AppImage `usr/lib` is Monday's alone, so another package's ggml cannot be picked up.
 - **Found while bundling.** `.cargo/config.toml` adds `$ORIGIN/../lib` to the program's search path. linuxdeploy follows it to find `libtranscribe.so`, and fails without it.
-- **Listed by name.** Tauri's AppImage `files` take no wildcards, so each CPU library is named. A transcribe-cpp update that renames one fails the bundle. One that adds one leaves it out, which only costs speed on that processor.
+- **A folder, not a list.** The build script takes the libraries from the folders transcribe-cpp names, so a transcribe-cpp update that adds or renames one needs no change here. It keeps one file per library, under the name the loader asks for, such as `libggml.so.1`. The folder is emptied first, so an old library cannot stay in it.
 - **glibc 2.39.** The Release workflow builds it on Ubuntu 24.04, so it runs on Ubuntu 24.04, Debian 13, Fedora 40 and newer. Ubuntu 22.04's PipeWire is too old for the `libspa` crate.
 - **Left to the system.** linuxdeploy leaves out the libraries every distribution has, such as glibc and `libgpg-error`. NixOS's `appimage-run` lacks `libgpg-error`, so it needs adding there.
 
