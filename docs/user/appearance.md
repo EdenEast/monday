@@ -13,6 +13,8 @@ A theme never changes these.
 
 ## Layout
 
+On Linux Wayland, the title bar and task switcher use Monday's app icon.
+
 <img src="https://github.com/EdenEast/monday/raw/media/screenshots/phone.png" alt="A meeting on a phone, in the dark theme." width="260">
 
 - The buttons at the top corners hide the side panels.

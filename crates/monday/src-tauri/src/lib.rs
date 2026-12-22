@@ -87,6 +87,16 @@ fn welcome_launch_from_env() -> WelcomeLaunch {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     logging::init();
+    #[cfg(target_os = "linux")]
+    {
+        // GTK 3 uses the program name as the Wayland app id. Match the
+        // desktop entry before GTK creates any windows (ARCHITECTURE D3).
+        use hotkeys::desktop_entry::{APP_ID, ensure_host_desktop_entry};
+        gtk::glib::set_prgname(Some(APP_ID));
+        if let Err(error) = ensure_host_desktop_entry(APP_ID) {
+            log::warn!("could not prepare desktop entry for window identity: {error}");
+        }
+    }
     // A test folder is separate from the user's app, so its launch must not
     // be handed over to a running one.
     let test_folder = std::env::var_os("MONDAY_DATA_DIR").map(PathBuf::from);

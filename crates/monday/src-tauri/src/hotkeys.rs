@@ -9,7 +9,7 @@ use ts_rs::TS;
 use crate::settings::{self, PerShortcut, Settings, Shortcut};
 
 #[cfg(target_os = "linux")]
-mod desktop_entry;
+pub(crate) mod desktop_entry;
 #[cfg(target_os = "linux")]
 pub mod portal;
 

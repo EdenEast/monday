@@ -1,5 +1,5 @@
-//! Host `.desktop` entry and hicolor icon management for unsandboxed Linux
-//! builds.
+//! Host `.desktop` entry and hicolor icon management for Linux window
+//! identity and unsandboxed portal registration.
 //!
 //! Modern `xdg-desktop-portal` rejects `GlobalShortcuts.CreateSession` with
 //! "An app id is required" unless the host connection registers an `app_id`
@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Portal application id (without a `.desktop` suffix).
+/// Wayland window and portal application id (without a `.desktop` suffix).
 ///
 /// Must NOT end in `.desktop`: KDE's `kglobalacceld` treats any component name
 /// ending in `.desktop` as a `KServiceActionComponent` (static launcher actions
@@ -93,7 +93,7 @@ fn ensure_desktop_entry_in(
          Comment=Local meeting recorder and dictation\n\
          Exec={}\n\
          Icon={app_id}\n\
-         StartupWMClass=monday\n\
+         StartupWMClass={app_id}\n\
          NoDisplay=true\n",
         escape_desktop_exec(exe)
     );
@@ -210,7 +210,7 @@ mod tests {
         assert!(created.contains(DESKTOP_MARKER));
         assert!(created.contains("NoDisplay=true"));
         assert!(created.contains(&format!("Icon={APP_ID}")));
-        assert!(created.contains("StartupWMClass=monday"));
+        assert!(created.contains(&format!("StartupWMClass={APP_ID}")));
         assert!(created.contains(&format!("Exec=\"{}\"", exe.display())));
         assert_eq!(fs::read(&user_icon).unwrap(), APP_ICON_PNG);
 
