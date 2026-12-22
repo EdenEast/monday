@@ -79,7 +79,7 @@ In **Settings → Dictation** you can choose:
 - A different paste key for a single app, such as a terminal.
 - Whether to add a space, or press Enter, after pasting.
 - Whether to show the overlay, and where.
-- How long the speech model stays loaded.
+- How long the speech model stays loaded (unloads after 5 minutes unused by default; you can also choose 30 minutes or Always).
 - Whether your dictation is kept in a meeting's recording.
 
 ### App names
