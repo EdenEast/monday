@@ -1,11 +1,11 @@
 ; Additions to Tauri's Windows installer. See "Deployment (Windows)" in
 ; docs/dev/ARCHITECTURE.md.
 
-; Tauri installs to %LOCALAPPDATA%\Monday by default, which is where Monday
-; keeps meetings and models. The program goes in the usual per-user programs
-; folder instead, even if the data folder is picked by hand.
+; Tauri's default install path differs from the data folder only in case.
+; Keep the program in the per-user programs folder. The case-insensitive
+; comparison also protects a data folder picked by hand.
 !macro KEEP_OUT_OF_DATA_FOLDER
-  ${If} $INSTDIR == "$LOCALAPPDATA\Monday"
+  ${If} $INSTDIR == "$LOCALAPPDATA\monday"
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Monday"
   ${EndIf}
 !macroend
@@ -25,4 +25,4 @@ FunctionEnd
 ; Tauri's "Delete the application data" checkbox clears only the web view's
 ; own folder, so say what it does and that meetings stay. The page shows three
 ; lines at most.
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Your meetings and models stay in $LOCALAPPDATA\Monday. Deleting the application data below only clears the window layout and any unsaved new meeting draft."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Your meetings and models stay in $LOCALAPPDATA\monday. Deleting the application data below only clears the window layout and any unsaved new meeting draft."

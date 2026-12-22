@@ -25,13 +25,10 @@ impl DataDir {
         Self { root: root.into() }
     }
 
-    /// The per-user default: `%LOCALAPPDATA%\Monday` on Windows, the XDG
-    /// data directory elsewhere. `None` if the OS gives no such directory.
-    ///
-    /// Local rather than roaming on Windows: models and audio are large and
-    /// belong to this machine.
+    /// The per-user data folder (ARCHITECTURE D11), if the OS supplies one.
+    /// On Windows, keep large models and audio local rather than roaming.
     pub fn default_root() -> Option<PathBuf> {
-        dirs::data_local_dir().map(|dir| dir.join("Monday"))
+        dirs::data_local_dir().map(|dir| dir.join("monday"))
     }
 
     pub fn root(&self) -> &Path {

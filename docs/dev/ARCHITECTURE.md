@@ -195,7 +195,7 @@ It is an open source alternative to Granola.
 - One SQLite database holds meetings, transcript segments, speakers, notes and tags, with full-text search (FTS5) over transcripts and notes.
 - Audio files live in a folder next to it, one folder per meeting.
 - SQLite works on Android too, so the schema is shared.
-- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The data folder is `%LOCALAPPDATA%\Monday` on Windows (the XDG data folder elsewhere): `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. An import in progress writes `audio/import-*.opus.part` (D19). The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
+- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The default data folder is `monday` under the OS's local data directory: `%LOCALAPPDATA%\monday` on Windows and `$XDG_DATA_HOME/monday` (normally `~/.local/share/monday`) on Linux. It holds `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. Monday does not rename an existing data folder. An import in progress writes `audio/import-*.opus.part` (D19). The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
 
 ### D12. Concurrency: dedicated threads and bounded channels
 
@@ -573,7 +573,7 @@ Interrupted ──finalise──► Processing
 
 `just installer` builds an NSIS installer with Tauri's bundler. `tauri.installer.conf.json` lists its files, and `installer.nsh` adjusts Tauri's script. Bundling is a separate step after the build because Tauri checks that listed files exist before it compiles, and the build is what creates these DLLs. For a `v*` tag, the Release workflow runs the same recipe on GitHub's Windows runner and drafts a GitHub Release with the installer. The installed app updates itself through the same installer, run without questions (D28).
 
-The program goes in `%LOCALAPPDATA%\Programs\Monday`. Tauri's default, `%LOCALAPPDATA%\Monday`, is the data folder. Uninstalling never touches the data folder.
+The program goes in `%LOCALAPPDATA%\Programs\Monday`. Tauri's default install path, `%LOCALAPPDATA%\Monday`, differs from the data folder only in case. Uninstalling never touches the data folder.
 
 The installer provides:
 
