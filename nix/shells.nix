@@ -6,6 +6,7 @@
     pkgs,
     self',
     rustToolchain,
+    deps,
     ...
   }: let
     # Loaded with dlopen at run time, so they must be on the library path.
@@ -17,25 +18,16 @@
     ];
   in {
     devShells = {
+      # The libraries and tools the packages build with, not their packaging
+      # hooks. The Tauri CLI comes from `npm install`, as the justfile runs it.
       default = pkgs.mkShell {
-        # Every tool and library the app's package builds with, Node.js and
-        # the pinned Rust toolchain among them.
-        inputsFrom = [self'.packages.monday];
-
-        packages = [
-          rustToolchain
-          pkgs.just
-          # KDE app detection for per-application dictation paste keys.
-          pkgs.kdotool
-        ];
+        packages =
+          [rustToolchain pkgs.nodejs pkgs.just pkgs.kdotool]
+          ++ deps.tools;
+        buildInputs = deps.core ++ deps.app ++ runtimeLibs;
 
         LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibs;
-        # Read at compile time. Keeps KDE detection available when the binary
-        # is launched outside this shell, including from the desktop menu.
-        MONDAY_KDOTOOL = lib.getExe pkgs.kdotool;
-        # The ONNX Runtime the package links, instead of a download from
-        # `cdn.pyke.io` on the first build.
-        ORT_LIB_PATH = "${pkgs.callPackage ./packages/_onnxruntime.nix {}}/lib";
+        inherit (deps.env) ORT_LIB_PATH MONDAY_KDOTOOL;
 
         # GTK's file picker aborts when it cannot find its settings schema.
         shellHook = ''
@@ -70,6 +62,7 @@
         inherit (self'.devShells) default;
       in
         pkgs.mkShell {
+          # Brings the desktop shell's packages and its `shellHook`.
           inputsFrom = [default];
           packages = [
             androidSdk.androidsdk
@@ -87,7 +80,7 @@
           # `inputsFrom` passes packages on, not variables: the Tauri CLI
           # still needs liblzma. `ORT_LIB_PATH` is left out: the Android
           # recipes set their own.
-          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL shellHook;
+          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL;
         };
     };
   };

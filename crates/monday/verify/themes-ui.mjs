@@ -155,9 +155,8 @@ try {
   await shot(page, "theme");
   await page.keyboard.press("Escape");
   await browse.waitFor();
-  // The browser moves focus back on the next frame, after the dialog closes.
-  await page.waitForFunction(() => document.activeElement?.dataset.themeName === "Nord", null, { timeout: 2000 })
-    .catch(() => assert.fail("Focus returns to the card"));
+  // Back in the list, focus returns to the card on the next frame.
+  await browse.getByRole("button", { name: /^Nord / }).and(page.locator(":focus")).waitFor({ timeout: 2000 });
   await page.keyboard.press("Escape");
   await browse.waitFor({ state: "detached" });
   assert.equal(await theme.inputValue(), "Nord");

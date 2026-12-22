@@ -54,7 +54,8 @@ The flake builds Monday as a Nix package, and gives the development shells. `fla
 
 ```
 nix/
-  args.nix                 pkgs with rust-overlay, and the pinned Rust toolchain
+  args.nix                 pkgs with rust-overlay, the pinned Rust toolchain, and
+                           the libraries the packages and the shell share
   shells.nix               the default and android shells
   packages/monday.nix      the app (also the default package)
   packages/monday-cli.nix  the CLI, with the cleanup and transcribe features
@@ -71,9 +72,13 @@ nix fmt                    # format the Nix files
 nix flake check            # check their formatting and lints
 ```
 
-- The packages read their versions from the Cargo manifests, and their dependencies from `Cargo.lock` and `package-lock.json`. A dependency update needs no change in `nix/`.
+- The packages read their versions from the Cargo manifests, and their dependencies from `Cargo.lock` and `package-lock.json`. A dependency update needs no change in `nix/`, with three exceptions:
+  - An `ort` update needs a new ONNX Runtime. See below.
+  - A git dependency in a `Cargo.lock` needs its hash in `outputHashes`.
+  - The package builds with nixpkgs' Tauri CLI, not the one `package-lock.json` pins. A `tauri.conf.json` key that only a newer CLI knows breaks the Nix build.
+- A new system library goes in `deps` in `nix/args.nix`, which both the packages and the shell use.
 - The Rust version comes from `rust-toolchain.toml`, through [rust-overlay](https://github.com/oxalica/rust-overlay). After raising it, run `nix flake update rust-overlay` if the flake cannot find the new version.
-- After an `ort` update, update the version and hashes in `nix/packages/_onnxruntime.nix`. Its header says where to find them.
+- After an `ort` update, update the version and hashes in `nix/packages/_onnxruntime.nix`. Its header says where to find them. Until then the flake refuses to evaluate, so the shell and `nix build` cannot link the old runtime.
 - The tests do not run in the package build. CI runs them.
 
 ## The CLI
