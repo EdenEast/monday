@@ -4,7 +4,7 @@ import { MondayMark } from "./MondayMark";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, on } from "./api";
 import { handleBack } from "./back";
-import type { Detail, Found, Hit, Models, Overview, People, SpeechModel } from "./bindings";
+import type { Detail, Found, Hit, Models, Overview, People, SpeechModel, Update } from "./bindings";
 import { CalendarArea, CalendarSidebar, HomeCalendarSection, RecordedDay, UpNextButton } from "./Calendar";
 import { useCalendar } from "./useCalendar";
 import { DictationArea, DictationStrip } from "./Dictation";
@@ -454,6 +454,7 @@ export function App() {
         </div>
       )}
       <ModelBanner models={overview.models} download={(speech) => run(api.downloadModels(speech))} />
+      {overview.update.banner && <UpdateBanner update={overview.update} run={run} />}
     </div>
   );
 
@@ -811,6 +812,61 @@ function find(overview: Overview | undefined, { query, tag, found }: Search): Re
     const item = byId.get(meeting);
     return item ? [{ meeting: item, hits, notes }] : [];
   });
+}
+
+/** A newer Monday: update, wait for the restart, or download it by hand (ARCHITECTURE D28). */
+function UpdateBanner({ update, run }: { update: Update; run: (request: Promise<unknown>) => void }) {
+  const { status } = update;
+  const later = <button type="button" className="btn ghost" onClick={() => run(api.dismissUpdate())}>Later</button>;
+  switch (status.kind) {
+    case "available":
+      return (
+        <div className="banner">
+          <span>Monday {status.version} is available.</span>
+          <button type="button" className="btn" onClick={() => run(api.installUpdate())}>Update</button>
+          {later}
+        </div>
+      );
+    case "downloading":
+      return (
+        <div className="banner">
+          <span>Downloading Monday {status.version}.</span>
+          {status.percent !== null && (
+            <progress value={status.percent} max={100} aria-label="Update download">{status.percent}%</progress>
+          )}
+        </div>
+      );
+    case "ready":
+      return (
+        <div className="banner">
+          <span>
+            Monday {status.version} is ready. Restart Monday to install it.
+            {!update.canRestart && <small> You can restart when the recording or work under way is done.</small>}
+          </span>
+          <button type="button" className="btn" disabled={!update.canRestart} onClick={() => run(api.installUpdate())}>
+            Restart now
+          </button>
+          {later}
+        </div>
+      );
+    case "installing":
+      return (
+        <div className="banner">
+          <span>Installing Monday {status.version}. Monday restarts when it is done.</span>
+        </div>
+      );
+    case "installFailed":
+      return (
+        <div className="banner problem">
+          <span>The update to Monday {status.version} failed. {status.error}</span>
+          <button type="button" className="btn" onClick={() => run(api.installUpdate())}>Try again</button>
+          <button type="button" className="btn ghost" onClick={() => run(api.openReleases())}>Download page</button>
+          {later}
+        </div>
+      );
+    default:
+      return null;
+  }
 }
 
 /** Shown while the speech model in use cannot run yet. */

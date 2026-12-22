@@ -86,9 +86,29 @@ Monday opens a short setup guide. It helps you choose a voice model and check yo
 
 You can also choose **Skip setup**, and download models later in **Settings → Models**. Monday cannot record until they are downloaded. If the models are still missing the next time Monday starts, it downloads the default speech model on its own.
 
-Model downloads are the only thing Monday downloads unless you ask for more.
+Monday downloads models, and checks for a new version of itself once a day. It downloads nothing else unless you ask.
 
 On a computer, Monday then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit.
+
+## Updates
+
+Monday can update itself if you installed it with the Windows installer, or run it as a Linux AppImage. A copy you built and run with `just run` cannot. Build it again instead.
+
+Once a day, Monday checks GitHub for a new version. When there is one, a bar at the top of the window says so:
+
+1. Choose **Update** to download it. Or choose **Later** to hide the bar until a newer version comes out.
+2. Monday checks that the download really comes from Monday's releases.
+3. When the download is done, choose **Restart now**. Monday installs the new version and restarts.
+
+Monday never restarts on its own. **Restart now** works only when Monday is not recording, dictating, or working on a meeting. While Monday installs, it does not start a recording or a dictation.
+
+In **Settings → Updates** you can:
+
+- see which version you have,
+- check for a new version now,
+- turn the daily check off.
+
+If an update fails, the bar says why. **Try again** downloads it again, and **Download page** opens the releases page. Download the new version there. This can happen with an AppImage in a folder you cannot write to, or one run through NixOS's `appimage-run`.
 
 ## Uninstall
 

@@ -16,6 +16,7 @@ use crate::settings::{
     Shortcut,
 };
 use crate::state::AppState;
+use crate::updates::{self, UpdateStatus};
 use monday_core::audio::opus_file;
 use monday_core::capture::{cpal, mic_test};
 #[cfg(test)]
@@ -82,6 +83,24 @@ pub struct Overview {
     pub show_welcome: bool,
     /// Setup guide is open in non-destructive preview mode (`--welcome-preview`).
     pub welcome_preview: bool,
+    pub update: Update,
+}
+
+/// A newer version of Monday (ARCHITECTURE D28).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct Update {
+    /// This copy's version.
+    pub version: String,
+    /// An installed copy, which can replace itself: the Windows
+    /// installer's or the `AppImage`.
+    pub supported: bool,
+    pub status: UpdateStatus,
+    pub banner: bool,
+    /// Nothing is recording or busy, so Monday may restart to install.
+    pub can_restart: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -612,6 +631,8 @@ pub struct Settings {
     pub chimes: bool,
     /// "Let people know you're recording" when a recording starts.
     pub consent_reminder: bool,
+    /// Checks for a new version daily.
+    pub check_updates: bool,
 }
 
 /// Meeting notes in an Obsidian vault. Desktop only.
@@ -1451,6 +1472,9 @@ pub enum SettingChange {
     ConsentReminder {
         on: bool,
     },
+    CheckUpdates {
+        on: bool,
+    },
     PasteWith {
         with: PasteWith,
     },
@@ -1586,6 +1610,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::PlaybackSpeed { percent } => Self::PlaybackSpeed(percent),
             SettingChange::Chimes { on } => Self::Chimes(on),
             SettingChange::ConsentReminder { on } => Self::ConsentReminder(on),
+            SettingChange::CheckUpdates { on } => Self::CheckUpdates(on),
             SettingChange::PasteWith { with } => Self::PasteWith(with),
             SettingChange::SetPasteApp { app, with } => Self::SetPasteApp { app, with },
             SettingChange::RemovePasteApp { app } => Self::RemovePasteApp { app },
@@ -1703,6 +1728,13 @@ impl Overview {
             dictating: state.dictation.live(),
             show_welcome: state.show_welcome(),
             welcome_preview: state.welcome_preview(),
+            update: Update {
+                version: updates::VERSION.to_owned(),
+                supported: updates::supported(),
+                status: state.update.status.clone(),
+                banner: state.update.banner(),
+                can_restart: state.can_restart(),
+            },
         }
     }
 }
@@ -1822,6 +1854,7 @@ impl Settings {
             playback_speed: settings.playback_speed,
             chimes: settings.chimes,
             consent_reminder: settings.consent_reminder,
+            check_updates: settings.check_updates,
         }
     }
 }

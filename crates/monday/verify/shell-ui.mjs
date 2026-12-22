@@ -21,10 +21,11 @@ let overview = {
   meetings: [item(1, 'Roadmap sync', 1), item(2, 'Weekly design crit', 3), item(3, 'Product planning', 26)],
   tags: [{ name: 'android', count: 1 }], starting: false, recording: null, processing: [], redoing: [], import: null,
   models: { ready: true, cleanup: [{ id: 's1-mini', name: 'S1-mini', installed: false, followsInstructions: false, usedBy: [] }], inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true, usedBy: [] }], download: null, failed: null },
+  update: { version: '0.1.0', supported: true, status: { kind: 'upToDate' }, banner: false, canRestart: true },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictating: null,
   dictations: [{ id: 1, at: now - 60000, text: 'Please move the beta to the first week of March.', heard: null, mode: 0, app: null, unwritten: null, again: null, pasted: 'sent' }, { id: 2, at: now - 600000, text: 'Thanks, I will check.', heard: null, mode: 0, app: null, unwritten: null, again: null, pasted: 'windowChanged' }],
   settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'),
-    chimes: true, consentReminder: true, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
+    chimes: true, consentReminder: true, checkUpdates: true, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
@@ -125,6 +126,10 @@ export const api = {
   pausePlayback: async () => patch({ playhead: { ...overview.playhead, playing: false } }),
   stopPlayback: async () => patch({ playhead: null }),
   changeSetting: async (change) => { calls.push(['changeSetting', change]); },
+  checkForUpdates: async () => { calls.push(['checkForUpdates']); },
+  installUpdate: async () => { calls.push(['installUpdate']); },
+  dismissUpdate: async () => { calls.push(['dismissUpdate']); patch({ update: { ...overview.update, banner: false } }); },
+  openReleases: async () => { calls.push(['openReleases']); },
   calendarEvents: async (from, to) => ({ events: events.filter(e => e.startMs >= from && e.startMs < to), updatedAt: now, error: null, eventMeetings: {}, eventNotes: {} }),
   refreshCalendar: async () => 0,
   openApps: async () => [],
@@ -403,6 +408,16 @@ try {
   await settings.getByRole("heading", { name: "Dictation", exact: true }).waitFor();
   await shot(page, "desk-settings-dictation");
 
+  // Updates: Settings says which version this is, and checks when asked.
+  await settings.getByRole("textbox", { name: "Search settings" }).fill("");
+  await settings.getByRole("button", { name: "Updates", exact: true }).click();
+  await settings.getByRole("heading", { name: "Updates", exact: true }).waitFor();
+  await settings.getByText("This is Monday 0.1.0.").waitFor();
+  await settings.getByText("Monday is up to date").waitFor();
+  await shot(page, "desk-settings-updates");
+  await settings.getByRole("button", { name: "Check now" }).click();
+  assert.ok(await page.evaluate(() => window.shellTest.calls.some((c) => c[0] === "checkForUpdates")), "Check now asks Rust to check");
+
   // A language model says which modes use it, and only the others can be deleted.
   await page.evaluate(() => {
     const { models } = window.shellTest.overview();
@@ -671,6 +686,30 @@ try {
   await firstLine.getByRole("button", { name: /Remove moment at / }).click();
   assert.equal(await momentsPage.locator(".scrub-tick").count(), 1, "Clicking the line bookmark again removes that moment");
   await momentsPage.close();
+
+  // A newer Monday shows a banner. Its restart waits while Monday records or is busy.
+  const updating = await open({ viewport: { width: 1280, height: 800 } });
+  const found = (status, canRestart) => updating.evaluate(([status, canRestart]) => window.shellTest.patch({
+    update: { version: "0.1.0", supported: true, status, banner: true, canRestart },
+  }), [status, canRestart]);
+  await found({ kind: "available", version: "0.2.0" }, true);
+  await updating.locator(".banner", { hasText: "Monday 0.2.0 is available." }).getByRole("button", { name: "Update" }).click();
+  assert.ok(await updating.evaluate(() => window.shellTest.calls.some((c) => c[0] === "installUpdate")), "Update asks Rust to install");
+  await found({ kind: "ready", version: "0.2.0" }, false);
+  assert.equal(await updating.getByRole("button", { name: "Restart now" }).isDisabled(), true, "No restart while busy");
+  await shot(updating, "desk-update-ready");
+  await found({ kind: "installing", version: "0.2.0" }, false);
+  await updating.locator(".banner", { hasText: "Installing Monday 0.2.0." }).waitFor();
+  await found({ kind: "installFailed", version: "0.2.0", error: "Could not install it: Permission denied" }, true);
+  const installs = () => updating.evaluate(() => window.shellTest.calls.filter((c) => c[0] === "installUpdate").length);
+  const tries = await installs();
+  await updating.getByRole("button", { name: "Try again" }).click();
+  assert.equal(await installs(), tries + 1, "Try again downloads the update again");
+  await updating.getByRole("button", { name: "Download page" }).click();
+  assert.ok(await updating.evaluate(() => window.shellTest.calls.some((c) => c[0] === "openReleases")), "A failed install points to the releases page");
+  await updating.getByRole("button", { name: "Later" }).click();
+  await updating.locator(".banner", { hasText: "Monday 0.2.0" }).waitFor({ state: "detached" });
+  await updating.close();
 
   assert.deepEqual(errors, []);
   console.log("Shell UI passed: modes kept, notes with undo, prepared draft, panels moved and kept, settings search, compact areas, and the phone's drawers, swipes, Back, formatting and settings.");

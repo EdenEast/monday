@@ -4,7 +4,10 @@ Monday keeps everything on your computer by default.
 
 ## What leaves your computer
 
-By default, only one thing: the model downloads. They send no data about you.
+By default, two things. Neither sends data about you:
+
+- **Model downloads.**
+- **Checking for updates.** Once a day, Monday asks GitHub whether a new version is out. GitHub sees your IP address, as for any website. Turn it off in **Settings → Updates**. See [Updates](install.md#updates).
 
 These features and settings can send data over the network:
 

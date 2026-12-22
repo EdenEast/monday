@@ -6,7 +6,7 @@ import { AppPicker } from "./AppPicker";
 import { AppearancePage } from "./Appearance";
 import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
-import type { Devices, LanguageModel, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange } from "./bindings";
+import type { Devices, LanguageModel, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, Update } from "./bindings";
 import { LanguagePicker } from "./LanguagePicker";
 import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
@@ -22,7 +22,7 @@ import type { AppearancePrefs } from "./theme";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "providers" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage";
+export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "providers" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage" | "updates";
 
 type NavItem = {
   id: SettingsTab;
@@ -80,6 +80,8 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
         options: ["Recording shortcut", "Pause shortcut", "Dictate", "Change mode", "Paste last dictation", "Command", "Cancel dictation"] },
       { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Save meetings as Markdown", "Export folder", "Where meetings are kept"] },
+      { id: "updates", label: "Updates", icon: <RefreshCw size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Check for updates", "Check now", "Version"] },
     ],
   },
 ];
@@ -364,6 +366,9 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   }
   if (tab === "shortcuts") {
     return <ShortcutsPage settings={settings} change={change} run={run} />;
+  }
+  if (tab === "updates") {
+    return <UpdatesPage update={overview.update} checkUpdates={settings.checkUpdates} change={change} run={run} />;
   }
   return <StoragePage settings={settings} change={change} run={run} />;
 }
@@ -1382,4 +1387,89 @@ function StoragePage({ settings, change, run }: {
       </div>
     </>
   );
+}
+
+/** Monday's version, and checking for a newer one (ARCHITECTURE D28). Desktop only. */
+function UpdatesPage({ update, checkUpdates, change, run }: {
+  update: Update;
+  checkUpdates: boolean;
+  change: (change: SettingChange) => void;
+  run: Run;
+}) {
+  const { status } = update;
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Updates</h3>
+          <div className="sub">This is Monday {update.version}.</div>
+        </div>
+      </div>
+
+      {!update.supported ? (
+        <div className="field">
+          <div>
+            <strong>Updates</strong>
+            <small>This copy of Monday cannot update itself. Only the Windows installer and the Linux AppImage can. Download a new version from the releases page, or build it again.</small>
+          </div>
+          <button type="button" className="btn" onClick={() => run(api.openReleases())}>Releases page</button>
+        </div>
+      ) : (
+        <>
+          <div className="field">
+            <div>
+              <strong>Check for updates</strong>
+              <small>Once a day, Monday asks GitHub whether a new version is out. Nothing installs until you choose Update.</small>
+            </div>
+            <button type="button" className="toggle" role="switch"
+              aria-label="Check for updates"
+              aria-checked={checkUpdates}
+              onClick={() => change({ kind: "checkUpdates", on: !checkUpdates })} />
+          </div>
+
+          <div className="field">
+            <div>
+              <strong>{updateHeading(status)}</strong>
+              {status.kind === "ready" && !update.canRestart && (
+                <small>You can restart when the recording or work under way is done.</small>
+              )}
+              {(status.kind === "checkFailed" || status.kind === "installFailed") && (
+                <p className="setting-problem">{status.error}</p>
+              )}
+            </div>
+            <div className="field-ctl">
+              {(status.kind === "available" || status.kind === "installFailed") && (
+                <button type="button" className="btn" onClick={() => run(api.installUpdate())}>
+                  {status.kind === "available" ? "Update" : "Try again"}
+                </button>
+              )}
+              {status.kind === "ready" && (
+                <button type="button" className="btn" disabled={!update.canRestart} onClick={() => run(api.installUpdate())}>Restart now</button>
+              )}
+              {status.kind === "installFailed" && (
+                <button type="button" className="btn ghost" onClick={() => run(api.openReleases())}>Download page</button>
+              )}
+              {(status.kind === "unchecked" || status.kind === "checking" || status.kind === "upToDate" || status.kind === "checkFailed") && (
+                <button type="button" className="btn" disabled={status.kind === "checking"} onClick={() => run(api.checkForUpdates())}>Check now</button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function updateHeading(status: Update["status"]): string {
+  switch (status.kind) {
+    case "unchecked": return "Not checked yet";
+    case "checking": return "Checking for updates…";
+    case "upToDate": return "Monday is up to date";
+    case "available": return `Monday ${status.version} is available`;
+    case "downloading": return status.percent === null ? `Downloading Monday ${status.version}` : `Downloading Monday ${status.version}: ${status.percent}%`;
+    case "ready": return `Monday ${status.version} is ready to install`;
+    case "installing": return `Installing Monday ${status.version}…`;
+    case "checkFailed": return "Could not check for updates";
+    case "installFailed": return `The update to Monday ${status.version} failed`;
+  }
 }

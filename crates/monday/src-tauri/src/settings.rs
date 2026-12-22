@@ -422,6 +422,7 @@ pub enum SettingsChange {
     PlaybackSpeed(u16),
     Chimes(bool),
     ConsentReminder(bool),
+    CheckUpdates(bool),
     PasteWith(PasteWith),
     SetPasteApp {
         app: String,
@@ -532,6 +533,8 @@ pub struct Settings {
     /// Reminds the user to tell people they are being recorded, when a
     /// recording starts (#18).
     pub consent_reminder: bool,
+    /// Checks GitHub for a new version once a day (ARCHITECTURE D28).
+    pub check_updates: bool,
     /// How dictated text is pasted.
     pub paste_with: PasteWith,
     /// Per-application paste-key overrides (#83).
@@ -607,6 +610,7 @@ impl Default for Settings {
             playback_speed: 100,
             chimes: false,
             consent_reminder: true,
+            check_updates: true,
             paste_with: PasteWith::default(),
             paste_apps: Vec::new(),
             paste_space: true,
@@ -1220,6 +1224,7 @@ mod tests {
 
             chimes: true,
             consent_reminder: false,
+            check_updates: false,
             paste_with: PasteWith::CtrlShiftV,
             paste_apps: vec![
                 PasteApp {
@@ -1307,6 +1312,8 @@ mod tests {
         // A file from before sounds existed stays quiet but reminds.
         assert!(!settings.chimes);
         assert!(settings.consent_reminder);
+        // One from before updates existed checks for them.
+        assert!(settings.check_updates);
         // A file from before notes existed writes none, and never on its own.
         assert_eq!(settings.notes_setup(), NotesSetup::default());
         // One from before dictation pastes with Ctrl+V, adds a space, shows

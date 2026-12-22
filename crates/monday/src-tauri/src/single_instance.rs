@@ -10,7 +10,8 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Held for the life of the process.
+/// Held until the app exits. A restart after an update releases it first,
+/// so the new process can take it.
 pub struct InstanceLock {
     file: File,
 }
