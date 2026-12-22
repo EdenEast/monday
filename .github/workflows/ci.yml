@@ -116,16 +116,15 @@ jobs:
         with:
           persist-credentials: false
       # The dev shell (nix/shells.nix), exported to every later step: the
-      # Rust toolchain rust-toolchain.toml pins, the system libraries, and
-      # the ONNX Runtime the flake pins. CI builds where developers do.
+      # Rust toolchain rust-toolchain.toml pins and the system libraries.
+      # CI builds where developers do.
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Pull requests reuse main's cache without filling the 10 GB limit.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Without the `cleanup` and `transcribe` features, so llama.cpp and
-      # transcribe.cpp are not compiled.
+      # Without the `cleanup` feature, so llama.cpp is not compiled here.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
@@ -144,8 +143,8 @@ jobs:
         with:
           persist-credentials: false
       # The dev shell (nix/shells.nix), exported to every later step: the
-      # Rust toolchain rust-toolchain.toml pins, the system libraries, and
-      # the ONNX Runtime the flake pins. CI builds where developers do.
+      # Rust toolchain rust-toolchain.toml pins and the system libraries.
+      # CI builds where developers do.
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -155,8 +154,7 @@ jobs:
       # Tauri embeds the built page and fails to compile without its folder.
       # Clippy and the tests do not need the page itself.
       - run: mkdir -p ../dist
-      # With the `cleanup` and `transcribe` features, so this compiles
-      # llama.cpp and transcribe.cpp.
+      # With the `cleanup` feature, so this compiles llama.cpp alongside transcribe.cpp.
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       # `cargo test` writes bindings.ts from views.rs (AGENTS.md).

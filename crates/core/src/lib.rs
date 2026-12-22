@@ -42,7 +42,6 @@ pub mod memory;
 pub mod models;
 pub mod notes;
 pub mod obsidian;
-mod onnx;
 pub mod people;
 pub mod pipeline;
 mod process;
@@ -56,16 +55,13 @@ pub mod vad;
 pub mod word_list;
 
 pub use engine::{Command, Config, Engine, EngineError, EngineStopped, Event, NotesSetup};
-pub use onnx::{Compute, GPU_SUPPORTED, gpu_ready};
 
 /// The error type the pipeline stages return.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// Threads for a model that runs on ggml: half the processor, up to 8.
-/// Whisper, and reading a cleanup prompt, are slow enough to need more than
-/// the 4 that Parakeet gets. 8 take a third off Whisper's time, and 12 no
-/// more.
-#[cfg(any(feature = "cleanup", feature = "transcribe"))]
+/// Threads for a model that runs on ggml (speech, diarization, and cleanup):
+/// half the processor, up to 8. 8 take a third off Whisper's time compared to 4,
+/// and 12 no more.
 fn ggml_threads() -> i32 {
     let half = std::thread::available_parallelism().map_or(2, |n| n.get() / 2);
     i32::try_from(half.clamp(1, 8)).unwrap_or(1)

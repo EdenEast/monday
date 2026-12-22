@@ -27,7 +27,6 @@ use monday_core::notes::harness::{self, Harness};
 use monday_core::notes::{self, TemplateId};
 use monday_core::obsidian;
 use monday_core::transcript::{self, Row};
-use monday_core::{Compute, GPU_SUPPORTED};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use ts_rs::TS;
@@ -351,13 +350,14 @@ impl Models {
             in_use: state.settings.speech_model().into(),
             ready: state.models_ready(),
             shared_size: models::SHARED.iter().map(|file| file.size).sum(),
-            speech: models::SpeechModel::available()
+            speech: models::SpeechModel::ALL
+                .into_iter()
                 .map(|speech| SpeechModelInfo {
                     id: speech.into(),
                     name: speech.name().to_owned(),
                     languages: speech.spec().languages.to_owned(),
                     about: speech.spec().about.to_owned(),
-                    credit: speech.files()[0].credit.to_owned(),
+                    credit: speech.file().credit.to_owned(),
                     size: speech.size(),
                     installed: state.models.installed.contains(&speech.into()),
                     used_by: state.modes_needing(speech.into()),
@@ -598,8 +598,6 @@ pub struct ModelFailure {
 pub struct Settings {
     pub mic: Option<String>,
     pub output: Option<String>,
-    pub gpu: bool,
-    pub gpu_supported: bool,
     pub export_folder: Option<String>,
     /// How global shortcuts work on this machine.
     pub shortcuts: ShortcutsMode,
@@ -1421,9 +1419,6 @@ pub enum SettingChange {
     Output {
         device: Option<String>,
     },
-    Gpu {
-        on: bool,
-    },
     ExportOff,
     Calendar {
         choice: CalendarChoice,
@@ -1578,9 +1573,6 @@ impl From<SettingChange> for SettingsChange {
         match change {
             SettingChange::Mic { device } => Self::Mic(device),
             SettingChange::Output { device } => Self::Output(device),
-            SettingChange::Gpu { on } => {
-                Self::Compute(if on { Compute::Gpu } else { Compute::Cpu })
-            }
             SettingChange::ExportOff => Self::ExportFolder(None),
             SettingChange::Calendar { choice } => Self::Calendar(choice),
             SettingChange::CalendarFileOff => Self::CalendarFile(None),
@@ -1797,8 +1789,6 @@ impl Settings {
         Self {
             mic: settings.mic.clone(),
             output: settings.output.clone(),
-            gpu: settings.gpu,
-            gpu_supported: GPU_SUPPORTED,
             export_folder: settings
                 .export_folder
                 .as_ref()

@@ -133,7 +133,6 @@ export const api = {
   /** Stops test `id` and plays the last few seconds it heard. */
   playMicTest: (id: number) => invoke<void>("play_mic_test", { id }),
   ollamaModels: () => invoke<string[]>("ollama_models"),
-  gpuProblem: () => invoke<string | null>("gpu_problem"),
   changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
   dismissWelcome: () => invoke<void>("dismiss_welcome"),
   chooseExportFolder: () => invoke<void>("choose_export_folder"),

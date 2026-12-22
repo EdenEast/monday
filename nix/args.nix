@@ -41,8 +41,6 @@
         # Tauri's window, dialogs, tray and Wayland overlay.
         app = [webkitgtk_4_1 gtk3 gtk-layer-shell libsoup_3 libayatana-appindicator];
         env = {
-          # The ONNX Runtime `ort` links, instead of its download.
-          ORT_LIB_PATH = "${callPackage ./packages/_onnxruntime.nix {}}/lib";
           # Read at compile time by `paste.rs`, so KDE app detection works
           # wherever the program is started from.
           MONDAY_KDOTOOL = lib.getExe kdotool;

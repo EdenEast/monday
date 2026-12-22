@@ -620,13 +620,6 @@ pub fn sign_in(runner: Runner) -> Answer<()> {
         .map_err(|error| format!("Could not start {}: {error}", harness.program()))
 }
 
-/// Why the graphics card cannot be used. The first call tries it, and the
-/// result is kept.
-#[tauri::command(async)]
-pub fn gpu_problem() -> Option<String> {
-    monday_core::gpu_ready().err()
-}
-
 #[tauri::command(async)]
 pub fn change_setting(shell: State<'_, Shell>, change: SettingChange) {
     shell.change_setting(change.into());

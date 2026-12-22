@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use monday_core::models::{
-    self, CleanupModel, DownloadError, ModelFile, Pack, Progress, SpeechEngine, SpeechModel,
+    self, CleanupModel, DownloadError, ModelFile, Pack, Progress, SpeechModel,
 };
 use sha2::{Digest, Sha256};
 
@@ -197,13 +197,11 @@ fn the_manifest_pins_every_file() {
         for file in pack.files() {
             assert_eq!(file.sha256.len(), 64, "{}", file.path);
             assert!(file.url.starts_with("https://"), "{}", file.path);
-            assert!(file.url.contains("/resolve/") || file.url.contains("/v6.2.3/"));
+            assert!(file.url.contains("/resolve/"), "{}", file.path);
         }
         let dir = tempfile::tempdir().unwrap();
-        // Parakeet is three files and a GGUF model one; both need the two
-        // shared ones.
+        // Every speech model is one GGUF file plus the two shared ones.
         let expected = match pack {
-            Pack::Speech(speech) if speech.spec().engine == SpeechEngine::Onnx => 5,
             Pack::Speech(_) => 3,
             Pack::Cleanup(_) => 1,
         };
@@ -219,9 +217,12 @@ fn each_speech_model_has_its_own_folder() {
     dirs.dedup();
     assert_eq!(dirs.len(), SpeechModel::ALL.len());
     for speech in SpeechModel::ALL {
-        for file in speech.files() {
-            assert!(file.local_path(models).starts_with(speech.dir(models)));
-        }
+        assert!(
+            speech
+                .file()
+                .local_path(models)
+                .starts_with(speech.dir(models))
+        );
     }
 }
 
@@ -241,37 +242,23 @@ fn speech_model_ids_match_settings_and_the_command_line() {
 }
 
 #[test]
-fn only_models_this_build_can_run_are_offered() {
-    let offered: Vec<_> = SpeechModel::available().collect();
-    assert!(offered.contains(&SpeechModel::default()));
-    assert_eq!(
-        offered.contains(&SpeechModel::CohereV2),
-        cfg!(feature = "transcribe")
-    );
-}
-
-#[test]
 fn ultra_moves_out_of_the_old_asr_folder_without_downloading_again() {
     let dir = tempfile::tempdir().unwrap();
     let models = dir.path();
     let ultra = SpeechModel::ParakeetUltra;
+    let file = ultra.file();
     let old = models.join("asr");
     std::fs::create_dir_all(&old).unwrap();
-    for file in ultra.files() {
-        let name = file.path.rsplit_once('/').unwrap().1;
-        std::fs::write(old.join(name), name).unwrap();
-    }
+    let name = file.path.rsplit_once('/').unwrap().1;
+    std::fs::write(old.join(name), name).unwrap();
 
     models::move_old_folders(models).unwrap();
 
     assert!(!old.exists());
-    for file in ultra.files() {
-        let name = file.path.rsplit_once('/').unwrap().1;
-        assert_eq!(
-            std::fs::read_to_string(file.local_path(models)).unwrap(),
-            name
-        );
-    }
+    assert_eq!(
+        std::fs::read_to_string(file.local_path(models)).unwrap(),
+        name
+    );
     // Again, and on a fresh install: nothing to do.
     models::move_old_folders(models).unwrap();
     let fresh = tempfile::tempdir().unwrap();
@@ -284,10 +271,10 @@ fn deleting_a_pack_removes_its_own_files_and_tolerates_absence() {
     let dir = tempfile::tempdir().unwrap();
     let models = dir.path();
     let speech = SpeechModel::ParakeetV2;
-    let encoder = speech.files()[0];
+    let model_file = speech.file();
     let cleanup = CleanupModel::S1Mini.file().local_path(models);
     let shared = models::VAD.local_path(models);
-    for file in [&encoder.local_path(models), &cleanup, &shared] {
+    for file in [&model_file.local_path(models), &cleanup, &shared] {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, "x").unwrap();
     }

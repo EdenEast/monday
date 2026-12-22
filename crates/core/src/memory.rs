@@ -4,7 +4,7 @@
 //! On Linux this reads `/proc/self/status`, which is fast, O(1) and requires
 //! no `unsafe` code:
 //! - `private_bytes` (`RssAnon`): resident anonymous private memory (heap,
-//!   ONNX arenas, repacked weights, KV cache). Closest Linux counterpart to
+//!   compute scratch, repacked weights, KV cache). Closest Linux counterpart to
 //!   Windows' Private Working Set.
 //! - `file_bytes` (`RssFile`): resident file-backed pages (such as mmap'd
 //!   GGUF weights and shared libraries), which the OS can drop under pressure.
@@ -47,8 +47,8 @@ impl ProcessMemory {
 
 /// Asks the allocator to return freed heap pages to the operating system.
 ///
-/// On glibc Linux, ONNX Runtime's protobuf parsing and model unloads leave
-/// hundreds of megabytes in malloc arenas unless `malloc_trim(0)` is called.
+/// On glibc Linux, model loads and unloads can leave hundreds of megabytes in
+/// malloc arenas unless `malloc_trim(0)` is called.
 /// On Windows, `HeapCompact(GetProcessHeap(), 0)` coalesces free blocks and
 /// decommits unused pages in the default process heap. No-op on other
 /// platforms.

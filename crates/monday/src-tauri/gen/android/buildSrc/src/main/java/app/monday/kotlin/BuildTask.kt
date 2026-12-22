@@ -71,5 +71,31 @@ abstract class BuildTask : DefaultTask() {
             }
             args(listOf("--target", target))
         }.assertNormalExitValue()
+
+        stageTranscribeLibs(rootDirRel, target, release)
+    }
+
+    private fun stageTranscribeLibs(rootDirRel: String, target: String, release: Boolean) {
+        val (triple, abi) = when (target) {
+            "aarch64" -> "aarch64-linux-android" to "arm64-v8a"
+            "x86_64" -> "x86_64-linux-android" to "x86_64"
+            "armv7" -> "armv7-linux-androideabi" to "armeabi-v7a"
+            "i686" -> "i686-linux-android" to "x86"
+            else -> throw GradleException("unsupported Android target: $target")
+        }
+        val profile = if (release) "release" else "debug"
+        val targetDir = System.getenv("CARGO_TARGET_DIR")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?: File(File(projectDir, rootDirRel), "../../../target").canonicalFile
+        val srcDir = File(targetDir, "$triple/$profile/transcribe-libs")
+        val libs = srcDir.listFiles { file -> file.isFile && file.name.endsWith(".so") }
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw GradleException("no transcribe.cpp .so libraries found in ${srcDir.path}")
+        val dstDir = File(projectDir, "src/main/jniLibs/$abi")
+        dstDir.mkdirs()
+        for (lib in libs) {
+            lib.copyTo(File(dstDir, lib.name), overwrite = true)
+        }
     }
 }

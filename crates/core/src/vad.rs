@@ -16,11 +16,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use parakeet_rs::ort::session::Session;
-use parakeet_rs::ort::value::Tensor;
+use transcribe_cpp::{Model, VadSession, VadSessionOptions};
 
 use crate::BoxError;
 use crate::meeting::Source;
+use crate::memory::Tracked;
 
 /// 16 kHz, the rate every model here expects.
 pub const RATE: u32 = 16_000;
@@ -291,43 +291,33 @@ impl<S: SpeechScorer> Vad for Chunker<S> {
     }
 }
 
-/// Silero VAD v6 on `ort`, sharing the process's ONNX Runtime environment.
+/// Silero VAD v6.2 through transcribe.cpp (GGUF).
 pub struct Silero {
-    session: Session,
-    state: Vec<f32>,
-    context: Vec<f32>,
+    session: Tracked<VadSession>,
 }
-
-/// Silero v5+ wants the previous frame's last 64 samples before each frame.
-const SILERO_CONTEXT: usize = 64;
 
 impl Silero {
     pub fn load(path: &Path) -> Result<Self, BoxError> {
-        let session = crate::onnx::session(path, 1)?;
-        Ok(Self {
-            session,
-            state: vec![0.0; 2 * 128],
-            context: vec![0.0; SILERO_CONTEXT],
+        crate::asr::ggml::start().map_err(|error| format!("starting transcribe.cpp: {error}"))?;
+        let session = Tracked::load("vad model load", "vad model unload", || {
+            let model = Model::load(path)?;
+            model.vad_session_with(&VadSessionOptions { n_threads: 1 })
         })
+        .map_err(|error: transcribe_cpp::Error| format!("loading the VAD model: {error}"))?;
+        Ok(Self { session })
     }
 }
 
 impl SpeechScorer for Silero {
     fn score(&mut self, frame: &[f32]) -> Result<f32, BoxError> {
-        let mut input = Vec::with_capacity(SILERO_CONTEXT + FRAME);
-        input.extend_from_slice(&self.context);
-        input.extend_from_slice(frame);
-        self.context
-            .copy_from_slice(&frame[frame.len() - SILERO_CONTEXT..]);
-        let outputs = self.session.run(parakeet_rs::ort::inputs![
-            "input" => Tensor::from_array(([1usize, input.len()], input))?,
-            "state" => Tensor::from_array(([2usize, 1, 128], self.state.clone()))?,
-            "sr" => Tensor::from_array(([1usize], vec![i64::from(RATE)]))?,
-        ])?;
-        let (_, probability) = outputs["output"].try_extract_tensor::<f32>()?;
-        let probability = probability[0];
-        let (_, state) = outputs["stateN"].try_extract_tensor::<f32>()?;
-        self.state.copy_from_slice(state);
-        Ok(probability)
+        let result = self
+            .session
+            .stream_feed(frame)
+            .map_err(|error| format!("VAD failed: {error}"))?;
+        result
+            .probs
+            .first()
+            .copied()
+            .ok_or_else(|| "VAD produced no frame probability".into())
     }
 }

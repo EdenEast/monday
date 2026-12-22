@@ -48,7 +48,7 @@ It is an open source alternative to Granola.
 - **Built (Linux):** Wayland with PipeWire. X11 is not supported. The platform differences stay small: the tray and global shortcuts (D3), PipeWire loopback (D15), and a shared filter for PipeWire device listing and name lookup (D17). A Nix flake gives the development shell and builds the app as a package (Deployment (Nix)). Recording, live transcription and speaker separation are checked on KDE Plasma Wayland, with synthetic speech and a real microphone. Other compositors are untested.
 - **Built (Android):** the Tauri app (D6) records the mic only. The phone sits among the speakers, so no voice is "Me". The mic feeds the system track, the one diarization splits into speakers, as an import does (D19), and the mic track stays silent. Lines read "Room" until speakers are known. It records, transcribes and processes on an x86_64 emulator and on a phone, including through a Bluetooth headset's mic.
 - **Built (Android CLI):** `monday-cli` cross-compiles for `x86_64` and `arm64-v8a` with `cargo-ndk`, from the flake's `android` shell, and runs over `adb`.
-  - ONNX Runtime comes from Microsoft's `onnxruntime-android` package, linked dynamically, on both ABIs. The build `ort` downloads by default needs AVX2 and BMI on x86_64, so it crashed on thor's emulator at start-up.
+  - `transcribe-cpp` is built with `shared` on Android, because `transcribe-cpp` 0.6.0's static link manifest emits Linux `stdc++` and `pthread` on Unix. CMake builds unversioned `.so` files (`libtranscribe.so`, `libggml.so`, `libggml-cpu.so`, `libggml-base.so`) linked against the NDK's static C++ runtime, and `crates/core/build.rs` stages them into `jniLibs/<abi>/` for the APK and `transcribe-libs/` for `adb push`.
   - Android has no XDG data folder, so `DataDir::default_root` is `None` there. The app passes its own folder, as `--data-dir` does.
 
 ### D2. Capture: two separate streams
@@ -144,62 +144,43 @@ It is an open source alternative to Granola.
 - May be revisited later as an opt-in feature. Nothing in v1 depends on it.
 - **Built:** the meeting view shows "Me" and "Speaker N" (or the given name). The user can rename speakers, merge one speaker into another, and move a single line to another speaker, which covers the merge and split errors the S3 measurements (D8) predict on real calls. Moving a line does not re-split it; a line with two voices stays whole. Names live only in that meeting's rows.
 
-### D8. Inference: `parakeet-rs` on `ort`, and transcribe.cpp for other speech models
+### D8. Inference: transcribe.cpp (GGUF) for speech, diarization and VAD
 
-- Speech-to-text: Parakeet TDT 0.6B v3 int8 ONNX (base or the "Ultra" fine-tune) through `parakeet-rs`, which runs on ONNX Runtime via `ort`.
-- Diarization: Sortformer through `parakeet-rs` (`sortformer` feature), on the system track only.
-- VAD: Silero on the same `ort`, unless a simple energy VAD proves enough (Murmure uses one).
-- Each stage sits behind a small trait (`Transcriber`, `Diarizer`, `Vad`). Fallbacks: raw `ort` with our own decoder, or sherpa-onnx, if the crate stalls or blocks Android.
-- CPU first. On Windows, a setting runs speech and diarization on the graphics card through DirectML. It is off by default. The VAD always stays on the CPU, and so does Parakeet's per-token decoder, since a GPU round trip per token costs more than it saves.
-  - A meeting keeps the setting it started with, even if it changes mid-recording.
-  - Before using the GPU, Monday starts DirectML once on a throwaway session (`gpu_ready`), because ONNX Runtime otherwise falls back to the CPU without saying so. If that fails, or a model fails to load on the GPU, the model loads on the CPU with a warning in the log, and the settings window shows the reason.
-  - Monday asks DirectML for the high-performance adapter, so Windows picks a discrete or external GPU over an integrated one, and a GPU the user chose for Monday in Settings > System > Display > Graphics wins. `parakeet-rs`'s own DirectML provider takes the first adapter listed and has no options, so Monday registers DirectML itself through `parakeet-rs`'s custom-configure hook on its CPU provider. Measured with the preference reversed (`MinimumPower`): the AMD integrated GPU took 41.6 s for the S3 system track, against 7.7 s on the RTX 3080 Ti.
-- **GPU measured** on the Ryzen 9 7900 with an RTX 3080 Ti. RTF is compute time over speech time; lower is faster.
-  - Speech, int8, S3 pair system track, after a warm-up on the mic track: CPU 0.041, GPU 0.032. WER 2.28% and 2.14%, a word or two apart.
-  - Speech, int8, `monday-cli transcribe` on the same file from a cold start: CPU 6.1 s, GPU 7.6–8.2 s. DirectML's first runs are slow, so the GPU only pulls ahead once warm. The whole run, model loading included, takes 20–21 s on either.
-  - Speech, fp16 encoder (an extra 1.24 GB download, not shipped), S3 pair system track: GPU 0.023, CPU 0.091. WER 2.71%.
-  - Sortformer streaming, 15-minute call: CPU 22.7 s, GPU 17.0–20.6 s, with the same DER. About 1 GB of video memory.
-  - End to end, S3 pair (5.5 minutes): CPU 36 s, GPU 32–36 s. This is the same test as the 27 s below; it ran slower on 2026-11-22 on both devices, for reasons not found.
-  - So the GPU mostly moves work off the CPU; it is not much faster here. The fp16 model is not worth its download yet. Linux would use Vulkan, through ONNX Runtime's WebGPU provider or `parakeet-rs`'s burn/wgpu backend; neither is built.
-- **Measured before building** (`parakeet-rs` 0.4.4, Ryzen 9 7900, synthetic LibriSpeech data; "S3" in later notes):
+- All three stages run on **transcribe.cpp** (`transcribe-cpp` crate) from single-file GGUF models, CPU only:
+  - Speech-to-text: Parakeet TDT 0.6B v3 (Ultra fine-tune, v3, v2, Orukeet), Cohere Transcribe 2 (and Nano), Parakeet 110M, Moonshine Base, and Whisper (Large v3 Turbo, Large v3, Small, Base).
+  - Diarization: Streaming Sortformer (Nemotron-3 Diarization Q8_0 GGUF), on the system track only.
+  - VAD: Silero VAD v6.2 F32 GGUF.
+- Each stage sits behind a small trait (`Transcriber`, `Diarizer`, `Vad`).
+- **Two copies of ggml.** On desktop, llama.cpp (D24) and transcribe.cpp each contain a version of ggml under the same names. Linked into one program, one of them runs on the other's version, and on Linux an early build crashed. So on desktop transcribe.cpp is built as shared libraries with their own ggml (`dynamic-backends`), and picks the fastest processor backend at run time. On Linux, `.cargo/config.toml` also hides llama.cpp's copy, and `crates/core/build.rs` puts the libraries next to the program. The AppImage keeps them in its `usr/lib` instead (Deployment (Linux)). On Android, transcribe.cpp is built with `shared` (not `dynamic-backends`) so CMake links the NDK's static C++ runtime and emits unversioned `.so` libraries staged into `jniLibs/<abi>/` by Gradle's `BuildTask` (D1).
+- **Moved from ONNX Runtime (`parakeet-rs` / `ort`) and DirectML (#23).** Monday originally ran Parakeet 0.6B, Sortformer and Silero on ONNX Runtime via `parakeet-rs` (with an optional Windows DirectML GPU setting, off by default), and added transcribe.cpp for Cohere, Moonshine, Whisper and Parakeet 110M. Benchmarks comparing ONNX Runtime against transcribe.cpp on CPU showed 6–12× faster model loads, 42–70% lower private working set (290 MB less each for Parakeet and Sortformer), a 3.7× smaller Sortformer download (109 MB vs 402 MB), and equal accuracy (0.00% WER on synthetic S3-format speech; 0.01% DER delta over 15 minutes of streaming diarization at 3.4× lower peak RSS). Dropping ONNX Runtime removes `parakeet-rs`, `ort`, `DirectML.dll`, `android-ort`, and the prebuilt Nix ONNX fetch, leaving one speech engine everywhere.
+  - DirectML was retired with ONNX Runtime; it was off by default and barely faster than CPU on desktop (RTF 0.032 vs 0.041). GPU offload via transcribe.cpp's Vulkan backend is left as separate future work.
+- **Original S3 baselines** (synthetic LibriSpeech data; "S3" in later notes):
   - Chunked transcription runs at 3–4% of real time per track with 4 threads, and two tracks still run far faster than real time. Text appears about 1 s after speech ends.
-  - Word error rate when chunked: 2.6% (base), 2.3% (Ultra). Silero VAD beats a simple energy VAD (3.9%).
-  - Sortformer: 5–7% diarization error on 15- and 60-minute calls, with the right speaker count. Word timestamps (80 ms grid) gave every system word the right speaker.
-- **Model: Ultra int8.** Same speed and size as base, slightly more accurate, and robust on long inputs.
-- Rules for the `asr` and `diarize` modules, learned from those measurements:
+  - Word error rate when chunked: 1.90% (mic), 2.28% (system). Silero VAD beats a simple energy VAD (3.9%).
+  - Sortformer streaming: 5.43% DER at 15 min, 6.56% at 60 min, 0% speaker confusion, 100% of remote words on the right speaker.
+- Rules for the `asr` and `diarize` modules:
   - **Always chunk.** Whole-file transcription fails above about 4.4 minutes, and the base model silently drops sentences on long inputs.
-  - Use one transcriber thread with one shared model, fed chunks from both tracks in order. This halves RAM (about 940 MB peak).
-  - Use Sortformer's streaming `feed()`/`flush()` API for long meetings. One-shot diarization used about 2 GB at 60 minutes.
+  - Use one transcriber thread with one shared model, fed chunks from both tracks in order.
+  - Use Sortformer's streaming `feed()`/`flush()` API for long meetings. Adjacent turns of one speaker across window edges are merged.
   - Capture needs a streaming resampler to 16 kHz mono.
-  - Join punctuation tokens to the previous word.
-  - Ship `DirectML.dll` next to the exe and bundle the VC++ runtime. `ort` loads DirectML even on CPU.
-  - Pin `parakeet-rs` and `ort` exactly.
+  - Pin `transcribe-cpp` exactly.
 - **Built:**
-  - **Chunk length.** A chunk ends after 500 ms of silence. Once it is 15 s long, a 200 ms pause (a breath) ends it. At 30 s it is cut at the least speech-like frame of its last 2 s. So a monologue shows up every 15–30 s, usually at a sentence break, instead of being split mid-sentence at a fixed 20 s. The cost is latency on long monologues; short turns are unaffected. WER on the S3 pair is unchanged (1.90% mic, 2.28% system).
-  - **Streaming diarization keeps labels stable.** On the 15-minute call: the same 4 speakers, 0% confusion, DER 5.43% against 5.26% one-shot. On the 60-minute call: 5 speakers, 0% confusion, DER 6.56%, and **533 MB peak** instead of 1,965 MB. Streaming is the only path used. Turns are cut at window edges, so adjacent turns of one speaker are merged.
+  - **Chunk length.** A chunk ends after 500 ms of silence. Once it is 15 s long, a 200 ms pause (a breath) ends it. At 30 s it is cut at the least speech-like frame of its last 2 s. So a monologue shows up every 15–30 s, usually at a sentence break, instead of being split mid-sentence at a fixed 20 s. The cost is latency on long monologues; short turns are unaffected.
   - **Speakers are numbered by first appearance**, so "Speaker 1" is whoever talked first.
-  - **End to end** (engine, replayed S3 pair, real models): mic WER 1.90%, system WER 2.28%, 3 of 3 speakers, 100% of remote words on the right speaker, 27 s for 5.5 minutes of audio. Live through real loopback: text is stored 0.5–1.1 s after speech ends.
-- **A second speech engine (built, desktop only): transcribe.cpp**, through the `transcribe-cpp` crate and core's `transcribe` feature. `parakeet-rs` only runs Parakeet well, so Cohere Transcribe 2 (and Nano), Moonshine and Whisper needed another engine. It also runs the small Parakeet 110M, which is in a different format from the others. transcribe.cpp runs these and many other families, from one GGUF file each.
-  - **`Transcriber` is the one interface over the engines.** Each entry in `models::SpeechModel` names its `SpeechEngine`, and only `LocalModels` looks at it. Another model that transcribe.cpp knows is one more table entry.
-  - **Two copies of ggml.** llama.cpp (D24) and transcribe.cpp each contain a version of ggml under the same names. Linked into one program, one of them runs on the other's version, and on Linux an early build crashed. So transcribe.cpp is built as shared libraries with their own ggml (`dynamic-backends`). On Linux, `.cargo/config.toml` also hides llama.cpp's copy, and `crates/core/build.rs` puts the libraries next to the program. The AppImage keeps them in its `usr/lib` instead (Deployment (Linux)).
-  - **Word times.** Cohere and Parakeet 110M give them. Whisper and Moonshine do not here, so a meeting line where two people talk goes to one of them.
-  - **Speed** (Ryzen 9 7900, CPU, 18 s of synthetic speech in 4 chunks, one run each): Parakeet Ultra 0.5 s; with 8 threads Cohere 2 1.4 s, Whisper Small 3.2 s, Whisper Large v3 Turbo 14.3 s. With 4 threads Cohere 2 Nano 0.6 s and Whisper Base 1.3 s. Whisper reads 30 s of audio for every chunk, however short, so Turbo falls behind in live use and is described as for imports. Accuracy on real calls is not measured.
+  - **Word times.** Parakeet and Cohere give them. Whisper and Moonshine do not here, so a meeting line where two people talk goes to one of them.
   - **Dictation's microphone has its own thread and an unbounded queue** (`dictation::Mic`), open from the moment dictation is asked for. The dictation thread may be busy for longer than any fixed queue: it loads models, transcribes everything again for a new voice model, and writes earlier dictations again.
-  - CPU only, and not on Android, until the libraries are packed into the APK.
   - **Compact models, measured** on FLEURS dev clips (read speech, same computer; 40 in English, 20 in each other language). English word errors: Cohere 2 Nano (335 MB) 2.7%, Whisper Base (85 MB) 6.4%, Parakeet 110M (135 MB) 6.5%, Moonshine Base (77 MB) 6.7%. In German, Spanish and French, Cohere 2 Nano makes 3–4% errors and Whisper Base 11–28%. Parakeet 110M runs at about 100 times real time, Moonshine Base 65, Cohere 2 Nano 41 and Whisper Base 31.
   - Left out: Cohere Transcribe 1 (replaced by 2), and Whisper Medium and the English-only ones, which have better choices beside them. Whisper Tiny makes 11% errors in English and 45% in French. Moonshine Tiny writes "You" for silence. Canary 180M Flash turns other languages into English unless told the language, which Monday does not ask for. Granite Speech 470M writes no capitals or punctuation. SenseVoice Small has its own licence, and Cohere 2 Nano does better in Japanese.
-  - Not done: transcribe.cpp also runs Parakeet, Sortformer and Silero. Moving them would drop ONNX Runtime and DirectML, and leave one speech engine. It needs the S3 measurements repeated first.
-- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs (and whether the GPU helps there), and a licence review of Sortformer's OpenMDW-1.1.
+- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs (and whether a Vulkan GPU backend helps there), and a licence review of Sortformer's OpenMDW-1.1.
 
 ### D9. Models download on first run
 
-- The installer is small. The first-run setup offers to download the chosen models, and verifies each checksum. The default speech setup is about 1.1 GB.
+- The installer is small. The first-run setup offers to download the chosen models, and verifies each checksum. The default speech setup is about 850 MB.
 - This is the only network call made by default, and it sends no user data.
 - Models are pinned by URL + SHA-256 in a manifest compiled into the app.
-- Downloads: about 670 MB for Parakeet Ultra int8, 402 MB for Sortformer, and 2.3 MB for Silero VAD.
-- The only int8 Ultra build is a small third-party upload. We should quantise and host our own copy before release.
+- Downloads: about 740 MB for Parakeet Ultra Q8_0 GGUF, 109 MB for Sortformer Q8_0 GGUF, and 1.2 MB for Silero VAD F32 GGUF.
 - Credit the CC-BY-4.0 models in the app.
-- **Built:** the manifest holds Sortformer and Silero (`models::SHARED`) and a choice of speech models (`models::SpeechModel`): Ultra int8, Parakeet TDT v3 and v2 int8 (Ivan Stupakov's exports), and Orukeet int8. These four are Parakeet TDT 0.6B exports that `parakeet-rs` loads the same way. Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper are GGUF files for transcribe.cpp (D8). Another accent or language is a download, not new code. Each goes to `models/speech/<id>`. Ultra used to live in `models/asr`, from before there was a choice; on start, the app and the CLI rename that folder into place, so existing installs keep their download. The user picks one in Settings, downloads it there, and can delete any but the one in use. The engine carries the choice into each recording, import and dictation, as it does the CPU/GPU choice. Files go to `models/` in the data folder. A download writes `<file>.part`, resumes it with an HTTP range request (Hugging Face's CDN honours it), and renames it only after size and SHA-256 match. So a file under its final name is always verified, and retrying after any failure is safe. The HTTP client is `ureq` (blocking, no async runtime) with rustls.
+- **Built:** the manifest holds Sortformer and Silero (`models::SHARED`) and a choice of speech models (`models::SpeechModel`): Parakeet Ultra, Parakeet TDT v3 and v2, Orukeet, Cohere Transcribe 2 (and Nano), Parakeet 110M, Moonshine Base and Whisper — all single-file GGUF models for transcribe.cpp (D8). Another accent or language is a download, not new code. Each goes to `models/speech/<id>`. Ultra used to live in `models/asr`, from before there was a choice; on start, the app and the CLI rename that folder into place. The user picks one in Settings, downloads it there, and can delete any but the one in use. The engine carries the choice into each recording, import and dictation. Files go to `models/` in the data folder. A download writes `<file>.part`, resumes it with an HTTP range request (Hugging Face's CDN honours it), and renames it only after size and SHA-256 match. So a file under its final name is always verified, and retrying after any failure is safe. The HTTP client is `ureq` (blocking, no async runtime) with rustls.
 
 ### D10. Audio is kept, compressed, and deletable
 
@@ -374,7 +355,7 @@ It is an open source alternative to Granola.
 - **Stored lines have the list applied.** `segments.text` is what the model wrote with the list applied, so search, notes and exports see the fixed words. `segments.heard` keeps what the model wrote when the list changed it. The timed words stay as heard, so a fix never merges words and speaker separation still works. Every line goes in through one store function that applies the list, including the pieces a speaker split makes after a meeting, so diarization cannot undo a fix.
 - **A changed list is applied again on request.** `Store::refix` rewrites lines from what was heard, for one meeting or all, keeping their ids so notes still point at them. Adding a fix shows where its phrases appear in past meetings, with "Also fix them in past meetings", ticked by default. A meeting the list would now write differently says so above its transcript, with **Update transcript**. Removing a rule rewrites past meetings as heard. Notes already written are not changed.
 - **Dictation applies the list once to the whole text,** after the last chunk, so a phrase split across two chunks still matches. Snippet phrases should be ones never said by chance, such as "insert my address"; the page suggests starting with "insert" but does not require it, and warns when a phrase is made only of everyday words.
-- Not yet: biasing the model towards listed words, which needs changes inside `parakeet-rs`; adding a word by selecting it in a transcript or dictation; suggesting phrases from past transcripts.
+- Not yet: biasing the model towards listed words; adding a word by selecting it in a transcript or dictation; suggesting phrases from past transcripts.
 
 ### D24. Dictation cleanup: a small model inside the app, through llama.cpp
 
@@ -595,13 +576,12 @@ The program goes in `%LOCALAPPDATA%\Programs\Monday`. Tauri's default, `%LOCALAP
 
 The installer provides:
 
-- `DirectML.dll` next to the exe. ONNX Runtime is linked statically, and the exe imports `DirectML.dll`, `d3d12.dll` and `dxgi.dll` even on CPU (D8). Without our copy, Windows' older `System32\DirectML.dll` is used.
 - The VC++ runtime (`MSVCP140.dll`, `MSVCP140_1.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`, and `VCOMP140.dll` for llama.cpp's OpenMP), as DLLs next to the exe, copied from Visual Studio by `scripts/vc-runtime.ps1`. This needs no administrator rights, unlike the redistributable.
 - transcribe.cpp's libraries, next to the exe: `transcribe.dll`, `ggml.dll`, `ggml-base.dll` and every `ggml-cpu-*.dll`, one for each kind of processor. The build puts them beside `monday.exe`.
 - WebView2, downloaded by the installer if it is missing. Windows 11 includes it.
 - Nothing else: SQLite and libopus are linked statically, and models download on first run.
 
-Building needs the MSVC tools and CMake (for libopus). The first build downloads ONNX Runtime from `cdn.pyke.io`; set `ORT_LIB_PATH` for offline builds.
+Building needs the MSVC tools and CMake (for libopus, transcribe.cpp and llama.cpp).
 
 ## Deployment (Linux)
 
@@ -615,14 +595,11 @@ Building needs the MSVC tools and CMake (for libopus). The first build downloads
 
 Running from source, the CLI needs PipeWire, ALSA and OpenSSL. The Tauri app also needs WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator. The flake supplies these libraries and puts runtime libraries on `LD_LIBRARY_PATH`.
 
-The prebuilt ONNX Runtime that `ort` downloads needs AVX2 on every platform. On an older CPU, inference crashes with an illegal instruction. A system ONNX Runtime can be linked instead (`ORT_LIB_PATH=<dir> ORT_PREFER_DYNAMIC_LINK=1`), but it must offer the API version `ort` asks for: 31 for `ort` 2.0.0-rc.15. Nixpkgs' 1.27 offers only 27, so it does not work.
-
 ## Deployment (Nix)
 
 `nix build` builds the app, and `nix build .#monday-cli` the CLI. Both build with `rustPlatform.buildRustPackage`, on the Rust version `rust-toolchain.toml` pins, which rust-overlay provides; nixpkgs often lags behind it. The app builds with nixpkgs' `cargo-tauri.hook`, which runs `cargo tauri build` and installs from the `.deb` layout. The flake's modules are listed in [development.md](development.md#nix).
 
 - **No network.** The Nix sandbox has none. Crates come from `Cargo.lock` and npm packages from `package-lock.json`, so neither needs a hash in the flake. The Tauri CLI is nixpkgs' own, which can be behind the one `package-lock.json` pins. libopus, llama.cpp and transcribe.cpp build from the sources inside their crates. Their only downloads are OpenMP on Windows and Arm's KleidiAI, which is off by default.
-- **ONNX Runtime is fetched ahead.** `ort` downloads a prebuilt static library while it builds, and nixpkgs' own is too old (Deployment (Linux)). `nix/packages/_onnxruntime.nix` fetches the same file, checked against the hash `ort-sys` lists for it, and `ORT_LIB_PATH` points `ort` at it. The dev shell sets it too, so a source build there links the same library. It still needs AVX2. `ort` links whatever it is given, so the flake refuses to evaluate when either `Cargo.lock` has a different `ort-sys` from the one this runtime is for.
 - **Laid out like the AppImage.** transcribe.cpp's libraries go in `lib/`, beside `bin/`, where `$ORIGIN/../lib` finds them (Deployment (Linux)).
 - **The launcher keeps Tauri's name, `Monday.desktop`.** Monday still writes its own `app.monday.Monday.desktop` for the portal (D3), as from any other build. Installing the launcher under the app id would stop that, since the wrapper puts the package's `share/` on `XDG_DATA_DIRS`. Under `nix run`, the portal could then not see the file, and shortcuts would fail. That entry's `Exec` is the unwrapped program, `bin/.monday-wrapped`, since Monday writes its own path. The portal only needs the entry to exist, and it is hidden from menus, so nothing should start Monday from it.
 - **A wrapper for the run-time pieces.** It adds GTK's settings schemas for the file picker, libayatana-appindicator for the tray, and `wl-clipboard` and `wtype` for pasting dictation. The pasting tools go at the end of `PATH`, so the user's own come first. `MONDAY_KDOTOOL` is set while building, so KDE app detection uses kdotool's store path.

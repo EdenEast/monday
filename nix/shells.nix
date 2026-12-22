@@ -27,7 +27,7 @@
         buildInputs = deps.core ++ deps.app ++ runtimeLibs;
 
         LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibs;
-        inherit (deps.env) ORT_LIB_PATH MONDAY_KDOTOOL;
+        inherit (deps.env) MONDAY_KDOTOOL;
 
         # GTK's file picker aborts when it cannot find its settings schema.
         shellHook = ''
@@ -36,8 +36,8 @@
       };
 
       # The desktop shell plus the Android SDK, NDK and emulator. Build
-      # scripts such as ort's and libopus's still run on the host, so they
-      # keep the desktop shell's tools.
+      # scripts such as libopus's and transcribe.cpp's still run on the host,
+      # so they keep the desktop shell's tools.
       android = let
         # The Android SDK is unfree and needs its licence accepted.
         pkgsAndroid = import inputs.nixpkgs {
@@ -73,13 +73,14 @@
 
           ANDROID_HOME = sdk;
           ANDROID_SDK_ROOT = sdk;
+          ANDROID_NDK = "${sdk}/ndk/29.0.14206865";
           ANDROID_NDK_HOME = "${sdk}/ndk/29.0.14206865";
+          ANDROID_NDK_ROOT = "${sdk}/ndk/29.0.14206865";
           # Tauri's name for the NDK.
           NDK_HOME = "${sdk}/ndk/29.0.14206865";
           JAVA_HOME = pkgs.jdk17.home;
           # `inputsFrom` passes packages on, not variables: the Tauri CLI
-          # still needs liblzma. `ORT_LIB_PATH` is left out: the Android
-          # recipes set their own.
+          # still needs liblzma.
           inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL;
         };
     };

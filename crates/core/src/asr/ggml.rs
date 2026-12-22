@@ -27,7 +27,7 @@ pub struct Ggml {
 }
 
 /// Finds transcribe.cpp's processor libraries, once, before any model loads.
-fn start() -> Result<(), String> {
+pub(crate) fn start() -> Result<(), String> {
     static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
     STARTED
         .get_or_init(|| {

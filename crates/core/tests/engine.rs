@@ -25,6 +25,7 @@ use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
 use monday_core::cleanup::{Cleaner, Style, Styling, Task};
 use monday_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
 
+use monday_core::NotesSetup;
 use monday_core::data_dir::DataDir;
 use monday_core::diarize::{Diarizer, Turn};
 use monday_core::dictation::{
@@ -39,7 +40,6 @@ use monday_core::search::Query;
 use monday_core::store::{Relabel, Store};
 use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
 use monday_core::{BoxError, Command, Config, Engine, EngineError, Event};
-use monday_core::{Compute, NotesSetup};
 
 /// Loud frames are speech.
 struct Loud;
@@ -130,10 +130,10 @@ struct FakeDiarizer {
 }
 
 impl Diarizer for FakeDiarizer {
-    fn feed(&mut self, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
+    fn feed(&mut self, samples: &[f32]) -> Result<(), BoxError> {
         thread::sleep(self.delay);
         self.samples += samples.len();
-        Ok(vec![])
+        Ok(())
     }
 
     fn flush(&mut self) -> Result<Vec<Turn>, BoxError> {
@@ -168,12 +168,12 @@ enum Goes {
 struct FakeModels {
     missing: bool,
     diarizer_failures: Arc<AtomicUsize>,
-    /// Where each transcriber was built, in order.
-    transcribers: Arc<Mutex<Vec<Compute>>>,
+    /// How many transcribers were built.
+    transcribers: Arc<AtomicUsize>,
     /// Which speech model each transcriber was, in order.
     speech_models: Arc<Mutex<Vec<SpeechModel>>>,
-    /// Where each diarizer was built, in order.
-    diarizers: Arc<Mutex<Vec<Compute>>>,
+    /// How many diarizers were built.
+    diarizers: Arc<AtomicUsize>,
     /// How long each chunk takes to transcribe, to keep an import running.
     transcribe_delay: Duration,
     /// Transcribers built from now on write in capitals.
@@ -246,12 +246,8 @@ impl Models for FakeModels {
         )))
     }
 
-    fn transcriber(
-        &self,
-        speech: SpeechModel,
-        compute: Compute,
-    ) -> Result<Box<dyn Transcriber>, BoxError> {
-        self.transcribers.lock().unwrap().push(compute);
+    fn transcriber(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
+        self.transcribers.fetch_add(1, Ordering::Relaxed);
         self.speech_models.lock().unwrap().push(speech);
         if self.unloadable == Some(speech) {
             return Err("the model is damaged".into());
@@ -268,8 +264,8 @@ impl Models for FakeModels {
         }))
     }
 
-    fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
-        self.diarizers.lock().unwrap().push(compute);
+    fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError> {
+        self.diarizers.fetch_add(1, Ordering::Relaxed);
         Ok(Box::new(FakeDiarizer {
             samples: 0,
             failures: self.diarizer_failures.clone(),
@@ -530,30 +526,6 @@ fn invalid_commands_are_rejected_and_shutdown_closes_events() {
     until(&events, ready(meeting));
     engine.shutdown().unwrap();
     assert!(events.recv().is_err(), "channel should be closed");
-}
-
-#[test]
-fn a_compute_change_applies_from_the_next_recording() {
-    let setup = setup();
-    let models = FakeModels::default();
-    let (transcribers, diarizers) = (models.transcribers.clone(), models.diarizers.clone());
-    let (engine, events) = Engine::start(config(&setup, models)).unwrap();
-
-    // Switched mid-recording: this meeting stays on the CPU throughout.
-    engine.send(Command::StartRecording).unwrap();
-    let seen = until(&events, |e| matches!(e, Event::RecordingStarted { .. }));
-    let Some(Event::RecordingStarted { meeting }) = seen.last().cloned() else {
-        unreachable!()
-    };
-    engine.send(Command::UseCompute(Compute::Gpu)).unwrap();
-    engine.send(Command::StopRecording).unwrap();
-    until(&events, ready(meeting));
-
-    // The next one runs on the GPU.
-    record(&engine, &events);
-    engine.shutdown().unwrap();
-    assert_eq!(*transcribers.lock().unwrap(), [Compute::Cpu, Compute::Gpu]);
-    assert_eq!(*diarizers.lock().unwrap(), [Compute::Cpu, Compute::Gpu]);
 }
 
 #[test]
@@ -823,7 +795,11 @@ fn a_ready_meeting_can_have_its_speakers_found_again() {
         }),
         "{seen:?}"
     );
-    assert_eq!(models.diarizers.lock().unwrap().len(), 2, "diarized twice");
+    assert_eq!(
+        models.diarizers.load(Ordering::Relaxed),
+        2,
+        "diarized twice"
+    );
     // The same voice is found where Ana was, so she keeps her name, and
     // the meeting never left `Ready`.
     let speakers = engine.store().speakers(meeting).unwrap();
@@ -908,7 +884,7 @@ fn a_ready_meeting_can_be_transcribed_again_keeping_its_speakers() {
         MeetingState::Ready { .. }
     ));
     assert_eq!(
-        models.diarizers.lock().unwrap().len(),
+        models.diarizers.load(Ordering::Relaxed),
         1,
         "not diarized again"
     );
@@ -2377,9 +2353,9 @@ fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
     let second = dictate(&engine, &events, exact());
     assert_eq!(second[0], DictationEvent::Listening { loading: false });
     assert_eq!(done(&second), heard);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 1);
 
     assert_eq!(engine.store().meetings().unwrap(), []);
-    assert_eq!(*transcribers.lock().unwrap(), [Compute::Cpu]);
     engine.shutdown().unwrap();
     // No audio was saved.
     let saved = std::fs::read_dir(setup.data.audio()).map_or(0, Iterator::count);
@@ -3078,7 +3054,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
         "toggle OFF must not produce dictation segments: {off_segments:?}"
     );
     // Only the recording's single speech model was loaded.
-    assert_eq!(transcribers.lock().unwrap().len(), 1);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 1);
 
     // Flip toggle ON and dictate again: dictation lines are recorded in the
     // meeting and labeled with `dictation == true`.
@@ -3106,7 +3082,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
     );
 
     // Still only 1 transcriber loaded across the recording + both dictations.
-    assert_eq!(transcribers.lock().unwrap().len(), 1);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 1);
     engine.shutdown().unwrap();
 
     // Without models, dictation still fails with ModelsMissing.
@@ -3152,7 +3128,7 @@ fn an_unused_speech_model_is_unloaded_when_asked() {
         DictationEvent::Listening { loading: false }
     );
     engine.shutdown().unwrap();
-    assert_eq!(transcribers.lock().unwrap().len(), 2);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 2);
 }
 
 #[test]

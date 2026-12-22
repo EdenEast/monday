@@ -212,7 +212,6 @@ impl Shell {
         let replay = replay();
         let replaying = replay.is_some();
         let config = Config::new(data_dir.clone())
-            .with_compute(settings.compute())
             .with_notes(settings.notes_setup())
             .with_calendar(settings.calendar_source(&calendar_links))
             .with_obsidian(settings.obsidian_setup())
@@ -228,7 +227,7 @@ impl Shell {
         };
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
-        let installed: Vec<Pack> = Pack::available()
+        let installed: Vec<Pack> = Pack::all()
             .filter(|pack| engine.missing_models(*pack).is_empty())
             .collect();
         // Existing installs with meetings, downloaded models, or an existing

@@ -24,7 +24,7 @@ From the repository root:
 just installer
 ```
 
-The first build takes a while. It downloads ONNX Runtime and the installer tools.
+The first build takes a while. It compiles the speech engine and downloads the installer tools.
 
 The installer is written to `target/release/bundle/nsis/Monday_<version>_x64-setup.exe`. Run it to install Monday.
 
@@ -100,7 +100,7 @@ See [Android](https://github.com/EdenEast/monday/blob/main/docs/dev/development.
 
 Monday opens a short setup guide. It helps you choose a voice model and check your microphone. On a computer, you can also try dictation.
 
-1. Choose **Download & open Monday** at the end. On a computer you can also choose **Download now** while you try dictation. The default speech setup is about 1.1 GB.
+1. Choose **Download & open Monday** at the end. On a computer you can also choose **Download now** while you try dictation. The default speech setup is about 850 MB.
 2. Each file is checked against a pinned checksum. An interrupted download picks up where it stopped.
 3. On a computer, choose the output to record in **Settings → Recording**.
 

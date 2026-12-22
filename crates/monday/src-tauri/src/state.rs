@@ -11,7 +11,7 @@ use monday_core::models::{Pack, Progress, SpeechModel};
 use monday_core::notes::templates::Template;
 use monday_core::obsidian::{ObsidianError, ObsidianEvent, Subject};
 use monday_core::redo::Redo;
-use monday_core::{Command, Compute, EngineError, Event};
+use monday_core::{Command, EngineError, Event};
 
 use crate::chime::Chime;
 use crate::dictation::{Dictation, Next};
@@ -1096,7 +1096,6 @@ impl AppState {
                     }
                 };
             }
-            SettingsChange::Compute(compute) => new.gpu = compute == Compute::Gpu,
             SettingsChange::ExportFolder(folder) => new.export_folder = folder,
             SettingsChange::Calendar(choice) => {
                 new.calendar = choice;
@@ -1206,10 +1205,6 @@ impl AppState {
         if new.devices() != old.devices() {
             log::info!("devices: mic {:?}, output {:?}", new.mic, new.output);
             commands.push(Command::UseDevices(new.devices()));
-        }
-        if new.gpu != old.gpu {
-            log::info!("speech and diarization on the {:?}", new.compute());
-            commands.push(Command::UseCompute(new.compute()));
         }
         let notes = new.notes_setup();
         if notes != old.notes_setup() {
@@ -1771,10 +1766,6 @@ mod tests {
             [Command::UseDevices(state.settings.devices())]
         );
         assert_eq!(state.apply_settings(mic(), None, &path), []);
-        assert_eq!(
-            state.apply_settings(SettingsChange::Compute(Compute::Gpu), None, &path),
-            [Command::UseCompute(Compute::Gpu)]
-        );
         state.apply_settings(
             SettingsChange::Notes(crate::settings::NotesChoice::Ollama),
             None,
@@ -1808,7 +1799,6 @@ mod tests {
         assert_eq!(saved, state.settings);
         assert_eq!(problem, None);
         assert_eq!(saved.mic.as_deref(), Some("Headset"));
-        assert!(saved.gpu);
         assert_eq!(saved.ollama_url.as_deref(), Some("http://100.64.0.5:11434"));
     }
 

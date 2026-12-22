@@ -1,8 +1,9 @@
-//! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux.
-//! The programs look for them in their own folder (see `.cargo/config.toml`).
-//! On Windows transcribe.cpp's own build script copies its DLLs there.
-//! On Linux this also gathers them in `<profile>/transcribe-libs`, the folder
-//! the Linux package takes.
+//! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux
+//! and Android. On Linux, programs look for them in their own folder (see
+//! `.cargo/config.toml`). On Windows transcribe.cpp's own build script copies
+//! its DLLs there. On Linux and Android this also gathers them in
+//! `<profile>/transcribe-libs`, which Linux packaging and Android Gradle/adb
+//! recipes copy from.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -13,9 +14,8 @@ use std::path::{Path, PathBuf};
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var_os("CARGO_FEATURE_TRANSCRIBE").is_none()
-        || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
-    {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "linux" && target_os != "android" {
         return Ok(());
     }
     // `<profile>/build/<crate>/out`: the programs go in `<profile>`, and the

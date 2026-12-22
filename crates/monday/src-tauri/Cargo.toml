@@ -30,12 +30,11 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 
 # One app per process is Android's rule already. Dictation, and so its
-# cleanup with llama.cpp, is desktop only. So are the speech models that run
-# on transcribe.cpp, until its libraries are packed into the APK.
+# cleanup with llama.cpp, is desktop only.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
-monday-core = { path = "../../core", features = ["cleanup", "transcribe"] }
+monday-core = { path = "../../core", features = ["cleanup"] }
 
 # Wayland global shortcuts through the XDG Desktop Portal, and non-focusing
 # Wayland dictation overlay through wlr-layer-shell.

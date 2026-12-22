@@ -76,9 +76,8 @@
           pkgs.wrapGAppsHook3
         ];
 
-      # Nixpkgs builds libsqlite3-sys, and onig_sys for the tokenizers,
-      # against system libraries, not their bundled copies.
-      buildInputs = deps.core ++ deps.app ++ [pkgs.sqlite pkgs.oniguruma];
+      # Nixpkgs builds libsqlite3-sys against the system library.
+      buildInputs = deps.core ++ deps.app ++ [pkgs.sqlite];
 
       inherit (deps) env;
 
@@ -122,10 +121,8 @@
         homepage = "https://github.com/EdenEast/monday";
         license = lib.licenses.mit;
         mainProgram = "monday";
-        # Where the prebuilt ONNX Runtime exists.
         platforms = ["x86_64-linux" "aarch64-linux"];
-        # That prebuilt ONNX Runtime.
-        sourceProvenance = [lib.sourceTypes.fromSource lib.sourceTypes.binaryNativeCode];
+        sourceProvenance = [lib.sourceTypes.fromSource];
       };
     };
   };
