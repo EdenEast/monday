@@ -7,7 +7,7 @@ How to build, run and check Monday from source. For how it is designed, see [ARC
 ```
 crates/
   core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
-  cli/       monday-cli      Headless tool: record, import, transcribe, notes, models, meetings.
+  cli/       monday-cli      Developer tool, not shipped: record, import, transcribe, notes, models, meetings.
   monday/    monday          The Tauri app for desktop and Android. Not a workspace member.
 docs/
   user/      The user guide.
@@ -58,16 +58,16 @@ nix/
                            the libraries the packages and the shell share
   shells.nix               the default and android shells
   packages/monday.nix      the app (also the default package)
-  packages/monday-cli.nix  the CLI, with the cleanup and transcribe features
+  packages/monday-cli.nix  the developer CLI, with the cleanup and transcribe features
   packages/_onnxruntime.nix  the prebuilt ONNX Runtime `ort` would download
-  overlays.nix             overlays.default, adding both packages
+  overlays.nix             overlays.default, adding the app
   formatter.nix            nix fmt
 ```
 
 ```sh
 nix build                  # the app, in result/
 nix run                    # build and start it
-nix build .#monday-cli
+nix build .#monday-cli     # the developer CLI
 nix fmt                    # format the Nix files
 nix flake check            # check their formatting and lints
 ```
@@ -84,6 +84,8 @@ nix flake check            # check their formatting and lints
 ## The CLI
 
 `monday-cli` runs the engine without a window. It is the quickest way to measure models and the pipeline.
+
+It is a tool for developers, not part of Monday for users. Users get only the app. The commands they use, such as `monday dictate` or `monday paste-last`, are passed to the running app and are listed in the user guide.
 
 Download the models once:
 

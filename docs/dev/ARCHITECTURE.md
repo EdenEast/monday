@@ -449,12 +449,14 @@ It is an open source alternative to Granola.
 ```
 crates/
   core/      monday-core     Engine, pipeline, capture, inference, storage. No UI deps.
-  cli/       monday-cli      Headless tool: record, import, transcribe, write notes, manage models and meetings.
+  cli/       monday-cli      Developer tool: record, import, transcribe, write notes, manage models and meetings.
   monday/    monday          Tauri app for desktop (D21) and Android (D6). Its own workspace.
 ```
 
 - `core` is split into modules, not crates, until a second consumer needs a split: `capture`, `pipeline`, `vad`, `asr`, `diarize`, `dedupe`, `audio` (timeline, resampler, Opus and WAV files, decoding imported files, mixing tracks, changing speed, playback), `import`, `redo`, `notes` (providers, prompt and reply), `obsidian` (D26), `process` (runs other programs), `transcript`, `store` (with its schema), `data_dir`, `models`, `engine`.
-- `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`.
+- `cli` exists so models and the pipeline can be measured without the UI. It is the first consumer of `core`, and it proves `core` works without a UI.
+- `cli` is for developers, not users. Users get only the app. The release and the Nix overlay ship the app alone, and the user guide does not mention `monday-cli`. The app's own command line (`monday toggle`, `monday dictate`, `monday paste-last` and others) passes commands to the running app; it never starts a second engine.
+- One binary for both was rejected. Release builds on Windows have no console, so the app cannot print to a terminal. The app also links WebKitGTK and GTK, which the CLI must not need on a server, in CI or on Android over `adb`.
 
 ## Core API
 
