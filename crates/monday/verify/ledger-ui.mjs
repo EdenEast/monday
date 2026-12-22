@@ -20,7 +20,7 @@ let overview = {
   problems: [], notice: null, playhead: { meeting: 1, at: 903000, playing: true, example: null },
   writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, mark: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut, changeMode: shortcut,
-    chimes: true, consentReminder: false, checkUpdates: true, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
+    chimes: true, consentReminder: false, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },

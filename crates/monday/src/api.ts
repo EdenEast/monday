@@ -165,6 +165,10 @@ export const api = {
   dismissUpdate: () => invoke<void>("dismiss_update"),
   /** Opens the releases page in the browser, to download Monday by hand. */
   openReleases: () => invoke<void>("open_releases"),
+  /** Tells Rust that pending notes are flushed and the window can be destroyed. */
+  confirmClose: (seq: number) => invoke<void>("confirm_close", { seq }),
+  /** Tells Rust that the main window's event listeners are registered. */
+  windowReady: () => invoke<void>("window_ready"),
 };
 
 type Events = {
@@ -178,6 +182,8 @@ type Events = {
   "reset-appearance": null;
   /** What the microphone test heard, many times a second while it runs. */
   "mic-test": MicReading;
+  /** Rust asks the window to flush pending notes before destroying it. */
+  "flush-before-close": number;
 };
 
 /** Calls `handler` on every event until the returned function runs. */

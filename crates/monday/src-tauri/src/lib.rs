@@ -13,8 +13,10 @@
 //!   window, the [`overlay`], says what is happening.
 //! - An installed copy updates itself from GitHub Releases ([`updates`]).
 //!
-//! Closing the window hides it, so a recording keeps going. Quit from the
-//! tray ends the app and waits for the engine.
+//! Closing the window hides it by default, or destroys its `WebView` when
+//! `release_window_memory` is enabled so tray-only mode drops the browser
+//! helper processes (#21). Quit from the tray ends the app and waits for the
+//! engine.
 //!
 //! On Android there is no tray, no global shortcut, no dictation and no
 //! second instance. A foreground service ([`recorder`]) keeps a recording
@@ -212,6 +214,8 @@ pub fn run() {
             commands::install_update,
             commands::dismiss_update,
             commands::open_releases,
+            commands::confirm_close,
+            commands::window_ready,
         ])
         .setup(move |app| {
             if let Err(error) = start(app, test_folder) {
@@ -222,9 +226,43 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             #[cfg(desktop)]
             WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == overlay::LABEL {
+                    return;
+                }
+                if window.label() == "main"
+                    && let Some(shell) = window.try_state::<Shell>()
+                {
+                    if shell.take_allow_main_close() {
+                        return;
+                    }
+                    if shell.release_window_memory() {
+                        api.prevent_close();
+                        shell.begin_window_close(window);
+                        return;
+                    }
+                }
                 api.prevent_close();
                 if let Err(error) = window.hide() {
                     log::error!("could not hide the window: {error}");
+                }
+            }
+            #[cfg(desktop)]
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                if window.label() == "main"
+                    && window.is_visible().unwrap_or(false)
+                    && let Some(shell) = window.try_state::<Shell>()
+                {
+                    shell.remember_window_geometry(window);
+                }
+            }
+            #[cfg(desktop)]
+            WindowEvent::Destroyed => {
+                if window.label() == overlay::LABEL {
+                    overlay::on_destroyed();
+                } else if window.label() == "main"
+                    && let Some(shell) = window.try_state::<Shell>()
+                {
+                    shell.on_main_window_destroyed();
                 }
             }
             WindowEvent::DragDrop(drag) => {
@@ -297,18 +335,24 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
         Ok(path) => log::info!("logging to {}", path.display()),
         Err(error) => log::warn!("could not open log file: {error}"),
     }
-    let mut window = app
+    let window_config = app
         .config()
         .app
         .windows
         .first()
         .ok_or("no window is configured")?
         .clone();
+    let mut window = window_config.clone();
     // The page keeps the appearance, and resets it before it first shows.
     if std::env::args().nth(1).as_deref() == Some("reset-appearance") {
         window.url = WebviewUrl::App("index.html?reset-appearance".into());
     }
-    let shell = Shell::start(app.handle(), &DataDir::new(root), welcome_launch_from_env())?;
+    let shell = Shell::start(
+        app.handle(),
+        &DataDir::new(root),
+        welcome_launch_from_env(),
+        window_config,
+    )?;
     app.manage(shell);
     #[cfg(target_os = "linux")]
     app.state::<Shell>().start_portal_hotkeys();

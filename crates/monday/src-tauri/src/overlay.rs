@@ -21,6 +21,7 @@
 //!   are skipped on every platform.
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
@@ -35,12 +36,55 @@ const HEIGHT: u16 = 120;
 const TALL_HEIGHT: u16 = 480;
 /// From the screen's edge, or the taskbar, in logical pixels.
 const MARGIN: u16 = 16;
+/// How long the hidden overlay `WebView` stays warm between dictations before it
+/// is destroyed to release its renderer process and memory (#21).
+const IDLE_DESTROY: Duration = Duration::from_secs(30);
 
 thread_local! {
     /// Where the overlay is currently visible on the main thread, or `None`
     /// while hidden. Prevents redundant `show()` calls on pill state updates
     /// (`Listening` -> `Transcribing` -> `Pasted`).
     static SHOWN: Cell<Option<Place>> = const { Cell::new(None) };
+    /// Generation counter bumped on every show, hide, or destroy so an older
+    /// idle-destroy timer never tears down a newly shown overlay.
+    static HIDE_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+fn next_seq() -> u64 {
+    let next = HIDE_SEQ.get().wrapping_add(1);
+    HIDE_SEQ.set(next);
+    next
+}
+
+/// Resets local state when the overlay window is destroyed (idle timeout or
+/// external close). Call on the main thread.
+pub fn on_destroyed() {
+    SHOWN.set(None);
+    let _ = next_seq();
+}
+
+fn schedule_idle_destroy(app: &AppHandle, seq: u64) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("overlay-idle".into())
+        .spawn(move || {
+            std::thread::sleep(IDLE_DESTROY);
+            let main_app = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if SHOWN.get().is_some() || HIDE_SEQ.get() != seq {
+                    return;
+                }
+                if let Some(window) = main_app.get_webview_window(LABEL) {
+                    log::info!("dictation overlay idle for {IDLE_DESTROY:?}: closing window");
+                    if let Err(error) = window.close() {
+                        log::error!("could not close the dictation overlay: {error}");
+                    }
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        log::warn!("could not schedule dictation overlay idle destroy: {error}");
+    }
 }
 
 /// Where the overlay is, and how much room it takes.
@@ -103,6 +147,7 @@ pub fn show(app: &AppHandle, place: Option<Place>) {
     let result = match action {
         Action::None => return,
         Action::Show(place) => {
+            let _ = next_seq();
             let window = match app.get_webview_window(LABEL) {
                 Some(window) => Ok(window),
                 None => create(app),
@@ -111,16 +156,28 @@ pub fn show(app: &AppHandle, place: Option<Place>) {
                 platform::place(app, &window, place).and_then(|()| platform::show(&window))
             })
         }
-        Action::Move(place) => match app.get_webview_window(LABEL) {
-            Some(window) => platform::place(app, &window, place),
-            None => create(app).and_then(|window| {
-                platform::place(app, &window, place).and_then(|()| platform::show(&window))
-            }),
-        },
-        Action::Hide => match app.get_webview_window(LABEL) {
-            Some(window) => platform::hide(&window),
-            None => Ok(()),
-        },
+        Action::Move(place) => {
+            let _ = next_seq();
+            match app.get_webview_window(LABEL) {
+                Some(window) => platform::place(app, &window, place),
+                None => create(app).and_then(|window| {
+                    platform::place(app, &window, place).and_then(|()| platform::show(&window))
+                }),
+            }
+        }
+        Action::Hide => {
+            let seq = next_seq();
+            match app.get_webview_window(LABEL) {
+                Some(window) => {
+                    let hidden = platform::hide(&window);
+                    if hidden.is_ok() {
+                        schedule_idle_destroy(app, seq);
+                    }
+                    hidden
+                }
+                None => Ok(()),
+            }
+        }
     };
     match result {
         Ok(()) => SHOWN.set(place),

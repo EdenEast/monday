@@ -633,6 +633,8 @@ pub struct Settings {
     pub consent_reminder: bool,
     /// Checks for a new version daily.
     pub check_updates: bool,
+    /// Releases the main window's `WebView` memory when closed to the tray.
+    pub release_window_memory: bool,
 }
 
 /// Meeting notes in an Obsidian vault. Desktop only.
@@ -1475,6 +1477,9 @@ pub enum SettingChange {
     CheckUpdates {
         on: bool,
     },
+    ReleaseWindowMemory {
+        on: bool,
+    },
     PasteWith {
         with: PasteWith,
     },
@@ -1611,6 +1616,7 @@ impl From<SettingChange> for SettingsChange {
             SettingChange::Chimes { on } => Self::Chimes(on),
             SettingChange::ConsentReminder { on } => Self::ConsentReminder(on),
             SettingChange::CheckUpdates { on } => Self::CheckUpdates(on),
+            SettingChange::ReleaseWindowMemory { on } => Self::ReleaseWindowMemory(on),
             SettingChange::PasteWith { with } => Self::PasteWith(with),
             SettingChange::SetPasteApp { app, with } => Self::SetPasteApp { app, with },
             SettingChange::RemovePasteApp { app } => Self::RemovePasteApp { app },
@@ -1855,6 +1861,7 @@ impl Settings {
             chimes: settings.chimes,
             consent_reminder: settings.consent_reminder,
             check_updates: settings.check_updates,
+            release_window_memory: settings.release_window_memory,
         }
     }
 }

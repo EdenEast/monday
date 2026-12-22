@@ -81,7 +81,16 @@ export function TemplateEditor({ template, setDirty, close, cancel }: {
   }, [template]);
 
   const dirty = saved !== undefined && (name !== saved.name || prompt !== saved.prompt);
-  useEffect(() => { setDirty(dirty); }, [dirty, setDirty]);
+
+  function editName(next: string) {
+    setName(next);
+    setDirty(saved !== undefined && (next !== saved.name || prompt !== saved.prompt));
+  }
+
+  function editPrompt(next: string) {
+    setPrompt(next);
+    setDirty(saved !== undefined && (name !== saved.name || next !== saved.prompt));
+  }
 
   const builtIn = saved?.builtInPrompt ?? null;
   const own = template !== null && saved !== undefined && builtIn === null;
@@ -100,7 +109,7 @@ export function TemplateEditor({ template, setDirty, close, cancel }: {
     const element = field.current;
     if (!element) return;
     element.setRangeText(text, element.selectionStart, element.selectionEnd, "end");
-    setPrompt(element.value);
+    editPrompt(element.value);
     element.focus();
   }
 
@@ -114,13 +123,13 @@ export function TemplateEditor({ template, setDirty, close, cancel }: {
               <label>
                 Name
                 <input value={name} autoFocus={template === null} placeholder="Weekly review"
-                  onChange={({ currentTarget }) => setName(currentTarget.value)} />
+                  onChange={({ currentTarget }) => editName(currentTarget.value)} />
               </label>
             )}
             <label>
               Prompt
               <textarea ref={field} rows={12} value={prompt} autoFocus={template !== null}
-                onChange={({ currentTarget }) => setPrompt(currentTarget.value)} />
+                onChange={({ currentTarget }) => editPrompt(currentTarget.value)} />
             </label>
             <p>Notes always have a summary, decisions and action items. The prompt says what goes in each.</p>
             <div className="placeholders" role="group" aria-label="Insert a placeholder">
@@ -137,7 +146,7 @@ export function TemplateEditor({ template, setDirty, close, cancel }: {
         <div className="dialog-actions">
           {builtIn !== null && (
             <button type="button" className="btn first" disabled={prompt.trim() === builtIn.trim()}
-              onClick={() => setPrompt(builtIn)}>
+              onClick={() => editPrompt(builtIn)}>
               Restore default
             </button>
           )}

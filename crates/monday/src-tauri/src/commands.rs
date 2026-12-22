@@ -961,6 +961,23 @@ pub fn open_releases() -> Answer<()> {
     Err(format!("Download Monday from {}", updates::RELEASES_URL))
 }
 
+/// Called by the main window once it has flushed pending notes before closing
+/// to the tray (#21).
+#[tauri::command(async)]
+#[cfg_attr(mobile, expect(unused_variables, reason = "desktop only"))]
+pub fn confirm_close(shell: State<'_, Shell>, seq: u64) {
+    #[cfg(desktop)]
+    shell.finish_window_close(Some(seq));
+}
+
+/// Called by the main window once its event listeners are registered (#21).
+#[tauri::command(async)]
+#[cfg_attr(mobile, expect(unused_variables, reason = "desktop only"))]
+pub fn window_ready(shell: State<'_, Shell>) {
+    #[cfg(desktop)]
+    shell.on_main_window_ready();
+}
+
 fn load(shell: &Shell, meeting: u64) -> Answer<Loaded> {
     shell.read(|state| Loaded::load(state.library.store(), MeetingId::new(meeting)).map_err(text))
 }

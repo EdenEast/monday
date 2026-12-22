@@ -12,7 +12,7 @@ import { Confirm } from "./Confirm";
 import { ImportStrip, isImportRunning } from "./Import";
 import { Library, type Result } from "./Library";
 import { MeetingPane, meetingPanels } from "./MeetingPane";
-import { giveDraftTo } from "./myNotes";
+import { flushNotes, giveDraftTo } from "./myNotes";
 import { defaultPanels, loadPanels, savePanels, viewPanels, type PanelPrefs } from "./panels";
 import { findPerson, PeopleArea } from "./People";
 import { Prepare, shownKeys } from "./Prepare";
@@ -77,8 +77,15 @@ export function App() {
   const [found, setFound] = useState<Search>({ query: "", tag: null, found: nothingFound });
   const [detail, setDetail] = useState<Detail>();
   const [active, setActive] = useState<number>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("settings")) return false;
+    window.history.replaceState(null, "", window.location.pathname);
+    return true;
+  });
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const settingsDirty = useRef(false);
+  const setSettingsDirty = useCallback((dirty: boolean) => { settingsDirty.current = dirty; }, []);
   const [welcomeManual, setWelcomeManual] = useState(false);
   const [mode, setMode] = useState<Mode>(loadMode);
   const frame = useFrame();
@@ -171,7 +178,17 @@ export function App() {
   }, [message]);
 
   useEffect(() => {
-    const listeners = [on("drag", setDragging), on("open-settings", () => openSettings()), on("reset-appearance", () => updateAppearance(ownLook))];
+    const listeners = [
+      on("drag", setDragging),
+      on("open-settings", () => openSettings()),
+      on("reset-appearance", () => updateAppearance(ownLook)),
+      on("flush-before-close", (seq) => void flushNotes().then((ok) => {
+        if (ok && !settingsDirty.current) void api.confirmClose(seq);
+      })),
+    ];
+    if (typeof api.windowReady === "function") {
+      void Promise.all(listeners.map(({ ready }) => ready)).then(() => void api.windowReady());
+    }
     return () => listeners.forEach(({ stop }) => stop());
   }, [openSettings, updateAppearance]);
 
@@ -758,6 +775,7 @@ export function App() {
           setSettingsOpen(false);
           setWelcomeManual(true);
         }}
+        onDirtyChange={setSettingsDirty}
         run={run}
       />
 
