@@ -162,7 +162,7 @@ cargo test --workspace
 
 After changing the Nix files, run `nix flake check`, and `nix build` to see that the package still builds.
 
-CI runs these, [the app's checks](../../crates/monday/README.md#checks) except `verify.mjs`, and the Obsidian script test on every pull request, on Linux. It also runs the app's clippy on Windows, which is reported but not required. Each job runs only when its files change. See [ci.yml](../../.github/workflows/ci.yml).
+CI runs these, [the app's checks](../../crates/monday/README.md#checks) except `verify.mjs`, and the Obsidian script test on every pull request, on Linux. It also runs the app's clippy on Windows, which is reported but not required. Each job runs only when its files change. The core and app jobs on Linux build in the Nix shell, so CI uses the same toolchain and libraries as `nix develop`. A change to the Nix files also runs `nix flake check`. See [ci.yml](../../.github/workflows/ci.yml).
 
 Tests that need real models, test audio or audio devices are ignored by default:
 
