@@ -267,3 +267,57 @@ fn find_heard_counts_matches_newest_meeting_first() {
     let found = store.find_heard(&["in gozi".to_owned()], 10).unwrap();
     assert_eq!((found.matches, found.meetings), (2, 1));
 }
+
+#[test]
+fn import_word_rules_merges_and_replaces() {
+    let (_dir, store) = open();
+    store.add_word_rule(&fix(&["in gozi"], "Ngozi")).unwrap();
+
+    // Merge keeps existing rules, skips full duplicates, and trims partial conflicts.
+    let imported = store
+        .import_word_rules(
+            &[
+                fix(&["In-Gozi"], "Other"),
+                fix(&["in gozi", "and goes he"], "Ngozi Adeyemi"),
+                fix(&["cube ernetes"], "Kubernetes"),
+                fix(&["cube-ernetes"], "K8s"),
+                NewRule {
+                    kind: RuleKind::Snippet,
+                    heard: vec!["insert sign-off".into()],
+                    write: "Thanks,\nAda".into(),
+                },
+                fix(&["..."], "Invalid"),
+            ],
+            false,
+        )
+        .unwrap();
+    assert_eq!((imported.added, imported.skipped), (3, 3));
+
+    let rules = store.word_rules().unwrap();
+    assert_eq!(rules.len(), 4);
+    assert_eq!(rules[0].write, "Ngozi");
+    assert_eq!(rules[1].heard, ["and goes he"]);
+    assert_eq!(rules[1].write, "Ngozi Adeyemi");
+    assert_eq!(rules[2].write, "Kubernetes");
+    assert_eq!(rules[3].kind, RuleKind::Snippet);
+
+    // Replace with only invalid rules refuses to wipe existing rules.
+    assert!(
+        store
+            .import_word_rules(&[fix(&["..."], "Invalid")], true)
+            .is_err()
+    );
+    assert_eq!(store.word_rules().unwrap().len(), 4);
+
+    // Replace wipes existing rules and inserts the imported set.
+    let replaced = store
+        .import_word_rules(&[fix(&["parra keet"], "Parakeet")], true)
+        .unwrap();
+    assert_eq!(
+        (replaced.added, replaced.skipped, replaced.removed),
+        (1, 0, 4)
+    );
+    let rules = store.word_rules().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].write, "Parakeet");
+}

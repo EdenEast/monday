@@ -8,6 +8,8 @@
 //! up the window.
 
 use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
+use crate::settings_bundle::{ExportSelection, SettingsBundle};
+use std::io::Read as _;
 use std::time::Duration;
 
 use monday_core::Command;
@@ -28,8 +30,9 @@ use crate::themes::{self, CssFolder, UserCss};
 use crate::updates;
 use crate::views::{
     Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, OverlayView,
-    Overview, Pack, People, PersonMeetingView, Placeholder, Redo, SettingChange, ShortcutName,
-    TemplateText, WordKind, WordRule,
+    Overview, Pack, People, PersonMeetingView, Placeholder, Redo, SettingChange,
+    SettingsExportOptions, SettingsImportOptions, SettingsImportPreview, SettingsImportResult,
+    ShortcutName, TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.
@@ -625,6 +628,145 @@ pub fn change_setting(shell: State<'_, Shell>, change: SettingChange) {
     shell.change_setting(change.into());
 }
 
+/// Maximum size of a settings import file we will read (16 MiB).
+const MAX_SETTINGS_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Exports selected settings, dictation modes, and/or word list to a JSON file.
+/// Returns the saved file name, or `null` if the user cancelled the dialog.
+#[tauri::command(async)]
+pub fn export_settings(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    options: SettingsExportOptions,
+) -> Answer<Option<String>> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, shell, options);
+        return Err("Exporting settings is only available on desktop.".into());
+    }
+    #[cfg(desktop)]
+    {
+        let selection = ExportSelection {
+            settings: options.include_settings,
+            modes: options.include_modes,
+            word_list: options.include_word_list,
+        };
+        let (settings, word_rules) = shell.read(|state| {
+            let rules = if selection.word_list {
+                state.library.store().word_rules().map_err(text)?
+            } else {
+                Vec::new()
+            };
+            Ok::<_, String>((state.settings.clone(), rules))
+        })?;
+        let bundle = SettingsBundle::build(
+            &selection,
+            &settings,
+            options.appearance,
+            options.reading,
+            &word_rules,
+        )?;
+        let json = bundle.to_json()?;
+        let mut dialog = file_dialog(&app)
+            .set_title("Export settings")
+            .set_file_name(selection.default_file_name())
+            .add_filter("JSON", &["json"]);
+        if let Some(dir) = std::env::home_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.blocking_save_file().and_then(local) else {
+            return Ok(None);
+        };
+        write_atomic_export(&path, &json)
+            .map_err(|error| format!("Could not save to {}: {error}", path.display()))?;
+        let file_name = path.file_name().map_or_else(
+            || "monday-settings.json".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        Ok(Some(file_name))
+    }
+}
+
+/// Opens a file dialog to choose a Monday settings export file, validates it,
+/// and returns a preview of its contents without exposing the file path.
+#[tauri::command(async)]
+pub fn pick_settings_import(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+) -> Answer<Option<SettingsImportPreview>> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, shell);
+        return Err("Importing settings is only available on desktop.".into());
+    }
+    #[cfg(desktop)]
+    {
+        let mut dialog = file_dialog(&app)
+            .set_title("Import settings")
+            .add_filter("JSON", &["json"]);
+        if let Some(dir) = std::env::home_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.blocking_pick_file().and_then(local) else {
+            return Ok(None);
+        };
+        let file = std::fs::File::open(&path)
+            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_SETTINGS_IMPORT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_SETTINGS_IMPORT_BYTES {
+            return Err("That file is too large to be a Monday settings export.".into());
+        }
+        let contents = String::from_utf8(bytes)
+            .map_err(|_| "This file is not valid UTF-8 JSON.".to_owned())?;
+        let bundle = SettingsBundle::parse(&contents)?;
+        let file_name = path.file_name().map_or_else(
+            || "settings.json".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let has_settings = bundle.settings.is_some();
+        let has_appearance = bundle.appearance.is_some();
+        let has_reading = bundle.reading.is_some();
+        let modes_count = bundle
+            .modes_count()
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        let custom_modes_count = bundle
+            .custom_modes_count()
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        let word_rules_count = bundle
+            .word_rules_count()
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        let token = shell.stage_settings_import(bundle);
+        Ok(Some(SettingsImportPreview {
+            token,
+            file_name,
+            has_settings,
+            has_appearance,
+            has_reading,
+            modes_count,
+            custom_modes_count,
+            word_rules_count,
+        }))
+    }
+}
+
+/// Applies the selected sections of a previously picked settings export file.
+#[tauri::command(async)]
+pub fn apply_settings_import(
+    shell: State<'_, Shell>,
+    options: SettingsImportOptions,
+) -> Answer<SettingsImportResult> {
+    shell.import_settings_bundle(options)
+}
+
+/// Discards a previously picked settings export file when the user cancels.
+#[tauri::command(async)]
+pub fn cancel_settings_import(shell: State<'_, Shell>, token: u64) {
+    shell.cancel_settings_import(token);
+}
+
 /// Closes a forced or preview welcome launch without writing `settings.json`.
 #[tauri::command(async)]
 pub fn dismiss_welcome(shell: State<'_, Shell>) {
@@ -994,4 +1136,44 @@ fn file_dialog(app: &AppHandle) -> FileDialogBuilder<Wry> {
 /// those dialogs there.
 fn local(path: FilePath) -> Option<std::path::PathBuf> {
     path.into_path().ok()
+}
+
+/// Writes `contents` to a uniquely named temporary file beside `path` and
+/// renames it into place, never clobbering an existing sibling file.
+#[cfg(desktop)]
+fn write_atomic_export(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let pid = std::process::id();
+    for attempt in 0u32..128 {
+        let candidate = parent.join(format!(".monday-export-{pid}-{attempt}.tmp"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut file) => {
+                let result = file
+                    .write_all(contents.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .and_then(|()| {
+                        drop(file);
+                        std::fs::rename(&candidate, path)
+                    });
+                if result.is_err() {
+                    let _ = std::fs::remove_file(&candidate);
+                }
+                return result;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate a temporary file for export",
+    ))
 }

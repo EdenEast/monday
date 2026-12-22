@@ -17,6 +17,7 @@
 //! records how many have run, and [`Store::open`] runs the rest in one
 //! transaction.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io;
 use std::num::{NonZeroU16, NonZeroU32};
@@ -185,6 +186,14 @@ pub struct Processed {
     pub relabels: Vec<Relabel>,
     /// Mic segments that repeat remote speech (D16).
     pub duplicates: Vec<SegmentId>,
+}
+
+/// Outcome of importing word rules into the store.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImportedWordRules {
+    pub added: usize,
+    pub skipped: usize,
+    pub removed: usize,
 }
 
 /// Where some phrases appear in stored lines, as the model wrote them.
@@ -968,6 +977,82 @@ impl Store {
             .conn
             .execute("DELETE FROM word_rules WHERE id = ?1", params![id])?;
         found(changed, "word rule")
+    }
+
+    /// Imports word rules in a single transaction.
+    ///
+    /// With `replace`, all existing rules are removed first. Otherwise,
+    /// existing rules stay and any phrase already claimed by an existing or
+    /// earlier imported rule is dropped; rules left with no valid phrases are
+    /// skipped.
+    pub fn import_word_rules(&self, rules: &[NewRule], replace: bool) -> Result<ImportedWordRules> {
+        let mut tidied_rules = Vec::with_capacity(rules.len());
+        let mut skipped = 0;
+        for raw in rules {
+            match raw.tidy() {
+                Ok(tidied) => tidied_rules.push(tidied),
+                Err(_) => skipped += 1,
+            }
+        }
+        if replace && !rules.is_empty() && tidied_rules.is_empty() {
+            return Err(StoreError::Invalid(
+                "No valid word rules were found in the import.".into(),
+            ));
+        }
+
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let removed = if replace {
+            tx.execute("DELETE FROM word_rules", [])?
+        } else {
+            0
+        };
+        let mut taken: HashSet<String> = if replace {
+            HashSet::new()
+        } else {
+            let mut stmt = tx.prepare("SELECT key FROM word_heard")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            collect(rows)?.into_iter().collect()
+        };
+        let mut added = 0;
+        for tidied in tidied_rules {
+            let mut kept: Vec<(String, String)> = Vec::new();
+            for phrase in tidied.heard {
+                let Some(key) = word_list::phrase_key(&phrase) else {
+                    continue;
+                };
+                if !taken.contains(&key) {
+                    kept.push((phrase, key));
+                }
+            }
+            if kept.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO word_rules (kind, replacement) VALUES (?1, ?2)",
+                params![tidied.kind.key(), tidied.write],
+            )?;
+            let id = RuleId::new(id_from_rowid(tx.last_insert_rowid()));
+            for (position, (phrase, key)) in kept.into_iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO word_heard (rule_id, position, phrase, key) VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        id,
+                        i64::try_from(position).unwrap_or(i64::MAX),
+                        phrase,
+                        key
+                    ],
+                )?;
+                taken.insert(key);
+            }
+            added += 1;
+        }
+        tx.commit()?;
+        Ok(ImportedWordRules {
+            added,
+            skipped,
+            removed,
+        })
     }
 
     /// Applies the current word list again to stored lines, of one meeting

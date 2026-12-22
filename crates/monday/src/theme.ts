@@ -45,21 +45,39 @@ function readObject(key: string): Record<string, unknown> {
   }
 }
 
+/** Extracts valid appearance preferences from an untrusted object (such as an imported file). */
+export function parseAppearancePrefs(saved: Record<string, unknown>): Partial<AppearancePrefs> {
+  const patch: Partial<AppearancePrefs> = {};
+  const mode = parseMode(saved.mode);
+  if (mode !== null) patch.mode = mode;
+  if (typeof saved.theme === "string" && saved.theme.trim() !== "") patch.theme = saved.theme;
+  if (Array.isArray(saved.added)) {
+    patch.added = saved.added.filter((name): name is string => typeof name === "string");
+  }
+  if (saved.accent === null || (typeof saved.accent === "string" && /^#[0-9a-f]{6}$/i.test(saved.accent))) {
+    patch.accent = saved.accent;
+  }
+  if (Array.isArray(saved.snippets)) {
+    patch.snippets = saved.snippets.filter((name): name is string => typeof name === "string");
+  }
+  if (typeof saved.colourSpeakerNames === "boolean") {
+    patch.colourSpeakerNames = saved.colourSpeakerNames;
+  }
+  return patch;
+}
+
 /** Loads the preferences. What is missing or broken gets its default. Older versions only give their mode. */
 export function loadAppearancePrefs(): AppearancePrefs {
   const saved = readObject(STORAGE_KEY);
-  const { theme, added, accent, snippets, colourSpeakerNames } = saved;
+  const parsed = parseAppearancePrefs(saved);
   return {
-    mode: parseMode(saved.mode)
+    ...defaults,
+    ...parsed,
+    mode: parsed.mode
       ?? parseMode(readObject(LEGACY_V2_KEY).mode)
       ?? parseMode(readObject(LEGACY_V1_KEY).mode)
       ?? parseMode(readObject(LEGACY_READING_KEY).theme)
       ?? defaults.mode,
-    theme: typeof theme === "string" ? theme : defaults.theme,
-    added: Array.isArray(added) ? added.filter((name) => typeof name === "string") : defaults.added,
-    accent: typeof accent === "string" && /^#[0-9a-f]{6}$/i.test(accent) ? accent : defaults.accent,
-    snippets: Array.isArray(snippets) ? snippets.filter((name) => typeof name === "string") : defaults.snippets,
-    colourSpeakerNames: typeof colourSpeakerNames === "boolean" ? colourSpeakerNames : defaults.colourSpeakerNames,
   };
 }
 

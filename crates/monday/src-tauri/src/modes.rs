@@ -79,7 +79,7 @@ impl Default for LanguageModel {
 impl LanguageModel {
     /// The downloaded model it names. One this version does not know is the
     /// default.
-    fn on_device(&self) -> Option<CleanupModel> {
+    pub(crate) fn on_device(&self) -> Option<CleanupModel> {
         (self.runs_on == Runner::Device).then(|| self.model.parse().unwrap_or_default())
     }
 }

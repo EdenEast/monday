@@ -306,6 +306,11 @@ export type Import = { name: string, state: ImportState, };
 export type ImportState = { "kind": "transcribing", progress: number, } | { "kind": "identifying", progress: number | null, } | { "kind": "cancelling" } | { "kind": "ready", meeting: number, } | { "kind": "failed", error: string, } | { "kind": "cancelled" };
 
 /**
+ * How imported lists (dictation modes or word rules) combine with existing ones.
+ */
+export type ImportStrategy = "merge" | "replace";
+
+/**
  * A speaker and its label as typed, so a rename can be undone exactly.
  */
 export type Labelled = { id: number, name: string, };
@@ -834,6 +839,31 @@ checkUpdates: boolean,
  * Releases the main window's `WebView` memory when closed to the tray.
  */
 releaseWindowMemory: boolean, };
+
+/**
+ * Options for exporting settings, modes, and/or word list to a JSON file.
+ */
+export type SettingsExportOptions = { includeSettings: boolean, includeModes: boolean, includeWordList: boolean, appearance: Record<string, unknown> | null, reading: Record<string, unknown> | null, };
+
+/**
+ * What sections to apply from a staged settings import file.
+ */
+export type SettingsImportOptions = { token: number, includeSettings: boolean, includeModes: boolean, includeWordList: boolean, modesStrategy: ImportStrategy, wordListStrategy: ImportStrategy, fixPastMeetings: boolean, };
+
+/**
+ * Summary of a chosen settings export file before the user confirms import.
+ */
+export type SettingsImportPreview = { token: number, fileName: string, hasSettings: boolean, hasAppearance: boolean, hasReading: boolean, modesCount: number | null, customModesCount: number | null, wordRulesCount: number | null, };
+
+/**
+ * Outcome of applying a staged settings import.
+ */
+export type SettingsImportResult = { settingsImported: boolean, appearance: Record<string, unknown> | null, reading: Record<string, unknown> | null, modesAdded: number, modesSkipped: number, modesReplaced: boolean, wordRulesAdded: number, wordRulesSkipped: number, wordRulesReplaced: boolean, 
+/**
+ * Non-fatal warnings from partial failures (e.g. refix or word-list error
+ * after settings already applied).
+ */
+warnings: Array<string>, };
 
 export type ShortcutName = "record" | "pause" | "mark" | "dictate" | "pasteLast" | "command" | "changeMode";
 

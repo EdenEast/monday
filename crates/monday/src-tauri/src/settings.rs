@@ -853,6 +853,10 @@ impl Settings {
 
     fn parse(text: &str) -> serde_json::Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)?;
+        Self::parse_value(value)
+    }
+
+    pub(crate) fn parse_value(value: serde_json::Value) -> serde_json::Result<Self> {
         let old = value.get("modes").is_none().then(|| value.clone());
         let mut settings: Self = serde_json::from_value(value)?;
         if let Some(old) = old {
@@ -971,6 +975,18 @@ pub fn calendar_links_path(data_root: &Path) -> PathBuf {
 /// Parses a shortcut such as "Ctrl+Alt+R" for registration.
 pub fn parse_hotkey(text: &str) -> Result<HotKey, String> {
     HotKey::from_str(text).map_err(|error| error.to_string())
+}
+
+/// Validates that `text` is a usable global shortcut (includes Ctrl, Alt, or
+/// Super so a bare key or Shift+key cannot steal normal typing, per D17).
+pub fn validate_shortcut(text: &str) -> Result<HotKey, String> {
+    use global_hotkey::hotkey::Modifiers;
+    let key = parse_hotkey(text)?;
+    let required = Modifiers::CONTROL | Modifiers::ALT | Modifiers::META;
+    if !key.mods.intersects(required) {
+        return Err("shortcut must include Ctrl, Alt or the Windows key".into());
+    }
+    Ok(key)
 }
 
 /// Modifier keys held with a key press.

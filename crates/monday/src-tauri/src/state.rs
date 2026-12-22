@@ -1,6 +1,7 @@
 //! What the UI knows, built from engine events and store reads. No Tauri
 //! types, so its rules are unit-tested; the window renders it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -14,15 +15,17 @@ use monday_core::redo::Redo;
 use monday_core::{Command, EngineError, Event};
 
 use crate::chime::Chime;
-use crate::dictation::{Dictation, Next};
+use crate::dictation::{Again, Dictation, Next};
 
 use crate::hotkeys::{PortalState, PortalTriggers, Shortcuts, ShortcutsMode};
 use crate::library::{Library, Selection};
 use crate::look::Look;
 use crate::modes::Modes;
 use crate::settings::{
-    CalendarLinks, PerShortcut, Settings, SettingsChange, Shortcut, calendar_links_path,
+    CalendarLinks, MOBILE, OWN_SHORTCUT, PerShortcut, Settings, SettingsChange, Shortcut,
+    calendar_links_path, normalize_ollama_url, validate_shortcut,
 };
+use crate::settings_bundle::{ImportStrategy, ImportedModes, SettingsBundle, import_modes};
 use crate::updates::UpdateState;
 
 /// Problems kept for the user, newest first.
@@ -1201,6 +1204,243 @@ impl AppState {
                 }
             }
         }
+        if links_changed {
+            let links_path = path
+                .parent()
+                .map_or_else(|| PathBuf::from("calendar-links.json"), calendar_links_path);
+            if let Err(error) = self.calendar.links.save(&links_path) {
+                self.calendar.url_error = Some(format!("could not save calendar link: {error}"));
+            }
+        }
+        let commands = self.finish_settings_change(&old, &old_calendar, path);
+        if let Some(refused) = refused {
+            self.problem(refused);
+        }
+        commands
+    }
+
+    /// Applies imported settings and/or dictation modes, saves `settings.json`,
+    /// and returns the engine commands needed to apply changes live.
+    ///
+    /// Pre-validates shortcuts and saves the candidate settings to disk *before*
+    /// mutating in-memory state so invalid shortcuts never hit disk and a disk
+    /// error never leaves the UI, shortcuts, or download queue out of sync with
+    /// the engine.
+    pub fn apply_imported_settings(
+        &mut self,
+        bundle: &SettingsBundle,
+        include_settings: bool,
+        modes_strategy: Option<ImportStrategy>,
+        shortcuts: Option<&mut dyn Shortcuts>,
+        path: &Path,
+    ) -> Result<(Vec<Command>, ImportedModes), String> {
+        let old = self.settings.clone();
+        let old_calendar = old.calendar_source(&self.calendar.links);
+        let mut candidate = old.clone();
+        let mut next_obsidian_error = self.obsidian_error.clone();
+        let mut next_pending_speech = self.models.pending_speech_switch;
+        let mut download_speech: Option<Pack> = None;
+        let mut pre_hotkey_errors = PerShortcut::default();
+
+        if include_settings && let Some(mut incoming) = bundle.overlay_settings(&old)? {
+            if let Some(raw_url) = incoming.ollama_url.as_deref() {
+                incoming.ollama_url = normalize_ollama_url(raw_url, MOBILE);
+            }
+
+            let chosen_template = incoming.notes_template();
+            if !self
+                .templates
+                .iter()
+                .any(|template| template.id == chosen_template)
+            {
+                incoming.notes_template = monday_core::notes::TemplateId::default().to_string();
+            }
+
+            if let Err(error) = incoming.obsidian.setup() {
+                next_obsidian_error = Some(error);
+                incoming.obsidian = old.obsidian.clone();
+            } else {
+                next_obsidian_error = None;
+            }
+
+            // Any imported settings section supersedes an earlier pending switch.
+            next_pending_speech = None;
+            if incoming.speech_model != old.speech_model {
+                let wanted = incoming.speech_model();
+                let wanted_pack = Pack::Speech(wanted);
+                if !self.models.installed.contains(&wanted_pack) {
+                    download_speech = Some(wanted_pack);
+                    let current_ready = self
+                        .models
+                        .installed
+                        .contains(&Pack::Speech(old.speech_model()));
+                    if current_ready {
+                        next_pending_speech = Some(wanted);
+                        incoming.speech_model.clone_from(&old.speech_model);
+                    }
+                }
+            }
+
+            // Validate shortcut syntax before saving so invalid bare keys never
+            // reach settings.json on disk.
+            if OWN_SHORTCUT {
+                for which in Shortcut::ALL {
+                    let keys = incoming.hotkey(which).to_owned();
+                    if keys != old.hotkey(which)
+                        && let Err(error) = validate_shortcut(&keys)
+                    {
+                        old.hotkey(which).clone_into(incoming.hotkey_mut(which));
+                        *pre_hotkey_errors.get_mut(which) =
+                            Some(format!("{keys} is invalid: {error}."));
+                    }
+                }
+            }
+
+            candidate = incoming;
+        }
+
+        let reserved_ids = self.reserved_mode_ids();
+        let modes_outcome = match (modes_strategy, &bundle.modes) {
+            (Some(strategy), Some(modes)) => {
+                import_modes(&mut candidate.modes, modes, strategy, &reserved_ids)
+            }
+            _ => ImportedModes::default(),
+        };
+
+        // Persist first so a failed write leaves memory, shortcuts, and engine untouched.
+        candidate
+            .save(path)
+            .map_err(|error| format!("Could not save settings: {error}"))?;
+
+        let shortcuts_reverted = if OWN_SHORTCUT && include_settings {
+            for which in Shortcut::ALL {
+                if let Some(error) = pre_hotkey_errors.get(which).clone() {
+                    *self.hotkey_errors.get_mut(which) = Some(error);
+                }
+            }
+            let before_keys = Shortcut::ALL.map(|which| candidate.hotkey(which).to_owned());
+            self.apply_imported_shortcuts(&old, &mut candidate, shortcuts);
+            Shortcut::ALL
+                .iter()
+                .enumerate()
+                .any(|(i, &which)| candidate.hotkey(which) != before_keys[i])
+        } else {
+            false
+        };
+
+        self.obsidian_error = next_obsidian_error;
+        self.models.pending_speech_switch = next_pending_speech;
+        if modes_outcome.replaced {
+            self.dictation.kept = crate::modes::Kept::default();
+        }
+        self.settings = candidate;
+
+        if shortcuts_reverted && let Err(error) = self.settings.save(path) {
+            self.problem(format!("could not save settings: {error}"));
+        }
+
+        let mut commands = self.diff_settings_commands(&old, &old_calendar);
+        if let Some(pack) = download_speech
+            && let Some(next) = self.request_download(pack)
+        {
+            commands.push(Command::DownloadModels(next));
+        }
+        self.dictation.kept.follow(&self.settings.modes);
+        Ok((commands, modes_outcome))
+    }
+
+    fn reserved_mode_ids(&self) -> HashSet<u32> {
+        let mut ids: HashSet<u32> = self
+            .dictation
+            .recent
+            .iter()
+            .flat_map(|dictated| {
+                let again = match dictated.again {
+                    Some(Again::Writing { mode }) => Some(mode),
+                    _ => None,
+                };
+                dictated.mode.into_iter().chain(again)
+            })
+            .collect();
+        if let Some(using) = &self.dictation.using {
+            ids.insert(using.mode);
+        }
+        ids
+    }
+
+    fn apply_imported_shortcuts(
+        &mut self,
+        old: &Settings,
+        incoming: &mut Settings,
+        mut shortcuts: Option<&mut dyn Shortcuts>,
+    ) {
+        let valid_changes: Vec<(Shortcut, String)> = Shortcut::ALL
+            .into_iter()
+            .filter_map(|which| {
+                let keys = incoming.hotkey(which).to_owned();
+                (keys != old.hotkey(which)).then_some((which, keys))
+            })
+            .collect();
+        if valid_changes.is_empty() {
+            return;
+        }
+        let borrowed: Vec<(Shortcut, &str)> = valid_changes
+            .iter()
+            .map(|(which, keys)| (*which, keys.as_str()))
+            .collect();
+        let errors = if let Some(hotkeys) = shortcuts.as_deref_mut() {
+            hotkeys.set_all(&borrowed)
+        } else {
+            let mut err = PerShortcut::default();
+            for &(which, _) in &borrowed {
+                *err.get_mut(which) = Some("global shortcuts are unavailable".to_owned());
+            }
+            err
+        };
+        for (which, keys) in valid_changes {
+            match errors.get(which) {
+                None => {
+                    log::info!("{} is now {keys}", which.name());
+                    *self.hotkey_errors.get_mut(which) = None;
+                }
+                Some(error) => {
+                    log::error!("{keys} unavailable: {error}");
+                    let registered = shortcuts
+                        .as_deref()
+                        .is_some_and(|hotkeys| hotkeys.is_registered(which));
+                    let kept = if registered {
+                        old.hotkey(which).clone_into(incoming.hotkey_mut(which));
+                        format!(" Still using {}.", old.hotkey(which))
+                    } else {
+                        String::new()
+                    };
+                    *self.hotkey_errors.get_mut(which) =
+                        Some(format!("{keys} is unavailable: {error}.{kept}"));
+                }
+            }
+        }
+    }
+
+    fn finish_settings_change(
+        &mut self,
+        old: &Settings,
+        old_calendar: &monday_core::calendar::CalendarSource,
+        path: &Path,
+    ) -> Vec<Command> {
+        let commands = self.diff_settings_commands(old, old_calendar);
+        if let Err(error) = self.settings.save(path) {
+            self.problem(format!("could not save settings: {error}"));
+        }
+        self.dictation.kept.follow(&self.settings.modes);
+        commands
+    }
+
+    fn diff_settings_commands(
+        &mut self,
+        old: &Settings,
+        old_calendar: &monday_core::calendar::CalendarSource,
+    ) -> Vec<Command> {
+        let new = &self.settings;
         let mut commands = Vec::new();
         if new.devices() != old.devices() {
             log::info!("devices: mic {:?}, output {:?}", new.mic, new.output);
@@ -1235,25 +1475,10 @@ impl AppState {
             ));
         }
         let new_calendar = new.calendar_source(&self.calendar.links);
-        if new_calendar != old_calendar {
+        if &new_calendar != old_calendar {
             log::info!("calendar source: {new_calendar:?}");
             self.calendar.source_seq = self.calendar.source_seq.wrapping_add(1);
             self.calendar.clear_source_status();
-        }
-        if links_changed {
-            let links_path = path
-                .parent()
-                .map_or_else(|| PathBuf::from("calendar-links.json"), calendar_links_path);
-            if let Err(error) = self.calendar.links.save(&links_path) {
-                self.calendar.url_error = Some(format!("could not save calendar link: {error}"));
-            }
-        }
-        if let Err(error) = new.save(path) {
-            self.problem(format!("could not save settings: {error}"));
-        }
-        self.dictation.kept.follow(&self.settings.modes);
-        if let Some(refused) = refused {
-            self.problem(refused);
         }
         commands
     }
@@ -2354,5 +2579,115 @@ mod tests {
         assert_eq!(state.begin_start(true), None, "no recording starts now");
         assert_eq!(state.dictate(Dictation::toggle), []);
         assert!(!state.dictation.is_active());
+    }
+
+    #[test]
+    fn importing_settings_preserves_modes_and_emits_engine_commands() {
+        let (dir, mut state) = state(true);
+        let file = dir.path().join("settings.json");
+        state.settings.setup_completed = true;
+        state
+            .settings
+            .modes
+            .save(crate::modes::DictationMode {
+                id: 1,
+                name: "Existing".into(),
+                ..crate::modes::DictationMode::default()
+            })
+            .unwrap();
+
+        let bundle_from = |settings: &Settings, modes: Option<Modes>| {
+            let selection = crate::settings_bundle::ExportSelection {
+                settings: true,
+                modes: modes.is_some(),
+                word_list: false,
+            };
+            let mut bundle = SettingsBundle::build(&selection, settings, None, None, &[]).unwrap();
+            bundle.modes = modes;
+            bundle
+        };
+
+        let incoming = Settings {
+            mic: Some("USB Mic".into()),
+            chimes: true,
+            setup_completed: false,
+            ..Settings::default()
+        };
+
+        let (commands, modes_outcome) = state
+            .apply_imported_settings(&bundle_from(&incoming, None), true, None, None, &file)
+            .unwrap();
+        assert!(state.settings.setup_completed, "setup_completed stays true");
+        assert!(state.settings.chimes);
+        assert_eq!(state.settings.modes.others.len(), 1);
+        assert_eq!(state.settings.modes.others[0].name, "Existing");
+        assert_eq!(modes_outcome.added, 0);
+        assert!(commands.contains(&Command::UseDevices(state.settings.devices())));
+
+        // An imported speech model that is not downloaded yet stays pending and
+        // queues a download instead of breaking dictation.
+        let missing_model = Settings {
+            speech_model: SpeechModel::ParakeetV2.id().to_owned(),
+            ..state.settings.clone()
+        };
+        let (commands, _) = state
+            .apply_imported_settings(&bundle_from(&missing_model, None), true, None, None, &file)
+            .unwrap();
+        assert_eq!(state.settings.speech_model(), SpeechModel::ParakeetUltra);
+        assert_eq!(
+            state.models.pending_speech_switch,
+            Some(SpeechModel::ParakeetV2)
+        );
+        assert!(commands.contains(&Command::DownloadModels(Pack::Speech(
+            SpeechModel::ParakeetV2
+        ))));
+
+        // Re-importing the active speech model cancels the earlier pending switch.
+        let revert_model = Settings {
+            speech_model: SpeechModel::ParakeetUltra.id().to_owned(),
+            ..state.settings.clone()
+        };
+        state
+            .apply_imported_settings(&bundle_from(&revert_model, None), true, None, None, &file)
+            .unwrap();
+        assert_eq!(state.models.pending_speech_switch, None);
+
+        // When no speech model is installed yet, importing a different uninstalled
+        // model still queues its download immediately.
+        let (fresh_dir, mut fresh) = self::state(false);
+        let fresh_file = fresh_dir.path().join("settings.json");
+        let (fresh_cmds, _) = fresh
+            .apply_imported_settings(
+                &bundle_from(&missing_model, None),
+                true,
+                None,
+                None,
+                &fresh_file,
+            )
+            .unwrap();
+        assert_eq!(fresh.settings.speech_model(), SpeechModel::ParakeetV2);
+        assert!(fresh_cmds.contains(&Command::DownloadModels(Pack::Speech(
+            SpeechModel::ParakeetV2
+        ))));
+
+        // A failed save leaves in-memory state untouched so a retry still emits commands.
+        let unwritable = dir.path().join("blocked");
+        std::fs::create_dir(&unwritable).unwrap();
+        let failed = Settings {
+            mic: Some("Other Mic".into()),
+            ..state.settings.clone()
+        };
+        let failed_bundle = bundle_from(&failed, None);
+        assert!(
+            state
+                .apply_imported_settings(&failed_bundle, true, None, None, &unwritable)
+                .is_err()
+        );
+        assert_eq!(state.settings.mic.as_deref(), Some("USB Mic"));
+        let (retry_commands, _) = state
+            .apply_imported_settings(&failed_bundle, true, None, None, &file)
+            .unwrap();
+        assert_eq!(state.settings.mic.as_deref(), Some("Other Mic"));
+        assert!(retry_commands.contains(&Command::UseDevices(state.settings.devices())));
     }
 }

@@ -38,6 +38,7 @@ mod player;
 #[cfg(mobile)]
 mod recorder;
 mod settings;
+mod settings_bundle;
 mod share;
 mod shell;
 #[cfg(desktop)]
@@ -191,6 +192,10 @@ pub fn run() {
             commands::harnesses,
             commands::sign_in,
             commands::change_setting,
+            commands::export_settings,
+            commands::pick_settings_import,
+            commands::apply_settings_import,
+            commands::cancel_settings_import,
             commands::dismiss_welcome,
             commands::choose_export_folder,
             commands::choose_calendar_file,

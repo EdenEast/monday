@@ -60,6 +60,16 @@ pub trait Shortcuts {
     /// registered, if they can.
     fn set(&mut self, which: Shortcut, text: &str) -> Result<(), String>;
 
+    /// Applies several shortcut changes together, releasing changed bindings
+    /// first so swapped or chained shortcuts succeed.
+    fn set_all(&mut self, changes: &[(Shortcut, &str)]) -> PerShortcut<Option<String>> {
+        let mut errors = PerShortcut::default();
+        for &(which, text) in changes {
+            *errors.get_mut(which) = self.set(which, text).err();
+        }
+        errors
+    }
+
     /// Whether Monday has working keys for `which`.
     fn is_registered(&self, which: Shortcut) -> bool;
 }
@@ -202,7 +212,232 @@ impl Shortcuts for Hotkeys {
         }
     }
 
+    fn set_all(&mut self, changes: &[(Shortcut, &str)]) -> PerShortcut<Option<String>> {
+        let changing = self.changing;
+        apply_shortcut_batch(
+            &mut self.keys,
+            |which| which != Shortcut::ChangeMode || changing,
+            |key| self.manager.register(key).map_err(|e| e.to_string()),
+            |key| self.manager.unregister(key).map_err(|e| e.to_string()),
+            changes,
+        )
+    }
+
     fn is_registered(&self, which: Shortcut) -> bool {
         self.keys.get(which).is_some()
+    }
+}
+
+/// Validates and applies a batch of shortcut changes atomically, releasing
+/// changing held keys before registering new ones so swaps and chains succeed.
+fn apply_shortcut_batch(
+    keys: &mut PerShortcut<Option<HotKey>>,
+    is_held: impl Fn(Shortcut) -> bool,
+    mut register: impl FnMut(HotKey) -> Result<(), String>,
+    mut unregister: impl FnMut(HotKey) -> Result<(), String>,
+    changes: &[(Shortcut, &str)],
+) -> PerShortcut<Option<String>> {
+    let mut errors = PerShortcut::default();
+    let mut parsed: Vec<(Shortcut, HotKey, Option<HotKey>)> = Vec::new();
+    let mut final_keys = keys.clone();
+
+    for &(which, text) in changes {
+        match settings::validate_shortcut(text) {
+            Ok(new) => {
+                let old = *keys.get(which);
+                if old != Some(new) {
+                    *final_keys.get_mut(which) = Some(new);
+                    parsed.push((which, new, old));
+                }
+            }
+            Err(error) => {
+                *errors.get_mut(which) = Some(error);
+            }
+        }
+    }
+
+    // Reject duplicates within the resulting shortcut set (iterating to a
+    // fixed point so restoring a rejected shortcut cannot re-introduce a
+    // collision with another accepted change).
+    let mut to_apply = parsed;
+    loop {
+        let mut removed_any = false;
+        let mut next = Vec::with_capacity(to_apply.len());
+        for (which, new, old) in to_apply {
+            if let Some(other) = Shortcut::ALL
+                .into_iter()
+                .find(|&other| other != which && *final_keys.get(other) == Some(new))
+            {
+                *final_keys.get_mut(which) = old;
+                *errors.get_mut(which) = Some(format!("it is the {}", other.name()));
+                removed_any = true;
+            } else {
+                next.push((which, new, old));
+            }
+        }
+        to_apply = next;
+        if !removed_any {
+            break;
+        }
+    }
+
+    // Unregister all changing held keys first so swaps and chains succeed.
+    for &(which, _, old) in &to_apply {
+        if is_held(which)
+            && let Some(old) = old
+            && let Err(error) = unregister(old)
+        {
+            log::error!("could not unregister {old}: {error}");
+        }
+        *keys.get_mut(which) = None;
+    }
+
+    for (which, new, old) in to_apply {
+        let held = is_held(which);
+        // Re-check against live keys in case an earlier failure rolled back onto `new`.
+        if let Some(other) = Shortcut::ALL
+            .into_iter()
+            .find(|&other| other != which && *keys.get(other) == Some(new))
+        {
+            restore_old(keys, which, old, held, &mut register);
+            *errors.get_mut(which) = Some(format!("it is the {}", other.name()));
+            continue;
+        }
+        match register(new) {
+            Ok(()) => {
+                if !held && let Err(error) = unregister(new) {
+                    log::error!("could not give {new} back: {error}");
+                }
+                *keys.get_mut(which) = Some(new);
+            }
+            Err(error) => {
+                restore_old(keys, which, old, held, &mut register);
+                *errors.get_mut(which) = Some(error);
+            }
+        }
+    }
+
+    errors
+}
+
+fn restore_old(
+    keys: &mut PerShortcut<Option<HotKey>>,
+    which: Shortcut,
+    old: Option<HotKey>,
+    held: bool,
+    register: &mut impl FnMut(HotKey) -> Result<(), String>,
+) {
+    let taken = old.is_some_and(|old| {
+        Shortcut::ALL
+            .into_iter()
+            .any(|other| other != which && *keys.get(other) == Some(old))
+    });
+    *keys.get_mut(which) = old
+        .filter(|_| !taken)
+        .filter(|&old| !held || register(old).is_ok());
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+
+    use super::*;
+
+    fn initial_keys() -> PerShortcut<Option<HotKey>> {
+        let mut keys = PerShortcut::default();
+        for which in Shortcut::ALL {
+            *keys.get_mut(which) = Some(settings::parse_hotkey(which.default_keys()).unwrap());
+        }
+        keys
+    }
+
+    #[test]
+    fn batch_swaps_and_chains_shortcuts_cleanly() {
+        let mut keys = initial_keys();
+        let os_held: RefCell<HashSet<HotKey>> = RefCell::new(
+            Shortcut::ALL
+                .into_iter()
+                .filter(|&w| w != Shortcut::ChangeMode)
+                .filter_map(|w| *keys.get(w))
+                .collect(),
+        );
+
+        let errors = apply_shortcut_batch(
+            &mut keys,
+            |w| w != Shortcut::ChangeMode,
+            |k| {
+                if os_held.borrow_mut().insert(k) {
+                    Ok(())
+                } else {
+                    Err("already registered".into())
+                }
+            },
+            |k| {
+                os_held.borrow_mut().remove(&k);
+                Ok(())
+            },
+            &[
+                (Shortcut::Record, Shortcut::Pause.default_keys()),
+                (Shortcut::Pause, Shortcut::Record.default_keys()),
+            ],
+        );
+
+        assert!(Shortcut::ALL.into_iter().all(|w| errors.get(w).is_none()));
+        assert_eq!(
+            *keys.get(Shortcut::Record),
+            Some(settings::parse_hotkey(Shortcut::Pause.default_keys()).unwrap())
+        );
+        assert_eq!(
+            *keys.get(Shortcut::Pause),
+            Some(settings::parse_hotkey(Shortcut::Record.default_keys()).unwrap())
+        );
+    }
+
+    #[test]
+    fn batch_rejects_bare_keys_and_partial_rollback_never_duplicates() {
+        let mut keys = initial_keys();
+        let blocked = settings::parse_hotkey("Ctrl+Alt+Z").unwrap();
+        let mut initial_os: HashSet<HotKey> = Shortcut::ALL
+            .into_iter()
+            .filter(|&w| w != Shortcut::ChangeMode)
+            .filter_map(|w| *keys.get(w))
+            .collect();
+        initial_os.insert(blocked);
+        let os_held = RefCell::new(initial_os);
+
+        // Record tries blocked Ctrl+Alt+Z (fails -> rolls back to Record's old key);
+        // Pause tries Record's old key (must see collision with rolled-back Record);
+        // Mark tries bare "M" (rejected by modifier check).
+        let errors = apply_shortcut_batch(
+            &mut keys,
+            |w| w != Shortcut::ChangeMode,
+            |k| {
+                if os_held.borrow_mut().insert(k) {
+                    Ok(())
+                } else {
+                    Err("in use".into())
+                }
+            },
+            |k| {
+                os_held.borrow_mut().remove(&k);
+                Ok(())
+            },
+            &[
+                (Shortcut::Record, "Ctrl+Alt+Z"),
+                (Shortcut::Pause, Shortcut::Record.default_keys()),
+                (Shortcut::Mark, "M"),
+            ],
+        );
+
+        assert!(errors.get(Shortcut::Record).is_some());
+        assert!(errors.get(Shortcut::Pause).is_some());
+        assert!(errors.get(Shortcut::Mark).is_some());
+        // No two shortcuts share a key.
+        let unique: HashSet<HotKey> = Shortcut::ALL
+            .into_iter()
+            .filter_map(|w| *keys.get(w))
+            .collect();
+        assert_eq!(unique.len(), Shortcut::ALL.len());
     }
 }

@@ -59,16 +59,22 @@ export function readingOption<K extends ReadingKey>(key: K, value: unknown): Rea
   return options.find((option) => option.value === value) as ReadingOption<ReadingPrefs[K]> | undefined;
 }
 
+/** Extracts valid reading preferences from an untrusted object (such as an imported file). */
+export function parseReadingPrefs(data: Record<string, unknown>): Partial<ReadingPrefs> {
+  const keys = Object.keys(readingOptions) as ReadingKey[];
+  const entries = keys.flatMap((key) => {
+    const option = readingOption(key, data[key]);
+    return option !== undefined ? [[key, option.value] as const] : [];
+  });
+  return Object.fromEntries(entries) as Partial<ReadingPrefs>;
+}
+
 export function loadReadingPrefs(): ReadingPrefs {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (!parsed || typeof parsed !== "object") return defaultReadingPrefs;
-    const data = parsed as Record<string, unknown>;
-    const keys = Object.keys(readingOptions) as ReadingKey[];
-    return Object.fromEntries(
-      keys.map((key) => [key, readingOption(key, data[key])?.value ?? defaultReadingPrefs[key]]),
-    ) as ReadingPrefs;
+    return { ...defaultReadingPrefs, ...parseReadingPrefs(parsed as Record<string, unknown>) };
   } catch {
     return defaultReadingPrefs;
   }

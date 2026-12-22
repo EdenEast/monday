@@ -1,8 +1,9 @@
-import { Plus, X } from "lucide-react";
+import { Download, Plus, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
 import type { HeardPreview, WordKind, WordRule } from "./bindings";
 import { Confirm } from "./Confirm";
+import { SettingsImportDialog, formatImportSummary, useSettingsTransfer } from "./SettingsTransfer";
 
 /** The rule being edited: a new one of a kind, or a stored one. */
 type Editing = { kind: WordKind; rule: WordRule | null; heard?: string };
@@ -11,10 +12,11 @@ type Editing = { kind: WordKind; rule: WordRule | null; heard?: string };
  * Settings → Words: fixes for words the model gets wrong, used in meetings
  * and dictation, and below them snippets, used in dictation only.
  */
-export function WordsPage() {
+export function WordsPage({ desktop = true }: { desktop?: boolean } = {}) {
   const [rules, setRules] = useState<WordRule[]>();
   const [editing, setEditing] = useState<Editing>();
   const [problem, setProblem] = useState<string>();
+  const { busy, status, setStatus, problem: transferProblem, preview, setPreview, runExport, runPickImport } = useSettingsTransfer("words");
   const reload = () => api.wordRules().then(setRules, (error) => setProblem(String(error)));
   useEffect(() => { void reload(); }, []);
 
@@ -25,15 +27,45 @@ export function WordsPage() {
     <RuleList kind={kind} rules={list(kind)} editing={editing} edit={setEditing} remove={remove} done={done} />
   );
 
+  const errorText = transferProblem ?? problem;
+
   return (
     <>
       <div className="dbody-head">
-        <div>
+        <div style={{ flex: 1 }}>
           <h3>Words</h3>
           <div className="sub">Custom word replacements and dictation snippets. Matches whole words and ignores capitals.</div>
         </div>
+        {desktop && (
+          <div className="field-ctl">
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => void runPickImport()}>
+              <Upload size={14} aria-hidden="true" /> Import
+            </button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => void runExport({
+              includeSettings: false,
+              includeModes: false,
+              includeWordList: true,
+              appearance: null,
+              reading: null,
+            }, "word list")}>
+              <Download size={14} aria-hidden="true" /> Export
+            </button>
+          </div>
+        )}
       </div>
-      {problem !== undefined && <p className="setting-problem">{problem}</p>}
+      {status !== undefined && <p className="transfer-status" role="status">{status}</p>}
+      {errorText !== undefined && <p className="setting-problem" role="alert">{errorText}</p>}
+
+      <SettingsImportDialog
+        preview={preview}
+        scope="words"
+        onClose={() => setPreview(null)}
+        onImported={(result) => {
+          setStatus(formatImportSummary(result));
+          if (result.warnings.length > 0) setProblem(result.warnings.join(" "));
+          void reload();
+        }}
+      />
 
       <div className="words-head">
         <div>
