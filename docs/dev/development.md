@@ -220,7 +220,7 @@ Each file has a build provenance attestation, so anyone can check that it came f
 gh attestation verify Monday_0.2.0_x64-setup.exe --repo EdenEast/monday
 ```
 
-A pull request that changes the workflow builds both files without releasing them. So does running it by hand from the Actions tab. The files are then workflow artifacts.
+Running the workflow by hand from the Actions tab builds both files as workflow artifacts without creating a release.
 
 ## Screenshots
 
