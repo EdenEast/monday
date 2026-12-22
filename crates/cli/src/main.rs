@@ -123,8 +123,9 @@ Commands:
                           loopback device while recording
   help                    Show this message
 
-The data folder defaults to %LOCALAPPDATA%\\Monday; MONDAY_DATA_DIR or
---data-dir overrides it. MONDAY_LOG sets the log level (default warn).";
+The data folder defaults to ~/.local/share/monday on Linux and
+%LOCALAPPDATA%\\Monday on Windows. MONDAY_DATA_DIR or --data-dir overrides it.
+MONDAY_LOG sets the log level (default warn).";
 
 type Result<T = ()> = std::result::Result<T, monday_core::BoxError>;
 
@@ -134,10 +135,13 @@ fn main() -> ExitCode {
     let root = take_value(&mut args, "--data-dir")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("MONDAY_DATA_DIR").map(PathBuf::from))
-        .or_else(DataDir::default_root);
-    let Some(root) = root else {
-        eprintln!("error: no data folder; pass --data-dir");
-        return ExitCode::FAILURE;
+        .map_or_else(DataDir::default_root, Ok);
+    let root = match root {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}; use --data-dir to choose a folder");
+            return ExitCode::FAILURE;
+        }
     };
     let data_dir = DataDir::new(root);
     if let Err(error) = models::move_old_folders(&data_dir.models()) {

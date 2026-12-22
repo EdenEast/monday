@@ -880,6 +880,7 @@ dependencies = [
  "ogg",
  "opus",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

@@ -57,6 +57,8 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Syst
 # (sink), like WASAPI loopback. cpal falls back to ALSA, which cannot.
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "=0.18.2", features = ["pipewire"] }
+# Atomically rename the old data folder without replacing an existing one.
+rustix = { version = "=1.1.6", features = ["fs"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
