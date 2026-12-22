@@ -155,7 +155,8 @@ try {
   await shot(page, "theme");
   await page.keyboard.press("Escape");
   await browse.waitFor();
-  assert.ok(await browse.getByRole("button", { name: /^Nord / }).evaluate((el) => el === document.activeElement), "Focus returns to the card");
+  // Back in the list, focus returns to the card on the next frame.
+  await browse.getByRole("button", { name: /^Nord / }).and(page.locator(":focus")).waitFor({ timeout: 2000 });
   await page.keyboard.press("Escape");
   await browse.waitFor({ state: "detached" });
   assert.equal(await theme.inputValue(), "Nord");

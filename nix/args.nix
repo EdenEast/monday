@@ -1,0 +1,53 @@
+# The arguments every `perSystem` module gets beyond flake-parts' own:
+#   - `pkgs`, with rust-overlay.
+#   - `rustToolchain`: the toolchain `rust-toolchain.toml` pins. The shells
+#     and the packages build with this one, so they agree.
+#   - `rustPlatform`: nixpkgs' Rust builders, on that toolchain.
+#   - `deps`: what both the packages and the dev shell build Monday with,
+#     listed once so they cannot drift apart.
+#
+# See https://flake.parts/module-arguments#pkgs on replacing `pkgs`.
+{inputs, ...}: {
+  perSystem = {
+    lib,
+    pkgs,
+    system,
+    ...
+  }: let
+    rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
+  in {
+    _module.args = {
+      pkgs = import inputs.nixpkgs {
+        inherit system;
+        overlays = [inputs.rust-overlay.overlays.default];
+      };
+      inherit rustToolchain;
+      rustPlatform = pkgs.makeRustPlatform {
+        cargo = rustToolchain;
+        rustc = rustToolchain;
+      };
+
+      deps = with pkgs; {
+        tools = [
+          pkg-config
+          # libopus, llama.cpp and transcribe.cpp build with CMake.
+          cmake
+          # PipeWire's bindings.
+          rustPlatform.bindgenHook
+        ];
+        # What `monday-core`, and so the CLI, links: cpal's PipeWire and ALSA
+        # hosts, and OpenSSL for TLS.
+        core = [pipewire alsa-lib openssl];
+        # Tauri's window, dialogs, tray and Wayland overlay.
+        app = [webkitgtk_4_1 gtk3 gtk-layer-shell libsoup_3 libayatana-appindicator];
+        env = {
+          # The ONNX Runtime `ort` links, instead of its download.
+          ORT_LIB_PATH = "${callPackage ./packages/_onnxruntime.nix {}}/lib";
+          # Read at compile time by `paste.rs`, so KDE app detection works
+          # wherever the program is started from.
+          MONDAY_KDOTOOL = lib.getExe kdotool;
+        };
+      };
+    };
+  };
+}

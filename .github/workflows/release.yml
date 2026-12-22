@@ -100,7 +100,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The libraries flake.nix provides that the runner lacks.
+      # Ubuntu's libraries, not the Nix shell's: the AppImage bundles the
+      # libraries it links, and they must suit a common distribution.
       - name: Install system libraries
         run: |
           sudo apt-get update -o Acquire::Languages=none

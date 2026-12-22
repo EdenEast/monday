@@ -38,6 +38,7 @@ jobs:
       app: ${{ steps.filter.outputs.app }}
       page: ${{ steps.filter.outputs.page }}
       obsidian: ${{ steps.filter.outputs.obsidian }}
+      nix: ${{ steps.filter.outputs.nix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,12 +50,18 @@ jobs:
           filters: |
             ci: &ci
               - .github/workflows/ci.yml
+            # The core and app jobs build in the Nix shell.
+            nix: &nix
+              - *ci
+              - flake.nix
+              - flake.lock
+              - nix/**
             rust:
               - *ci
               - '**/*.rs'
               - rust-toolchain.toml
             core:
-              - *ci
+              - *nix
               - crates/core/**
               - crates/cli/**
               - Cargo.toml
@@ -62,7 +69,7 @@ jobs:
               - rust-toolchain.toml
               - .cargo/**
             app:
-              - *ci
+              - *nix
               - crates/core/**
               - crates/monday/src-tauri/**
               - crates/monday/src/bindings.ts
@@ -92,6 +99,7 @@ jobs:
         with:
           persist-credentials: false
       # Installs the toolchain rust-toolchain.toml pins, without the docs.
+      # rustfmt needs no libraries, so this skips the Nix shell's setup.
       - run: rustup toolchain install --profile minimal
       - run: cargo fmt --all --check
       # The app is its own workspace (crates/monday/README.md).
@@ -107,14 +115,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The libraries flake.nix provides that the runner lacks. CMake, OpenSSL
-      # and clang (with the libclang bindgen loads) are on it already.
-      - name: Install system libraries
-        run: |
-          sudo apt-get update -o Acquire::Languages=none
-          sudo apt-get install -y --no-install-recommends \
-            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
-      - run: rustup toolchain install --profile minimal
+      # The dev shell (nix/shells.nix), exported to every later step: the
+      # Rust toolchain rust-toolchain.toml pins, the system libraries, and
+      # the ONNX Runtime the flake pins. CI builds where developers do.
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Pull requests reuse main's cache without filling the 10 GB limit.
@@ -138,15 +143,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As for `core`, plus Tauri's libraries from flake.nix. WebKitGTK's
-      # brings GTK 3 and libsoup 3 with it.
-      - name: Install system libraries
-        run: |
-          sudo apt-get update -o Acquire::Languages=none
-          sudo apt-get install -y --no-install-recommends \
-            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev \
-            libwebkit2gtk-4.1-dev libgtk-layer-shell-dev libayatana-appindicator3-dev
-      - run: rustup toolchain install --profile minimal
+      # The dev shell (nix/shells.nix), exported to every later step: the
+      # Rust toolchain rust-toolchain.toml pins, the system libraries, and
+      # the ONNX Runtime the flake pins. CI builds where developers do.
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/monday/src-tauri -> ../../../target
@@ -241,9 +242,26 @@ jobs:
           node-version: 22
       - run: node --test crates/core/src/obsidian/note.test.mjs
 
+  nix:
+    name: Nix flake
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # Formatting and lints, and that every system's packages and shells
+      # evaluate. Building the packages takes over half an hour, so that is
+      # left out.
+      - run: nix flake check
+      - run: nix flake check --all-systems --no-build
+
   ci-ok:
     name: CI OK
-    needs: [changes, fmt, core, app, page, obsidian]
+    needs: [changes, fmt, core, app, page, obsidian, nix]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
