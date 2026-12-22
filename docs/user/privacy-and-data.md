@@ -39,9 +39,9 @@ Everything is in one folder:
 - Windows: `%LOCALAPPDATA%\monday`
 - Linux: `~/.local/share/monday`, or `monday` inside `$XDG_DATA_HOME` if you set it.
 
-On Windows, an existing folder may still appear as `Monday`. The app keeps using the data already there.
+Windows usually treats `Monday` and `monday` as the same folder, so no move is needed.
 
-On Linux, Monday renames its old `Monday` folder to `monday` when it starts. If both folders already exist, Monday uses `monday` and leaves the old folder untouched.
+If your system treats them as separate folders, quit Monday and rename the old `Monday` folder to `monday` before opening the updated app. If both folders exist, keep both until you know which data you want to use.
 
 Inside it:
 

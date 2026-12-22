@@ -51,6 +51,7 @@ pub fn acquire_in(dir: &Path) -> io::Result<Option<InstanceLock>> {
 #[cfg(windows)]
 fn state_dir() -> io::Result<PathBuf> {
     monday_core::data_dir::DataDir::default_root()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no per-user data folder"))
 }
 
 #[cfg(not(windows))]

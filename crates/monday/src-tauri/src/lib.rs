@@ -366,7 +366,7 @@ fn start(app: &mut App, test_folder: Option<PathBuf>) -> Result<(), Box<dyn Erro
 /// The per-user folder for meetings, models and settings.
 #[cfg(desktop)]
 fn data_root(_: &App) -> Result<PathBuf, Box<dyn Error>> {
-    Ok(DataDir::default_root()?)
+    Ok(DataDir::default_root().ok_or("no per-user data folder")?)
 }
 
 /// Android has no XDG folders: the app's own private folder holds it all.
