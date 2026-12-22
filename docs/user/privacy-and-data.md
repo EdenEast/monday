@@ -63,7 +63,7 @@ On Android, everything is in the app's private storage.
 On desktop, open **Settings → Storage** to export or import a JSON backup of your settings.
 
 - Choose which parts to include when exporting: **Settings** (preferences, appearance and reading), **Dictation modes**, and **Word list**.
-- Calendar subscription links are never included in exports.
+- Calendar subscription links, local export and calendar file paths, and credentials in an Ollama URL are never included in exports.
 - When importing, pick which parts of the file to apply. For dictation modes and the word list, choose **Merge** to keep your existing items and add new ones, or **Replace** to swap them out.
 - You can also export or import your word list directly in **Settings → Words**, and your dictation modes on the **Dictation** page.
 

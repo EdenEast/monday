@@ -313,7 +313,10 @@ fn import_word_rules_merges_and_replaces() {
     let replaced = store
         .import_word_rules(&[fix(&["parra keet"], "Parakeet")], true)
         .unwrap();
-    assert_eq!((replaced.added, replaced.skipped), (1, 0));
+    assert_eq!(
+        (replaced.added, replaced.skipped, replaced.removed),
+        (1, 0, 4)
+    );
     let rules = store.word_rules().unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].write, "Parakeet");

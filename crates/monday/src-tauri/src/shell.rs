@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -1360,46 +1361,58 @@ impl Shell {
     pub fn change_setting(&self, change: SettingsChange) {
         self.on_main_thread(move |shell| {
             let speed_changed = matches!(change, SettingsChange::PlaybackSpeed(_));
-            let commands = HOTKEYS.with_borrow_mut(|hotkeys| {
-                let (commands, _) = shell.change_before_emit(
-                    |state| {
-                        let before_seq = state.calendar.source_seq;
-                        let shortcuts = hotkeys.as_mut().map(|h| h as &mut dyn Shortcuts);
-                        let commands =
-                            state.apply_settings(change, shortcuts, &shell.settings_path);
-                        let next_calendar = (state.calendar.source_seq != before_seq)
-                            .then(|| state.settings.calendar_source(&state.calendar.links));
-                        ((commands, next_calendar), false)
-                    },
-                    |(_, next_calendar)| {
-                        // Queue the new calendar source before emitting `overview`
-                        // so the frontend's refetch always hits the new source.
-                        if let Some(source) = next_calendar {
-                            shell.use_calendar(source.clone());
-                        }
-                    },
-                );
-                commands
+            let (commands, ()) = shell.apply_settings_on_main_thread(|state, shortcuts, path| {
+                (state.apply_settings(change, shortcuts, path), ())
             });
-            for command in commands {
-                // Files stay the source of audio while replaying.
-                if shell.replaying && matches!(command, Command::UseDevices(_)) {
-                    continue;
-                }
-                #[cfg(mobile)]
-                if let Command::UseDevices(devices) = &command
-                    && shell.read(AppState::is_recording)
-                {
-                    shell.switch_mic(devices.mic.clone(), command);
-                    continue;
-                }
-                shell.send(command);
-            }
-            // A stream keeps its speed, so carry on with a new one.
-            if speed_changed && shell.read(|state| state.playhead.is_some_and(|p| p.playing)) {
-                shell.resume_playback();
-            }
+            shell.dispatch_settings_commands(commands, speed_changed);
         });
+    }
+
+    fn apply_settings_on_main_thread<R>(
+        &self,
+        f: impl FnOnce(&mut AppState, Option<&mut dyn Shortcuts>, &Path) -> (Vec<Command>, R),
+    ) -> (Vec<Command>, R) {
+        HOTKEYS.with_borrow_mut(|hotkeys| {
+            let (commands, out, _) = self.change_before_emit(
+                |state| {
+                    let before_seq = state.calendar.source_seq;
+                    let shortcuts = hotkeys.as_mut().map(|h| h as &mut dyn Shortcuts);
+                    let (commands, out) = f(state, shortcuts, &self.settings_path);
+                    let next_calendar = (state.calendar.source_seq != before_seq)
+                        .then(|| state.settings.calendar_source(&state.calendar.links));
+                    ((commands, out, next_calendar), false)
+                },
+                |(_, _, next_calendar)| {
+                    // Queue the new calendar source before emitting `overview`
+                    // so the frontend's refetch always hits the new source.
+                    if let Some(source) = next_calendar {
+                        self.use_calendar(source.clone());
+                    }
+                },
+            );
+            (commands, out)
+        })
+    }
+
+    fn dispatch_settings_commands(&self, commands: Vec<Command>, speed_changed: bool) {
+        for command in commands {
+            // Files stay the source of audio while replaying.
+            if self.replaying && matches!(command, Command::UseDevices(_)) {
+                continue;
+            }
+            #[cfg(mobile)]
+            if let Command::UseDevices(devices) = &command
+                && self.read(AppState::is_recording)
+            {
+                self.switch_mic(devices.mic.clone(), command);
+                continue;
+            }
+            self.send(command);
+        }
+        // A stream keeps its speed, so carry on with a new one.
+        if speed_changed && self.read(|state| state.playhead.is_some_and(|p| p.playing)) {
+            self.resume_playback();
+        }
     }
 
     /// Stages a parsed settings bundle and returns a token for the window to
@@ -1468,31 +1481,27 @@ impl Shell {
         bundle: SettingsBundle,
         options: &views::SettingsImportOptions,
     ) -> Result<views::SettingsImportResult, String> {
-        let imported_settings = if options.include_settings {
-            bundle.parse_settings()?
-        } else {
-            None
-        };
-        let imported_modes = options
-            .include_modes
-            .then(|| bundle.modes.clone())
-            .flatten();
+        let include_settings = options.include_settings && bundle.settings.is_some();
+        let modes_strategy =
+            (options.include_modes && bundle.modes.is_some()).then_some(options.modes_strategy);
         let imported_words = options
             .include_word_list
             .then(|| bundle.word_list.clone())
             .flatten();
 
-        let settings_imported = imported_settings.is_some();
         let appearance = options
             .include_settings
-            .then_some(bundle.appearance)
+            .then(|| bundle.appearance.clone())
             .flatten();
-        let reading = options.include_settings.then_some(bundle.reading).flatten();
+        let reading = options
+            .include_settings
+            .then(|| bundle.reading.clone())
+            .flatten();
 
-        if !settings_imported
+        if !include_settings
             && appearance.is_none()
             && reading.is_none()
-            && imported_modes.is_none()
+            && modes_strategy.is_none()
             && imported_words.is_none()
         {
             return Err("Choose at least one section to import.".into());
@@ -1514,47 +1523,39 @@ impl Shell {
             None
         };
 
+        let mut warnings = Vec::new();
+        let mut settings_or_modes_applied = false;
+
         // Apply settings and modes first (saves settings.json before mutating
         // memory) so a disk error never replaces the word list or rewrites
         // past transcripts.
-        let modes_outcome = if imported_settings.is_some() || imported_modes.is_some() {
-            self.apply_imported_settings_on_main_thread(
-                imported_settings,
-                imported_modes,
-                options.modes_strategy,
-            )?
+        let modes_outcome = if include_settings || modes_strategy.is_some() {
+            let outcome = self.apply_imported_settings_on_main_thread(
+                bundle,
+                include_settings,
+                modes_strategy,
+            )?;
+            settings_or_modes_applied = true;
+            outcome
         } else {
             ImportedModes::default()
         };
 
         let (word_rules_added, word_rules_skipped, word_rules_replaced) =
             if let Some((new_rules, replace)) = prepared_words {
-                let imported = self.change_meetings(|state| {
-                    let store = state.library.store();
-                    let imported = match store.import_word_rules(&new_rules, replace) {
-                        Ok(imported) => imported,
-                        Err(error) => return (Err(error.to_string()), false),
-                    };
-                    if options.fix_past_meetings
-                        && let Err(error) = store.refix(None)
-                    {
-                        state.problem(format!(
-                            "Word list imported, but past meetings could not be updated: {error}"
-                        ));
-                    }
-                    (Ok(imported), true)
-                })?;
-                (
-                    u32::try_from(imported.added).unwrap_or(u32::MAX),
-                    u32::try_from(imported.skipped).unwrap_or(u32::MAX),
+                self.import_word_rules_section(
+                    &new_rules,
                     replace,
-                )
+                    options.fix_past_meetings,
+                    settings_or_modes_applied,
+                    &mut warnings,
+                )?
             } else {
                 (0, 0, false)
             };
 
         Ok(views::SettingsImportResult {
-            settings_imported: settings_imported || appearance.is_some() || reading.is_some(),
+            settings_imported: include_settings || appearance.is_some() || reading.is_some(),
             appearance,
             reading,
             modes_added: u32::try_from(modes_outcome.added).unwrap_or(u32::MAX),
@@ -1563,81 +1564,89 @@ impl Shell {
             word_rules_added,
             word_rules_skipped,
             word_rules_replaced,
+            warnings,
         })
+    }
+
+    fn import_word_rules_section(
+        &self,
+        new_rules: &[monday_core::word_list::NewRule],
+        replace: bool,
+        fix_past_meetings: bool,
+        settings_or_modes_applied: bool,
+        warnings: &mut Vec<String>,
+    ) -> Result<(u32, u32, bool), String> {
+        let word_result = self.change_meetings(|state| {
+            let store = state.library.store();
+            let imported = match store.import_word_rules(new_rules, replace) {
+                Ok(imported) => imported,
+                Err(error) => return (Err(error.to_string()), false),
+            };
+            // Always refix when Replace removed existing rules (matching
+            // `remove_word_rule`), or when the user asked to fix past meetings.
+            let mut refix_warning = None;
+            if (fix_past_meetings || imported.removed > 0)
+                && let Err(error) = store.refix(None)
+            {
+                let message =
+                    format!("Word list imported, but past meetings could not be updated: {error}");
+                state.problem(message.clone());
+                refix_warning = Some(message);
+            }
+            (Ok((imported, refix_warning)), true)
+        });
+        match word_result {
+            Ok((imported, refix_warning)) => {
+                if let Some(warning) = refix_warning {
+                    warnings.push(warning);
+                }
+                Ok((
+                    u32::try_from(imported.added).unwrap_or(u32::MAX),
+                    u32::try_from(imported.skipped).unwrap_or(u32::MAX),
+                    replace,
+                ))
+            }
+            Err(error) if settings_or_modes_applied => {
+                warnings.push(format!(
+                    "Settings were imported, but the word list could not be saved: {error}"
+                ));
+                Ok((0, 0, false))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn apply_imported_settings_on_main_thread(
         &self,
-        imported_settings: Option<Settings>,
-        imported_modes: Option<Modes>,
-        modes_strategy: ImportStrategy,
+        bundle: SettingsBundle,
+        include_settings: bool,
+        modes_strategy: Option<ImportStrategy>,
     ) -> Result<ImportedModes, String> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancelled_on_main = Arc::clone(&cancelled);
         self.on_main_thread(move |shell| {
-            if cancelled_on_main.load(Ordering::Acquire) {
-                return;
-            }
             let speed_before = shell.read(|state| state.settings.playback_speed);
-            let applied = HOTKEYS.with_borrow_mut(|hotkeys| {
-                let (result, _) = shell.change_before_emit(
-                    |state| {
-                        let before_seq = state.calendar.source_seq;
-                        let shortcuts = hotkeys.as_mut().map(|h| h as &mut dyn Shortcuts);
-                        let applied = state.apply_imported_settings(
-                            imported_settings,
-                            imported_modes.as_ref().map(|m| (m, modes_strategy)),
-                            shortcuts,
-                            &shell.settings_path,
-                        );
-                        let next_calendar = (applied.is_ok()
-                            && state.calendar.source_seq != before_seq)
-                            .then(|| state.settings.calendar_source(&state.calendar.links));
-                        ((applied, next_calendar), false)
-                    },
-                    |(_, next_calendar)| {
-                        if let Some(source) = next_calendar {
-                            shell.use_calendar(source.clone());
-                        }
-                    },
-                );
-                result
-            });
-            match applied {
-                Ok((commands, outcome)) => {
-                    for command in commands {
-                        if shell.replaying && matches!(command, Command::UseDevices(_)) {
-                            continue;
-                        }
-                        #[cfg(mobile)]
-                        if let Command::UseDevices(devices) = &command
-                            && shell.read(AppState::is_recording)
-                        {
-                            shell.switch_mic(devices.mic.clone(), command);
-                            continue;
-                        }
-                        shell.send(command);
+            let (commands, outcome) =
+                shell.apply_settings_on_main_thread(|state, shortcuts, path| {
+                    match state.apply_imported_settings(
+                        &bundle,
+                        include_settings,
+                        modes_strategy,
+                        shortcuts,
+                        path,
+                    ) {
+                        Ok((commands, outcome)) => (commands, Ok(outcome)),
+                        Err(error) => (Vec::new(), Err(error)),
                     }
-                    let speed_after = shell.read(|state| state.settings.playback_speed);
-                    if speed_after != speed_before
-                        && shell.read(|state| state.playhead.is_some_and(|p| p.playing))
-                    {
-                        shell.resume_playback();
-                    }
-                    let _ = tx.send(Ok(outcome));
-                }
-                Err(error) => {
-                    let _ = tx.send(Err(error));
-                }
+                });
+            if outcome.is_ok() {
+                let speed_changed =
+                    shell.read(|state| state.settings.playback_speed) != speed_before;
+                shell.dispatch_settings_commands(commands, speed_changed);
             }
+            let _ = tx.send(outcome);
         });
-        if let Ok(result) = rx.recv_timeout(Duration::from_secs(10)) {
-            result
-        } else {
-            cancelled.store(true, Ordering::Release);
-            Err("Timed out applying imported settings.".to_owned())
-        }
+        rx.recv()
+            .map_err(|_| "The main thread is no longer available.".to_owned())?
     }
 
     /// Moves a recording to another mic on Android: the new mic's

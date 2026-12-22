@@ -1995,8 +1995,6 @@ pub struct SettingsExportOptions {
     pub appearance: Option<serde_json::Map<String, serde_json::Value>>,
     #[cfg_attr(test, ts(type = "Record<string, unknown> | null"))]
     pub reading: Option<serde_json::Map<String, serde_json::Value>>,
-    /// Suggested file name without extension (e.g. `"monday-settings"`).
-    pub file_name: Option<String>,
 }
 
 /// Summary of a chosen settings export file before the user confirms import.
@@ -2012,6 +2010,7 @@ pub struct SettingsImportPreview {
     pub has_appearance: bool,
     pub has_reading: bool,
     pub modes_count: Option<u32>,
+    pub custom_modes_count: Option<u32>,
     pub word_rules_count: Option<u32>,
 }
 
@@ -2052,6 +2051,9 @@ pub struct SettingsImportResult {
     pub word_rules_added: u32,
     pub word_rules_skipped: u32,
     pub word_rules_replaced: bool,
+    /// Non-fatal warnings from partial failures (e.g. refix or word-list error
+    /// after settings already applied).
+    pub warnings: Vec<String>,
 }
 
 pub fn ms(duration: Duration) -> u64 {

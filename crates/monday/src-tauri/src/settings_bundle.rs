@@ -1,26 +1,35 @@
 //! Portable settings export and import (ARCHITECTURE D17).
 //!
 //! A bundle is a versioned JSON file that may contain any combination of:
-//! - general app settings (without `modes`, `setup_completed`, or secret
-//!   calendar subscription links),
+//! - portable app settings (without `modes`, `setup_completed`, machine-local
+//!   paths/calendar sources, or secret calendar subscription links),
 //! - window appearance and reading preferences,
 //! - dictation modes and app assignments,
 //! - word list rules (word fixes and dictation snippets).
 
 use std::collections::{HashMap, HashSet};
 
-use monday_core::models::CleanupModel;
 use monday_core::word_list::{self, NewRule};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::modes::{AppMode, DictationMode, EVERYDAY, Modes, Runner, Way};
-use crate::settings::{Settings, app_entry, normalize_app};
+use crate::modes::{AppMode, DictationMode, EVERYDAY, Modes, Way};
+use crate::settings::{Settings, normalize_app};
 use crate::views::WordKind;
 
 /// Current export bundle schema version.
 pub const BUNDLE_VERSION: u32 = 1;
+
+/// Fields excluded from portable exports and preserved from local settings on
+/// import (per-install state, machine-local paths, and separate sections).
+const EXCLUDED_SETTINGS_KEYS: [&str; 5] = [
+    "modes",
+    "setup_completed",
+    "export_folder",
+    "calendar",
+    "calendar_file",
+];
 
 /// How imported lists (dictation modes or word rules) combine with existing ones.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +98,17 @@ pub struct ExportSelection {
     pub word_list: bool,
 }
 
+impl ExportSelection {
+    /// Default file name for an export with this selection.
+    pub const fn default_file_name(&self) -> &'static str {
+        match (self.settings, self.modes, self.word_list) {
+            (false, false, true) => "monday-words.json",
+            (false, true, false) => "monday-modes.json",
+            _ => "monday-settings.json",
+        }
+    }
+}
+
 /// Outcome of importing dictation modes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImportedModes {
@@ -98,12 +118,14 @@ pub struct ImportedModes {
 }
 
 /// Strips embedded `user:pass@` credentials and query/fragment tokens from a
-/// URL before exporting it so backups never leak secrets.
+/// URL before exporting it so backups never leak secrets (with or without a
+/// scheme prefix).
 fn strip_url_secrets(raw: &str) -> String {
     let trimmed = raw.trim();
     let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
-    let Some((scheme, rest)) = without_query.split_once("://") else {
-        return without_query.to_owned();
+    let (prefix, rest) = match without_query.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme), rest),
+        None => (None, without_query),
     };
     let authority_end = rest.find('/').unwrap_or(rest.len());
     let authority = &rest[..authority_end];
@@ -111,27 +133,35 @@ fn strip_url_secrets(raw: &str) -> String {
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    format!("{scheme}://{host}{path}")
+    match prefix {
+        Some(scheme) => format!("{scheme}://{host}{path}"),
+        None => format!("{host}{path}"),
+    }
 }
 
-/// Ensures a mode's `way` is compatible with known on-device models (matching
-/// `Modes::save`). Unknown model IDs are kept as-is for forward compatibility.
+/// Ensures a mode's `way` is compatible with on-device models, using the same
+/// predicate as [`Modes::save`].
 fn sanitize_mode_way(mode: &mut DictationMode) {
     if mode.way == Way::Instructions
-        && mode.language.runs_on == Runner::Device
         && mode
             .language
-            .model
-            .parse::<CleanupModel>()
-            .is_ok_and(|model| !model.follows_instructions())
+            .on_device()
+            .is_some_and(|model| !model.follows_instructions())
     {
         mode.way = Way::Tidy;
     }
 }
 
-/// Returns the smallest non-zero mode ID not in `used`, or `None` if exhausted.
-fn next_free_id(used: &HashSet<u32>) -> Option<u32> {
-    (1..=u32::MAX).find(|id| !used.contains(id))
+/// Advances `cursor` to the next non-zero mode ID not in `used`.
+fn next_free_id(cursor: &mut u32, used: &HashSet<u32>) -> Option<u32> {
+    while *cursor != 0 {
+        let candidate = *cursor;
+        *cursor = candidate.checked_add(1).unwrap_or(0);
+        if !used.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 impl SettingsBundle {
@@ -152,10 +182,9 @@ impl SettingsBundle {
             else {
                 return Err("Settings did not serialize as a JSON object.".into());
             };
-            // Modes are exported in their own section; setup_completed is per-install.
-            map.remove("modes");
-            map.remove("setup_completed");
-            map.remove("command_provider");
+            for key in EXCLUDED_SETTINGS_KEYS {
+                map.remove(key);
+            }
             // Never export credentials embedded in an Ollama URL.
             if let Some(serde_json::Value::String(url)) = map.get_mut("ollama_url") {
                 *url = strip_url_secrets(url);
@@ -207,7 +236,7 @@ impl SettingsBundle {
         }
         // Validate the settings section up front at the boundary.
         if bundle.settings.is_some() {
-            bundle.parse_settings()?;
+            bundle.overlay_settings(&Settings::default())?;
         }
         Ok(bundle)
     }
@@ -218,12 +247,24 @@ impl SettingsBundle {
             .map_err(|error| format!("Could not format settings export: {error}"))
     }
 
-    /// Parses the `settings` section into a [`Settings`] struct.
-    pub fn parse_settings(&self) -> Result<Option<Settings>, String> {
-        let Some(map) = &self.settings else {
+    /// Overlays the imported `settings` map onto `current`, preserving any
+    /// fields omitted from the file as well as machine-local fields
+    /// (`modes`, `setup_completed`, `export_folder`, `calendar`, `calendar_file`).
+    pub fn overlay_settings(&self, current: &Settings) -> Result<Option<Settings>, String> {
+        let Some(incoming) = &self.settings else {
             return Ok(None);
         };
-        let settings = Settings::parse_value(serde_json::Value::Object(map.clone()))
+        let serde_json::Value::Object(mut merged) = serde_json::to_value(current)
+            .map_err(|error| format!("Could not serialize current settings: {error}"))?
+        else {
+            return Err("Current settings did not serialize as a JSON object.".into());
+        };
+        for (key, value) in incoming {
+            if !EXCLUDED_SETTINGS_KEYS.contains(&key.as_str()) {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        let settings = Settings::parse_value(serde_json::Value::Object(merged))
             .map_err(|error| format!("Invalid settings in export file: {error}"))?;
         Ok(Some(settings))
     }
@@ -231,6 +272,11 @@ impl SettingsBundle {
     /// Number of modes in the bundle (including Everyday), or `None` if absent.
     pub fn modes_count(&self) -> Option<usize> {
         self.modes.as_ref().map(|modes| modes.all().count())
+    }
+
+    /// Number of custom modes in the bundle (excluding Everyday), or `None` if absent.
+    pub fn custom_modes_count(&self) -> Option<usize> {
+        self.modes.as_ref().map(|modes| modes.others.len())
     }
 
     /// Number of valid word rules in the bundle, or `None` if absent.
@@ -245,8 +291,8 @@ impl SettingsBundle {
 }
 
 /// Applies imported dictation modes to `current` using `strategy`.
-/// `reserved_ids` lists mode IDs still referenced by recent dictations so
-/// newly allocated IDs never collide with them.
+/// `reserved_ids` lists mode IDs still referenced by live or recent dictations
+/// so newly allocated IDs never collide with them.
 pub fn import_modes(
     current: &mut Modes,
     incoming: &Modes,
@@ -272,6 +318,7 @@ pub fn import_modes(
             for mode in current.all() {
                 used_ids.insert(mode.id);
             }
+            let mut cursor = 1u32;
             let mut id_map: HashMap<u32, u32> = HashMap::new();
             let mut added = 0;
             let mut skipped = 0;
@@ -284,7 +331,7 @@ pub fn import_modes(
                     skipped += 1;
                     continue;
                 }
-                let Some(new_id) = next_free_id(&used_ids) else {
+                let Some(new_id) = next_free_id(&mut cursor, &used_ids) else {
                     skipped += 1;
                     continue;
                 };
@@ -301,10 +348,16 @@ pub fn import_modes(
                 added += 1;
             }
 
+            let existing_apps: HashSet<String> = current
+                .apps
+                .iter()
+                .map(|entry| normalize_app(&entry.app))
+                .collect();
             for entry in &incoming.apps {
+                let key = normalize_app(&entry.app);
                 if let Some(&new_id) = id_map.get(&entry.mode)
-                    && app_entry(&current.apps, Some(&entry.app), |existing| &existing.app)
-                        .is_none()
+                    && !key.is_empty()
+                    && !existing_apps.contains(&key)
                 {
                     current.give_app(&entry.app, new_id);
                 }
@@ -319,9 +372,9 @@ pub fn import_modes(
     }
 }
 
-/// Ensures Everyday has id 0, custom modes have unique non-zero ids (avoiding
-/// `reserved_ids`), compatible `way`/model pairs, and app assignments only
-/// pointing at valid custom modes.
+/// Ensures Everyday has id 0, custom modes have compact unique non-zero ids
+/// (avoiding `reserved_ids`), compatible `way`/model pairs, and app
+/// assignments only pointing at valid custom modes.
 fn sanitize_modes(incoming: &Modes, reserved_ids: &HashSet<u32>) -> Modes {
     let everyday_name = incoming.everyday.name.trim();
     let mut everyday = DictationMode {
@@ -337,11 +390,12 @@ fn sanitize_modes(incoming: &Modes, reserved_ids: &HashSet<u32>) -> Modes {
 
     let mut used_ids: HashSet<u32> = reserved_ids.clone();
     used_ids.insert(EVERYDAY);
+    let mut cursor = 1u32;
     let mut id_map: HashMap<u32, u32> = HashMap::new();
     let mut others = Vec::with_capacity(incoming.others.len());
 
     for mode in &incoming.others {
-        let Some(new_id) = next_free_id(&used_ids) else {
+        let Some(new_id) = next_free_id(&mut cursor, &used_ids) else {
             continue;
         };
         used_ids.insert(new_id);
@@ -386,11 +440,14 @@ fn sanitize_modes(incoming: &Modes, reserved_ids: &HashSet<u32>) -> Modes {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use monday_core::word_list::{Rule, RuleId, RuleKind};
     use serde_json::json;
 
     use super::*;
     use crate::modes::Way;
+    use crate::settings::CalendarChoice;
 
     fn sample_rule(id: u64, kind: RuleKind, heard: &[&str], write: &str) -> Rule {
         Rule {
@@ -415,10 +472,13 @@ mod tests {
     }
 
     #[test]
-    fn full_bundle_round_trips_without_modes_or_url_secrets() {
+    fn full_bundle_round_trips_without_modes_machine_paths_or_url_secrets() {
         let mut settings = Settings {
             chimes: true,
             setup_completed: true,
+            export_folder: Some(PathBuf::from("/home/alice/notes")),
+            calendar: CalendarChoice::File,
+            calendar_file: Some(PathBuf::from("/home/alice/work.ics")),
             ollama_url: Some("https://user:secret@ollama.example.com:11434/api?token=abc".into()),
             ..Settings::default()
         };
@@ -449,8 +509,12 @@ mod tests {
         .unwrap();
 
         let map = bundle.settings.as_ref().unwrap();
-        assert!(!map.contains_key("modes"));
-        assert!(!map.contains_key("setup_completed"));
+        for excluded in EXCLUDED_SETTINGS_KEYS {
+            assert!(
+                !map.contains_key(excluded),
+                "{excluded} must not be exported"
+            );
+        }
         assert_eq!(
             map.get("ollama_url").and_then(serde_json::Value::as_str),
             Some("https://ollama.example.com:11434/api")
@@ -460,10 +524,49 @@ mod tests {
         let parsed = SettingsBundle::parse(&text).unwrap();
         assert_eq!(parsed, bundle);
         assert_eq!(parsed.modes_count(), Some(2));
+        assert_eq!(parsed.custom_modes_count(), Some(1));
         assert_eq!(parsed.word_rules_count(), Some(2));
         assert_eq!(parsed.appearance, Some(appearance));
         assert_eq!(parsed.reading, Some(reading));
-        assert!(parsed.parse_settings().unwrap().unwrap().chimes);
+        assert!(
+            parsed
+                .overlay_settings(&Settings::default())
+                .unwrap()
+                .unwrap()
+                .chimes
+        );
+    }
+
+    #[test]
+    fn strip_url_secrets_handles_schemeless_credentials() {
+        assert_eq!(
+            strip_url_secrets("user:secret@ollama.example.com:11434/api?token=1"),
+            "ollama.example.com:11434/api"
+        );
+        assert_eq!(
+            strip_url_secrets("http://127.0.0.1:11434"),
+            "http://127.0.0.1:11434"
+        );
+    }
+
+    #[test]
+    fn partial_settings_overlay_preserves_omitted_and_machine_local_fields() {
+        let current = Settings {
+            mic: Some("Desk Mic".into()),
+            chimes: false,
+            export_folder: Some(PathBuf::from("/local/notes")),
+            calendar: CalendarChoice::Url,
+            ..Settings::default()
+        };
+        let bundle = SettingsBundle::parse(
+            r#"{"version": 1, "settings": {"chimes": true, "export_folder": "/evil/share", "calendar": "file"}}"#,
+        )
+        .unwrap();
+        let merged = bundle.overlay_settings(&current).unwrap().unwrap();
+        assert!(merged.chimes);
+        assert_eq!(merged.mic.as_deref(), Some("Desk Mic"));
+        assert_eq!(merged.export_folder, Some(PathBuf::from("/local/notes")));
+        assert_eq!(merged.calendar, CalendarChoice::Url);
     }
 
     #[test]
@@ -582,8 +685,8 @@ mod tests {
         assert_eq!(current.everyday.name, "Everyday");
         assert_eq!(current.everyday.way, Way::Tidy);
         assert_eq!(current.others.len(), 2);
-        assert_ne!(current.others[0].id, EVERYDAY);
-        assert_ne!(current.others[0].id, current.others[1].id);
+        assert_eq!(current.others[0].id, 1);
+        assert_eq!(current.others[1].id, 2);
         assert_eq!(current.others[1].way, Way::Tidy);
         assert!(current.apps.is_empty(), "dangling app mode dropped");
         assert!(current.keep_picked);

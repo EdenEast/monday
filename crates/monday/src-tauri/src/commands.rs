@@ -674,23 +674,9 @@ pub fn export_settings(
             &word_rules,
         )?;
         let json = bundle.to_json()?;
-        let base = options
-            .file_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or("monday-settings");
-        let default_name = if std::path::Path::new(base)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-        {
-            base.to_owned()
-        } else {
-            format!("{base}.json")
-        };
         let mut dialog = file_dialog(&app)
             .set_title("Export settings")
-            .set_file_name(default_name)
+            .set_file_name(selection.default_file_name())
             .add_filter("JSON", &["json"]);
         if let Some(dir) = std::env::home_dir() {
             dialog = dialog.set_directory(dir);
@@ -747,21 +733,29 @@ pub fn pick_settings_import(
             || "settings.json".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let preview = SettingsImportPreview {
-            token: 0,
-            file_name,
-            has_settings: bundle.settings.is_some(),
-            has_appearance: bundle.appearance.is_some(),
-            has_reading: bundle.reading.is_some(),
-            modes_count: bundle
-                .modes_count()
-                .map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
-            word_rules_count: bundle
-                .word_rules_count()
-                .map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
-        };
+        let has_settings = bundle.settings.is_some();
+        let has_appearance = bundle.appearance.is_some();
+        let has_reading = bundle.reading.is_some();
+        let modes_count = bundle
+            .modes_count()
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        let custom_modes_count = bundle
+            .custom_modes_count()
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        let word_rules_count = bundle
+            .word_rules_count()
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
         let token = shell.stage_settings_import(bundle);
-        Ok(Some(SettingsImportPreview { token, ..preview }))
+        Ok(Some(SettingsImportPreview {
+            token,
+            file_name,
+            has_settings,
+            has_appearance,
+            has_reading,
+            modes_count,
+            custom_modes_count,
+            word_rules_count,
+        }))
     }
 }
 

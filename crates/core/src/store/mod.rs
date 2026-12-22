@@ -193,6 +193,7 @@ pub struct Processed {
 pub struct ImportedWordRules {
     pub added: usize,
     pub skipped: usize,
+    pub removed: usize,
 }
 
 /// Where some phrases appear in stored lines, as the model wrote them.
@@ -1000,9 +1001,11 @@ impl Store {
         }
 
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        if replace {
-            tx.execute("DELETE FROM word_rules", [])?;
-        }
+        let removed = if replace {
+            tx.execute("DELETE FROM word_rules", [])?
+        } else {
+            0
+        };
         let mut taken: HashSet<String> = if replace {
             HashSet::new()
         } else {
@@ -1045,7 +1048,11 @@ impl Store {
             added += 1;
         }
         tx.commit()?;
-        Ok(ImportedWordRules { added, skipped })
+        Ok(ImportedWordRules {
+            added,
+            skipped,
+            removed,
+        })
     }
 
     /// Applies the current word list again to stored lines, of one meeting

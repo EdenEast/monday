@@ -47,7 +47,6 @@ export function WordsPage({ desktop = true }: { desktop?: boolean } = {}) {
               includeWordList: true,
               appearance: null,
               reading: null,
-              fileName: "monday-words",
             }, "word list")}>
               <Download size={14} aria-hidden="true" /> Export
             </button>
@@ -63,6 +62,7 @@ export function WordsPage({ desktop = true }: { desktop?: boolean } = {}) {
         onClose={() => setPreview(null)}
         onImported={(result) => {
           setStatus(formatImportSummary(result));
+          if (result.warnings.length > 0) setProblem(result.warnings.join(" "));
           void reload();
         }}
       />

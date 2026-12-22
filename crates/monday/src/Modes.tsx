@@ -150,7 +150,7 @@ function ModeList({ overview, add, edit }: { overview: Overview; add: () => void
   const { settings, models } = overview;
   const { modes, keepPicked } = settings.dictation;
   const { list: known } = useHarnesses(false);
-  const { busy, status, setStatus, problem, preview, setPreview, runExport, runPickImport } = useSettingsTransfer("modes");
+  const { busy, status, setStatus, problem, setProblem, preview, setPreview, runExport, runPickImport } = useSettingsTransfer("modes");
   const keys = keyLabel(settings.changeMode.keys);
   const modelsOf = ({ mode }: ModeInfo) => [
     models.speech.find(({ id }) => id === (mode.voice ?? models.inUse))?.name ?? mode.voice,
@@ -171,7 +171,6 @@ function ModeList({ overview, add, edit }: { overview: Overview; add: () => void
             includeWordList: false,
             appearance: null,
             reading: null,
-            fileName: "monday-modes",
           }, "modes")}>
             <Download size={14} aria-hidden="true" /> Export
           </button>
@@ -184,7 +183,10 @@ function ModeList({ overview, add, edit }: { overview: Overview; add: () => void
         preview={preview}
         scope="modes"
         onClose={() => setPreview(null)}
-        onImported={(result) => setStatus(formatImportSummary(result))}
+        onImported={(result) => {
+          setStatus(formatImportSummary(result));
+          if (result.warnings.length > 0) setProblem(result.warnings.join(" "));
+        }}
       />
       <ul className="mode-list">
         {modes.map((info) => (

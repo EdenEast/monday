@@ -843,11 +843,7 @@ releaseWindowMemory: boolean, };
 /**
  * Options for exporting settings, modes, and/or word list to a JSON file.
  */
-export type SettingsExportOptions = { includeSettings: boolean, includeModes: boolean, includeWordList: boolean, appearance: Record<string, unknown> | null, reading: Record<string, unknown> | null, 
-/**
- * Suggested file name without extension (e.g. `"monday-settings"`).
- */
-fileName: string | null, };
+export type SettingsExportOptions = { includeSettings: boolean, includeModes: boolean, includeWordList: boolean, appearance: Record<string, unknown> | null, reading: Record<string, unknown> | null, };
 
 /**
  * What sections to apply from a staged settings import file.
@@ -857,12 +853,17 @@ export type SettingsImportOptions = { token: number, includeSettings: boolean, i
 /**
  * Summary of a chosen settings export file before the user confirms import.
  */
-export type SettingsImportPreview = { token: number, fileName: string, hasSettings: boolean, hasAppearance: boolean, hasReading: boolean, modesCount: number | null, wordRulesCount: number | null, };
+export type SettingsImportPreview = { token: number, fileName: string, hasSettings: boolean, hasAppearance: boolean, hasReading: boolean, modesCount: number | null, customModesCount: number | null, wordRulesCount: number | null, };
 
 /**
  * Outcome of applying a staged settings import.
  */
-export type SettingsImportResult = { settingsImported: boolean, appearance: Record<string, unknown> | null, reading: Record<string, unknown> | null, modesAdded: number, modesSkipped: number, modesReplaced: boolean, wordRulesAdded: number, wordRulesSkipped: number, wordRulesReplaced: boolean, };
+export type SettingsImportResult = { settingsImported: boolean, appearance: Record<string, unknown> | null, reading: Record<string, unknown> | null, modesAdded: number, modesSkipped: number, modesReplaced: boolean, wordRulesAdded: number, wordRulesSkipped: number, wordRulesReplaced: boolean, 
+/**
+ * Non-fatal warnings from partial failures (e.g. refix or word-list error
+ * after settings already applied).
+ */
+warnings: Array<string>, };
 
 export type ShortcutName = "record" | "pause" | "mark" | "dictate" | "pasteLast" | "command" | "changeMode";
 

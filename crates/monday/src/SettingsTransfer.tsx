@@ -1,6 +1,6 @@
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Download, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { ImportStrategy, SettingsExportOptions, SettingsImportPreview, SettingsImportResult } from "./bindings";
 import { parseReadingPrefs, type ReadingPrefs } from "./reading";
@@ -44,12 +44,29 @@ export function applyImportedWindowPrefs(
   }
 }
 
-/** Shared export/import state and handlers with a busy guard against overlapping dialogs. */
+/** Shared export/import state and handlers with a busy guard and unmount cleanup. */
 export function useSettingsTransfer(scope: ImportScope) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [preview, setPreview] = useState<SettingsImportPreview | null>(null);
+  const mounted = useRef(true);
+  const activeToken = useRef<number | null>(null);
+
+  useEffect(() => {
+    activeToken.current = preview?.token ?? null;
+  }, [preview]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (activeToken.current !== null) {
+        void api.cancelSettingsImport(activeToken.current);
+        activeToken.current = null;
+      }
+    };
+  }, []);
 
   async function runExport(options: SettingsExportOptions, label: string) {
     if (busy) return;
@@ -58,11 +75,11 @@ export function useSettingsTransfer(scope: ImportScope) {
     setStatus(undefined);
     try {
       const fileName = await api.exportSettings(options);
-      if (fileName !== null) setStatus(`Exported ${label} to ${fileName}.`);
+      if (mounted.current && fileName !== null) setStatus(`Exported ${label} to ${fileName}.`);
     } catch (error) {
-      setProblem(String(error));
+      if (mounted.current) setProblem(String(error));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -74,6 +91,10 @@ export function useSettingsTransfer(scope: ImportScope) {
     try {
       const picked = await api.pickSettingsImport();
       if (picked === null) return;
+      if (!mounted.current) {
+        void api.cancelSettingsImport(picked.token);
+        return;
+      }
       if (scope === "words" && picked.wordRulesCount === null) {
         void api.cancelSettingsImport(picked.token);
         setProblem("This file does not contain a word list.");
@@ -86,13 +107,21 @@ export function useSettingsTransfer(scope: ImportScope) {
       }
       setPreview(picked);
     } catch (error) {
-      setProblem(String(error));
+      if (mounted.current) setProblem(String(error));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
   return { busy, status, setStatus, problem, setProblem, preview, setPreview, runExport, runPickImport };
+}
+
+function exportLabel(settings: boolean, modes: boolean, wordList: boolean): string {
+  const parts: string[] = [];
+  if (settings) parts.push("settings");
+  if (modes) parts.push("modes");
+  if (wordList) parts.push("word list");
+  return parts.join(", ") || "settings";
 }
 
 /** Export and import section in Settings → Storage. */
@@ -105,7 +134,7 @@ export function SettingsTransferSection({ appearance, updateAppearance, reading,
   const [exportSettings, setExportSettings] = useState(true);
   const [exportModes, setExportModes] = useState(true);
   const [exportWordList, setExportWordList] = useState(true);
-  const { busy, status, setStatus, problem, preview, setPreview, runExport, runPickImport } = useSettingsTransfer("all");
+  const { busy, status, setStatus, problem, setProblem, preview, setPreview, runExport, runPickImport } = useSettingsTransfer("all");
 
   const canExport = exportSettings || exportModes || exportWordList;
 
@@ -116,7 +145,7 @@ export function SettingsTransferSection({ appearance, updateAppearance, reading,
       <div className="field transfer-field">
         <div>
           <strong>Export settings</strong>
-          <small>Saves a portable JSON file. Calendar subscription links are never included.</small>
+          <small>Saves a portable JSON file. Calendar links, local export paths, and URL credentials are never included.</small>
           <div className="transfer-checks">
             <label className="transfer-check">
               <input type="checkbox" checked={exportSettings}
@@ -141,8 +170,7 @@ export function SettingsTransferSection({ appearance, updateAppearance, reading,
           includeWordList: exportWordList,
           appearance: exportSettings ? { ...appearance } : null,
           reading: exportSettings ? { ...reading } : null,
-          fileName: "monday-settings",
-        }, "settings")}>
+        }, exportLabel(exportSettings, exportModes, exportWordList))}>
           <Download size={14} aria-hidden="true" /> Export…
         </button>
       </div>
@@ -167,6 +195,7 @@ export function SettingsTransferSection({ appearance, updateAppearance, reading,
         onImported={(result) => {
           applyImportedWindowPrefs(result, updateAppearance, updateReading);
           setStatus(formatImportSummary(result));
+          if (result.warnings.length > 0) setProblem(result.warnings.join(" "));
         }}
       />
     </>
@@ -180,40 +209,53 @@ export function SettingsImportDialog({ preview, scope, onClose, onImported }: {
   onClose: () => void;
   onImported: (result: SettingsImportResult) => void;
 }) {
-  const showSettings = scope === "all" && preview !== null && (preview.hasSettings || preview.hasAppearance || preview.hasReading);
-  const showModes = (scope === "all" || scope === "modes") && preview !== null && preview.modesCount !== null;
-  const showWords = (scope === "all" || scope === "words") && preview !== null && preview.wordRulesCount !== null;
+  return (
+    <Dialog open={preview !== null} onOpenChange={(open) => {
+      if (!open && preview !== null) {
+        void api.cancelSettingsImport(preview.token);
+        onClose();
+      }
+    }}>
+      <DialogBackdrop className="backdrop" />
+      {preview !== null && (
+        <SettingsImportDialogBody
+          key={preview.token}
+          preview={preview}
+          scope={scope}
+          onClose={onClose}
+          onImported={onImported}
+        />
+      )}
+    </Dialog>
+  );
+}
 
-  const [includeSettings, setIncludeSettings] = useState(false);
-  const [includeModes, setIncludeModes] = useState(false);
-  const [includeWordList, setIncludeWordList] = useState(false);
+function SettingsImportDialogBody({ preview, scope, onClose, onImported }: {
+  preview: SettingsImportPreview;
+  scope: ImportScope;
+  onClose: () => void;
+  onImported: (result: SettingsImportResult) => void;
+}) {
+  const showSettings = scope === "all" && (preview.hasSettings || preview.hasAppearance || preview.hasReading);
+  const showModes = (scope === "all" || scope === "modes") && preview.modesCount !== null;
+  const showWords = (scope === "all" || scope === "words") && preview.wordRulesCount !== null;
+
+  const [includeSettings, setIncludeSettings] = useState(showSettings);
+  const [includeModes, setIncludeModes] = useState(showModes);
+  const [includeWordList, setIncludeWordList] = useState(showWords);
   const [modesStrategy, setModesStrategy] = useState<ImportStrategy>("merge");
   const [wordListStrategy, setWordListStrategy] = useState<ImportStrategy>("merge");
   const [fixPastMeetings, setFixPastMeetings] = useState(false);
   const [applying, setApplying] = useState(false);
   const [problem, setProblem] = useState<string>();
 
-  useEffect(() => {
-    if (preview === null) return;
-    const settingsAvailable = scope === "all" && (preview.hasSettings || preview.hasAppearance || preview.hasReading);
-    const modesAvailable = (scope === "all" || scope === "modes") && preview.modesCount !== null;
-    const wordsAvailable = (scope === "all" || scope === "words") && preview.wordRulesCount !== null;
-    setIncludeSettings(settingsAvailable);
-    setIncludeModes(modesAvailable);
-    setIncludeWordList(wordsAvailable);
-    setModesStrategy("merge");
-    setWordListStrategy("merge");
-    setFixPastMeetings(false);
-    setProblem(undefined);
-  }, [preview, scope]);
-
   function cancel() {
-    if (preview !== null) void api.cancelSettingsImport(preview.token);
+    if (applying) return;
+    void api.cancelSettingsImport(preview.token);
     onClose();
   }
 
   async function apply() {
-    if (preview === null) return;
     setApplying(true);
     setProblem(undefined);
     try {
@@ -224,7 +266,7 @@ export function SettingsImportDialog({ preview, scope, onClose, onImported }: {
         includeWordList,
         modesStrategy,
         wordListStrategy,
-        fixPastMeetings: includeWordList && fixPastMeetings,
+        fixPastMeetings: includeWordList && (wordListStrategy === "replace" || fixPastMeetings),
       });
       onClose();
       onImported(result);
@@ -236,106 +278,108 @@ export function SettingsImportDialog({ preview, scope, onClose, onImported }: {
   }
 
   const anythingSelected = includeSettings || includeModes || includeWordList;
+  const customModes = preview.customModesCount ?? 0;
 
   return (
-    <Dialog open={preview !== null} onOpenChange={(open) => { if (!open && !applying) cancel(); }}>
-      <DialogBackdrop className="backdrop" />
-      <DialogContent className="dialog small transfer-dialog" data-agent-hidden="">
-        <DialogTitle>Import from {preview?.fileName ?? "file"}</DialogTitle>
-        <DialogDescription>
-          {scope === "all" ? "Choose which sections from this file to import." : "Choose how to import from this file."}
-        </DialogDescription>
+    <DialogContent className="dialog small transfer-dialog" data-agent-hidden="">
+      <DialogTitle>Import from {preview.fileName}</DialogTitle>
+      <DialogDescription>
+        {scope === "all" ? "Choose which sections from this file to import." : "Choose how to import from this file."}
+      </DialogDescription>
 
-        <div className="transfer-options">
-          {showSettings && (
-            <div className="transfer-option">
-              <label className="transfer-check">
-                <input type="checkbox" checked={includeSettings}
-                  onChange={({ currentTarget }) => setIncludeSettings(currentTarget.checked)} />
-                <span>
-                  <strong>Settings</strong>
-                  <small>Replaces your current app preferences, appearance and reading settings.</small>
-                </span>
-              </label>
-            </div>
-          )}
+      <div className="transfer-options">
+        {showSettings && (
+          <div className="transfer-option">
+            <label className="transfer-check">
+              <input type="checkbox" checked={includeSettings}
+                onChange={({ currentTarget }) => setIncludeSettings(currentTarget.checked)} />
+              <span>
+                <strong>Settings</strong>
+                <small>Updates your app preferences, appearance and reading settings. Local export folder and calendar settings stay unchanged.</small>
+              </span>
+            </label>
+          </div>
+        )}
 
-          {showModes && (
-            <div className="transfer-option">
-              <label className="transfer-check">
-                <input type="checkbox" checked={includeModes} disabled={scope === "modes"}
-                  onChange={({ currentTarget }) => setIncludeModes(currentTarget.checked)} />
-                <span>
-                  <strong>Dictation modes</strong>
-                  <small>
-                    {preview.modesCount} {preview.modesCount === 1 ? "mode" : "modes"} in this file.
-                  </small>
-                </span>
-              </label>
-              {includeModes && (
-                <div className="transfer-sub">
-                  <div className="seg" role="group" aria-label="How to import dictation modes">
-                    <button type="button" aria-pressed={modesStrategy === "merge"}
-                      onClick={() => setModesStrategy("merge")}>Merge</button>
-                    <button type="button" aria-pressed={modesStrategy === "replace"}
-                      onClick={() => setModesStrategy("replace")}>Replace</button>
-                  </div>
-                  <small>
-                    {modesStrategy === "merge"
-                      ? "Keeps Everyday and your existing modes, and adds new custom modes."
-                      : "Replaces Everyday, your modes, and their app assignments."}
-                  </small>
+        {showModes && (
+          <div className="transfer-option">
+            <label className="transfer-check">
+              <input type="checkbox" checked={includeModes} disabled={scope === "modes"}
+                onChange={({ currentTarget }) => setIncludeModes(currentTarget.checked)} />
+              <span>
+                <strong>Dictation modes</strong>
+                <small>
+                  {customModes === 0
+                    ? "Everyday only in this file."
+                    : `${customModes} custom ${customModes === 1 ? "mode" : "modes"} (plus Everyday) in this file.`}
+                </small>
+              </span>
+            </label>
+            {includeModes && (
+              <div className="transfer-sub">
+                <div className="seg" role="group" aria-label="How to import dictation modes">
+                  <button type="button" aria-pressed={modesStrategy === "merge"}
+                    onClick={() => setModesStrategy("merge")}>Merge</button>
+                  <button type="button" aria-pressed={modesStrategy === "replace"}
+                    onClick={() => setModesStrategy("replace")}>Replace</button>
                 </div>
-              )}
-            </div>
-          )}
+                <small>
+                  {modesStrategy === "merge"
+                    ? "Keeps Everyday and your existing modes, and adds new custom modes."
+                    : "Replaces Everyday, your modes, and their app assignments."}
+                </small>
+              </div>
+            )}
+          </div>
+        )}
 
-          {showWords && (
-            <div className="transfer-option">
-              <label className="transfer-check">
-                <input type="checkbox" checked={includeWordList} disabled={scope === "words"}
-                  onChange={({ currentTarget }) => setIncludeWordList(currentTarget.checked)} />
-                <span>
-                  <strong>Word list</strong>
-                  <small>
-                    {preview.wordRulesCount} {preview.wordRulesCount === 1 ? "rule" : "rules"} in this file.
-                  </small>
-                </span>
-              </label>
-              {includeWordList && (
-                <div className="transfer-sub">
-                  <div className="seg" role="group" aria-label="How to import word list">
-                    <button type="button" aria-pressed={wordListStrategy === "merge"}
-                      onClick={() => setWordListStrategy("merge")}>Merge</button>
-                    <button type="button" aria-pressed={wordListStrategy === "replace"}
-                      onClick={() => setWordListStrategy("replace")}>Replace</button>
-                  </div>
-                  <small>
-                    {wordListStrategy === "merge"
-                      ? "Keeps your existing rules and adds new phrases."
-                      : "Replaces all of your current word fixes and snippets."}
-                  </small>
+        {showWords && (
+          <div className="transfer-option">
+            <label className="transfer-check">
+              <input type="checkbox" checked={includeWordList} disabled={scope === "words"}
+                onChange={({ currentTarget }) => setIncludeWordList(currentTarget.checked)} />
+              <span>
+                <strong>Word list</strong>
+                <small>
+                  {preview.wordRulesCount} {preview.wordRulesCount === 1 ? "rule" : "rules"} in this file.
+                </small>
+              </span>
+            </label>
+            {includeWordList && (
+              <div className="transfer-sub">
+                <div className="seg" role="group" aria-label="How to import word list">
+                  <button type="button" aria-pressed={wordListStrategy === "merge"}
+                    onClick={() => setWordListStrategy("merge")}>Merge</button>
+                  <button type="button" aria-pressed={wordListStrategy === "replace"}
+                    onClick={() => setWordListStrategy("replace")}>Replace</button>
+                </div>
+                <small>
+                  {wordListStrategy === "merge"
+                    ? "Keeps your existing rules and adds new phrases."
+                    : "Replaces all of your current word fixes and snippets, and updates past meetings."}
+                </small>
+                {wordListStrategy === "merge" && (
                   <label className="transfer-check">
                     <input type="checkbox" checked={fixPastMeetings}
                       onChange={({ currentTarget }) => setFixPastMeetings(currentTarget.checked)} />
                     <span>Also apply word fixes to past meetings</span>
                   </label>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
-        {problem !== undefined && <p className="setting-problem" role="alert">{problem}</p>}
+      {problem !== undefined && <p className="setting-problem" role="alert">{problem}</p>}
 
-        <div className="dialog-actions">
-          <button type="button" className="btn" disabled={applying} onClick={cancel}>Cancel</button>
-          <button type="button" className="btn primary" disabled={applying || !anythingSelected}
-            onClick={() => void apply()}>
-            {applying ? "Importing…" : "Import"}
-          </button>
-        </div>
-      </DialogContent>
-    </Dialog>
+      <div className="dialog-actions">
+        <button type="button" className="btn" disabled={applying} onClick={cancel}>Cancel</button>
+        <button type="button" className="btn primary" disabled={applying || !anythingSelected}
+          onClick={() => void apply()}>
+          {applying ? "Importing…" : "Import"}
+        </button>
+      </div>
+    </DialogContent>
   );
 }

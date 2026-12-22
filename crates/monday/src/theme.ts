@@ -69,18 +69,15 @@ export function parseAppearancePrefs(saved: Record<string, unknown>): Partial<Ap
 /** Loads the preferences. What is missing or broken gets its default. Older versions only give their mode. */
 export function loadAppearancePrefs(): AppearancePrefs {
   const saved = readObject(STORAGE_KEY);
-  const { theme, added, accent, snippets, colourSpeakerNames } = saved;
+  const parsed = parseAppearancePrefs(saved);
   return {
-    mode: parseMode(saved.mode)
+    ...defaults,
+    ...parsed,
+    mode: parsed.mode
       ?? parseMode(readObject(LEGACY_V2_KEY).mode)
       ?? parseMode(readObject(LEGACY_V1_KEY).mode)
       ?? parseMode(readObject(LEGACY_READING_KEY).theme)
       ?? defaults.mode,
-    theme: typeof theme === "string" ? theme : defaults.theme,
-    added: Array.isArray(added) ? added.filter((name) => typeof name === "string") : defaults.added,
-    accent: typeof accent === "string" && /^#[0-9a-f]{6}$/i.test(accent) ? accent : defaults.accent,
-    snippets: Array.isArray(snippets) ? snippets.filter((name) => typeof name === "string") : defaults.snippets,
-    colourSpeakerNames: typeof colourSpeakerNames === "boolean" ? colourSpeakerNames : defaults.colourSpeakerNames,
   };
 }
 
