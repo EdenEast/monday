@@ -60,6 +60,16 @@ pub trait Shortcuts {
     /// registered, if they can.
     fn set(&mut self, which: Shortcut, text: &str) -> Result<(), String>;
 
+    /// Applies several shortcut changes together, releasing changed bindings
+    /// first so swapped or chained shortcuts succeed.
+    fn set_all(&mut self, changes: &[(Shortcut, &str)]) -> PerShortcut<Option<String>> {
+        let mut errors = PerShortcut::default();
+        for &(which, text) in changes {
+            *errors.get_mut(which) = self.set(which, text).err();
+        }
+        errors
+    }
+
     /// Whether Monday has working keys for `which`.
     fn is_registered(&self, which: Shortcut) -> bool;
 }
@@ -200,6 +210,88 @@ impl Shortcuts for Hotkeys {
                 Err(error.to_string())
             }
         }
+    }
+
+    fn set_all(&mut self, changes: &[(Shortcut, &str)]) -> PerShortcut<Option<String>> {
+        let mut errors = PerShortcut::default();
+        let mut parsed: Vec<(Shortcut, HotKey, Option<HotKey>)> = Vec::new();
+        let mut final_keys = self.keys.clone();
+
+        for &(which, text) in changes {
+            match settings::validate_shortcut(text) {
+                Ok(new) => {
+                    let old = *self.keys.get(which);
+                    if old != Some(new) {
+                        *final_keys.get_mut(which) = Some(new);
+                        parsed.push((which, new, old));
+                    }
+                }
+                Err(error) => {
+                    *errors.get_mut(which) = Some(error);
+                }
+            }
+        }
+
+        // Reject duplicates within the resulting shortcut set (iterating to a
+        // fixed point so restoring a rejected shortcut cannot re-introduce a
+        // collision with another accepted change).
+        let mut to_apply = parsed;
+        loop {
+            let mut removed_any = false;
+            let mut next = Vec::with_capacity(to_apply.len());
+            for (which, new, old) in to_apply {
+                if let Some(other) = Shortcut::ALL
+                    .into_iter()
+                    .find(|&other| other != which && *final_keys.get(other) == Some(new))
+                {
+                    *final_keys.get_mut(which) = old;
+                    *errors.get_mut(which) = Some(format!("it is the {}", other.name()));
+                    removed_any = true;
+                } else {
+                    next.push((which, new, old));
+                }
+            }
+            to_apply = next;
+            if !removed_any {
+                break;
+            }
+        }
+
+        // Unregister all changing held keys first so swaps and chains succeed.
+        for &(which, _, old) in &to_apply {
+            if self.is_held(which)
+                && let Some(old) = old
+                && let Err(error) = self.manager.unregister(old)
+            {
+                log::error!("could not unregister {old}: {error}");
+            }
+            *self.keys.get_mut(which) = None;
+        }
+
+        for (which, new, old) in to_apply {
+            let held = self.is_held(which);
+            match self.manager.register(new) {
+                Ok(()) => {
+                    if !held && let Err(error) = self.manager.unregister(new) {
+                        log::error!("could not give {new} back: {error}");
+                    }
+                    *self.keys.get_mut(which) = Some(new);
+                }
+                Err(error) => {
+                    let taken = old.is_some_and(|old| {
+                        Shortcut::ALL
+                            .into_iter()
+                            .any(|other| other != which && *self.keys.get(other) == Some(old))
+                    });
+                    *self.keys.get_mut(which) = old
+                        .filter(|_| !taken)
+                        .filter(|&old| !held || self.manager.register(old).is_ok());
+                    *errors.get_mut(which) = Some(error.to_string());
+                }
+            }
+        }
+
+        errors
     }
 
     fn is_registered(&self, which: Shortcut) -> bool {

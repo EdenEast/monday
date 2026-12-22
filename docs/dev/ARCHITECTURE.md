@@ -287,6 +287,7 @@ It is an open source alternative to Granola.
   - A shortcut is recorded from a key press and must include Ctrl, Alt or the Windows key, since a global shortcut takes the key from every app. A shortcut another app owns is refused and the old one kept. While the window waits for a key press, no shortcut acts. The defaults are Ctrl+Alt+R to record and Ctrl+Alt+P to pause; a settings file without the pause shortcut gets the default.
   - The notes provider and `auto_notes` reach the engine as `Command::UseNotes` and apply at once (D4). So does the default template. The prompts are separate files, because they run to many lines.
   - The start and stop sounds and the recording reminder are on/off settings (D13).
+  - **Portable export and import (`settings_bundle.rs`, desktop only):** Settings → Storage exports a versioned JSON file containing any chosen combination of general settings (with appearance and reading preferences), dictation modes, and the word list. Secret calendar subscription links (`calendar-links.json`) and per-install flags (`setup_completed`) are never exported. Importing validates the file in Rust and stages it under a monotonic token so the page never handles file paths; the user then chooses which sections to import and whether modes and word rules merge with or replace existing ones. Words and Modes also offer direct Export and Import actions using the same file format.
 
 ### D18. Pausing stops capture and the meeting clock
 

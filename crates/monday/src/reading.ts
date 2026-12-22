@@ -59,6 +59,20 @@ export function readingOption<K extends ReadingKey>(key: K, value: unknown): Rea
   return options.find((option) => option.value === value) as ReadingOption<ReadingPrefs[K]> | undefined;
 }
 
+/** Extracts valid reading preferences from an untrusted object (such as an imported file). */
+export function parseReadingPrefs(data: Record<string, unknown>): Partial<ReadingPrefs> {
+  const patch: Partial<ReadingPrefs> = {};
+  const font = readingOption("font", data.font)?.value;
+  if (font !== undefined) patch.font = font;
+  const textSize = readingOption("textSize", data.textSize)?.value;
+  if (textSize !== undefined) patch.textSize = textSize;
+  const lineSpacing = readingOption("lineSpacing", data.lineSpacing)?.value;
+  if (lineSpacing !== undefined) patch.lineSpacing = lineSpacing;
+  const lineWidth = readingOption("lineWidth", data.lineWidth)?.value;
+  if (lineWidth !== undefined) patch.lineWidth = lineWidth;
+  return patch;
+}
+
 export function loadReadingPrefs(): ReadingPrefs {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);

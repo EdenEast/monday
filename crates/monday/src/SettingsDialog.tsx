@@ -19,6 +19,7 @@ import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
 import { fileSize, keyLabel, percent, sentTo } from "./text";
 import type { AppearancePrefs } from "./theme";
+import { SettingsTransferSection } from "./SettingsTransfer";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
@@ -79,7 +80,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
       { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Recording shortcut", "Pause shortcut", "Dictate", "Change mode", "Paste last dictation", "Command", "Cancel dictation"] },
       { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true,
-        options: ["Save meetings as Markdown", "Export folder", "Where meetings are kept"] },
+        options: ["Save meetings as Markdown", "Export folder", "Where meetings are kept", "Import settings", "Export settings", "Backup", "Word list", "Modes"] },
       { id: "performance", label: "Performance", icon: <Gauge size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Release window memory when closed", "Memory", "Tray", "Background"] },
       { id: "updates", label: "Updates", icon: <RefreshCw size={16} aria-hidden="true" />, desktopOnly: true,
@@ -337,7 +338,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
     return <DictationPage settings={settings} models={overview.models} change={change} run={run} openModes={openModes} openModels={() => openTab("models")} />;
   }
   if (tab === "words") {
-    return <WordsPage />;
+    return <WordsPage desktop={!settings.mobile} />;
   }
   if (tab === "notes") {
     return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} openProviders={() => openTab("providers")} />;
@@ -382,7 +383,17 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   if (tab === "updates") {
     return <UpdatesPage update={overview.update} checkUpdates={settings.checkUpdates} change={change} run={run} />;
   }
-  return <StoragePage settings={settings} change={change} run={run} />;
+  return (
+    <StoragePage
+      settings={settings}
+      appearance={appearance}
+      updateAppearance={updateAppearance}
+      reading={reading}
+      updateReading={updateReading}
+      change={change}
+      run={run}
+    />
+  );
 }
 
 /** Device pickers and capture preferences. */
@@ -1370,8 +1381,12 @@ function ShortcutsPage({ settings, change, run }: {
   );
 }
 
-function StoragePage({ settings, change, run }: {
+function StoragePage({ settings, appearance, updateAppearance, reading, updateReading, change, run }: {
   settings: Overview["settings"];
+  appearance: AppearancePrefs;
+  updateAppearance: (patch: Partial<AppearancePrefs>) => void;
+  reading: ReadingPrefs;
+  updateReading: (patch: Partial<ReadingPrefs>) => void;
   change: (change: SettingChange) => void;
   run: Run;
 }) {
@@ -1380,7 +1395,7 @@ function StoragePage({ settings, change, run }: {
       <div className="dbody-head">
         <div>
           <h3>Storage</h3>
-          <div className="sub">Where meetings and automatic Markdown exports live.</div>
+          <div className="sub">Where meetings and automatic Markdown exports live, and settings backups.</div>
         </div>
       </div>
 
@@ -1397,6 +1412,13 @@ function StoragePage({ settings, change, run }: {
           )}
         </div>
       </div>
+
+      <SettingsTransferSection
+        appearance={appearance}
+        updateAppearance={updateAppearance}
+        reading={reading}
+        updateReading={updateReading}
+      />
     </>
   );
 }

@@ -4,7 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   CalendarListing, CssFolder, Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
-  PersonMeetingView, Redo, Runner, SettingChange, ShortcutName, TemplateText, UserCss, WordKind, WordRule,
+  PersonMeetingView, Redo, Runner, SettingChange, SettingsExportOptions, SettingsImportOptions, SettingsImportPreview, SettingsImportResult,
+  ShortcutName, TemplateText, UserCss, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -135,6 +136,14 @@ export const api = {
   ollamaModels: () => invoke<string[]>("ollama_models"),
   gpuProblem: () => invoke<string | null>("gpu_problem"),
   changeSetting: (change: SettingChange) => invoke<void>("change_setting", { change }),
+  /** Exports selected settings, dictation modes, and/or word list to a JSON file. Returns the saved file name, or `null` if cancelled. */
+  exportSettings: (options: SettingsExportOptions) => invoke<string | null>("export_settings", { options }),
+  /** Opens a file dialog to choose a settings export file and returns a preview without exposing the path. */
+  pickSettingsImport: () => invoke<SettingsImportPreview | null>("pick_settings_import"),
+  /** Applies the chosen sections from a previously picked settings export file. */
+  applySettingsImport: (options: SettingsImportOptions) => invoke<SettingsImportResult>("apply_settings_import", { options }),
+  /** Discards a staged settings export file when the user cancels. */
+  cancelSettingsImport: (token: number) => invoke<void>("cancel_settings_import", { token }),
   dismissWelcome: () => invoke<void>("dismiss_welcome"),
   chooseExportFolder: () => invoke<void>("choose_export_folder"),
   chooseCalendarFile: () => invoke<void>("choose_calendar_file"),

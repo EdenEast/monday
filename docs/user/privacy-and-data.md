@@ -58,6 +58,15 @@ On Android, everything is in the app's private storage.
 - **Dictation** audio is not saved. Your last 10 dictations are kept in memory until Monday quits.
 - **Dictation during a meeting** is left out of the recording by default. If you turn on **Record dictation in meetings**, it is kept in the meeting's recording and transcript.
 
+## Export and import settings
+
+On desktop, open **Settings → Storage** to export or import a JSON backup of your settings.
+
+- Choose which parts to include when exporting: **Settings** (preferences, appearance and reading), **Dictation modes**, and **Word list**.
+- Calendar subscription links are never included in exports.
+- When importing, pick which parts of the file to apply. For dictation modes and the word list, choose **Merge** to keep your existing items and add new ones, or **Replace** to swap them out.
+- You can also export or import your word list directly in **Settings → Words**, and your dictation modes on the **Dictation** page.
+
 ## Delete your data
 
 - Delete a meeting from its menu. This removes its transcript, notes and audio.

@@ -15,6 +15,7 @@ use crate::settings::{
     self, CalendarChoice, NotesChoice, OverlayAt, PasteApp, PasteWith, SecretUrl, SettingsChange,
     Shortcut,
 };
+pub use crate::settings_bundle::ImportStrategy;
 use crate::state::AppState;
 use crate::updates::{self, UpdateStatus};
 use monday_core::audio::opus_file;
@@ -1979,6 +1980,78 @@ fn transcript_rows(detail: &library::Detail) -> Vec<TranscriptRow> {
         at: ms(moment.at),
     }));
     rows
+}
+
+/// Options for exporting settings, modes, and/or word list to a JSON file.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct SettingsExportOptions {
+    pub include_settings: bool,
+    pub include_modes: bool,
+    pub include_word_list: bool,
+    #[cfg_attr(test, ts(type = "Record<string, unknown> | null"))]
+    pub appearance: Option<serde_json::Map<String, serde_json::Value>>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown> | null"))]
+    pub reading: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Suggested file name without extension (e.g. `"monday-settings"`).
+    pub file_name: Option<String>,
+}
+
+/// Summary of a chosen settings export file before the user confirms import.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct SettingsImportPreview {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub token: u64,
+    pub file_name: String,
+    pub has_settings: bool,
+    pub has_appearance: bool,
+    pub has_reading: bool,
+    pub modes_count: Option<u32>,
+    pub word_rules_count: Option<u32>,
+}
+
+/// What sections to apply from a staged settings import file.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an independent import option"
+)]
+pub struct SettingsImportOptions {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub token: u64,
+    pub include_settings: bool,
+    pub include_modes: bool,
+    pub include_word_list: bool,
+    pub modes_strategy: ImportStrategy,
+    pub word_list_strategy: ImportStrategy,
+    pub fix_past_meetings: bool,
+}
+
+/// Outcome of applying a staged settings import.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+pub struct SettingsImportResult {
+    pub settings_imported: bool,
+    #[cfg_attr(test, ts(type = "Record<string, unknown> | null"))]
+    pub appearance: Option<serde_json::Map<String, serde_json::Value>>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown> | null"))]
+    pub reading: Option<serde_json::Map<String, serde_json::Value>>,
+    pub modes_added: u32,
+    pub modes_skipped: u32,
+    pub modes_replaced: bool,
+    pub word_rules_added: u32,
+    pub word_rules_skipped: u32,
+    pub word_rules_replaced: bool,
 }
 
 pub fn ms(duration: Duration) -> u64 {

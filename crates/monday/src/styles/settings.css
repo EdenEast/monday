@@ -624,6 +624,71 @@
   color: var(--t2);
 }
 
+.doc-head-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.transfer-field { align-items: start; }
+.transfer-checks {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.transfer-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--t);
+  cursor: pointer;
+}
+.transfer-check input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: var(--ac);
+}
+.transfer-check strong {
+  display: block;
+  font-weight: 600;
+}
+.transfer-check small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--t2);
+  margin-top: 2px;
+}
+.transfer-dialog {
+  max-width: 480px;
+  width: min(480px, calc(100vw - 32px));
+}
+.transfer-options {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 4px;
+}
+.transfer-option {
+  padding: 12px;
+  border: 1px solid var(--ln);
+  border-radius: var(--rc);
+  background: var(--side);
+}
+.transfer-sub {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding-left: 24px;
+}
+.transfer-sub small {
+  font-size: 12.5px;
+  color: var(--t2);
+}
+.transfer-status {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--ok);
+}
+
 @container page (max-width: 480px) {
   .field:not(:has(> .toggle)) { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .field { padding: 14px; }

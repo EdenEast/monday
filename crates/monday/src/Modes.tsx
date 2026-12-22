@@ -1,6 +1,6 @@
 // Dictation modes: the list on the Dictation page, and the editor of one.
 // A mode is saved as it is changed, so there is no Save button.
-import { ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, Lock, Plus, TriangleExclamationPoint, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, Lock, Plus, TriangleExclamationPoint, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { AppPicker, appKey } from "./AppPicker";
@@ -8,6 +8,7 @@ import type { CleanupModelInfo, CleanupStyle, DictationMode, LanguageModel, Mode
 import { Confirm } from "./Confirm";
 import { LanguagePicker } from "./LanguagePicker";
 import { languageName, readinessText, useHarnesses } from "./providers";
+import { SettingsImportDialog, formatImportSummary, useSettingsTransfer } from "./SettingsTransfer";
 import { useShell } from "./shell";
 import { appName, fileSize, keyLabel, percent } from "./text";
 
@@ -149,17 +150,42 @@ function ModeList({ overview, add, edit }: { overview: Overview; add: () => void
   const { settings, models } = overview;
   const { modes, keepPicked } = settings.dictation;
   const { list: known } = useHarnesses(false);
+  const { busy, status, setStatus, problem, preview, setPreview, runExport, runPickImport } = useSettingsTransfer("modes");
   const keys = keyLabel(settings.changeMode.keys);
   const modelsOf = ({ mode }: ModeInfo) => [
     models.speech.find(({ id }) => id === (mode.voice ?? models.inUse))?.name ?? mode.voice,
     mode.way !== "exact" && languageName(mode.language, models.cleanup, known),
   ].filter(Boolean).join(" + ");
+
   return (
     <section className="modes-list">
       <div className="doc-head">
         <h2>Modes</h2>
-        <button type="button" className="btn" onClick={add}><Plus size={15} aria-hidden="true" /> Add a mode</button>
+        <div className="doc-head-acts">
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => void runPickImport()}>
+            <Upload size={14} aria-hidden="true" /> Import
+          </button>
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => void runExport({
+            includeSettings: false,
+            includeModes: true,
+            includeWordList: false,
+            appearance: null,
+            reading: null,
+            fileName: "monday-modes",
+          }, "modes")}>
+            <Download size={14} aria-hidden="true" /> Export
+          </button>
+          <button type="button" className="btn" onClick={add}><Plus size={15} aria-hidden="true" /> Add a mode</button>
+        </div>
       </div>
+      {status !== undefined && <p className="transfer-status" role="status">{status}</p>}
+      {problem !== undefined && <p className="setting-problem" role="alert">{problem}</p>}
+      <SettingsImportDialog
+        preview={preview}
+        scope="modes"
+        onClose={() => setPreview(null)}
+        onImported={(result) => setStatus(formatImportSummary(result))}
+      />
       <ul className="mode-list">
         {modes.map((info) => (
           <li key={info.mode.id}>
