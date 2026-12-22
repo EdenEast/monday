@@ -311,8 +311,8 @@ impl Worker {
                     self.writer.rest(now);
                     self.emit(event);
                     // Reclaim temporary inference buffers after emitting so
-                    // pasting never waits on glibc arena trimming. A cleanup
-                    // model has reclaimed them itself.
+                    // pasting never waits on heap trimming. A cleanup model has
+                    // reclaimed them itself.
                     if !job.cleaned_here() {
                         memory::reclaim();
                     }
