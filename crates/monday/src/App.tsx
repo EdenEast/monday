@@ -814,7 +814,6 @@ function find(overview: Overview | undefined, { query, tag, found }: Search): Re
   });
 }
 
-/** Shown while the speech model in use cannot run yet. */
 /** A newer Monday: update, wait for the restart, or download it by hand (ARCHITECTURE D28). */
 function UpdateBanner({ update, run }: { update: Update; run: (request: Promise<unknown>) => void }) {
   const { status } = update;
@@ -850,11 +849,18 @@ function UpdateBanner({ update, run }: { update: Update; run: (request: Promise<
           {later}
         </div>
       );
+    case "installing":
+      return (
+        <div className="banner">
+          <span>Installing Monday {status.version}. Monday restarts when it is done.</span>
+        </div>
+      );
     case "installFailed":
       return (
         <div className="banner problem">
-          <span>Monday {status.version} did not install. {status.error}</span>
-          <button type="button" className="btn" onClick={() => run(api.openReleases())}>Download page</button>
+          <span>The update to Monday {status.version} failed. {status.error}</span>
+          <button type="button" className="btn" onClick={() => run(api.installUpdate())}>Try again</button>
+          <button type="button" className="btn ghost" onClick={() => run(api.openReleases())}>Download page</button>
           {later}
         </div>
       );
@@ -863,6 +869,7 @@ function UpdateBanner({ update, run }: { update: Update; run: (request: Promise<
   }
 }
 
+/** Shown while the speech model in use cannot run yet. */
 function ModelBanner({ models, download }: { models: Models; download: (speech: SpeechModel) => void }) {
   if (models.ready) return null;
   const inUse = speechModel(models);

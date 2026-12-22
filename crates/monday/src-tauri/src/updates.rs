@@ -3,9 +3,9 @@
 //! Only an installed copy can update: the Windows installer's, or the
 //! `AppImage`. Once a day, unless the user turns it off, Rust fetches
 //! `latest.json` from the newest release. A newer version shows a banner.
-//! The user's "Update" downloads it and checks its signature. Then, if
-//! nothing is recording or busy, Monday installs it and restarts. Otherwise
-//! it waits, ready, for the user to restart.
+//! The user's "Update" downloads it and checks its signature. It then waits,
+//! ready, until the user chooses "Restart now", which works only while
+//! nothing records or is busy.
 //!
 //! The page never touches the network: it renders [`UpdateStatus`] and asks
 //! through commands.
@@ -14,7 +14,7 @@ use serde::Serialize;
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::look::Look;
+#[cfg(desktop)]
 use crate::state::AppState;
 
 /// Where this copy's releases are, for when an update cannot install.
@@ -29,6 +29,9 @@ pub struct UpdateState {
     pub status: UpdateStatus,
     /// The version whose banner the user put off with "Later".
     pub dismissed: Option<String>,
+    /// The version the last successful check found, kept while a later
+    /// check runs so a failed one does not lose it.
+    found: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -54,6 +57,10 @@ pub enum UpdateStatus {
     Ready {
         version: String,
     },
+    /// Installing, then restarting. No recording or dictation starts.
+    Installing {
+        version: String,
+    },
     /// A check the user asked for failed. Shown in Settings only.
     CheckFailed {
         error: String,
@@ -66,11 +73,16 @@ pub enum UpdateStatus {
 }
 
 impl UpdateState {
-    /// Starts a check, unless one is under way or an update is already
-    /// found. Says whether it started.
+    /// Starts a check, unless one, a download or an install is under way.
+    /// A found update is checked again, so a newer one replaces it. Says
+    /// whether it started.
     pub fn begin_check(&mut self) -> bool {
         match self.status {
-            UpdateStatus::Unchecked | UpdateStatus::UpToDate | UpdateStatus::CheckFailed { .. } => {
+            UpdateStatus::Unchecked
+            | UpdateStatus::UpToDate
+            | UpdateStatus::CheckFailed { .. }
+            | UpdateStatus::Available { .. }
+            | UpdateStatus::InstallFailed { .. } => {
                 self.status = UpdateStatus::Checking;
                 true
             }
@@ -78,18 +90,29 @@ impl UpdateState {
         }
     }
 
-    /// The outcome of a check: the newer version, if there is one. A failed
-    /// automatic check is only logged.
+    /// The outcome of a check: the newer version, if there is one. When a
+    /// check fails, an update found before is still offered. Otherwise a
+    /// failed automatic check is only logged.
     pub fn checked(&mut self, found: Result<Option<String>, String>, manual: bool) {
         self.status = match found {
-            Ok(Some(version)) => UpdateStatus::Available { version },
-            Ok(None) => UpdateStatus::UpToDate,
+            Ok(Some(version)) => {
+                self.found = Some(version.clone());
+                UpdateStatus::Available { version }
+            }
+            Ok(None) => {
+                self.found = None;
+                UpdateStatus::UpToDate
+            }
+            Err(_) if self.found.is_some() => UpdateStatus::Available {
+                version: self.found.clone().unwrap_or_default(),
+            },
             Err(error) if manual => UpdateStatus::CheckFailed { error },
             Err(_) => UpdateStatus::Unchecked,
         };
     }
 
-    /// Starts downloading the update found. Returns its version.
+    /// Starts downloading the update found. Returns its version. The user
+    /// asked for it, so a "Later" on it no longer hides it.
     pub fn begin_download(&mut self) -> Option<String> {
         let (UpdateStatus::Available { version } | UpdateStatus::InstallFailed { version, .. }) =
             &self.status
@@ -97,6 +120,7 @@ impl UpdateState {
             return None;
         };
         let version = version.clone();
+        self.dismissed = None;
         self.status = UpdateStatus::Downloading {
             version: version.clone(),
             percent: None,
@@ -118,9 +142,28 @@ impl UpdateState {
         }
     }
 
+    /// Starts installing the downloaded update. Returns its version. Use
+    /// [`AppState::begin_install`], which first checks that Monday may
+    /// restart.
+    pub(crate) fn begin_install(&mut self) -> Option<String> {
+        let UpdateStatus::Ready { version } = &self.status else {
+            return None;
+        };
+        let version = version.clone();
+        self.status = UpdateStatus::Installing {
+            version: version.clone(),
+        };
+        Some(version)
+    }
+
+    pub fn is_installing(&self) -> bool {
+        matches!(self.status, UpdateStatus::Installing { .. })
+    }
+
     pub fn failed(&mut self, error: String) {
-        if let UpdateStatus::Downloading { version, .. } | UpdateStatus::Ready { version } =
-            &self.status
+        if let UpdateStatus::Downloading { version, .. }
+        | UpdateStatus::Ready { version }
+        | UpdateStatus::Installing { version } = &self.status
         {
             self.status = UpdateStatus::InstallFailed {
                 version: version.clone(),
@@ -134,11 +177,11 @@ impl UpdateState {
         self.dismissed = self.version().map(str::to_owned);
     }
 
-    /// Whether the window shows the update banner. A download the user
-    /// started always shows.
+    /// Whether the window shows the update banner. A download or install
+    /// under way always shows.
     pub fn banner(&self) -> bool {
         match &self.status {
-            UpdateStatus::Downloading { .. } => true,
+            UpdateStatus::Downloading { .. } | UpdateStatus::Installing { .. } => true,
             UpdateStatus::Available { version }
             | UpdateStatus::Ready { version }
             | UpdateStatus::InstallFailed { version, .. } => {
@@ -153,16 +196,11 @@ impl UpdateState {
             UpdateStatus::Available { version }
             | UpdateStatus::Downloading { version, .. }
             | UpdateStatus::Ready { version }
+            | UpdateStatus::Installing { version }
             | UpdateStatus::InstallFailed { version, .. } => Some(version),
             _ => None,
         }
     }
-}
-
-/// Monday may restart: nothing is recording, dictating or busy, so no
-/// meeting is cut short.
-pub fn can_restart(state: &AppState) -> bool {
-    !state.starting && state.look() == Look::Idle
 }
 
 /// Whether this copy can replace itself: the Windows installer's or the
@@ -194,12 +232,16 @@ mod desktop {
     use tauri::{AppHandle, Manager};
     use tauri_plugin_updater::{Update, UpdaterExt};
 
-    use super::{RELEASES_URL, can_restart, supported};
+    use super::{AppState, RELEASES_URL, supported};
     use crate::shell::Shell;
 
     /// Lets startup finish, and the network come up after a login, first.
     const FIRST_CHECK: Duration = Duration::from_secs(60);
     const CHECK_EVERY: Duration = Duration::from_hours(24);
+    /// A stalled connection fails, rather than leaving Monday checking or
+    /// downloading for good. A slow download that keeps arriving goes on.
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+    const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
     /// The update the last check found, and its file once downloaded.
     #[derive(Default)]
@@ -287,21 +329,29 @@ mod desktop {
 
     /// The updater from `tauri.conf.json`. On Windows, installing exits the
     /// app at once to run the installer, so the engine stops first and any
-    /// queued speech is transcribed.
+    /// queued speech is transcribed. This hook replaces the plugin's own,
+    /// so it also does that one's cleanup: the tray icon goes and the
+    /// window closes.
     fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         let handle = app.clone();
         app.updater_builder()
+            .configure_client(|client| {
+                client
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .read_timeout(READ_TIMEOUT)
+            })
             .on_before_exit(move || {
                 if let Some(shell) = handle.try_state::<Shell>() {
                     shell.shutdown();
                 }
+                handle.cleanup_before_exit();
             })
             .build()
             .map_err(|error| error.to_string())
     }
 
-    /// "Update" or "Restart": downloads the update found, then installs it
-    /// and restarts if Monday is idle. Never waits.
+    /// "Update" downloads the update found. "Restart now" installs it and
+    /// restarts, if Monday is idle. Never waits.
     pub fn install(app: &AppHandle) {
         let shell = app.state::<Shell>();
         if shell.read(|state| matches!(state.update.status, super::UpdateStatus::Ready { .. })) {
@@ -324,6 +374,7 @@ mod desktop {
         let shell = app.state::<Shell>();
         let updates = app.state::<Updates>();
         let Some(update) = updates.found(|found| found.as_ref().map(|f| f.update.clone())) else {
+            shell.change(|state| state.update.failed("Check for updates again.".into()));
             return;
         };
         log::info!("downloading Monday {version}");
@@ -334,7 +385,8 @@ mod desktop {
             |chunk, total| {
                 received += chunk as u64;
                 if let Some(total) = total.filter(|total| *total > 0) {
-                    let percent = u8::try_from(received.saturating_mul(100) / total).unwrap_or(100);
+                    let percent = u8::try_from((received.saturating_mul(100) / total).min(100))
+                        .unwrap_or(100);
                     if shown != Some(percent) {
                         shown = Some(percent);
                         shell.change(|state| state.update.progress(percent));
@@ -351,7 +403,6 @@ mod desktop {
                     }
                 });
                 shell.change(|state| state.update.downloaded());
-                finish(app);
             }
             Err(error) => {
                 log::warn!("could not download Monday {version}: {error}");
@@ -364,45 +415,49 @@ mod desktop {
         }
     }
 
-    /// Installs the downloaded update and restarts, on the main thread,
-    /// where the engine stops. Waits, ready, while Monday records or is busy.
+    /// Installs the downloaded update and restarts, off the main thread so
+    /// the window stays live while the file is written. Claiming the
+    /// install first keeps any recording from starting meanwhile.
     fn finish(app: &AppHandle) {
-        let handle = app.clone();
-        let queued = app.run_on_main_thread(move || {
-            let app = handle;
-            let shell = app.state::<Shell>();
-            if !shell.read(can_restart) {
-                log::info!("the update waits until Monday is idle");
-                return;
-            }
-            // Taken: after a failed install, "Update" downloads it again.
-            let Some((update, file)) = app.state::<Updates>().found(|found| {
-                found
-                    .as_mut()
-                    .and_then(|f| Some((f.update.clone(), f.file.take()?)))
-            }) else {
-                return;
-            };
-            log::info!("installing Monday {}", update.version);
-            // Windows exits here, and its installer starts the new version.
-            match update.install(file) {
-                Ok(()) => app.request_restart(),
-                Err(error) => {
-                    log::error!("could not install Monday {}: {error}", update.version);
-                    shell.change(|state| {
-                        state
-                            .update
-                            .failed(format!("Could not install it: {error}"));
-                    });
-                    // The engine may have stopped for the installer.
-                    if shell.is_shut_down() {
-                        app.request_restart();
+        let shell = app.state::<Shell>();
+        if shell.change(AppState::begin_install).is_none() {
+            return;
+        }
+        // Taken: after a failed install, "Update" downloads it again.
+        let taken = app.state::<Updates>().found(|found| {
+            found
+                .as_mut()
+                .and_then(|f| Some((f.update.clone(), f.file.take()?)))
+        });
+        let Some((update, file)) = taken else {
+            shell.change(|state| state.update.failed("Download it again.".into()));
+            return;
+        };
+        let app = app.clone();
+        let spawned = thread::Builder::new()
+            .name("update-install".into())
+            .spawn(move || {
+                log::info!("installing Monday {}", update.version);
+                // Windows exits here, and its installer starts the new version.
+                match update.install(file) {
+                    Ok(()) => app.request_restart(),
+                    Err(error) => {
+                        log::error!("could not install Monday {}: {error}", update.version);
+                        let shell = app.state::<Shell>();
+                        shell.change(|state| {
+                            state
+                                .update
+                                .failed(format!("Could not install it: {error}"));
+                        });
+                        // The engine may have stopped for the installer.
+                        if shell.is_shut_down() {
+                            app.request_restart();
+                        }
                     }
                 }
-            }
-        });
-        if let Err(error) = queued {
-            log::error!("the main thread is gone: {error}");
+            });
+        if let Err(error) = spawned {
+            shell.change(|state| state.update.failed(error.to_string()));
         }
     }
 
@@ -457,27 +512,61 @@ mod tests {
     }
 
     #[test]
-    fn no_second_check_runs_while_one_is_found_or_under_way() {
+    fn no_check_runs_during_another_a_download_or_an_install() {
         let mut update = UpdateState::default();
         assert!(update.begin_check());
         assert!(!update.begin_check());
         update.checked(Ok(Some("0.2.0".into())), false);
+        update.begin_download();
+        assert!(!update.begin_check());
+        update.downloaded();
+        assert!(!update.begin_check());
+        update.begin_install();
         assert!(!update.begin_check());
     }
 
     #[test]
-    fn later_hides_the_banner_until_the_download_or_a_new_version() {
+    fn later_hides_the_banner_until_a_newer_version_turns_up() {
         let mut update = found("0.2.0");
         assert!(update.banner());
         update.dismiss();
         assert!(!update.banner());
 
+        // The next daily check finds the same version, then a newer one.
+        assert!(update.begin_check());
+        update.checked(Ok(Some("0.2.0".into())), false);
+        assert!(!update.banner());
+        assert!(update.begin_check());
+        update.checked(Ok(Some("0.3.0".into())), false);
+        assert!(update.banner());
+    }
+
+    #[test]
+    fn a_failed_check_keeps_the_update_found_before() {
+        let mut update = found("0.2.0");
+        assert!(update.begin_check());
+        update.checked(Err("offline".into()), true);
+        assert_eq!(
+            update.status,
+            UpdateStatus::Available {
+                version: "0.2.0".into()
+            }
+        );
+    }
+
+    #[test]
+    fn an_update_put_off_then_downloaded_shows_until_it_installs() {
+        let mut update = found("0.2.0");
+        update.dismiss();
         assert_eq!(update.begin_download().as_deref(), Some("0.2.0"));
         assert!(update.banner(), "a download the user started always shows");
-
-        let mut newer = found("0.3.0");
-        newer.dismissed = Some("0.2.0".into());
-        assert!(newer.banner());
+        update.downloaded();
+        assert!(update.banner(), "it waits for \"Restart now\"");
+        assert_eq!(update.begin_install().as_deref(), Some("0.2.0"));
+        assert!(update.is_installing());
+        assert!(update.banner());
+        update.failed("read-only".into());
+        assert!(update.banner(), "the failure shows");
     }
 
     #[test]
@@ -500,6 +589,7 @@ mod tests {
             }
         );
 
+        update.begin_install();
         update.failed("read-only".into());
         assert_eq!(
             update.status,

@@ -1439,7 +1439,9 @@ function UpdatesPage({ update, checkUpdates, change, run }: {
             </div>
             <div className="field-ctl">
               {(status.kind === "available" || status.kind === "installFailed") && (
-                <button type="button" className="btn" onClick={() => run(api.installUpdate())}>Update</button>
+                <button type="button" className="btn" onClick={() => run(api.installUpdate())}>
+                  {status.kind === "available" ? "Update" : "Try again"}
+                </button>
               )}
               {status.kind === "ready" && (
                 <button type="button" className="btn" disabled={!update.canRestart} onClick={() => run(api.installUpdate())}>Restart now</button>
@@ -1466,7 +1468,8 @@ function updateHeading(status: Update["status"]): string {
     case "available": return `Monday ${status.version} is available`;
     case "downloading": return status.percent === null ? `Downloading Monday ${status.version}` : `Downloading Monday ${status.version}: ${status.percent}%`;
     case "ready": return `Monday ${status.version} is ready to install`;
+    case "installing": return `Installing Monday ${status.version}…`;
     case "checkFailed": return "Could not check for updates";
-    case "installFailed": return `Monday ${status.version} did not install`;
+    case "installFailed": return `The update to Monday ${status.version} failed`;
   }
 }

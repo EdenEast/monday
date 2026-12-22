@@ -98,9 +98,9 @@ Once a day, Monday checks GitHub for a new version. When there is one, a bar at 
 
 1. Choose **Update** to download it. Or choose **Later** to hide the bar until a newer version comes out.
 2. Monday checks that the download really comes from Monday's releases.
-3. Monday restarts with the new version.
+3. When the download is done, choose **Restart now**. Monday installs the new version and restarts.
 
-Monday never restarts while it is recording, dictating, or working on a meeting. The update waits, and **Restart now** works once Monday is done.
+Monday never restarts on its own. **Restart now** works only when Monday is not recording, dictating, or working on a meeting. While Monday installs, it does not start a recording or a dictation.
 
 In **Settings → Updates** you can:
 
@@ -108,7 +108,7 @@ In **Settings → Updates** you can:
 - check for a new version now,
 - turn the daily check off.
 
-If an update cannot install, the bar says why, and **Download page** opens the releases page. Download the new version there. This can happen with an AppImage in a folder you cannot write to, or one run through NixOS's `appimage-run`.
+If an update fails, the bar says why. **Try again** downloads it again, and **Download page** opens the releases page. Download the new version there. This can happen with an AppImage in a folder you cannot write to, or one run through NixOS's `appimage-run`.
 
 ## Uninstall
 

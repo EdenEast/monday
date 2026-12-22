@@ -464,6 +464,11 @@ impl Dictation {
         !matches!(self.phase, Phase::Idle | Phase::Cancelling)
     }
 
+    /// A recent dictation is being written again in another mode.
+    pub fn is_writing_again(&self) -> bool {
+        self.recent.iter().any(Dictated::is_being_written)
+    }
+
     /// Escape would cancel it.
     pub fn can_cancel(&self) -> bool {
         matches!(
@@ -945,7 +950,7 @@ impl Dictation {
     /// Writes recent dictation `id` again in `mode`, as `writing` says. One
     /// at a time, and not while the user dictates.
     pub fn write_again(&mut self, id: u32, mode: u32, writing: Option<Writing>) -> Option<Command> {
-        if self.phase != Phase::Idle || self.recent.iter().any(Dictated::is_being_written) {
+        if self.phase != Phase::Idle || self.is_writing_again() {
             return None;
         }
         let dictated = self.recent.iter_mut().find(|dictated| dictated.id == id)?;
@@ -1327,6 +1332,7 @@ mod tests {
         assert_eq!(d.recent[0].again, Some(Again::Copied));
         // What was heard stays, so it can be written yet again.
         assert!(d.write_again(id, 1, None).is_some());
+        assert!(d.is_writing_again());
         d.copied_again(id, true);
         assert_eq!(
             d.recent[0].again,

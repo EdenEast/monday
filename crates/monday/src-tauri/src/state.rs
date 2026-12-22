@@ -878,6 +878,10 @@ impl AppState {
             log::info!("already recording or starting");
             return None;
         }
+        if self.update.is_installing() {
+            log::info!("not recording: Monday is restarting to update");
+            return None;
+        }
         self.starting = true;
         // A start that is bound to fail must not sound like one that worked.
         let chime = sound && self.settings.chimes && self.models_ready();
@@ -896,6 +900,10 @@ impl AppState {
     /// meeting is starting or the speech models are missing is refused before
     /// the dictation chime plays.
     pub fn dictate(&mut self, f: impl FnOnce(&mut Dictation) -> Option<Command>) -> Vec<Command> {
+        // Monday is about to restart; a dictation would be cut short.
+        if self.update.is_installing() {
+            return Vec::new();
+        }
         let takes_mode = self.dictation.takes_mode();
         let Some(command) = f(&mut self.dictation) else {
             return Vec::new();
@@ -1272,6 +1280,34 @@ impl AppState {
         } else {
             Look::Idle
         }
+    }
+
+    /// Monday may restart to install an update: nothing records, dictates,
+    /// writes or processes, so no work is cut short (ARCHITECTURE D28).
+    /// Listed here rather than read off [`Self::look`], so new work has to
+    /// say whether it blocks a restart.
+    pub fn can_restart(&self) -> bool {
+        !self.starting
+            && !self.is_recording()
+            && !self.dictation.is_active()
+            && !self.dictation.is_writing_again()
+            && self.processing.is_empty()
+            && self.redoing.is_empty()
+            && self.writing_notes.is_empty()
+            && !self.is_importing()
+            && self.models.download.is_none()
+            && !self.update.is_installing()
+    }
+
+    /// Claims the restart that installs the downloaded update, if Monday may
+    /// restart. Until it ends, no recording or dictation starts. Returns the
+    /// version.
+    pub fn begin_install(&mut self) -> Option<String> {
+        if !self.can_restart() {
+            log::info!("the update waits until Monday is idle");
+            return None;
+        }
+        self.update.begin_install()
     }
 
     /// One line for the tray tooltip.
@@ -2293,5 +2329,39 @@ mod tests {
         state.apply(&Event::DownloadCancelled(cleanup));
         assert!(state.models.queued.is_empty());
         assert_eq!(state.models.download, None);
+    }
+
+    #[test]
+    fn an_update_installs_only_when_no_work_would_be_cut_short() {
+        use crate::updates::UpdateStatus;
+        let (_dir, mut state) = state(true);
+        let ready = UpdateStatus::Ready {
+            version: "0.2.0".into(),
+        };
+        state.update.status = ready.clone();
+        assert!(state.can_restart());
+
+        state.starting = true;
+        assert!(!state.can_restart(), "a recording is starting");
+        state.starting = false;
+
+        state.recording = Some(Live::new(M1));
+        assert_eq!(state.begin_install(), None, "a meeting is recording");
+        assert_eq!(state.update.status, ready, "the update waits, ready");
+        state.recording = None;
+
+        state.dictate(Dictation::toggle);
+        assert!(!state.can_restart(), "the user is dictating");
+        state.apply(&Event::Dictation(DictationEvent::Cancelled));
+
+        state.writing_notes.push(M1);
+        assert!(!state.can_restart(), "notes are being written");
+        state.writing_notes.clear();
+
+        assert_eq!(state.begin_install().as_deref(), Some("0.2.0"));
+        assert!(!state.can_restart(), "one install at a time");
+        assert_eq!(state.begin_start(true), None, "no recording starts now");
+        assert_eq!(state.dictate(Dictation::toggle), []);
+        assert!(!state.dictation.is_active());
     }
 }

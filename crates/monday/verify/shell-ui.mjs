@@ -698,7 +698,13 @@ try {
   await found({ kind: "ready", version: "0.2.0" }, false);
   assert.equal(await updating.getByRole("button", { name: "Restart now" }).isDisabled(), true, "No restart while busy");
   await shot(updating, "desk-update-ready");
+  await found({ kind: "installing", version: "0.2.0" }, false);
+  await updating.locator(".banner", { hasText: "Installing Monday 0.2.0." }).waitFor();
   await found({ kind: "installFailed", version: "0.2.0", error: "Could not install it: Permission denied" }, true);
+  const installs = () => updating.evaluate(() => window.shellTest.calls.filter((c) => c[0] === "installUpdate").length);
+  const tries = await installs();
+  await updating.getByRole("button", { name: "Try again" }).click();
+  assert.equal(await installs(), tries + 1, "Try again downloads the update again");
   await updating.getByRole("button", { name: "Download page" }).click();
   assert.ok(await updating.evaluate(() => window.shellTest.calls.some((c) => c[0] === "openReleases")), "A failed install points to the releases page");
   await updating.getByRole("button", { name: "Later" }).click();

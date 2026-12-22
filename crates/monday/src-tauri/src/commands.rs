@@ -934,8 +934,8 @@ pub fn check_for_updates(app: AppHandle) {
     drop(app);
 }
 
-/// Downloads the update found, then installs it and restarts once Monday is
-/// idle.
+/// "Update" downloads the update found. "Restart now" installs it and
+/// restarts, if Monday is idle.
 #[tauri::command(async)]
 pub fn install_update(app: AppHandle) {
     #[cfg(desktop)]

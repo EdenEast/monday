@@ -1733,7 +1733,7 @@ impl Overview {
                 supported: updates::supported(),
                 status: state.update.status.clone(),
                 banner: state.update.banner(),
-                can_restart: updates::can_restart(state),
+                can_restart: state.can_restart(),
             },
         }
     }

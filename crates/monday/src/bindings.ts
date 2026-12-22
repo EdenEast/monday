@@ -960,7 +960,7 @@ export type UpdateStatus = { "kind": "unchecked" } | { "kind": "checking" } | { 
 /**
  * `null` while the size is unknown.
  */
-percent: number | null, } | { "kind": "ready", version: string, } | { "kind": "checkFailed", error: string, } | { "kind": "installFailed", version: string, error: string, };
+percent: number | null, } | { "kind": "ready", version: string, } | { "kind": "installing", version: string, } | { "kind": "checkFailed", error: string, } | { "kind": "installFailed", version: string, error: string, };
 
 /**
  * Everything in the themes and snippets folders that can be used.
