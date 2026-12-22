@@ -13,7 +13,17 @@ use std::path::{Path, PathBuf};
 /// Held until the app exits. A restart after an update releases it first,
 /// so the new process can take it.
 pub struct InstanceLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        // Unlock explicitly before closing: on Unix, `flock` locks belong to
+        // the open file description, so a child process briefly sharing the
+        // descriptor between `fork` and `exec` would otherwise keep the lock
+        // alive past `close`.
+        let _ = self.file.unlock();
+    }
 }
 
 /// Takes the lock on this user's meetings. Returns `None` if another instance
@@ -31,7 +41,7 @@ pub fn acquire_in(dir: &Path) -> io::Result<Option<InstanceLock>> {
         .write(true)
         .open(dir.join("desktop.lock"))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(InstanceLock { _file: file })),
+        Ok(()) => Ok(Some(InstanceLock { file })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error),
     }

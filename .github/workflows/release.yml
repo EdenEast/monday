@@ -2,17 +2,15 @@
 # app's updater, and puts them and `latest.json` in a draft GitHub Release.
 #
 # Push a tag such as `v0.2.0` to release: see "Release" in
-# docs/dev/development.md. A pull request that changes this file, or a run
-# started by hand, builds and signs the files and makes no release, so a
-# change here is proven before the next tag needs it. It signs them with a
-# throwaway key, and the files are then workflow artifacts.
+# docs/dev/development.md. Running this workflow by hand builds and signs the
+# files and makes no release, so changes can be validated before cutting a
+# tag. It signs them with a throwaway key, and the files are then workflow
+# artifacts.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths: [.github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +18,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
