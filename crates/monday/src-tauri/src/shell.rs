@@ -49,7 +49,12 @@ use monday_core::meeting::{MeetingId, MeetingState};
 use monday_core::models::{self, Pack};
 use monday_core::notes::{TemplateId, templates};
 use monday_core::{Command, Config, Engine, Event};
+use tauri::utils::config::WindowConfig;
+#[cfg(desktop)]
+use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
+use tauri::{PhysicalPosition, WebviewUrl, Window};
 
 use crate::player::Player;
 #[cfg(mobile)]
@@ -99,6 +104,43 @@ pub struct Shell {
     /// Incremented on every download cancellation so a queued handoff never
     /// starts a pack after a cancel was already requested.
     download_cancel_seq: AtomicU64,
+    /// Template for recreating the `"main"` window after it closes to the tray.
+    #[cfg(desktop)]
+    window_config: WindowConfig,
+    /// Generation counter for closing and destroying the `"main"` window after
+    /// the page flushes pending notes; reopening bumps it to cancel a pending close.
+    #[cfg(desktop)]
+    close_seq: AtomicU64,
+    /// Set right before calling `window.close()` after flushing notes so
+    /// `CloseRequested` lets Tauri tear down the `WebView` cleanly.
+    #[cfg(desktop)]
+    allow_main_close: AtomicBool,
+}
+
+#[cfg(desktop)]
+#[derive(Debug, Clone, Copy, Default)]
+struct WindowGeometry {
+    size: Option<(f64, f64)>,
+    position: Option<PhysicalPosition<i32>>,
+    maximized: bool,
+}
+
+#[cfg(desktop)]
+#[derive(Debug, Default)]
+struct MainWindowState {
+    last_geometry: Option<WindowGeometry>,
+    ready: bool,
+    pending_open_settings: bool,
+    pending_reset_appearance: bool,
+    pending_close: Option<u64>,
+}
+
+#[cfg(desktop)]
+#[derive(Debug, Clone, Copy)]
+enum OpenAction {
+    Show,
+    OpenSettings,
+    ResetAppearance,
 }
 
 struct Ui {
@@ -115,6 +157,9 @@ struct Ui {
     pill_seq: u32,
     /// Keys taken from other apps while dictating.
     held: HeldKeys,
+    /// Desktop `"main"` window geometry and lifecycle handshake state.
+    #[cfg(desktop)]
+    main_window: MainWindowState,
 }
 
 /// Keys that Monday takes from other apps only while a dictation uses them.
@@ -143,10 +188,12 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shell {
     /// Must run on the main thread, which owns the tray and the shortcuts.
+    #[cfg_attr(mobile, expect(unused_variables, reason = "desktop only"))]
     pub fn start(
         app: &AppHandle,
         data_dir: &DataDir,
         welcome_launch: WelcomeLaunch,
+        window_config: WindowConfig,
     ) -> Result<Self, Box<dyn Error>> {
         log::info!("data folder: {}", data_dir.root().display());
         if let Err(error) = models::move_old_folders(&data_dir.models()) {
@@ -225,6 +272,8 @@ impl Shell {
                 shown: None,
                 pill_seq: 0,
                 held: HeldKeys::default(),
+                #[cfg(desktop)]
+                main_window: MainWindowState::default(),
             }),
             player: Mutex::new(Player::new()),
             mic_test: Mutex::new((0, None)),
@@ -238,6 +287,12 @@ impl Shell {
             replaying,
             quitting: AtomicBool::new(false),
             download_cancel_seq: AtomicU64::new(0),
+            #[cfg(desktop)]
+            window_config,
+            #[cfg(desktop)]
+            close_seq: AtomicU64::new(0),
+            #[cfg(desktop)]
+            allow_main_close: AtomicBool::new(false),
         };
         Ok(shell)
     }
@@ -276,10 +331,7 @@ impl Shell {
     /// outside the page, so it works when the user's CSS hides the controls.
     #[cfg(desktop)]
     pub fn reset_appearance(&self) {
-        if let Err(error) = self.app.emit("reset-appearance", ()) {
-            log::error!("could not reset the appearance: {error}");
-        }
-        self.show_window();
+        self.show_desktop_window(OpenAction::ResetAppearance);
     }
 
     /// Clears a forced or preview welcome launch without modifying `settings.json`.
@@ -497,7 +549,8 @@ impl Shell {
         let mut ui = locked(&self.ui);
         let (result, stored) = f(&mut ui.state);
         ui.revision += u32::from(stored);
-        let overview = ui.overview();
+        let main_open = self.app.get_webview_window("main").is_some();
+        let overview = main_open.then(|| ui.overview());
         let tray = (
             ui.state.look(),
             ui.state.summary(),
@@ -534,7 +587,9 @@ impl Shell {
                 });
             });
         }
-        if let Err(error) = self.app.emit("overview", overview) {
+        if let Some(overview) = overview
+            && let Err(error) = self.app.emit_to("main", "overview", overview)
+        {
             log::error!("could not update the window: {error}");
         }
         if tray_changed {
@@ -559,7 +614,9 @@ impl Shell {
             // Many a second, for the overlay only.
             Event::Dictation(DictationEvent::Level(level)) => {
                 #[cfg(desktop)]
-                if let Err(error) = self.app.emit_to(overlay::LABEL, "level", level) {
+                if self.app.get_webview_window(overlay::LABEL).is_some()
+                    && let Err(error) = self.app.emit_to(overlay::LABEL, "level", level)
+                {
                     log::error!("could not update the dictation overlay: {error}");
                 }
                 return;
@@ -995,6 +1052,7 @@ impl Shell {
                 tall: view.choices.is_some(),
             });
             if let Some(view) = shown
+                && self.app.get_webview_window(overlay::LABEL).is_some()
                 && let Err(error) = self.app.emit_to(overlay::LABEL, "pill", view)
             {
                 log::error!("could not update the dictation overlay: {error}");
@@ -1016,26 +1074,253 @@ impl Shell {
         }
     }
 
-    /// Brings the window forward. On Android the app is its window, which
-    /// the user opens.
+    /// Whether closing the main window destroys its `WebView` to free memory.
+    #[cfg(desktop)]
+    pub fn release_window_memory(&self) -> bool {
+        locked(&self.ui).state.settings.release_window_memory
+    }
+
+    /// Brings the window forward, recreating it if it was closed to the tray.
+    /// On Android the app is its window, which the user opens.
     #[cfg_attr(mobile, expect(clippy::unused_self, reason = "desktop only"))]
     pub fn show_window(&self) {
         #[cfg(desktop)]
-        self.show_desktop_window();
+        self.show_desktop_window(OpenAction::Show);
+    }
+
+    /// Brings the window forward and opens Settings.
+    #[cfg(desktop)]
+    pub fn open_settings(&self) {
+        self.show_desktop_window(OpenAction::OpenSettings);
+    }
+
+    /// Records the `"main"` window's normal bounds and maximized state before
+    /// it closes to the tray so reopening restores where the user left it.
+    #[cfg(desktop)]
+    pub fn remember_window_geometry(&self, window: &Window) {
+        if window.is_minimized().unwrap_or(false) {
+            return;
+        }
+        let maximized = window.is_maximized().unwrap_or(false);
+        let mut ui = locked(&self.ui);
+        let mut geometry = ui.main_window.last_geometry.unwrap_or_default();
+        geometry.maximized = maximized;
+        if !maximized {
+            if let (Ok(scale), Ok(size)) = (window.scale_factor(), window.inner_size()) {
+                let logical = size.to_logical::<f64>(scale);
+                if logical.width > 0.0 && logical.height > 0.0 {
+                    geometry.size = Some((logical.width, logical.height));
+                }
+            }
+            if let Ok(pos) = window.outer_position() {
+                // Wayland reports (0, 0) when window coordinates are unavailable.
+                #[cfg(target_os = "linux")]
+                let usable = pos.x != 0 || pos.y != 0;
+                #[cfg(not(target_os = "linux"))]
+                let usable = true;
+                if usable {
+                    geometry.position = Some(pos);
+                }
+            }
+        }
+        ui.main_window.last_geometry = Some(geometry);
+    }
+
+    /// Hides `"main"` immediately and asks the page to flush any pending notes
+    /// before tearing down the window. If the page has not finished mounting
+    /// yet, the flush is queued until `window_ready`; if a note write fails or
+    /// unsaved Settings edits are open, the window stays hidden rather than
+    /// risking data loss.
+    #[cfg(desktop)]
+    pub fn begin_window_close(&self, window: &Window) {
+        self.remember_window_geometry(window);
+        if let Err(error) = window.hide() {
+            log::error!("could not hide the window: {error}");
+        }
+        let seq = self.close_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let ready = {
+            let mut ui = locked(&self.ui);
+            if ui.main_window.ready {
+                true
+            } else {
+                ui.main_window.pending_close = Some(seq);
+                false
+            }
+        };
+        if ready && let Err(error) = self.app.emit_to("main", "flush-before-close", seq) {
+            log::warn!("could not flush notes before closing window: {error}");
+        }
+    }
+
+    /// Marks `"main"` ready to receive window-level events and delivers any
+    /// actions or pending close flush queued while it was loading.
+    #[cfg(desktop)]
+    pub fn on_main_window_ready(&self) {
+        let (open_settings, reset_appearance, pending_close) = {
+            let mut ui = locked(&self.ui);
+            ui.main_window.ready = true;
+            (
+                std::mem::take(&mut ui.main_window.pending_open_settings),
+                std::mem::take(&mut ui.main_window.pending_reset_appearance),
+                ui.main_window.pending_close.take(),
+            )
+        };
+        if open_settings {
+            self.emit_open_action(OpenAction::OpenSettings);
+        }
+        if reset_appearance {
+            self.emit_open_action(OpenAction::ResetAppearance);
+        }
+        if let Some(seq) = pending_close
+            && self.close_seq.load(Ordering::Acquire) == seq
+            && let Err(error) = self.app.emit_to("main", "flush-before-close", seq)
+        {
+            log::warn!("could not flush notes before closing window: {error}");
+        }
+    }
+
+    /// Cleans up main-window state when `"main"` is destroyed.
+    #[cfg(desktop)]
+    pub fn on_main_window_destroyed(&self) {
+        self.reset_mic_test();
+        let mut ui = locked(&self.ui);
+        let last_geometry = ui.main_window.last_geometry;
+        ui.main_window = MainWindowState {
+            last_geometry,
+            ..MainWindowState::default()
+        };
     }
 
     #[cfg(desktop)]
-    fn show_desktop_window(&self) {
-        let Some(window) = self.app.get_webview_window("main") else {
-            return;
-        };
-        let shown = window
-            .show()
-            .and_then(|()| window.unminimize())
-            .and_then(|()| window.set_focus());
-        if let Err(error) = shown {
-            log::error!("could not show the window: {error}");
+    fn emit_open_action(&self, action: OpenAction) {
+        match action {
+            OpenAction::Show => {}
+            OpenAction::OpenSettings => {
+                if let Err(error) = self.app.emit_to("main", "open-settings", ()) {
+                    log::error!("could not open the settings: {error}");
+                }
+            }
+            OpenAction::ResetAppearance => {
+                if let Err(error) = self.app.emit_to("main", "reset-appearance", ()) {
+                    log::error!("could not reset the appearance: {error}");
+                }
+            }
         }
+    }
+
+    /// Returns `true` once when a flushed close is ready to let Tauri tear
+    /// down `"main"` cleanly without `prevent_close()`.
+    #[cfg(desktop)]
+    pub fn take_allow_main_close(&self) -> bool {
+        self.allow_main_close.swap(false, Ordering::AcqRel)
+    }
+
+    /// Destroys the `"main"` window if no newer reopen or close superseded `seq`.
+    #[cfg(desktop)]
+    pub fn finish_window_close(&self, seq: Option<u64>) {
+        self.on_main_thread(move |shell| {
+            let current = shell.close_seq.load(Ordering::Acquire);
+            if let Some(expected) = seq
+                && current != expected
+            {
+                return;
+            }
+            if let Some(window) = shell.app.get_webview_window("main")
+                && !window.is_visible().unwrap_or(false)
+            {
+                shell.allow_main_close.store(true, Ordering::Release);
+                if let Err(error) = window.close() {
+                    shell.allow_main_close.store(false, Ordering::Release);
+                    log::error!("could not close the window: {error}");
+                }
+            }
+        });
+    }
+
+    #[cfg(desktop)]
+    fn show_desktop_window(&self, action: OpenAction) {
+        // Cancel any in-flight flush-before-close teardown.
+        self.close_seq.fetch_add(1, Ordering::AcqRel);
+        self.allow_main_close.store(false, Ordering::Release);
+        self.on_main_thread(move |shell| {
+            if let Some(window) = shell.app.get_webview_window("main") {
+                let shown = window
+                    .show()
+                    .and_then(|()| window.unminimize())
+                    .and_then(|()| window.set_focus());
+                if let Err(error) = shown {
+                    log::error!("could not show the window: {error}");
+                }
+                if matches!(action, OpenAction::Show) {
+                    locked(&shell.ui).main_window.pending_close = None;
+                } else {
+                    let ready = {
+                        let mut ui = locked(&shell.ui);
+                        ui.main_window.pending_close = None;
+                        if ui.main_window.ready {
+                            true
+                        } else {
+                            match action {
+                                OpenAction::Show => {}
+                                OpenAction::OpenSettings => {
+                                    ui.main_window.pending_open_settings = true;
+                                }
+                                OpenAction::ResetAppearance => {
+                                    ui.main_window.pending_reset_appearance = true;
+                                }
+                            }
+                            false
+                        }
+                    };
+                    if ready {
+                        shell.emit_open_action(action);
+                    }
+                }
+                return;
+            }
+            let started = Instant::now();
+            let mut config = shell.window_config.clone();
+            let geometry = {
+                let mut ui = locked(&shell.ui);
+                let last_geometry = ui.main_window.last_geometry;
+                ui.main_window = MainWindowState {
+                    last_geometry,
+                    ..MainWindowState::default()
+                };
+                last_geometry
+            };
+            if let Some((width, height)) = geometry.and_then(|g| g.size) {
+                config.width = width;
+                config.height = height;
+            }
+            match action {
+                OpenAction::Show => {}
+                OpenAction::OpenSettings => {
+                    config.url = WebviewUrl::App("index.html?settings=1".into());
+                }
+                OpenAction::ResetAppearance => {
+                    config.url = WebviewUrl::App("index.html?reset-appearance".into());
+                }
+            }
+            match WebviewWindowBuilder::from_config(&shell.app, &config)
+                .and_then(WebviewWindowBuilder::build)
+            {
+                Ok(window) => {
+                    if let Some(pos) = geometry.and_then(|g| g.position) {
+                        let _ = window.set_position(pos);
+                    }
+                    if geometry.is_some_and(|g| g.maximized) {
+                        let _ = window.maximize();
+                    }
+                    let _ = window.set_focus();
+                    log::info!(
+                        "reopened main window in {:.0} ms",
+                        started.elapsed().as_secs_f64() * 1000.0
+                    );
+                }
+                Err(error) => log::error!("could not reopen the window: {error}"),
+            }
+        });
     }
 
     /// Imports a file dropped on the window. Only one file is imported at a
@@ -1276,6 +1561,13 @@ impl Shell {
         Ok(name)
     }
 
+    /// Stops any active microphone test and resets its request counter when
+    /// the main window is destroyed so a reopened page can start from id 1.
+    #[cfg(desktop)]
+    pub fn reset_mic_test(&self) {
+        *locked(&self.mic_test) = (0, None);
+    }
+
     /// Stops test `id`, or any test when `None`. A newer test keeps running.
     /// The window's own stop (`Some`) also releases a Bluetooth mic's link;
     /// a recording that stops the test (`None`) keeps the link on.
@@ -1416,7 +1708,9 @@ impl Shell {
         if let Some(playhead) = &mut locked(&self.ui).state.playhead {
             playhead.at = at;
         }
-        if let Err(error) = self.app.emit("playhead", views::ms(at)) {
+        if self.app.get_webview_window("main").is_some()
+            && let Err(error) = self.app.emit_to("main", "playhead", views::ms(at))
+        {
             log::error!("could not update the window: {error}");
         }
     }

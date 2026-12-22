@@ -1149,6 +1149,7 @@ impl AppState {
             SettingsChange::Chimes(on) => new.chimes = on,
             SettingsChange::ConsentReminder(on) => new.consent_reminder = on,
             SettingsChange::CheckUpdates(on) => new.check_updates = on,
+            SettingsChange::ReleaseWindowMemory(on) => new.release_window_memory = on,
             SettingsChange::PasteWith(with) => new.paste_with = with,
             SettingsChange::SetPasteApp { app, with } => new.set_paste_app(&app, with),
             SettingsChange::RemovePasteApp { app } => new.remove_paste_app(&app),

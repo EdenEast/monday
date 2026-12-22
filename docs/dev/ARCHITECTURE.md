@@ -59,7 +59,7 @@ It is an open source alternative to Granola.
 ### D3. Product shape: tray app with an optional window, one process
 
 - The app lives in the system tray by default.
-- The window can be opened from the tray and closed again without stopping a recording.
+- The window can be opened from the tray and closed again without stopping a recording. By default closing hides it; **Settings → Performance → Release window memory when closed** (`release_window_memory`) destroys the main `WebView` on close and recreates it on reopen, restoring its last size and position. The dictation overlay `WebView` destroys itself after 30 s idle.
 - Global shortcuts control recording.
 - **One process.** The engine runs on its own threads. The tray, the shortcuts and the window share Tauri's main event loop. This matches Meetily's shape and needs no IPC.
 - **Built:**

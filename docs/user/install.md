@@ -108,7 +108,7 @@ You can also choose **Skip setup**, and download models later in **Settings → 
 
 Monday downloads models, and checks for a new version of itself once a day. It downloads nothing else unless you ask.
 
-On a computer, Monday then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit.
+On a computer, Monday then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit. To use less memory while Monday sits in the tray, turn on **Release window memory when closed** in **Settings → Performance**.
 
 ## Updates
 

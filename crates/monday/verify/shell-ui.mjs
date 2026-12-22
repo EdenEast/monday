@@ -25,7 +25,7 @@ let overview = {
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictating: null,
   dictations: [{ id: 1, at: now - 60000, text: 'Please move the beta to the first week of March.', heard: null, mode: 0, app: null, unwritten: null, again: null, pasted: 'sent' }, { id: 2, at: now - 600000, text: 'Thanks, I will check.', heard: null, mode: 0, app: null, unwritten: null, again: null, pasted: 'windowChanged' }],
   settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'),
-    chimes: true, consentReminder: true, checkUpdates: true, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
+    chimes: true, consentReminder: true, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
     notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
@@ -441,6 +441,11 @@ try {
   assert.equal(await row("Parakeet").getByRole("radio", { name: "Parakeet" }).isChecked(), true);
   assert.equal(await row("Qwen 3.5 2B").getByRole("radio").count(), 0);
   await shot(page, "desk-settings-models");
+  await settings.getByRole("button", { name: "Performance", exact: true }).click();
+  const releaseToggle = settings.getByRole("switch", { name: "Release window memory when closed" });
+  assert.equal(await releaseToggle.getAttribute("aria-checked"), "false");
+  await releaseToggle.click();
+  assert.deepEqual((await calls(page, "changeSetting")).at(-1), ["changeSetting", { kind: "releaseWindowMemory", on: true }]);
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
 

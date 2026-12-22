@@ -423,6 +423,7 @@ pub enum SettingsChange {
     Chimes(bool),
     ConsentReminder(bool),
     CheckUpdates(bool),
+    ReleaseWindowMemory(bool),
     PasteWith(PasteWith),
     SetPasteApp {
         app: String,
@@ -535,6 +536,9 @@ pub struct Settings {
     pub consent_reminder: bool,
     /// Checks GitHub for a new version once a day (ARCHITECTURE D28).
     pub check_updates: bool,
+    /// Destroys the main window's `WebView` when closed to the tray to free
+    /// browser memory, recreating it on reopen (#21). Desktop only.
+    pub release_window_memory: bool,
     /// How dictated text is pasted.
     pub paste_with: PasteWith,
     /// Per-application paste-key overrides (#83).
@@ -611,6 +615,7 @@ impl Default for Settings {
             chimes: false,
             consent_reminder: true,
             check_updates: true,
+            release_window_memory: false,
             paste_with: PasteWith::default(),
             paste_apps: Vec::new(),
             paste_space: true,
@@ -1181,6 +1186,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "populates every setting field")]
     fn settings_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(&dir.path().join("new folder"));
@@ -1226,6 +1232,7 @@ mod tests {
             chimes: true,
             consent_reminder: false,
             check_updates: false,
+            release_window_memory: true,
             paste_with: PasteWith::CtrlShiftV,
             paste_apps: vec![
                 PasteApp {
@@ -1315,6 +1322,8 @@ mod tests {
         assert!(settings.consent_reminder);
         // One from before updates existed checks for them.
         assert!(settings.check_updates);
+        // One from before the performance toggle existed keeps hide-on-close.
+        assert!(!settings.release_window_memory);
         // A file from before notes existed writes none, and never on its own.
         assert_eq!(settings.notes_setup(), NotesSetup::default());
         // One from before dictation pastes with Ctrl+V, adds a space, shows

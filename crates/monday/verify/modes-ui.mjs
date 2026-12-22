@@ -35,7 +35,7 @@ let overview = {
   settings: { mobile: false, shortcuts: 'own', canConfigureShortcuts: false, shortcutsError: null, gpu: false, gpuSupported: false,
     record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'),
     command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'), cancel: shortcut('Escape'),
-    chimes: true, consentReminder: true, checkUpdates: true, playbackSpeed: 100, mic: null, output: null, exportFolder: null, setupCompleted: true,
+    chimes: true, consentReminder: true, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 100, mic: null, output: null, exportFolder: null, setupCompleted: true,
     notes: { choice: 'off', ollamaUrl: 'http://localhost:11434', ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },

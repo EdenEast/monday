@@ -1,5 +1,5 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, HardDrive, Keyboard, Lock, Mic, Plug, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
+import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, Gauge, HardDrive, Keyboard, Lock, Mic, Plug, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { AppPicker } from "./AppPicker";
@@ -22,7 +22,7 @@ import type { AppearancePrefs } from "./theme";
 import { WordsPage } from "./Words";
 
 type Run = (request: Promise<unknown>) => void;
-export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "providers" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage" | "updates";
+export type SettingsTab = "recording" | "calendar" | "obsidian" | "models" | "providers" | "dictation" | "words" | "notes" | "templates" | "appearance" | "reading" | "shortcuts" | "storage" | "performance" | "updates";
 
 type NavItem = {
   id: SettingsTab;
@@ -80,6 +80,8 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
         options: ["Recording shortcut", "Pause shortcut", "Dictate", "Change mode", "Paste last dictation", "Command", "Cancel dictation"] },
       { id: "storage", label: "Storage", icon: <HardDrive size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Save meetings as Markdown", "Export folder", "Where meetings are kept"] },
+      { id: "performance", label: "Performance", icon: <Gauge size={16} aria-hidden="true" />, desktopOnly: true,
+        options: ["Release window memory when closed", "Memory", "Tray", "Background"] },
       { id: "updates", label: "Updates", icon: <RefreshCw size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Check for updates", "Check now", "Version"] },
     ],
@@ -107,7 +109,7 @@ function findPages(query: string, mobile: boolean) {
  * Settings: search and categories on the left, the category's options on the
  * right. On a phone each category opens its own page, with a way back.
  */
-export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openModes, run }: {
+export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openModes, onDirtyChange, run }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   /** `null` is the list of categories on a phone, and the first one elsewhere. */
@@ -121,6 +123,8 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   openWelcome: () => void;
   /** Shows the Dictation page, where the modes are. */
   openModes: () => void;
+  /** Reports whether an unsaved template edit is open in Settings. */
+  onDirtyChange?: (dirty: boolean) => void;
   run: Run;
 }) {
   const [editing, setEditing] = useState<EditedTemplate>();
@@ -128,15 +132,20 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   const [dirty, setDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState<Leave>();
 
+  function updateDirty(next: boolean) {
+    setDirty(next);
+    onDirtyChange?.(next);
+  }
+
   function edit(template: EditedTemplate) {
     setEditing(template);
     setEdited(template);
-    setDirty(false);
+    updateDirty(false);
   }
 
   function applyLeave(target: Leave) {
     setEditing(undefined);
-    setDirty(false);
+    updateDirty(false);
     setPendingNav(undefined);
     if (target.kind === "dialog") {
       setEdited(undefined);
@@ -252,7 +261,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
             <div className="dbody" key={activeTab}>
               {open && (
                 editing !== undefined && page.id === "templates" ? (
-                  <TemplateEditor template={editing} setDirty={setDirty}
+                  <TemplateEditor template={editing} setDirty={updateDirty}
                     close={() => applyLeave({ kind: "editor" })}
                     cancel={() => requestLeave({ kind: "editor" })} />
                 ) : (
@@ -366,6 +375,9 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   }
   if (tab === "shortcuts") {
     return <ShortcutsPage settings={settings} change={change} run={run} />;
+  }
+  if (tab === "performance") {
+    return <PerformancePage releaseWindowMemory={settings.releaseWindowMemory} change={change} />;
   }
   if (tab === "updates") {
     return <UpdatesPage update={overview.update} checkUpdates={settings.checkUpdates} change={change} run={run} />;
@@ -1384,6 +1396,33 @@ function StoragePage({ settings, change, run }: {
             <button type="button" className="btn ghost" onClick={() => change({ kind: "exportOff" })}>Turn off</button>
           )}
         </div>
+      </div>
+    </>
+  );
+}
+
+function PerformancePage({ releaseWindowMemory, change }: {
+  releaseWindowMemory: boolean;
+  change: (change: SettingChange) => void;
+}) {
+  return (
+    <>
+      <div className="dbody-head">
+        <div>
+          <h3>Performance</h3>
+          <div className="sub">Keep Monday lighter on your computer when it is in the background.</div>
+        </div>
+      </div>
+
+      <div className="field">
+        <div>
+          <strong>Release window memory when closed</strong>
+          <small>Frees the window's browser memory when you close Monday to the tray. Reopening the window takes a brief moment.</small>
+        </div>
+        <button type="button" className="toggle" role="switch"
+          aria-label="Release window memory when closed"
+          aria-checked={releaseWindowMemory}
+          onClick={() => change({ kind: "releaseWindowMemory", on: !releaseWindowMemory })} />
       </div>
     </>
   );

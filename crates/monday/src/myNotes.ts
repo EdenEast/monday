@@ -43,6 +43,12 @@ export async function leaveNotes(meeting: number): Promise<void> {
   await api.myNotesTyped(meeting);
 }
 
+/** Flushes all edited meeting notes before the window is destroyed (#21). Returns true only if every write succeeded. */
+export async function flushNotes(): Promise<boolean> {
+  const results = await Promise.allSettled([...typed.keys()].map((meeting) => leaveNotes(meeting)));
+  return results.every((result) => result.status === "fulfilled");
+}
+
 const draftKey = "monday.draft.v1";
 
 /** A meeting being prepared. It lives on this device until a recording starts. */

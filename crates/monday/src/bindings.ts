@@ -782,7 +782,7 @@ export type Runner = "device" | "ollama" | "claude" | "codex" | "gemini";
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandModel", language: LanguageModel | null, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "checkUpdates", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "saveMode", mode: DictationMode, } | { "kind": "deleteMode", id: number, } | { "kind": "giveApp", app: string, mode: number, } | { "kind": "takeApp", app: string, } | { "kind": "keepPickedMode", on: boolean, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "gpu", on: boolean, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandModel", language: LanguageModel | null, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "checkUpdates", on: boolean, } | { "kind": "releaseWindowMemory", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "saveMode", mode: DictationMode, } | { "kind": "deleteMode", id: number, } | { "kind": "giveApp", app: string, mode: number, } | { "kind": "takeApp", app: string, } | { "kind": "keepPickedMode", on: boolean, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, gpu: boolean, gpuSupported: boolean, exportFolder: string | null, 
 /**
@@ -829,7 +829,11 @@ consentReminder: boolean,
 /**
  * Checks for a new version daily.
  */
-checkUpdates: boolean, };
+checkUpdates: boolean, 
+/**
+ * Releases the main window's `WebView` memory when closed to the tray.
+ */
+releaseWindowMemory: boolean, };
 
 export type ShortcutName = "record" | "pause" | "mark" | "dictate" | "pasteLast" | "command" | "changeMode";
 
