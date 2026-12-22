@@ -60,7 +60,7 @@ nix profile add github:EdenEast/monday
 
 On older versions of Nix, and on Lix, the command is `nix profile install`.
 
-On NixOS or with Home Manager, add the repository as a flake input. Then add its `packages.<system>.default` to your packages, or use its overlay, which adds `monday` and `monday-cli`.
+On NixOS or with Home Manager, add the repository as a flake input. Then add its `packages.<system>.default` to your packages, or use its overlay, which adds `monday`.
 
 The first build takes a while, since Monday is built from source.
 
