@@ -1,6 +1,6 @@
 # Install Monday
 
-The first Monday release is for Windows and Linux (Wayland). The Android app is experimental and still in development.
+The first Monday release is for Windows and Linux (Wayland). macOS and the Android app are experimental and still in development.
 
 Download Monday from the [Releases page](https://github.com/EdenEast/monday/releases/latest). You can also build it from this repository.
 
@@ -111,6 +111,37 @@ just run
 - **Shortcuts.** See [Shortcuts](shortcuts.md#linux) for how they work on each desktop.
 - **Computer audio.** Monday records what plays on the chosen output through PipeWire. Under plain ALSA it can only record the microphone.
 
+## macOS (experimental)
+
+macOS support is experimental and a work in progress. It is not supported yet, so expect problems.
+
+There is no download for Macs yet. Build Monday yourself.
+
+### What you need
+
+- A Mac with Apple silicon, on macOS 14.6 or newer.
+- Xcode's command line tools: run `xcode-select --install`.
+- Rust, CMake, Node.js and just. With [Homebrew](https://brew.sh): `brew install cmake node just rustup`.
+
+### Build and run
+
+From the repository root:
+
+```sh
+just run
+```
+
+This builds `Monday.app` in `target/release/bundle/macos` and opens it.
+
+### Things to know on a Mac
+
+- **Permissions.** macOS asks for each one the first time Monday needs it. They are in **System Settings → Privacy & Security**.
+  - **Microphone**, for your voice.
+  - **Screen & System Audio Recording**, for what others say in a call. If this is off, that track is silent, and Monday cannot tell.
+  - **Accessibility**, to paste dictation. See [Dictation on a Mac](dictation.md#on-a-mac).
+- **After each build**, macOS may forget the Accessibility permission even though its switch is on. Remove Monday from the list and add it again.
+- **The app only runs on the Mac that built it.** It is not signed for other Macs.
+
 ## Android (experimental)
 
 The Android app is a work in progress. It records in-person meetings with the phone's microphone.
@@ -135,7 +166,7 @@ On a computer, Monday then lives in the system tray. Closing the window does not
 
 ## Updates
 
-Monday can update itself if you installed it with the Windows installer, or run it as a Linux AppImage. A copy you built and run with `just run` cannot. Build it again instead.
+Monday can update itself if you installed it with the Windows installer, or run it as a Linux AppImage. A copy you built and run with `just run`, and any copy on a Mac, cannot. Build it again instead.
 
 Once a day, Monday checks GitHub for a new version. When there is one, a bar at the top of the window says so:
 

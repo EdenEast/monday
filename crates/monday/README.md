@@ -58,16 +58,19 @@ What differs from Windows:
 
 ### First try
 
-1. `just run` builds, and Monday opens and downloads its models.
-2. Record a minute with a video playing. Both tracks have text, and playback works.
-3. Connect headphones while recording. Both tracks go on.
-4. Record with a USB interface or headset that has both a microphone and speakers as the output. The system track has the sound it plays, not your voice.
-5. Dictate into TextEdit and into Terminal. The old clipboard text comes back.
-6. While dictating, click the mode's name on the overlay and pick another. The text still goes where you were typing.
-7. Dictate with another app in full screen. The overlay shows over it and does not take the keys.
-8. Select text and use command mode (⌃⌥E).
-9. Close the window, then click Monday in the Dock. The window comes back. Try the menu bar icon too.
-10. If you use Claude, Codex or Obsidian, Monday finds their commands when it is opened from the Finder.
+1. `just run` builds, and Monday opens and downloads its models. `Monday.app/Contents/Frameworks` holds each transcribe.cpp library once.
+2. Refuse the microphone at the first prompt while recording. Within a second or two Monday says the microphone is missing. Allow it in System Settings and start Monday again.
+3. Record a minute with a video playing. Both tracks have text, and playback works.
+4. Connect headphones while recording. Both tracks go on.
+5. Record with a USB interface or headset that has both a microphone and speakers as the output. The system track has the sound it plays, not your voice.
+6. Choose that USB output in Settings → Recording, record, and unplug it. Monday says the device is missing. Plug it back in, and the system track goes on.
+7. Dictate into TextEdit and into Terminal. The old clipboard text comes back.
+8. While dictating, click the mode's name on the overlay and pick another, then click the pill itself. Monday never comes to the front, and the text still goes where you were typing.
+9. Dictate with another app in full screen. The overlay shows over it and does not take the keys.
+10. Select text and use command mode (⌃⌥E).
+11. Close the window, then click Monday in the Dock. The window comes back. Try the menu bar icon too.
+12. If you use Claude, Codex or Obsidian, Monday finds their commands when it is opened from the Finder.
+13. Settings → Updates → **Releases page** opens the releases page in the browser.
 
 ### Check it from Linux
 

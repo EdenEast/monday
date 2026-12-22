@@ -19,7 +19,7 @@ use monday_core::notes::{DEFAULT_PROMPT, PLACEHOLDERS, TemplateId, templates};
 use monday_core::search::Query;
 use monday_core::transcript::{Format, Loaded};
 use monday_core::word_list::{NewRule, RuleId};
-use tauri::{AppHandle, Manager, State, WebviewWindow, Wry};
+use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::dictation::Dictation;
@@ -988,20 +988,10 @@ pub fn finish_dictation(shell: State<'_, Shell>) {
     let _ = shell;
 }
 
-/// On macOS a click on the overlay takes the keys from the app the user is
-/// typing in, so it gives them back.
-fn from_overlay(window: &WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    crate::overlay::clicked(window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
-}
-
 /// Stops a dictation and pastes nothing: the overlay's ✕, and Cancel in the
 /// window.
 #[tauri::command(async)]
-pub fn cancel_dictation(window: WebviewWindow, shell: State<'_, Shell>) {
-    from_overlay(&window);
+pub fn cancel_dictation(shell: State<'_, Shell>) {
     shell.cancel_dictation();
 }
 
@@ -1013,15 +1003,13 @@ pub fn clear_dictations(shell: State<'_, Shell>) {
 
 /// Uses a mode for the dictation under way, from the overlay's list.
 #[tauri::command(async)]
-pub fn pick_mode(window: WebviewWindow, shell: State<'_, Shell>, mode: u32) {
-    from_overlay(&window);
+pub fn pick_mode(shell: State<'_, Shell>, mode: u32) {
     shell.choose_mode(|dictation, modes| dictation.pick_mode(mode, modes));
 }
 
 /// Opens the overlay's list of modes, or closes it.
 #[tauri::command(async)]
-pub fn list_modes(window: WebviewWindow, shell: State<'_, Shell>) {
-    from_overlay(&window);
+pub fn list_modes(shell: State<'_, Shell>) {
     shell.choose_mode(Dictation::list_modes);
 }
 

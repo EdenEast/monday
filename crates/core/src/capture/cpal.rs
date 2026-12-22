@@ -11,8 +11,10 @@
 //! - cpal reports `StreamInvalidated` (twice) when the default device
 //!   changes, and does not follow it. The stream is rebuilt on the current
 //!   device after a short debounce, with that device's format.
-//! - Core Audio does not report a new default device at all, so on macOS the
-//!   capture looks for one every second (see [`FOLLOW_DEFAULT`]).
+//! - On macOS cpal reports neither a new default device nor, for a device
+//!   Monday taps itself, one that goes away. Nor does a microphone the user
+//!   refuses give an error, only silence. So there the capture looks every
+//!   second (see [`LOOK_EVERY`] and [`stale`]).
 //! - A missing device is retried every second; the track gets silence
 //!   meanwhile (the timeline fills it).
 //! - `Xrun` fires whenever loopback restarts after silence. It marks a gap,
@@ -44,9 +46,9 @@ use crate::meeting::Source;
 /// second of cpal's two events does not cause a second rebuild.
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(1);
-/// How often to check that a track which follows the default device is still
-/// on it, where the system does not say when that changes.
-const FOLLOW_DEFAULT: Option<Duration> = if cfg!(target_os = "macos") {
+/// How often to check that each track's stream is still good, where the
+/// system does not say when it stops being so.
+const LOOK_EVERY: Option<Duration> = if cfg!(target_os = "macos") {
     Some(Duration::from_secs(1))
 } else {
     None
@@ -346,7 +348,7 @@ fn run(
         return;
     }
 
-    let mut next_look = FOLLOW_DEFAULT.map(|every| Instant::now() + every);
+    let mut next_look = LOOK_EVERY.map(|every| Instant::now() + every);
     loop {
         match inbox.recv_timeout(Duration::from_millis(100)) {
             Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -373,11 +375,11 @@ fn run(
         let now = Instant::now();
         let look = next_look.is_some_and(|at| now >= at);
         if look {
-            next_look = FOLLOW_DEFAULT.map(|every| now + every);
+            next_look = LOOK_EVERY.map(|every| now + every);
         }
         for track in &mut tracks {
-            if look && default_changed(&host, track) {
-                log::info!("{} default device changed; rebuilding", track.source.name());
+            if look && let Some(why) = stale(&host, track) {
+                log::info!("{} {why}; rebuilding", track.source.name());
                 track.stream = None;
                 track.rebuild_at = Some(now + DEBOUNCE);
             }
@@ -400,17 +402,31 @@ fn run(
     }
 }
 
-/// Whether the track follows the default device and that is now another one
-/// than its stream is on. With no default device at all, the stream's own
-/// errors say so.
-fn default_changed(host: &cpal::Host, track: &Track) -> bool {
-    let (None, Some(endpoint), Some(opened)) = (&track.filter, track.endpoint, &track.stream)
-    else {
-        return false;
+/// Why the track's stream is no longer good, where cpal does not say so
+/// (macOS, see the module docs). A rebuild then finds out what is there now:
+/// another device, or none, which [`missing`] reports.
+fn stale(host: &cpal::Host, track: &Track) -> Option<&'static str> {
+    let (Some(endpoint), Some(opened)) = (track.endpoint, &track.stream) else {
+        return None;
     };
-    default_device(host, endpoint)
-        .and_then(|device| device.id().ok())
-        .is_some_and(|id| opened.device.as_ref() != Some(&id))
+    // Refused at the prompt that opening the stream brought up.
+    #[cfg(target_os = "macos")]
+    if endpoint == Endpoint::Mic && microphone_allowed().is_err() {
+        return Some("microphone refused");
+    }
+    // Without an id there is nothing to compare.
+    let id = opened.device.as_ref()?;
+    // When the list of devices cannot be read, nothing is known to be gone.
+    let mut devices = host.devices().ok()?;
+    if !devices.any(|device| device.id().ok().as_ref() == Some(id)) {
+        return Some("device went away");
+    }
+    let current = track
+        .filter
+        .is_none()
+        .then(|| default_device(host, endpoint)?.id().ok())
+        .flatten()?;
+    (&current != id).then_some("default device changed")
 }
 
 /// What a track records from.
