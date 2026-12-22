@@ -28,7 +28,6 @@ In **Settings → Recording** you can:
 - Turn on a chime when a recording starts and stops. The chime is kept out of the recording.
 - Turn the reminder to let people know you are recording on or off.
 - Test your microphone, and play back its last five seconds.
-- Run speech processing on the graphics card (Windows only).
 
 ## After a meeting
 

@@ -49,7 +49,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
     title: "Capture & notes",
     items: [
       { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" />,
-        options: ["Microphone", "Test microphone", "System audio output", "Speech processing", "Graphics card (GPU)", "Start and stop sounds", "Recording reminder"] },
+        options: ["Microphone", "Test microphone", "System audio output", "Start and stop sounds", "Recording reminder"] },
       { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
       { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" />,
@@ -394,13 +394,9 @@ function RecordingPage({ settings, recording, change, run }: {
   run: Run;
 }) {
   const [devices, setDevices] = useState<Devices>();
-  const [gpuProblem, setGpuProblem] = useState<string | null>(null);
   const refresh = () => run(api.devices().then(setDevices));
 
   useEffect(() => { refresh(); }, []);
-  useEffect(() => {
-    if (settings.gpu) run(api.gpuProblem().then(setGpuProblem));
-  }, [settings.gpu, run]);
 
   return (
     <>
@@ -442,21 +438,6 @@ function RecordingPage({ settings, recording, change, run }: {
           <RefreshCw size={14} aria-hidden="true" /> Refresh devices
         </button>
       </div>
-
-      {settings.gpuSupported && (
-        <div className="field">
-          <div>
-            <strong>Speech processing</strong>
-            <small>Only 0.6B Parakeet and Orukeet support GPU; other models use the processor. Applies to the next recording.</small>
-            {settings.gpu && gpuProblem !== null && <p className="setting-problem">The CPU will be used: {gpuProblem}</p>}
-          </div>
-          <select aria-label="Speech processing" value={settings.gpu ? "gpu" : "cpu"}
-            onChange={({ currentTarget }) => change({ kind: "gpu", on: currentTarget.value === "gpu" })}>
-            <option value="cpu">Processor (CPU)</option>
-            <option value="gpu">Graphics card (GPU)</option>
-          </select>
-        </div>
-      )}
 
       <div className="field">
         <div>

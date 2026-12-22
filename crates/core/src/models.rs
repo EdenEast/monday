@@ -40,86 +40,41 @@ pub struct ModelFile {
     pub credit: &'static str,
 }
 
-/// The three files of a Parakeet TDT int8 export, as `parakeet-rs` loads
-/// them from one folder. `$base` is the export's URL at a pinned commit.
-macro_rules! tdt_files {
-    (
-        folder: $folder:literal,
-        base: $base:literal,
-        credit: $credit:expr,
-        encoder: ($encoder_size:literal, $encoder_sha:literal),
-        decoder: ($decoder_size:literal, $decoder_sha:literal),
-        vocab: ($vocab_size:literal, $vocab_sha:literal) $(,)?
-    ) => {
-        [
-            ModelFile {
-                path: concat!($folder, "/encoder-model.int8.onnx"),
-                size: $encoder_size,
-                sha256: $encoder_sha,
-                url: concat!($base, "encoder-model.int8.onnx"),
-                credit: $credit,
-            },
-            ModelFile {
-                path: concat!($folder, "/decoder_joint-model.int8.onnx"),
-                size: $decoder_size,
-                sha256: $decoder_sha,
-                url: concat!($base, "decoder_joint-model.int8.onnx"),
-                credit: $credit,
-            },
-            ModelFile {
-                path: concat!($folder, "/vocab.txt"),
-                size: $vocab_size,
-                sha256: $vocab_sha,
-                url: concat!($base, "vocab.txt"),
-                credit: $credit,
-            },
-        ]
-    };
-}
+/// Parakeet TDT 0.6B v3, Ultra fine-tune, `Q8_0` GGUF (D8).
+static ULTRA: [ModelFile; 1] = [ModelFile {
+    path: "speech/parakeet-ultra/parakeet-ultra-Q8_0.gguf",
+    size: 740_363_168,
+    sha256: "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
+    url: "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf",
+    credit: "Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream, GGUF by transcribe.cpp (CC-BY-4.0)",
+}];
 
-/// Parakeet TDT 0.6B v3, Ultra fine-tune, int8 (D8).
-///
-/// This int8 export is a third-party upload. The hash pins its content, not
-/// its provenance; we plan to quantise and host our own copy before release.
-static ULTRA: [ModelFile; 3] = tdt_files! {
-    folder: "speech/parakeet-ultra",
-    base: "https://huggingface.co/Masterx/parakeet-tdt-0.6b-ultra-onnx/resolve/99b09f030a5a6efeaa13cf2cf54592100ce2c3f1/",
-    credit: "Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream (CC-BY-4.0)",
-    encoder: (652_183_214, "46e78f85f1ae43b43bd359889c966da5c7ca401df60a42eeffc2e7699b357ba6"),
-    decoder: (18_202_004, "2276a335d4c8dc48686e931475a634595954956427d485830e1214c0d1a18d07"),
-    vocab: (93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
-};
+/// NVIDIA's Parakeet TDT 0.6B v3, `Q8_0` GGUF.
+static V3: [ModelFile; 1] = [ModelFile {
+    path: "speech/parakeet-v3/parakeet-tdt-0.6b-v3-Q8_0.gguf",
+    size: 739_508_576,
+    sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+    url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf",
+    credit: "Parakeet TDT 0.6B v3 by NVIDIA, GGUF by transcribe.cpp (CC-BY-4.0)",
+}];
 
-/// NVIDIA's Parakeet TDT 0.6B v3, int8, exported by Ivan Stupakov.
-static V3: [ModelFile; 3] = tdt_files! {
-    folder: "speech/parakeet-v3",
-    base: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/",
-    credit: "Parakeet TDT 0.6B v3 by NVIDIA, ONNX export by Ivan Stupakov (CC-BY-4.0)",
-    encoder: (652_183_999, "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09"),
-    decoder: (18_202_004, "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70"),
-    vocab: (93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
-};
+/// NVIDIA's English-only Parakeet TDT 0.6B v2, `Q8_0` GGUF.
+static V2: [ModelFile; 1] = [ModelFile {
+    path: "speech/parakeet-v2/parakeet-tdt-0.6b-v2-Q8_0.gguf",
+    size: 729_574_912,
+    sha256: "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa",
+    url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb/parakeet-tdt-0.6b-v2-Q8_0.gguf",
+    credit: "Parakeet TDT 0.6B v2 by NVIDIA, GGUF by transcribe.cpp (CC-BY-4.0)",
+}];
 
-/// NVIDIA's English-only Parakeet TDT 0.6B v2, int8, exported by Ivan Stupakov.
-static V2: [ModelFile; 3] = tdt_files! {
-    folder: "speech/parakeet-v2",
-    base: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85/",
-    credit: "Parakeet TDT 0.6B v2 by NVIDIA, ONNX export by Ivan Stupakov (CC-BY-4.0)",
-    encoder: (652_184_014, "3e0581fda6ab843888b51e56d7ee78b6d5bc3237ec113af1f732d1d5286aa155"),
-    decoder: (8_998_286, "a449f49acd68979d418651dd2dcb737cc0f1bf0225e009e29ee326354edbf7d3"),
-    vocab: (9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
-};
-
-/// Orukeet v0.1.0, a community fine-tune of Parakeet v3, int8, with its
-/// decoder and joiner combined into one graph.
-static ORUKEET: [ModelFile; 3] = tdt_files! {
-    folder: "speech/orukeet",
-    base: "https://huggingface.co/oruk/orukeet/resolve/eac739d754bb171287930e6e63386f5b88f8179e/onnx/combined-v0.1.0-int8/",
-    credit: "Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-SA-4.0)",
-    encoder: (653_182_378, "7b55f2a504a20a8e462899f5befd45f4a1784948d76ed0127902d9cf39405487"),
-    decoder: (18_202_844, "95d3b1f53f9aadc5ef58e63664a3681a2184ee228b5010e1ef975a1c4ea8318a"),
-    vocab: (93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
-};
+/// Orukeet, a community fine-tune of Parakeet v3, `Q8_0` GGUF.
+static ORUKEET: [ModelFile; 1] = [ModelFile {
+    path: "speech/orukeet/orukeet-Q8_0.gguf",
+    size: 739_508_704,
+    sha256: "68cd64b2a6c3c747f0a9f109884ed75b277c266c0fb8e5888c5a9f4d824fb9f7",
+    url: "https://huggingface.co/handy-computer/orukeet-gguf/resolve/c5511a3850fce1cbbfa5d94ef815966e1d99275f/orukeet-Q8_0.gguf",
+    credit: "Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA, GGUF by transcribe.cpp (CC-BY-SA-4.0)",
+}];
 
 // The transcribe.cpp models. Each is one GGUF file, converted and checked
 // against the original's word error rate by the transcribe.cpp project.
@@ -188,26 +143,6 @@ static MOONSHINE_BASE: [ModelFile; 1] = [ModelFile {
     credit: "Moonshine Base by Useful Sensors, GGUF by transcribe.cpp (MIT)",
 }];
 
-/// What runs a speech model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpeechEngine {
-    /// ONNX Runtime, through `parakeet-rs` ([`crate::asr::Parakeet`]).
-    Onnx,
-    /// transcribe.cpp ([`crate::asr::ggml`]), behind the `transcribe`
-    /// feature, which compiles it from C++ source.
-    Ggml,
-}
-
-impl SpeechEngine {
-    /// Whether this build of Monday contains it.
-    pub fn built_in(self) -> bool {
-        match self {
-            Self::Onnx => true,
-            Self::Ggml => cfg!(feature = "transcribe"),
-        }
-    }
-}
-
 /// Everything Monday knows about a speech model.
 #[derive(Debug, Clone, Copy)]
 pub struct SpeechSpec {
@@ -215,7 +150,6 @@ pub struct SpeechSpec {
     pub languages: &'static str,
     /// One or two sentences on when to pick it.
     pub about: &'static str,
-    pub engine: SpeechEngine,
     /// In one folder of their own, which deleting the model removes.
     pub files: &'static [ModelFile],
 }
@@ -259,11 +193,12 @@ impl SpeechModel {
 
     /// The models this build has an engine for.
     pub fn available() -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(|model| model.is_available())
+        Self::ALL.into_iter()
     }
 
     pub fn is_available(self) -> bool {
-        self.spec().engine.built_in()
+        let _ = self;
+        true
     }
 
     /// The name in settings files and on the command line.
@@ -293,84 +228,72 @@ impl SpeechModel {
                 name: "Parakeet Ultra",
                 languages: EUROPEAN,
                 about: "Moondream's fine-tune of Parakeet v3. Fast and accurate for clear speech. Monday's default.",
-                engine: SpeechEngine::Onnx,
                 files: &ULTRA,
             },
             Self::ParakeetV3 => SpeechSpec {
                 name: "Parakeet TDT v3",
                 languages: EUROPEAN,
                 about: "NVIDIA's original multilingual Parakeet. Worth trying if Ultra mishears someone.",
-                engine: SpeechEngine::Onnx,
                 files: &V3,
             },
             Self::ParakeetV2 => SpeechSpec {
                 name: "Parakeet TDT v2",
                 languages: "English",
                 about: "English only. Some find it steadier than v3 on English speech.",
-                engine: SpeechEngine::Onnx,
                 files: &V2,
             },
             Self::Orukeet => SpeechSpec {
                 name: "Orukeet",
                 languages: EUROPEAN,
                 about: "A community fine-tune of Parakeet v3, trained on different data. Same speed.",
-                engine: SpeechEngine::Onnx,
                 files: &ORUKEET,
             },
             Self::CohereV2 => SpeechSpec {
                 name: "Cohere Transcribe 2",
                 languages: COHERE,
                 about: "The most accurate here, but a large download and slower. Nine European languages, Arabic, Chinese, Japanese, Korean and Vietnamese.",
-                engine: SpeechEngine::Ggml,
                 files: &COHERE_V2,
             },
             Self::CohereV2Nano => SpeechSpec {
                 name: "Cohere Transcribe 2 Nano",
                 languages: COHERE,
                 about: "Half the size of Parakeet and about as fast. The same languages as Cohere Transcribe 2.",
-                engine: SpeechEngine::Ggml,
                 files: &COHERE_V2_NANO,
             },
             Self::Parakeet110m => SpeechSpec {
                 name: "Parakeet 110M",
                 languages: "English",
                 about: "A compact English model, and the fastest here. Makes more mistakes than the larger Parakeets.",
-                engine: SpeechEngine::Ggml,
                 files: &PARAKEET_110M,
             },
             Self::MoonshineBase => SpeechSpec {
                 name: "Moonshine Base",
                 languages: "English",
                 about: "The smallest download, for English on older computers. About as accurate as Parakeet 110M.",
-                engine: SpeechEngine::Ggml,
                 files: &MOONSHINE_BASE,
             },
             Self::WhisperLargeV3Turbo => SpeechSpec {
                 name: "Whisper Large v3 Turbo",
                 languages: WHISPER,
                 about: "Pick it to import recordings in a language the others do not know. Too slow for live use on most computers.",
-                engine: SpeechEngine::Ggml,
                 files: &WHISPER_LARGE_V3_TURBO,
             },
             Self::WhisperLargeV3 => SpeechSpec {
                 name: "Whisper Large v3",
                 languages: WHISPER,
                 about: "Whisper at its most accurate, and its slowest. For imports only.",
-                engine: SpeechEngine::Ggml,
                 files: &WHISPER_LARGE_V3,
             },
             Self::WhisperSmall => SpeechSpec {
                 name: "Whisper Small",
                 languages: WHISPER,
                 about: "A small download for English and other widely spoken languages.",
-                engine: SpeechEngine::Ggml,
                 files: &WHISPER_SMALL,
             },
             Self::WhisperBase => SpeechSpec {
                 name: "Whisper Base",
                 languages: WHISPER,
                 about: "The smallest for languages other than English, for older computers. Makes many more mistakes outside English.",
-                engine: SpeechEngine::Ggml,
                 files: &WHISPER_BASE,
             },
         }
@@ -434,22 +357,22 @@ pub fn move_old_folders(models: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Diarization: Streaming Sortformer v3 (Nemotron-3 Diarization).
+/// Diarization: Streaming Sortformer v3 (Nemotron-3 Diarization), `Q8_0` GGUF.
 pub const DIARIZER: ModelFile = ModelFile {
-    path: "diar/nemotron3_diar_v3.onnx",
-    size: 402_167_515,
-    sha256: "c32d6056f1ca52bdd50a74e1e7c66d91e5147bc29f19ffa4c39cbe5452397d15",
-    url: "https://huggingface.co/altunenes/parakeet-rs/resolve/26684938ff242cb4f7a65fad712476c6015a4477/nemotron-3-diarization/nemotron3_diar_v3.onnx",
-    credit: "Streaming Sortformer v3 by NVIDIA (OpenMDW-1.1)",
+    path: "diar/Nemotron-3-Diarization-Q8_0.gguf",
+    size: 108_664_384,
+    sha256: "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+    url: "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf",
+    credit: "Streaming Sortformer v3 by NVIDIA, GGUF by transcribe.cpp (OpenMDW-1.1)",
 };
 
-/// Voice activity detection: Silero VAD v6.2.3.
+/// Voice activity detection: Silero VAD v6.2, F32 GGUF.
 pub const VAD: ModelFile = ModelFile {
-    path: "vad/silero_vad.onnx",
-    size: 2_327_524,
-    sha256: "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
-    url: "https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.3/src/silero_vad/data/silero_vad.onnx",
-    credit: "Silero VAD by Silero Team (MIT)",
+    path: "vad/silero-vad-v6.2-F32.gguf",
+    size: 1_241_056,
+    sha256: "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+    url: "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf",
+    credit: "Silero VAD by Silero Team, GGUF by transcribe.cpp (MIT)",
 };
 
 /// Files every speech model needs alongside its own.

@@ -27,7 +27,6 @@ use monday_core::notes::harness::{self, Harness};
 use monday_core::notes::{self, TemplateId};
 use monday_core::obsidian;
 use monday_core::transcript::{self, Row};
-use monday_core::{Compute, GPU_SUPPORTED};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use ts_rs::TS;
@@ -598,8 +597,6 @@ pub struct ModelFailure {
 pub struct Settings {
     pub mic: Option<String>,
     pub output: Option<String>,
-    pub gpu: bool,
-    pub gpu_supported: bool,
     pub export_folder: Option<String>,
     /// How global shortcuts work on this machine.
     pub shortcuts: ShortcutsMode,
@@ -1421,9 +1418,6 @@ pub enum SettingChange {
     Output {
         device: Option<String>,
     },
-    Gpu {
-        on: bool,
-    },
     ExportOff,
     Calendar {
         choice: CalendarChoice,
@@ -1578,9 +1572,6 @@ impl From<SettingChange> for SettingsChange {
         match change {
             SettingChange::Mic { device } => Self::Mic(device),
             SettingChange::Output { device } => Self::Output(device),
-            SettingChange::Gpu { on } => {
-                Self::Compute(if on { Compute::Gpu } else { Compute::Cpu })
-            }
             SettingChange::ExportOff => Self::ExportFolder(None),
             SettingChange::Calendar { choice } => Self::Calendar(choice),
             SettingChange::CalendarFileOff => Self::CalendarFile(None),
@@ -1797,8 +1788,6 @@ impl Settings {
         Self {
             mic: settings.mic.clone(),
             output: settings.output.clone(),
-            gpu: settings.gpu,
-            gpu_supported: GPU_SUPPORTED,
             export_folder: settings
                 .export_folder
                 .as_ref()

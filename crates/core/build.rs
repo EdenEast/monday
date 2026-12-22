@@ -13,9 +13,8 @@ use std::path::{Path, PathBuf};
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var_os("CARGO_FEATURE_TRANSCRIBE").is_none()
-        || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
-    {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "linux" && target_os != "android" {
         return Ok(());
     }
     // `<profile>/build/<crate>/out`: the programs go in `<profile>`, and the
@@ -77,6 +76,16 @@ fn main() -> io::Result<()> {
     fs::create_dir_all(&bundle)?;
     for (_, file) in chosen.values() {
         copy(&libs[*file], &bundle.join(file))?;
+    }
+    println!("cargo:rerun-if-env-changed=MONDAY_ANDROID_JNILIBS_DIR");
+    if target_os == "android"
+        && let Some(jni_dir) = env::var_os("MONDAY_ANDROID_JNILIBS_DIR")
+    {
+        let jni_dir = PathBuf::from(jni_dir);
+        fs::create_dir_all(&jni_dir)?;
+        for (_, file) in chosen.values() {
+            copy(&libs[*file], &jni_dir.join(file))?;
+        }
     }
     Ok(())
 }

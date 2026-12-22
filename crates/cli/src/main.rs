@@ -12,7 +12,6 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use monday_core::Compute;
 use monday_core::audio::timeline::frames_to_duration;
 use monday_core::audio::wav::Wav;
 use monday_core::audio::{opus_file, playback};
@@ -24,7 +23,7 @@ use monday_core::diarize::{self, Diarizer, Sortformer};
 use monday_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
-use monday_core::models::{self, CleanupModel, Pack, Progress, SpeechEngine, SpeechModel};
+use monday_core::models::{self, CleanupModel, Pack, Progress, SpeechModel};
 use monday_core::notes::harness::{self, Harness};
 use monday_core::notes::{self, NoteKind, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
@@ -36,12 +35,12 @@ use monday_core::vad;
 use monday_core::{Command, Config, Engine, Event};
 
 const USAGE: &str = "\
-Usage: monday-cli [--data-dir DIR] [--gpu] [--speech MODEL] <command>
+Usage: monday-cli [--data-dir DIR] [--speech MODEL] <command>
 
 --speech picks the speech model: parakeet-ultra (the default), parakeet-v3,
-parakeet-v2 or orukeet. A build with --features transcribe also has cohere-v2,
-cohere-v2-nano, parakeet-110m, moonshine-base, whisper-large-v3-turbo,
-whisper-large-v3, whisper-small and whisper-base.
+parakeet-v2, orukeet, cohere-v2, cohere-v2-nano, parakeet-110m,
+moonshine-base, whisper-large-v3-turbo, whisper-large-v3, whisper-small or
+whisper-base.
 
 Commands:
   record [options]        Record the default mic and system audio, print live
@@ -61,7 +60,7 @@ Commands:
   models status           Show each model and the shared model files
   models download [MODEL] Download what MODEL (or --speech, or the default)
                           still needs. The first speech model also brings
-                          0.4 GB that they all share. The dictation cleanup
+                          0.1 GB that they all share. The dictation cleanup
                           models are s1-mini, cleanup1, qwen2b and
                           qwen4b
   models delete MODEL     Delete a speech or cleanup model's files
@@ -125,8 +124,7 @@ Commands:
   help                    Show this message
 
 The data folder defaults to %LOCALAPPDATA%\\Monday; MONDAY_DATA_DIR or
---data-dir overrides it. --gpu runs speech and diarization on the graphics
-card (DirectML, Windows only). MONDAY_LOG sets the log level (default warn).";
+--data-dir overrides it. MONDAY_LOG sets the log level (default warn).";
 
 type Result<T = ()> = std::result::Result<T, monday_core::BoxError>;
 
@@ -145,14 +143,6 @@ fn main() -> ExitCode {
     if let Err(error) = models::move_old_folders(&data_dir.models()) {
         eprintln!("warning: could not move old model folders: {error}");
     }
-    let compute = if take_flag(&mut args, "--gpu") {
-        if let Err(problem) = monday_core::gpu_ready() {
-            eprintln!("warning: --gpu: {problem}; using the CPU");
-        }
-        Compute::Gpu
-    } else {
-        Compute::Cpu
-    };
     let options =
         speech_option(&mut args).and_then(|speech| Ok((speech, cleanup_options(&mut args)?)));
     let (speech, tidy) = match options {
@@ -163,66 +153,65 @@ fn main() -> ExitCode {
         }
     };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result =
-        match words.as_slice() {
-            ["record", rest @ ..] => record(&data_dir, speech, compute, rest),
-            ["import", file] => import(&data_dir, speech, compute, Path::new(file)),
-            ["transcribe", wav] => transcribe(&data_dir, speech, compute, Path::new(wav), false),
-            ["transcribe", wav, "--diarize"] => {
-                transcribe(&data_dir, speech, compute, Path::new(wav), true)
-            }
-            ["models", "status"] => {
-                models_status(&data_dir);
-                Ok(())
-            }
-            ["models", "download"] => models_download(&data_dir, speech.into()),
-            ["models", "download", model] => model
-                .parse()
-                .map_err(Into::into)
-                .and_then(|m| models_download(&data_dir, m)),
-            ["models", "delete", model] => model.parse().map_err(Into::into).and_then(|m: Pack| {
-                m.delete(&data_dir.models())?;
-                println!("Deleted {m}");
-                Ok(())
-            }),
-            ["meetings"] => meetings(&data_dir),
-            ["tags"] => tags(&data_dir),
-            ["tag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
-                .and_then(|id| Ok(Store::open(&data_dir)?.tag_meeting(id, &tag.join(" "))?)),
-            ["untag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
-                .and_then(|id| Ok(Store::open(&data_dir)?.untag_meeting(id, &tag.join(" "))?)),
-            ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
-            ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
-            ["notes", id, provider, rest @ ..] => {
-                parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
-            }
-            ["rewrite", provider, rest @ ..] => rewrite(provider, rest),
-            ["finalise" | "finalize", id] => {
-                parse_id(id).and_then(|id| finalise(&data_dir, speech, compute, id))
-            }
-            [redo @ ("retranscribe" | "detect-speakers"), id, range @ ..] => parse_id(id)
-                .and_then(|id| redo_meeting(&data_dir, speech, compute, id, redo, range)),
-            ["search", query @ ..] => search(&data_dir, &query.join(" ")),
-            ["cleanup", text @ ..] if !text.is_empty() => {
-                cleanup(&data_dir, &text.join(" "), tidy.0, &tidy.1)
-            }
-            ["write", provider, rest @ ..] => write(provider, rest, &tidy.1),
-            ["harnesses"] => {
-                harnesses();
-                Ok(())
-            }
-            ["devices"] => devices(),
-            ["play", file] => play(Path::new(file), None),
-            ["play", file, "--device", device] => play(Path::new(file), Some(device)),
-            [] | ["help" | "-h" | "--help"] => {
-                println!("{USAGE}");
-                Ok(())
-            }
-            _ => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
-        };
+    let result = match words.as_slice() {
+        ["record", rest @ ..] => record(&data_dir, speech, rest),
+        ["import", file] => import(&data_dir, speech, Path::new(file)),
+        ["transcribe", wav] => transcribe(&data_dir, speech, Path::new(wav), false),
+        ["transcribe", wav, "--diarize"] => transcribe(&data_dir, speech, Path::new(wav), true),
+        ["models", "status"] => {
+            models_status(&data_dir);
+            Ok(())
+        }
+        ["models", "download"] => models_download(&data_dir, speech.into()),
+        ["models", "download", model] => model
+            .parse()
+            .map_err(Into::into)
+            .and_then(|m| models_download(&data_dir, m)),
+        ["models", "delete", model] => model.parse().map_err(Into::into).and_then(|m: Pack| {
+            m.delete(&data_dir.models())?;
+            println!("Deleted {m}");
+            Ok(())
+        }),
+        ["meetings"] => meetings(&data_dir),
+        ["tags"] => tags(&data_dir),
+        ["tag", id, tag @ ..] if !tag.is_empty() => {
+            parse_id(id).and_then(|id| Ok(Store::open(&data_dir)?.tag_meeting(id, &tag.join(" "))?))
+        }
+        ["untag", id, tag @ ..] if !tag.is_empty() => parse_id(id)
+            .and_then(|id| Ok(Store::open(&data_dir)?.untag_meeting(id, &tag.join(" "))?)),
+        ["show", id] => parse_id(id).and_then(|id| show(&data_dir, id)),
+        ["export", id, rest @ ..] => parse_id(id).and_then(|id| export(&data_dir, id, rest)),
+        ["notes", id, provider, rest @ ..] => {
+            parse_id(id).and_then(|id| write_notes(&data_dir, id, provider, rest))
+        }
+        ["rewrite", provider, rest @ ..] => rewrite(provider, rest),
+        ["finalise" | "finalize", id] => {
+            parse_id(id).and_then(|id| finalise(&data_dir, speech, id))
+        }
+        [redo @ ("retranscribe" | "detect-speakers"), id, range @ ..] => {
+            parse_id(id).and_then(|id| redo_meeting(&data_dir, speech, id, redo, range))
+        }
+        ["search", query @ ..] => search(&data_dir, &query.join(" ")),
+        ["cleanup", text @ ..] if !text.is_empty() => {
+            cleanup(&data_dir, &text.join(" "), tidy.0, &tidy.1)
+        }
+        ["write", provider, rest @ ..] => write(provider, rest, &tidy.1),
+        ["harnesses"] => {
+            harnesses();
+            Ok(())
+        }
+        ["devices"] => devices(),
+        ["play", file] => play(Path::new(file), None),
+        ["play", file, "--device", device] => play(Path::new(file), Some(device)),
+        [] | ["help" | "-h" | "--help"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -237,20 +226,9 @@ fn speech_option(args: &mut Vec<String>) -> Result<SpeechModel> {
     take_value(args, "--speech").map_or_else(|| Ok(SpeechModel::default()), |id| Ok(id.parse()?))
 }
 
-/// Removes `--name` from `args` and says whether it was there.
-fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
-    let at = args.iter().position(|a| a == name);
-    at.inspect(|&at| {
-        args.remove(at);
-    })
-    .is_some()
-}
-
-/// The engine's settings, with `speech` on `compute`.
-fn engine_config(data_dir: &DataDir, speech: SpeechModel, compute: Compute) -> Config {
-    Config::new(data_dir.clone())
-        .with_speech(speech)
-        .with_compute(compute)
+/// The engine's settings, with `speech`.
+fn engine_config(data_dir: &DataDir, speech: SpeechModel) -> Config {
+    Config::new(data_dir.clone()).with_speech(speech)
 }
 
 /// Removes `--name VALUE` from `args` and returns the value.
@@ -318,10 +296,10 @@ fn parse_record(args: &[&str]) -> Result<RecordOptions> {
     Ok(options)
 }
 
-fn record(data_dir: &DataDir, speech: SpeechModel, compute: Compute, args: &[&str]) -> Result {
+fn record(data_dir: &DataDir, speech: SpeechModel, args: &[&str]) -> Result {
     let options = parse_record(args)?;
     let fast = matches!(&options.capture, Capture::Replay(r) if r.pace == Pace::Fast);
-    let config = engine_config(data_dir, speech, compute);
+    let config = engine_config(data_dir, speech);
     let config = match options.capture {
         Capture::Devices(devices) => config.with_capture(devices),
         Capture::Replay(replay) => config.with_capture(replay),
@@ -402,8 +380,8 @@ fn record(data_dir: &DataDir, speech: SpeechModel, compute: Compute, args: &[&st
 }
 
 /// Imports a file through the engine, as the desktop does (#16).
-fn import(data_dir: &DataDir, speech: SpeechModel, compute: Compute, file: &Path) -> Result {
-    let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
+fn import(data_dir: &DataDir, speech: SpeechModel, file: &Path) -> Result {
+    let (engine, events) = Engine::start(engine_config(data_dir, speech))?;
     if !engine.missing_models(speech.into()).is_empty() {
         return Err("models missing; run `monday-cli models download` first".into());
     }
@@ -521,13 +499,7 @@ fn state_name(state: &MeetingState) -> String {
 }
 
 /// Offline transcription of a WAV file, without the engine or the store.
-fn transcribe(
-    data_dir: &DataDir,
-    speech: SpeechModel,
-    compute: Compute,
-    path: &Path,
-    diarize: bool,
-) -> Result {
+fn transcribe(data_dir: &DataDir, speech: SpeechModel, path: &Path, diarize: bool) -> Result {
     let models = LocalModels {
         dir: data_dir.models(),
     };
@@ -538,7 +510,7 @@ fn transcribe(
     let mut chunker = models.vad(monday_core::meeting::Source::System)?;
     let mut chunks = chunker.feed(&audio)?;
     chunks.extend(chunker.flush()?);
-    let mut transcriber = models.transcriber(speech, compute)?;
+    let mut transcriber = models.transcriber(speech)?;
     eprintln!("Speech model: {speech}");
     let started = Instant::now();
     let mut segments = Vec::new();
@@ -571,24 +543,15 @@ fn transcribe(
     }
     #[expect(clippy::cast_precision_loss, reason = "a ratio")]
     let seconds = audio.len() as f64 / f64::from(vad::RATE);
-    // A model that fails to load on the GPU says so in the log.
-    let on = if speech.spec().engine == SpeechEngine::Onnx
-        && compute == Compute::Gpu
-        && monday_core::gpu_ready().is_ok()
-    {
-        "GPU"
-    } else {
-        "CPU"
-    };
     eprintln!(
-        "{} chunks, {:.1} s of audio, transcribed on the {on} in {:.1} s (RTF {:.3})",
+        "{} chunks, {:.1} s of audio, transcribed in {:.1} s (RTF {:.3})",
         chunks.len(),
         seconds,
         started.elapsed().as_secs_f64(),
         started.elapsed().as_secs_f64() / seconds
     );
     if diarize {
-        let mut diarizer = Sortformer::load(&models.dir, compute)?;
+        let mut diarizer = Sortformer::load(&models.dir)?;
         let mut turns = Vec::new();
         for block in audio.chunks(160_000) {
             turns.extend(diarizer.feed(block)?);
@@ -884,13 +847,8 @@ fn write_notes(
     Ok(())
 }
 
-fn finalise(
-    data_dir: &DataDir,
-    speech: SpeechModel,
-    compute: Compute,
-    meeting: MeetingId,
-) -> Result {
-    let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
+fn finalise(data_dir: &DataDir, speech: SpeechModel, meeting: MeetingId) -> Result {
+    let (engine, events) = Engine::start(engine_config(data_dir, speech))?;
     engine.send(Command::ProcessMeeting(meeting))?;
     wait_ready(&events, meeting)?;
     print_meeting(engine.store(), meeting)?;
@@ -901,7 +859,6 @@ fn finalise(
 fn redo_meeting(
     data_dir: &DataDir,
     speech: SpeechModel,
-    compute: Compute,
     meeting: MeetingId,
     command: &str,
     range: &[&str],
@@ -916,7 +873,7 @@ fn redo_meeting(
         [from, to] => Some(Span::between(parse_seconds(from)?, parse_seconds(to)?)),
         _ => return Err("give both FROM and TO, or neither".into()),
     };
-    let (engine, events) = Engine::start(engine_config(data_dir, speech, compute))?;
+    let (engine, events) = Engine::start(engine_config(data_dir, speech))?;
     engine.send(Command::Redo {
         meeting,
         redo,

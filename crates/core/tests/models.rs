@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use monday_core::models::{
-    self, CleanupModel, DownloadError, ModelFile, Pack, Progress, SpeechEngine, SpeechModel,
+    self, CleanupModel, DownloadError, ModelFile, Pack, Progress, SpeechModel,
 };
 use sha2::{Digest, Sha256};
 
@@ -200,10 +200,8 @@ fn the_manifest_pins_every_file() {
             assert!(file.url.contains("/resolve/") || file.url.contains("/v6.2.3/"));
         }
         let dir = tempfile::tempdir().unwrap();
-        // Parakeet is three files and a GGUF model one; both need the two
-        // shared ones.
+        // Every speech model is one GGUF file plus the two shared ones.
         let expected = match pack {
-            Pack::Speech(speech) if speech.spec().engine == SpeechEngine::Onnx => 5,
             Pack::Speech(_) => 3,
             Pack::Cleanup(_) => 1,
         };
@@ -241,13 +239,9 @@ fn speech_model_ids_match_settings_and_the_command_line() {
 }
 
 #[test]
-fn only_models_this_build_can_run_are_offered() {
+fn all_speech_models_are_offered() {
     let offered: Vec<_> = SpeechModel::available().collect();
-    assert!(offered.contains(&SpeechModel::default()));
-    assert_eq!(
-        offered.contains(&SpeechModel::CohereV2),
-        cfg!(feature = "transcribe")
-    );
+    assert_eq!(offered, SpeechModel::ALL);
 }
 
 #[test]

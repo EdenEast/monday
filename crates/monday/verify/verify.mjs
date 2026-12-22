@@ -4,7 +4,7 @@
 //
 //   node verify/verify.mjs --models <folder with downloaded models> [--exe <path>] [--out <folder>]
 //
-// The models are copied (1.1 GB) into --out (default: %TEMP%\monday-verify).
+// The models are copied (~850 MB) into --out (default: %TEMP%\monday-verify).
 // It briefly registers Ctrl+Alt+Shift+F8 to F10 and presses some of them, so
 // leave the machine alone while it runs (about two minutes).
 import { spawn } from "node:child_process";
@@ -23,7 +23,7 @@ const { values: options } = parseArgs({ options: {
 } });
 // The default speech model, diarization and voice detection: all a run uses.
 const needed = ["speech/parakeet-ultra", "diar", "vad"];
-if (!options.models || !fs.existsSync(path.join(options.models, "speech/parakeet-ultra/encoder-model.int8.onnx"))) {
+if (!options.models || !fs.existsSync(path.join(options.models, "speech/parakeet-ultra/parakeet-ultra-Q8_0.gguf"))) {
   console.error("Pass --models <folder>: the models folder that `monday-cli models download` fills.");
   process.exit(2);
 }

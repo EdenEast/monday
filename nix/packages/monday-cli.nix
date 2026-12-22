@@ -27,14 +27,11 @@
 
       cargoLock.lockFile = root + "/Cargo.lock";
       cargoBuildFlags = ["--package" "monday-cli"];
-      buildFeatures = ["cleanup" "transcribe"];
+      buildFeatures = ["cleanup"];
 
       nativeBuildInputs = deps.tools;
-      # Nixpkgs builds libsqlite3-sys, and onig_sys for the tokenizers,
-      # against system libraries, not their bundled copies.
-      buildInputs = deps.core ++ [pkgs.sqlite pkgs.oniguruma];
-
-      env = {inherit (deps.env) ORT_LIB_PATH;};
+      # Nixpkgs builds libsqlite3-sys against the system library.
+      buildInputs = deps.core ++ [pkgs.sqlite];
 
       # CI runs the tests.
       doCheck = false;
@@ -53,9 +50,8 @@
         homepage = "https://github.com/EdenEast/monday";
         license = lib.licenses.mit;
         mainProgram = "monday-cli";
-        # Where the prebuilt ONNX Runtime exists.
         platforms = ["x86_64-linux" "aarch64-linux"];
-        sourceProvenance = [lib.sourceTypes.fromSource lib.sourceTypes.binaryNativeCode];
+        sourceProvenance = [lib.sourceTypes.fromSource];
       };
     };
   };

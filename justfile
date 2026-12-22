@@ -101,34 +101,13 @@ screenshots-publish remote="origin": screenshots
 
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"
-# Where `monday-cli` and its library go on the device.
+# Where `monday-cli` goes on the device.
 android_dir := "/data/local/tmp/monday"
-# Must match the ONNX Runtime version `ort-sys` expects.
-android_ort_version := "1.31.0"
-android_ort_sha256 := "72683787a80d0608a3121b967d8e1239aef48286826661c953211626690540a7"
-
-# Fetch Microsoft's ONNX Runtime for Android
-[unix]
-android-ort:
-    #!/usr/bin/env bash
-    # Used instead of the build `ort` downloads by default: that x86_64 build
-    # needs AVX2 and BMI, so it crashes on emulators on older CPUs. One
-    # source for both ABIs keeps phones and the emulator alike.
-    set -euo pipefail
-    dir=target/android-ort/{{ android_ort_version }}
-    [ -d "$dir/jni" ] && exit 0
-    mkdir -p "$dir"
-    aar="$dir/onnxruntime-android.aar"
-    curl -fsSLo "$aar" "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/{{ android_ort_version }}/onnxruntime-android-{{ android_ort_version }}.aar"
-    echo "{{ android_ort_sha256 }}  $aar" | sha256sum -c --quiet
-    unzip -q "$aar" 'jni/*' -d "$dir"
-    rm "$aar"
 
 # Build monday-cli for Android: abi is x86_64 (emulator) or arm64-v8a (phone)
 [unix]
-android-cli abi="x86_64": android-ort
-    ORT_LIB_PATH="$PWD/target/android-ort/{{ android_ort_version }}/jni/{{ abi }}" ORT_PREFER_DYNAMIC_LINK=1 \
-        {{ android }} cargo ndk -t {{ abi }} -P 26 build --release -p monday-cli
+android-cli abi="x86_64":
+    {{ android }} cargo ndk -t {{ abi }} -P 26 build --release -p monday-cli
 
 # Build monday-cli and copy it to the connected device or emulator
 [unix]
@@ -143,7 +122,7 @@ android-push abi="x86_64": (android-cli abi)
     {{ android }} sh -c '
         adb shell mkdir -p {{ android_dir }}/data
         adb push target/'"$triple"'/release/monday-cli {{ android_dir }}/
-        adb push target/android-ort/{{ android_ort_version }}/jni/{{ abi }}/libonnxruntime.so {{ android_dir }}/
+        adb push target/'"$triple"'/release/transcribe-libs/*.so {{ android_dir }}/
     '
 
 # Run the pushed monday-cli on the device, with its data in the device folder
@@ -153,7 +132,7 @@ android-run *args:
 
 # Build the Android app as a debug APK, "Monday Debug" (app.monday.debug), which installs beside the release app: abi is arm64-v8a (phone) or x86_64 (emulator)
 [unix]
-android-apk abi="arm64-v8a": android-ort
+android-apk abi="arm64-v8a":
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ abi }}" in
@@ -161,20 +140,17 @@ android-apk abi="arm64-v8a": android-ort
         arm64-v8a) target=aarch64 ;;
         *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
     esac
-    # The app links ONNX Runtime dynamically, so the APK carries it. The
-    # other ABI's libraries go, or this APK would carry them too.
-    ort="$PWD/target/android-ort/{{ android_ort_version }}/jni/{{ abi }}"
-    libs=crates/monday/src-tauri/gen/android/app/src/main/jniLibs
-    rm -rf "$libs"
-    mkdir -p "$libs/{{ abi }}"
-    cp "$ort/libonnxruntime.so" "$libs/{{ abi }}/"
+    # Clear stale libraries from other ABIs; crates/core/build.rs stages the
+    # shared transcribe.cpp libraries into MONDAY_ANDROID_JNILIBS_DIR.
+    rm -rf crates/monday/src-tauri/gen/android/app/src/main/jniLibs
+    jni_dir="$PWD/crates/monday/src-tauri/gen/android/app/src/main/jniLibs/{{ abi }}"
     cd crates/monday
     # Gradle packs into the old APK in place and keeps its dead space.
     rm -rf src-tauri/gen/android/app/build/outputs/apk
     npm install --no-audit --no-fund
     # Without debug info: with it the Rust library is over 300 MB, too big
     # to send to a phone.
-    ORT_LIB_PATH="$ort" ORT_PREFER_DYNAMIC_LINK=1 \
+    MONDAY_ANDROID_JNILIBS_DIR="$jni_dir" \
         CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=debuginfo \
         nix develop ../..#android --command \
         npm run tauri -- android build --debug --apk --target "$target"
@@ -231,7 +207,7 @@ android-keystore kind="release":
 
 # Build the Android app as a release-signed APK: abi is arm64-v8a (phone) or x86_64 (emulator)
 [unix]
-android-release abi="arm64-v8a": android-ort
+android-release abi="arm64-v8a":
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ abi }}" in
@@ -239,15 +215,12 @@ android-release abi="arm64-v8a": android-ort
         arm64-v8a) target=aarch64 ;;
         *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
     esac
-    ort="$PWD/target/android-ort/{{ android_ort_version }}/jni/{{ abi }}"
-    libs=crates/monday/src-tauri/gen/android/app/src/main/jniLibs
-    rm -rf "$libs"
-    mkdir -p "$libs/{{ abi }}"
-    cp "$ort/libonnxruntime.so" "$libs/{{ abi }}/"
+    rm -rf crates/monday/src-tauri/gen/android/app/src/main/jniLibs
+    jni_dir="$PWD/crates/monday/src-tauri/gen/android/app/src/main/jniLibs/{{ abi }}"
     cd crates/monday
     rm -rf src-tauri/gen/android/app/build/outputs/apk
     npm install --no-audit --no-fund
-    ORT_LIB_PATH="$ort" ORT_PREFER_DYNAMIC_LINK=1 \
+    MONDAY_ANDROID_JNILIBS_DIR="$jni_dir" \
         CARGO_PROFILE_RELEASE_STRIP=symbols \
         nix develop ../..#android --command \
         npm run tauri -- android build --apk --target "$target"

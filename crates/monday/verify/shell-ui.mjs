@@ -135,7 +135,6 @@ export const api = {
   openApps: async () => [],
   harnesses: async () => [],
   ollamaModels: async () => [],
-  gpuProblem: async () => null,
   wordRules: async () => [],
   obsidianTemplates: async () => [],
   templateText: async () => ({ name: 'Default', prompt: 'Write notes.' }),

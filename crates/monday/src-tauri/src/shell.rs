@@ -212,7 +212,6 @@ impl Shell {
         let replay = replay();
         let replaying = replay.is_some();
         let config = Config::new(data_dir.clone())
-            .with_compute(settings.compute())
             .with_notes(settings.notes_setup())
             .with_calendar(settings.calendar_source(&calendar_links))
             .with_obsidian(settings.obsidian_setup())

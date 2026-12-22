@@ -17,14 +17,14 @@ docs/
 
 - UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
 - Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux.
-- Models run on ONNX Runtime through `parakeet-rs`: Silero VAD, Parakeet TDT 0.6B, and Sortformer for diarization. On desktop, Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper run on transcribe.cpp instead. Dictation cleanup runs on llama.cpp.
+- Models run on `transcribe.cpp` from single-file GGUF models: Silero VAD, Parakeet, Sortformer for diarization, Cohere Transcribe 2, Moonshine and Whisper. Dictation cleanup runs on `llama.cpp`.
 - The app has its own developer notes in [crates/monday/README.md](../../crates/monday/README.md).
 
 ## Prerequisites
 
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
-- CMake, to build libopus, and for the `cleanup` and `transcribe` features, llama.cpp and transcribe.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
+- CMake, to build libopus, transcribe.cpp, and (with the `cleanup` feature) llama.cpp. On Windows, keep the checkout's path under about 95 characters: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
 - On Linux: pkg-config, PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator.
 - For the app: Node.js 22.12+ and [just](https://just.systems).
 
@@ -33,8 +33,6 @@ On Linux with Nix, the flake's shell has all of these, with the Rust version fro
 ```sh
 direnv allow        # or: nix develop
 ```
-
-The first Rust build fetches a prebuilt ONNX Runtime from `cdn.pyke.io`, so it takes a few minutes. Set `ORT_LIB_PATH` for offline builds. The Nix shell sets it to the copy the flake fetched. That prebuilt runtime needs an AVX2 CPU.
 
 ## Build
 
@@ -58,8 +56,7 @@ nix/
                            the libraries the packages and the shell share
   shells.nix               the default and android shells
   packages/monday.nix      the app (also the default package)
-  packages/monday-cli.nix  the developer CLI, with the cleanup and transcribe features
-  packages/_onnxruntime.nix  the prebuilt ONNX Runtime `ort` would download
+  packages/monday-cli.nix  the developer CLI, with the cleanup feature
   overlays.nix             overlays.default, adding the app
   formatter.nix            nix fmt
 ```
@@ -72,13 +69,11 @@ nix fmt                    # format the Nix files
 nix flake check            # check their formatting and lints
 ```
 
-- The packages read their versions from the Cargo manifests, and their dependencies from `Cargo.lock` and `package-lock.json`. A dependency update needs no change in `nix/`, with three exceptions:
-  - An `ort` update needs a new ONNX Runtime. See below.
+- The packages read their versions from the Cargo manifests, and their dependencies from `Cargo.lock` and `package-lock.json`. A dependency update needs no change in `nix/`, with two exceptions:
   - A git dependency in a `Cargo.lock` needs its hash in `outputHashes`.
   - The package builds with nixpkgs' Tauri CLI, not the one `package-lock.json` pins. A `tauri.conf.json` key that only a newer CLI knows breaks the Nix build.
 - A new system library goes in `deps` in `nix/args.nix`, which both the packages and the shell use.
 - The Rust version comes from `rust-toolchain.toml`, through [rust-overlay](https://github.com/oxalica/rust-overlay). After raising it, run `nix flake update rust-overlay` if the flake cannot find the new version.
-- After an `ort` update, update the version and hashes in `nix/packages/_onnxruntime.nix`. Its header says where to find them. Until then the flake refuses to evaluate, so the shell and `nix build` cannot link the old runtime.
 - The tests do not run in the package build. CI runs them.
 
 ## The CLI
@@ -101,11 +96,11 @@ cargo run --release -p monday-cli -- models download parakeet-v2
 cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
 ```
 
-Cohere Transcribe 2, Parakeet 110M, Moonshine and Whisper need the `transcribe` feature. Dictation cleanup needs the `cleanup` feature:
+Dictation cleanup needs the `cleanup` feature:
 
 ```sh
-cargo run --release -p monday-cli --features transcribe -- models download cohere-v2-nano
-cargo run --release -p monday-cli --features transcribe -- --speech cohere-v2-nano transcribe call.wav
+cargo run --release -p monday-cli -- models download cohere-v2-nano
+cargo run --release -p monday-cli -- --speech cohere-v2-nano transcribe call.wav
 cargo run --release -p monday-cli -- models download s1-mini
 cargo run --release -p monday-cli --features cleanup -- cleanup "um so I need milk eggs and uh bread"
 ```
@@ -257,7 +252,7 @@ just android-install-release       # adb install the release-signed APK
 
 - The debug APK installs as a separate app, "Monday Debug" (`app.monday.debug`), next to the release app. It keeps its own meetings, settings and models.
 - It is signed with the shared debug keystore when `~/.config/monday/android-debug-keystore.properties` exists, or `MONDAY_DEBUG_KEYSTORE_PROPERTIES` points to one. Debug builds from any machine can then update each other. Without it, Gradle's per-machine debug key signs it.
-- On first launch the app asks for the microphone and notifications, then offers to download the models (about 1.1 GB).
+- On first launch the app asks for the microphone and notifications, then offers to download the models (about 850 MB).
 - Import, **Save as…**, the export folder, the calendar, dictation, Obsidian, your own themes, and the Claude, Codex and Gemini providers are desktop only for now.
 
 `monday-cli` also runs on a device or emulator over `adb`:

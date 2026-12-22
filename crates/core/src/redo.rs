@@ -38,7 +38,6 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::Compute;
 use crate::asr::Transcriber;
 use crate::audio::opus_file;
 use crate::dedupe;
@@ -71,7 +70,6 @@ pub fn redo(
     store: &Store,
     models: &dyn Models,
     speech: SpeechModel,
-    compute: Compute,
     meeting: MeetingId,
     redo: Redo,
     part: Option<Span>,
@@ -104,7 +102,6 @@ pub fn redo(
     let job = Job {
         store,
         models,
-        compute,
         meeting,
         transcript: &transcript,
         stretch: &stretch,
@@ -122,7 +119,6 @@ pub fn redo(
 struct Job<'a> {
     store: &'a Store,
     models: &'a dyn Models,
-    compute: Compute,
     meeting: MeetingId,
     transcript: &'a [Segment],
     stretch: &'a Stretch,
@@ -144,7 +140,7 @@ impl Job<'_> {
             .collect();
         let total: Duration = windows.iter().map(|(_, window)| window.len).sum();
         let mut done = Duration::ZERO;
-        let mut transcriber = self.models.transcriber(speech, self.compute)?;
+        let mut transcriber = self.models.transcriber(speech)?;
         let mut heard: Vec<(Source, NewSegment)> = Vec::new();
         for &(track, window) in &windows {
             let lines = transcribe_track(
@@ -185,7 +181,7 @@ impl Job<'_> {
                 ProcessError::Failed("this meeting has no audio of other speakers".into())
             })?;
         let window = self.stretch.window(self.transcript, Source::System);
-        let mut diarizer = self.models.diarizer(self.compute)?;
+        let mut diarizer = self.models.diarizer()?;
         let turns = pipeline::diarize_track(
             &system.audio_path,
             window,

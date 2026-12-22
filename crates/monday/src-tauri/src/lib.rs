@@ -178,7 +178,6 @@ pub fn run() {
             commands::play_mic_test,
             commands::devices,
             commands::ollama_models,
-            commands::gpu_problem,
             commands::harnesses,
             commands::sign_in,
             commands::change_setting,

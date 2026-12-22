@@ -5,7 +5,6 @@
     "targets": ["nsis"],
     "publisher": "EdenEast",
     "resources": {
-      "../../../target/release/DirectML.dll": "DirectML.dll",
       "../../../target/release/transcribe.dll": "transcribe.dll",
       "../../../target/release/ggml.dll": "ggml.dll",
       "../../../target/release/ggml-base.dll": "ggml-base.dll",

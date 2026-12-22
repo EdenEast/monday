@@ -32,7 +32,7 @@ let overview = {
     { id: 2, at: now - 60000, text: 'can you send the budget', heard: 'um can you send the budget', mode: 1, app: 'Slack.exe', unwritten: null, pasted: 'sent', again: null },
     { id: 1, at: now - 600000, text: 'um hello sam', heard: 'um hello sam', mode: 0, app: 'notepad.exe', unwritten: 'Claude took too long', pasted: 'sent', again: null },
   ],
-  settings: { mobile: false, shortcuts: 'own', canConfigureShortcuts: false, shortcutsError: null, gpu: false, gpuSupported: false,
+  settings: { mobile: false, shortcuts: 'own', canConfigureShortcuts: false, shortcutsError: null,
     record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'),
     command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'), cancel: shortcut('Escape'),
     chimes: true, consentReminder: true, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 100, mic: null, output: null, exportFolder: null, setupCompleted: true,

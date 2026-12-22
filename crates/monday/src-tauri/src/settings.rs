@@ -20,7 +20,7 @@ use monday_core::models::SpeechModel;
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, ProviderKind, TemplateId};
 use monday_core::obsidian::{NamePattern, ObsidianSetup, VaultFolder, VaultName};
 
-use monday_core::{Compute, NotesSetup};
+use monday_core::NotesSetup;
 use serde::{Deserialize, Serialize};
 
 use crate::modes::{DictationMode, LanguageModel, Modes, OldCleanup, Runner};
@@ -406,7 +406,6 @@ pub enum SettingsChange {
     Mic(Option<String>),
     Output(Option<String>),
     Hotkey(Shortcut, String),
-    Compute(Compute),
     ExportFolder(Option<PathBuf>),
     Calendar(CalendarChoice),
     CalendarFile(Option<PathBuf>),
@@ -491,9 +490,6 @@ pub struct Settings {
     pub change_mode_hotkey: String,
     /// Legacy theme preference, preserved when saving existing settings.
     pub theme: ThemeMode,
-    /// Runs speech and diarization on the graphics card (#34). Off by
-    /// default: on the CPUs measured so far it is barely faster.
-    pub gpu: bool,
     /// Where each meeting is saved as Markdown once it is ready, such as an
     /// Obsidian vault. `None` saves nothing.
     pub export_folder: Option<PathBuf>,
@@ -597,7 +593,6 @@ impl Default for Settings {
             command_hotkey: DEFAULT_COMMAND_HOTKEY.to_owned(),
             change_mode_hotkey: DEFAULT_CHANGE_MODE_HOTKEY.to_owned(),
             theme: ThemeMode::default(),
-            gpu: false,
             export_folder: None,
             calendar: CalendarChoice::Off,
             calendar_file: None,
@@ -710,11 +705,6 @@ impl Settings {
     pub fn keep_speech_model(&self) -> Option<Duration> {
         self.unload_speech_model
             .map(|minutes| Duration::from_secs(u64::from(minutes) * 60))
-    }
-
-    /// Where these settings run speech and diarization. Stored as `gpu`.
-    pub fn compute(&self) -> Compute {
-        if self.gpu { Compute::Gpu } else { Compute::Cpu }
     }
 
     /// The template for notes, or the general one if it is not known.
@@ -1186,7 +1176,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::too_many_lines, reason = "populates every setting field")]
     fn settings_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(&dir.path().join("new folder"));
@@ -1201,7 +1190,6 @@ mod tests {
             command_hotkey: "Ctrl+Super+E".to_owned(),
             change_mode_hotkey: "Ctrl+Super+S".to_owned(),
             theme: ThemeMode::Light,
-            gpu: true,
             export_folder: Some(PathBuf::from("Notes/Meetings")),
             calendar: CalendarChoice::File,
             calendar_file: Some(PathBuf::from("work.ics")),
@@ -1315,7 +1303,6 @@ mod tests {
         // A file from before pausing existed gets the default pause keys.
         assert_eq!(settings.hotkey(Shortcut::Pause), DEFAULT_PAUSE_HOTKEY);
         assert_eq!(settings.theme, ThemeMode::Dark);
-        assert_eq!(settings.compute(), Compute::Cpu);
         assert_eq!(settings.export_folder, None);
         // A file from before sounds existed stays quiet but reminds.
         assert!(!settings.chimes);

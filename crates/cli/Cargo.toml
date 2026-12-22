@@ -13,8 +13,6 @@ log = "=0.4.35"
 [features]
 # `monday-cli cleanup` with llama.cpp, which compiles from C++ source.
 cleanup = ["monday-core/cleanup"]
-# The speech models that run on transcribe.cpp, also compiled from C++ source.
-transcribe = ["monday-core/transcribe"]
 
 [lints]
 workspace = true

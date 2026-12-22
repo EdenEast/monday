@@ -47,7 +47,6 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::Compute;
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::calendar::{
     CalendarCache, CalendarError, CalendarEvent, CalendarListing, CalendarSource, CalendarUpdate,
@@ -95,8 +94,6 @@ pub struct Config {
     pub models: Arc<dyn Models>,
     /// The speech-to-text model. Defaults to Parakeet Ultra.
     pub speech: SpeechModel,
-    /// Where speech and diarization run. Defaults to the CPU.
-    pub compute: Compute,
     /// Who writes meeting notes, and when. Defaults to nobody.
     pub notes: NotesSetup,
     /// Calendar source used to title untitled meetings on finish (#33).
@@ -134,7 +131,6 @@ impl Config {
             capture: Arc::new(CpalSource::default()),
             models,
             speech: SpeechModel::default(),
-            compute: Compute::Cpu,
             notes: NotesSetup::default(),
             calendar: CalendarSource::Off,
             keep_speech_model: None,
@@ -152,12 +148,6 @@ impl Config {
     #[must_use]
     pub fn with_speech(mut self, speech: SpeechModel) -> Self {
         self.speech = speech;
-        self
-    }
-
-    #[must_use]
-    pub fn with_compute(mut self, compute: Compute) -> Self {
-        self.compute = compute;
         self
     }
 
@@ -300,10 +290,6 @@ pub enum Command {
     /// moves to them at once, with a moment of silence while they open; a
     /// paused one moves when it resumes.
     UseDevices(CpalSource),
-    /// Runs speech and diarization here from the next recording or
-    /// processing on. A recording in progress, and processing already
-    /// queued, keep their choice.
-    UseCompute(Compute),
     /// Makes a meeting from an audio file (#16): WAV, MP3, M4A/AAC, FLAC,
     /// Ogg Vorbis or Opus. One import runs at a time.
     ImportFile(PathBuf),
@@ -765,9 +751,6 @@ struct Session {
     stop_at: Arc<OnceLock<Duration>>,
     clock: Arc<MeetingClock>,
     threads: SessionThreads,
-    /// Where this meeting's speech and diarization run, fixed at start so
-    /// the whole meeting uses one choice.
-    compute: Compute,
     /// Tells the mic track worker when dictation starts or stops (#64).
     mic_control: Sender<MicControl>,
     /// Shared transcriber channel so dictation during a meeting reuses the
@@ -804,9 +787,8 @@ enum Work {
         meeting: MeetingId,
         redo: Redo,
         part: Option<Span>,
-        /// The speech model and where it runs: the settings when queued.
+        /// The speech model: the setting when queued.
         speech: SpeechModel,
-        compute: Compute,
     },
 }
 
@@ -816,8 +798,6 @@ struct Job {
     ended_at: SystemTime,
     /// Present for a meeting that just stopped: its threads finish first.
     threads: Option<SessionThreads>,
-    /// Where diarization runs: the setting when the job was queued.
-    compute: Compute,
     /// Present for an imported file: its cancel stops diarization, and the
     /// import ends when the job does.
     import: Option<Arc<import::Control>>,
@@ -1180,10 +1160,6 @@ impl EngineThread {
                 self.config.capture = Arc::new(devices);
                 self.switch_devices()
             }
-            Command::UseCompute(compute) => {
-                self.config.compute = compute;
-                Ok(())
-            }
             Command::ImportFile(file) => self.import(file),
             Command::CancelImport => {
                 if let Some(run) = self.import.as_ref().filter(|run| run.control.is_busy()) {
@@ -1314,7 +1290,6 @@ impl EngineThread {
         self.dictate(dictation::Request::Start {
             mic: Mic::open(input),
             speech: self.config.speech,
-            compute: self.config.compute,
             transcriber,
             // An instruction is kept as heard. A dictation is told how.
             recipe: (words == Use::Instruction).then(|| Recipe::exact(self.config.speech)),
@@ -1523,7 +1498,7 @@ impl EngineThread {
         }
         let transcriber_tx = chunks;
 
-        let (speech, compute) = (self.config.speech, self.config.compute);
+        let speech = self.config.speech;
         let transcriber = {
             let (models, events) = (self.config.models.clone(), self.events.clone());
             let clock = clock.clone();
@@ -1532,7 +1507,7 @@ impl EngineThread {
                 pipeline::transcribe(
                     &store,
                     meeting,
-                    || models.transcriber(speech, compute),
+                    || models.transcriber(speech),
                     &chunk_inbox,
                     &events,
                     &clock,
@@ -1560,7 +1535,6 @@ impl EngineThread {
                 transcriber,
                 notices,
             },
-            compute,
             mic_control,
             transcriber_tx,
         })
@@ -1577,7 +1551,6 @@ impl EngineThread {
             stop_at,
             clock,
             threads,
-            compute,
             mic_control,
             transcriber_tx,
             ..
@@ -1603,7 +1576,6 @@ impl EngineThread {
             meeting,
             ended_at,
             threads: Some(threads),
-            compute,
             import: None,
         });
         state.map_err(EngineError::from)
@@ -1742,7 +1714,6 @@ impl EngineThread {
                         meeting,
                         ended_at,
                         threads: None,
-                        compute: self.config.compute,
                         import: None,
                     });
                 }
@@ -1776,7 +1747,6 @@ impl EngineThread {
             meeting,
             ended_at,
             threads: None,
-            compute: self.config.compute,
             import: None,
         });
         Ok(())
@@ -1808,7 +1778,6 @@ impl EngineThread {
             redo,
             part,
             speech: self.config.speech,
-            compute: self.config.compute,
         });
         Ok(())
     }
@@ -1881,7 +1850,6 @@ impl EngineThread {
                     meeting: imported.meeting,
                     ended_at: imported.ended_at,
                     threads: None,
-                    compute: config.compute,
                     import: Some(thread_control.clone()),
                 };
                 jobs.is_some_and(|jobs| jobs.send(Work::Process(job)).is_ok())
@@ -2054,7 +2022,6 @@ fn run_processor(
                 redo,
                 part,
                 speech,
-                compute,
             } => {
                 // Shutting down: nothing has changed, so nothing is lost.
                 if cancel.load(Ordering::Relaxed) {
@@ -2065,7 +2032,6 @@ fn run_processor(
                     &store,
                     config.models.as_ref(),
                     speech,
-                    compute,
                     meeting,
                     redo,
                     part,
@@ -2124,7 +2090,6 @@ fn process_job(
             config.models.as_ref(),
             job.meeting,
             job.ended_at,
-            job.compute,
             events,
             stop,
         )

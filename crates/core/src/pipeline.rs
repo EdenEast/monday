@@ -34,8 +34,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::BoxError;
-use crate::Compute;
-use crate::asr::{Parakeet, Transcriber, Transcript};
+use crate::asr::{Ggml, Transcriber, Transcript};
 use crate::audio::opus_file::{self, OpusWriter};
 use crate::audio::resample::{Resampler, downmix, remix};
 use crate::audio::timeline::{Timeline, frames_to_duration};
@@ -46,7 +45,7 @@ use crate::dedupe;
 use crate::diarize::{self, Diarizer, Sortformer};
 use crate::engine::{EngineError, Event};
 use crate::meeting::{MeetingId, MeetingState, Source, Span};
-use crate::models::{self, CleanupModel, ModelFile, Pack, SpeechEngine, SpeechModel};
+use crate::models::{self, CleanupModel, ModelFile, Pack, SpeechModel};
 use crate::store::{NewSegment, Processed, Store};
 use crate::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
@@ -57,14 +56,10 @@ pub trait Models: Send + Sync {
     /// none of the speech model's missing.
     fn missing(&self, pack: Pack) -> Vec<ModelFile>;
     fn vad(&self, source: Source) -> Result<Box<dyn Vad>, BoxError>;
-    /// Speech-to-text with `speech`, run on `compute`.
-    fn transcriber(
-        &self,
-        speech: SpeechModel,
-        compute: Compute,
-    ) -> Result<Box<dyn Transcriber>, BoxError>;
-    /// Diarization, run on `compute`.
-    fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError>;
+    /// Speech-to-text with `speech`.
+    fn transcriber(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError>;
+    /// Diarization.
+    fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError>;
     /// The dictation cleanup model `model`.
     fn cleaner(&self, model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError>;
 }
@@ -89,19 +84,16 @@ impl Models for LocalModels {
         )))
     }
 
-    fn transcriber(
-        &self,
-        speech: SpeechModel,
-        compute: Compute,
-    ) -> Result<Box<dyn Transcriber>, BoxError> {
-        match speech.spec().engine {
-            SpeechEngine::Onnx => Ok(Box::new(Parakeet::load(&self.dir, speech, compute)?)),
-            SpeechEngine::Ggml => self.ggml(speech),
-        }
+    fn transcriber(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
+        let [file] = speech.files() else {
+            return Err(format!("{speech} is not a single file").into());
+        };
+        let path = file.local_path(&self.dir);
+        Ok(Box::new(Ggml::load(&path)?))
     }
 
-    fn diarizer(&self, compute: Compute) -> Result<Box<dyn Diarizer>, BoxError> {
-        Ok(Box::new(Sortformer::load(&self.dir, compute)?))
+    fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError> {
+        Ok(Box::new(Sortformer::load(&self.dir)?))
     }
 
     #[cfg(feature = "cleanup")]
@@ -114,23 +106,6 @@ impl Models for LocalModels {
     #[cfg(not(feature = "cleanup"))]
     fn cleaner(&self, _model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
         Err("this build of Monday cannot clean up dictations".into())
-    }
-}
-
-impl LocalModels {
-    #[cfg(feature = "transcribe")]
-    fn ggml(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
-        let [file] = speech.files() else {
-            return Err(format!("{speech} is not a single file").into());
-        };
-        let path = file.local_path(&self.dir);
-        Ok(Box::new(crate::asr::ggml::Ggml::load(&path)?))
-    }
-
-    #[cfg(not(feature = "transcribe"))]
-    #[expect(clippy::unused_self, reason = "as with the `transcribe` feature")]
-    fn ggml(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
-        Err(format!("this build of Monday cannot run {speech}").into())
     }
 }
 
@@ -656,7 +631,6 @@ pub(crate) fn diarize_meeting(
     models: &dyn Models,
     meeting: MeetingId,
     ended_at: SystemTime,
-    compute: Compute,
     events: &SyncSender<Event>,
     cancel: &AtomicBool,
 ) -> Option<Event> {
@@ -666,7 +640,7 @@ pub(crate) fn diarize_meeting(
     });
     let mut last = Instant::now();
     let result = models
-        .diarizer(compute)
+        .diarizer()
         .map_err(|error| ProcessError::Failed(error.to_string()))
         .and_then(|mut diarizer| {
             process(

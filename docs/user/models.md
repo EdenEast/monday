@@ -6,7 +6,7 @@ Every download is checked against a pinned checksum before it is used.
 
 ## Always needed
 
-The setup guide offers these on first run. Together they are about 1.1 GB:
+The setup guide offers these on first run. Together they are about 850 MB:
 
 - **Parakeet Ultra**, the default speech model.
 - **Sortformer**, which tells speakers apart.
@@ -29,8 +29,6 @@ Pick another speech model if the default mishears you, or for another language.
 
 Each extra speech model is 0.1 to 1.7 GB.
 
-Cohere, Parakeet 110M, Moonshine and Whisper are desktop only for now.
-
 ## Dictation models
 
 These small language models tidy dictation. See [Dictation](dictation.md#tidying-up).
@@ -40,18 +38,12 @@ These small language models tidy dictation. See [Dictation](dictation.md#tidying
 - **Qwen 3.5 2B** (1.3 GB). A general model, for other languages.
 - **Qwen 3.5 4B** (2.7 GB). The larger general model. Needs a fast processor and 3 GB of free memory.
 
-## Graphics card
-
-On Windows, **Settings → Recording** can run speech and speaker processing on your graphics card. It is off by default. It mostly takes work off the processor rather than making things much faster.
-
-Only the 0.6B Parakeet models and Orukeet use the graphics card for speech. Other speech models use the processor.
-
 ## Licences
 
 The models are downloaded separately and keep their own licences:
 
 - Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream: CC-BY-4.0.
-- Parakeet TDT 0.6B v3 and v2 by NVIDIA, ONNX exports by Ivan Stupakov: CC-BY-4.0.
+- Parakeet TDT 0.6B v3 and v2 by NVIDIA: CC-BY-4.0.
 - Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA: CC-BY-SA-4.0.
 - Cohere Transcribe 2 and Cohere Transcribe 2 Nano by Cohere Labs: Apache-2.0.
 - Parakeet TDT-CTC 110M by NVIDIA: CC-BY-4.0.

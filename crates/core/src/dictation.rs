@@ -42,7 +42,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::BoxError;
-use crate::Compute;
 use crate::asr::Transcriber;
 use crate::audio::resample::Resampler;
 use crate::capture::Buffer;
@@ -152,7 +151,6 @@ pub(crate) enum Request {
         /// The model recordings use. It hears the dictation if the recipe's
         /// own is not downloaded or does not work, or if no recipe comes.
         speech: SpeechModel,
-        compute: Compute,
         /// Reuses the active recording's transcriber thread when present (#64).
         transcriber: Option<Sender<TranscribeJob>>,
         /// `None` waits for a `UseRecipe`. Until then speech is only kept.
@@ -248,8 +246,8 @@ struct Worker {
     keep: Option<Duration>,
     /// When a dictation last ended.
     last_used: Option<Instant>,
-    /// The loaded model, which one it is and where it runs.
-    model: Option<(SpeechModel, Compute, Box<dyn Transcriber>)>,
+    /// The loaded model and which one it is.
+    model: Option<(SpeechModel, Box<dyn Transcriber>)>,
     writer: DeviceWriter,
 }
 
@@ -294,12 +292,11 @@ impl Worker {
                 Request::Start {
                     mic,
                     speech,
-                    compute,
                     transcriber,
                     recipe,
                     words,
                 } => {
-                    let mut job = Job::new(speech, compute, transcriber, recipe);
+                    let mut job = Job::new(speech, transcriber, recipe);
                     let event = match self.dictate(mic, &mut job, words) {
                         Ok(dictated) => DictationEvent::Done(dictated),
                         Err(End::Cancelled) => DictationEvent::Cancelled,
@@ -558,7 +555,7 @@ impl Worker {
         let loaded = self
             .model
             .as_ref()
-            .is_some_and(|(model, runs_on, _)| (*model, *runs_on) == (speech, job.compute));
+            .is_some_and(|(model, _)| *model == speech);
         if !loaded {
             // Only one at a time, to spare memory.
             self.model = None;
@@ -567,8 +564,8 @@ impl Worker {
                 self.emit(DictationEvent::Listening { loading: true });
             }
             let started = Instant::now();
-            match self.models.transcriber(speech, job.compute) {
-                Ok(model) => self.model = Some((speech, job.compute, model)),
+            match self.models.transcriber(speech) {
+                Ok(model) => self.model = Some((speech, model)),
                 Err(error) => {
                     let failed = End::Failed(DictationError::Transcription(error.to_string()));
                     job.turn_from(Some(speech), failed)?;
@@ -694,7 +691,7 @@ impl Worker {
     fn transcribe(&mut self, chunk: SpeechChunk, job: &mut Job) -> Result<String, End> {
         let failed = |why: String| End::Failed(DictationError::Transcription(why));
         let Some(shared) = job.shared.clone() else {
-            let Some((_, _, model)) = &mut self.model else {
+            let Some((_, model)) = &mut self.model else {
                 return Err(failed("the speech model is not loaded".into()));
             };
             return model
@@ -721,7 +718,6 @@ impl Worker {
 struct Job {
     /// Hears the dictation when the recipe's own model cannot.
     speech: SpeechModel,
-    compute: Compute,
     /// The meeting's transcriber, which hears it instead (#64).
     shared: Option<Sender<TranscribeJob>>,
     recipe: Option<Recipe>,
@@ -743,13 +739,11 @@ struct Job {
 impl Job {
     fn new(
         speech: SpeechModel,
-        compute: Compute,
         shared: Option<Sender<TranscribeJob>>,
         recipe: Option<Recipe>,
     ) -> Self {
         Self {
             speech,
-            compute,
             shared,
             recipe,
             changed: None,
@@ -886,17 +880,10 @@ mod tests {
         fn vad(&self, _source: Source) -> Result<Box<dyn crate::vad::Vad>, BoxError> {
             unreachable!()
         }
-        fn transcriber(
-            &self,
-            _speech: SpeechModel,
-            _compute: Compute,
-        ) -> Result<Box<dyn Transcriber>, BoxError> {
+        fn transcriber(&self, _speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
             unreachable!()
         }
-        fn diarizer(
-            &self,
-            _compute: Compute,
-        ) -> Result<Box<dyn crate::diarize::Diarizer>, BoxError> {
+        fn diarizer(&self) -> Result<Box<dyn crate::diarize::Diarizer>, BoxError> {
             unreachable!()
         }
         fn cleaner(&self, _model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
@@ -904,12 +891,8 @@ mod tests {
         }
     }
 
-    fn speech() -> (SpeechModel, Compute, Box<dyn Transcriber>) {
-        (
-            SpeechModel::default(),
-            Compute::Cpu,
-            Box::new(DummyTranscriber),
-        )
+    fn speech() -> (SpeechModel, Box<dyn Transcriber>) {
+        (SpeechModel::default(), Box::new(DummyTranscriber))
     }
 
     /// Ends a dictation at `now`, cleaned up here or not.
