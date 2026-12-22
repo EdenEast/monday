@@ -227,7 +227,7 @@ impl Shell {
         };
         let (engine, events) = Engine::start(config)?;
         let library = Library::open(data_dir)?;
-        let installed: Vec<Pack> = Pack::available()
+        let installed: Vec<Pack> = Pack::all()
             .filter(|pack| engine.missing_models(*pack).is_empty())
             .collect();
         // Existing installs with meetings, downloaded models, or an existing

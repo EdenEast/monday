@@ -663,14 +663,9 @@ impl Settings {
         }
     }
 
-    /// The speech model to run. One this version does not know, or cannot
-    /// run on this device, is the default.
+    /// The speech model to run. One this version does not know is the default.
     pub fn speech_model(&self) -> SpeechModel {
-        self.speech_model
-            .parse()
-            .ok()
-            .filter(|speech: &SpeechModel| speech.is_available())
-            .unwrap_or_default()
+        self.speech_model.parse().unwrap_or_default()
     }
 
     /// Adds or updates a per-app paste override. Blank names are ignored.

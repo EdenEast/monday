@@ -7,7 +7,7 @@
 
 use monday_core::cleanup::{Style, Task};
 use monday_core::dictation::{Recipe, Writer, Writing};
-use monday_core::models::{CleanupModel, Pack, SpeechModel};
+use monday_core::models::{CleanupModel, Pack};
 use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, Thinking};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -294,9 +294,7 @@ impl Settings {
     pub fn recipe(&self, mode: &DictationMode) -> Recipe {
         let own = mode.voice.as_deref().and_then(|id| id.parse().ok());
         Recipe {
-            speech: own
-                .filter(|speech: &SpeechModel| speech.is_available())
-                .unwrap_or_else(|| self.speech_model()),
+            speech: own.unwrap_or_else(|| self.speech_model()),
             writing: mode.task().map(|task| Writing {
                 task,
                 writer: self.writer(&mode.language),
@@ -432,6 +430,7 @@ impl Using {
 #[cfg(test)]
 mod tests {
     use monday_core::cleanup::Styling;
+    use monday_core::models::SpeechModel;
 
     use super::*;
 

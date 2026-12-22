@@ -35,10 +35,10 @@ pub struct Turn {
 /// Speaker numbers must stay stable across calls for one meeting.
 pub trait Diarizer: Send {
     /// Feeds the next 16 kHz mono samples of the system track, contiguous
-    /// from the meeting start. Returns the turns that are now final.
-    fn feed(&mut self, samples: &[f32]) -> Result<Vec<Turn>, BoxError>;
+    /// from the meeting start.
+    fn feed(&mut self, samples: &[f32]) -> Result<(), BoxError>;
 
-    /// Ends the track and returns the remaining turns.
+    /// Ends the track and returns all speaker turns.
     fn flush(&mut self) -> Result<Vec<Turn>, BoxError>;
 }
 
@@ -57,14 +57,23 @@ pub struct Sortformer {
     worker: Option<JoinHandle<()>>,
 }
 
+fn open_session(path: &Path) -> Result<Tracked<DiarizeSession>, String> {
+    Tracked::load(
+        "diarization model load",
+        "diarization model unload",
+        || -> Result<DiarizeSession, transcribe_cpp::Error> {
+            let model = Model::load(path)?;
+            model.diarize_session_with(&DiarizeSessionOptions {
+                n_threads: crate::ggml_threads(),
+            })
+        },
+    )
+    .map_err(|error| format!("loading the diarization model: {error}"))
+}
+
 impl Sortformer {
     /// Loads the diarization model from `models_dir`.
     pub fn load(models_dir: &Path) -> Result<Self, BoxError> {
-        Self::load_with_threads(models_dir, crate::ggml_threads())
-    }
-
-    /// Loads the diarization model with an explicit thread count.
-    pub fn load_with_threads(models_dir: &Path, n_threads: i32) -> Result<Self, BoxError> {
         crate::asr::ggml::start().map_err(|error| format!("starting transcribe.cpp: {error}"))?;
         let path = models::DIARIZER.local_path(models_dir);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
@@ -72,16 +81,7 @@ impl Sortformer {
         let worker = thread::Builder::new()
             .name("ggml-diarize".into())
             .spawn(move || {
-                let loaded = Tracked::load(
-                    "diarization model load",
-                    "diarization model unload",
-                    || -> Result<DiarizeSession, transcribe_cpp::Error> {
-                        let model = Model::load(&path)?;
-                        model.diarize_session_with(&DiarizeSessionOptions { n_threads })
-                    },
-                )
-                .map_err(|error| format!("loading the diarization model: {error}"));
-                let mut session = match loaded {
+                let mut session = match open_session(&path) {
                     Ok(session) => session,
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -143,17 +143,7 @@ impl Sortformer {
     pub fn diarize_all(models_dir: &Path, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
         crate::asr::ggml::start().map_err(|error| format!("starting transcribe.cpp: {error}"))?;
         let path = models::DIARIZER.local_path(models_dir);
-        let mut session = Tracked::load(
-            "diarization model load",
-            "diarization model unload",
-            || -> Result<DiarizeSession, transcribe_cpp::Error> {
-                let model = Model::load(&path)?;
-                model.diarize_session_with(&DiarizeSessionOptions {
-                    n_threads: crate::ggml_threads(),
-                })
-            },
-        )
-        .map_err(|error| format!("loading the diarization model: {error}"))?;
+        let mut session = open_session(&path)?;
         let segments = session
             .run(samples, &DiarizeOptions::default())
             .map_err(|error| format!("diarization failed: {error}"))?;
@@ -162,7 +152,7 @@ impl Sortformer {
 }
 
 impl Diarizer for Sortformer {
-    fn feed(&mut self, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
+    fn feed(&mut self, samples: &[f32]) -> Result<(), BoxError> {
         let Some(tx) = &self.tx else {
             return Err("diarization stream already flushed".into());
         };
@@ -172,9 +162,7 @@ impl Diarizer for Sortformer {
         reply_rx
             .recv()
             .map_err(|_| "diarization worker stopped")??;
-        // transcribe.cpp returns the cumulative speaker turns on every feed
-        // and the complete final list on flush; emit them once at flush.
-        Ok(Vec::new())
+        Ok(())
     }
 
     fn flush(&mut self) -> Result<Vec<Turn>, BoxError> {

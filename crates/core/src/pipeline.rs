@@ -85,10 +85,7 @@ impl Models for LocalModels {
     }
 
     fn transcriber(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
-        let [file] = speech.files() else {
-            return Err(format!("{speech} is not a single file").into());
-        };
-        let path = file.local_path(&self.dir);
+        let path = speech.file().local_path(&self.dir);
         Ok(Box::new(Ggml::load(&path)?))
     }
 
@@ -691,14 +688,13 @@ pub(crate) fn diarize_track(
         .saturating_mul(channels);
     let mut resampler = Resampler::new(opus_file::RATE, vad::RATE);
     let mut pending = Vec::with_capacity(DIARIZE_BLOCK * 2);
-    let mut turns = Vec::new();
     let mut samples_fed = 0usize;
     let mut mono = Vec::new();
-    let mut feed = |block: &[f32], turns: &mut Vec<diarize::Turn>| -> Result<(), ProcessError> {
+    let mut feed = |block: &[f32]| -> Result<(), ProcessError> {
         if cancel.load(Ordering::Relaxed) {
             return Err(ProcessError::Cancelled);
         }
-        turns.extend(diarizer.feed(block)?);
+        diarizer.feed(block)?;
         samples_fed += block.len();
         #[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
         let done = samples_fed as f32 / vad::RATE as f32 / window.len.as_secs_f32().max(0.001);
@@ -715,15 +711,15 @@ pub(crate) fn diarize_track(
         downmix(samples, channels, &mut mono);
         resampler.process(&mono, &mut pending);
         while pending.len() >= DIARIZE_BLOCK {
-            feed(&pending[..DIARIZE_BLOCK], &mut turns)?;
+            feed(&pending[..DIARIZE_BLOCK])?;
             pending.drain(..DIARIZE_BLOCK);
         }
     }
     resampler.flush(&mut pending);
     if !pending.is_empty() {
-        feed(&pending, &mut turns)?;
+        feed(&pending)?;
     }
-    turns.extend(diarizer.flush()?);
+    let mut turns = diarizer.flush()?;
     // The diarizer counts from the start of the window.
     for turn in &mut turns {
         turn.span.start += window.start;

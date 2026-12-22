@@ -6,8 +6,7 @@
 //! what downloads and deletes as one.
 //!
 //! Adding a model is one entry in a table here: [`SpeechModel::spec`] or
-//! [`CleanupModel::spec`]. The entry names the engine that runs it, and
-//! nothing outside [`crate::pipeline::LocalModels`] asks which that is.
+//! [`CleanupModel::spec`].
 //!
 //! Every file is pinned by URL, size and SHA-256. Downloading is the only
 //! network call Monday makes, and it sends no user data.
@@ -41,107 +40,107 @@ pub struct ModelFile {
 }
 
 /// Parakeet TDT 0.6B v3, Ultra fine-tune, `Q8_0` GGUF (D8).
-static ULTRA: [ModelFile; 1] = [ModelFile {
+const ULTRA: ModelFile = ModelFile {
     path: "speech/parakeet-ultra/parakeet-ultra-Q8_0.gguf",
     size: 740_363_168,
     sha256: "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
     url: "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf",
     credit: "Parakeet TDT 0.6B v3 by NVIDIA, Ultra fine-tune by Moondream, GGUF by transcribe.cpp (CC-BY-4.0)",
-}];
+};
 
 /// NVIDIA's Parakeet TDT 0.6B v3, `Q8_0` GGUF.
-static V3: [ModelFile; 1] = [ModelFile {
+const V3: ModelFile = ModelFile {
     path: "speech/parakeet-v3/parakeet-tdt-0.6b-v3-Q8_0.gguf",
     size: 739_508_576,
     sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
     url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf",
     credit: "Parakeet TDT 0.6B v3 by NVIDIA, GGUF by transcribe.cpp (CC-BY-4.0)",
-}];
+};
 
 /// NVIDIA's English-only Parakeet TDT 0.6B v2, `Q8_0` GGUF.
-static V2: [ModelFile; 1] = [ModelFile {
+const V2: ModelFile = ModelFile {
     path: "speech/parakeet-v2/parakeet-tdt-0.6b-v2-Q8_0.gguf",
     size: 729_574_912,
     sha256: "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa",
     url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb/parakeet-tdt-0.6b-v2-Q8_0.gguf",
     credit: "Parakeet TDT 0.6B v2 by NVIDIA, GGUF by transcribe.cpp (CC-BY-4.0)",
-}];
+};
 
 /// Orukeet, a community fine-tune of Parakeet v3, `Q8_0` GGUF.
-static ORUKEET: [ModelFile; 1] = [ModelFile {
+const ORUKEET: ModelFile = ModelFile {
     path: "speech/orukeet/orukeet-Q8_0.gguf",
     size: 739_508_704,
     sha256: "68cd64b2a6c3c747f0a9f109884ed75b277c266c0fb8e5888c5a9f4d824fb9f7",
     url: "https://huggingface.co/handy-computer/orukeet-gguf/resolve/c5511a3850fce1cbbfa5d94ef815966e1d99275f/orukeet-Q8_0.gguf",
     credit: "Orukeet by Oruk, from Parakeet TDT 0.6B v3 by NVIDIA, GGUF by transcribe.cpp (CC-BY-SA-4.0)",
-}];
+};
 
 // The transcribe.cpp models. Each is one GGUF file, converted and checked
 // against the original's word error rate by the transcribe.cpp project.
 
-static COHERE_V2: [ModelFile; 1] = [ModelFile {
+const COHERE_V2: ModelFile = ModelFile {
     path: "speech/cohere-v2/cohere-transcribe-2.0-Q4_K_M.gguf",
     size: 1_404_711_296,
     sha256: "27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890",
     url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q4_K_M.gguf",
     credit: "Cohere Transcribe 2 by Cohere Labs, GGUF by transcribe.cpp (Apache-2.0)",
-}];
+};
 
-static COHERE_V2_NANO: [ModelFile; 1] = [ModelFile {
+const COHERE_V2_NANO: ModelFile = ModelFile {
     path: "speech/cohere-v2-nano/cohere-transcribe-2.0-nano-Q4_K_M.gguf",
     size: 334_728_224,
     sha256: "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
     url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q4_K_M.gguf",
     credit: "Cohere Transcribe 2 Nano by Cohere Labs, GGUF by transcribe.cpp (Apache-2.0)",
-}];
+};
 
-static WHISPER_LARGE_V3: [ModelFile; 1] = [ModelFile {
+const WHISPER_LARGE_V3: ModelFile = ModelFile {
     path: "speech/whisper-large-v3/whisper-large-v3-Q8_0.gguf",
     size: 1_668_741_440,
     sha256: "2fa1a5f179f8a511a53e2108db270aa4af3ce08cd976af4180e2854666bb4ba3",
     url: "https://huggingface.co/handy-computer/whisper-large-v3-gguf/resolve/274ad1d1cf680b7ee53cc70f78461394cd3a344b/whisper-large-v3-Q8_0.gguf",
     credit: "Whisper Large v3 by OpenAI, GGUF by transcribe.cpp (Apache-2.0)",
-}];
+};
 
-static WHISPER_LARGE_V3_TURBO: [ModelFile; 1] = [ModelFile {
+const WHISPER_LARGE_V3_TURBO: ModelFile = ModelFile {
     path: "speech/whisper-large-v3-turbo/whisper-large-v3-turbo-Q8_0.gguf",
     size: 886_381_728,
     sha256: "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220",
     url: "https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/resolve/18ada752005f5fddef499256f9a458d0b37a203a/whisper-large-v3-turbo-Q8_0.gguf",
     credit: "Whisper Large v3 Turbo by OpenAI, GGUF by transcribe.cpp (MIT)",
-}];
+};
 
-static WHISPER_SMALL: [ModelFile; 1] = [ModelFile {
+const WHISPER_SMALL: ModelFile = ModelFile {
     path: "speech/whisper-small/whisper-small-Q8_0.gguf",
     size: 269_751_136,
     sha256: "9b9c8811bbcc82a7766f0fb0925614bdacb0923b2cc630daeac17108b655b860",
     url: "https://huggingface.co/handy-computer/whisper-small-gguf/resolve/4afdc7942ecf1997f359deae48a63506b062eac4/whisper-small-Q8_0.gguf",
     credit: "Whisper Small by OpenAI, GGUF by transcribe.cpp (Apache-2.0)",
-}];
+};
 
-static WHISPER_BASE: [ModelFile; 1] = [ModelFile {
+const WHISPER_BASE: ModelFile = ModelFile {
     path: "speech/whisper-base/whisper-base-Q8_0.gguf",
     size: 84_962_880,
     sha256: "81c069428bc8a24551a8169cf31cf09bcfd9d4cf50389ae281323c9aa9648c81",
     url: "https://huggingface.co/handy-computer/whisper-base-gguf/resolve/42fcd2077de47c36d779309e0e91b76ec620f56d/whisper-base-Q8_0.gguf",
     credit: "Whisper Base by OpenAI, GGUF by transcribe.cpp (Apache-2.0)",
-}];
+};
 
-static PARAKEET_110M: [ModelFile; 1] = [ModelFile {
+const PARAKEET_110M: ModelFile = ModelFile {
     path: "speech/parakeet-110m/parakeet-tdt_ctc-110m-Q8_0.gguf",
     size: 135_373_280,
     sha256: "7dd44c74a331d788a4e5f8b16913b3feb29ced22cf5613aad0e0f6cd30516296",
     url: "https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf/resolve/1c3f0d5378fdd358905cc410a93ed9e64f52d170/parakeet-tdt_ctc-110m-Q8_0.gguf",
     credit: "Parakeet TDT-CTC 110M by NVIDIA, GGUF by transcribe.cpp (CC-BY-4.0)",
-}];
+};
 
-static MOONSHINE_BASE: [ModelFile; 1] = [ModelFile {
+const MOONSHINE_BASE: ModelFile = ModelFile {
     path: "speech/moonshine-base/moonshine-base-Q8_0.gguf",
     size: 77_476_480,
     sha256: "7f0027dfd857d310b63a85ef57cadf183da712cc374f85a648f8bc18aaa2efc8",
     url: "https://huggingface.co/handy-computer/moonshine-base-gguf/resolve/124f8cf8d3c1c56ad0f6ebc44aaafc0622e62d97/moonshine-base-Q8_0.gguf",
     credit: "Moonshine Base by Useful Sensors, GGUF by transcribe.cpp (MIT)",
-}];
+};
 
 /// Everything Monday knows about a speech model.
 #[derive(Debug, Clone, Copy)]
@@ -150,8 +149,8 @@ pub struct SpeechSpec {
     pub languages: &'static str,
     /// One or two sentences on when to pick it.
     pub about: &'static str,
-    /// In one folder of their own, which deleting the model removes.
-    pub files: &'static [ModelFile],
+    /// In one folder of its own, which deleting the model removes.
+    pub file: ModelFile,
 }
 
 /// A speech-to-text model Monday can download and run.
@@ -191,16 +190,6 @@ impl SpeechModel {
         Self::WhisperBase,
     ];
 
-    /// The models this build has an engine for.
-    pub fn available() -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter()
-    }
-
-    pub fn is_available(self) -> bool {
-        let _ = self;
-        true
-    }
-
     /// The name in settings files and on the command line.
     pub fn id(self) -> &'static str {
         match self {
@@ -228,73 +217,73 @@ impl SpeechModel {
                 name: "Parakeet Ultra",
                 languages: EUROPEAN,
                 about: "Moondream's fine-tune of Parakeet v3. Fast and accurate for clear speech. Monday's default.",
-                files: &ULTRA,
+                file: ULTRA,
             },
             Self::ParakeetV3 => SpeechSpec {
                 name: "Parakeet TDT v3",
                 languages: EUROPEAN,
                 about: "NVIDIA's original multilingual Parakeet. Worth trying if Ultra mishears someone.",
-                files: &V3,
+                file: V3,
             },
             Self::ParakeetV2 => SpeechSpec {
                 name: "Parakeet TDT v2",
                 languages: "English",
                 about: "English only. Some find it steadier than v3 on English speech.",
-                files: &V2,
+                file: V2,
             },
             Self::Orukeet => SpeechSpec {
                 name: "Orukeet",
                 languages: EUROPEAN,
                 about: "A community fine-tune of Parakeet v3, trained on different data. Same speed.",
-                files: &ORUKEET,
+                file: ORUKEET,
             },
             Self::CohereV2 => SpeechSpec {
                 name: "Cohere Transcribe 2",
                 languages: COHERE,
                 about: "The most accurate here, but a large download and slower. Nine European languages, Arabic, Chinese, Japanese, Korean and Vietnamese.",
-                files: &COHERE_V2,
+                file: COHERE_V2,
             },
             Self::CohereV2Nano => SpeechSpec {
                 name: "Cohere Transcribe 2 Nano",
                 languages: COHERE,
                 about: "Half the size of Parakeet and about as fast. The same languages as Cohere Transcribe 2.",
-                files: &COHERE_V2_NANO,
+                file: COHERE_V2_NANO,
             },
             Self::Parakeet110m => SpeechSpec {
                 name: "Parakeet 110M",
                 languages: "English",
                 about: "A compact English model, and the fastest here. Makes more mistakes than the larger Parakeets.",
-                files: &PARAKEET_110M,
+                file: PARAKEET_110M,
             },
             Self::MoonshineBase => SpeechSpec {
                 name: "Moonshine Base",
                 languages: "English",
                 about: "The smallest download, for English on older computers. About as accurate as Parakeet 110M.",
-                files: &MOONSHINE_BASE,
+                file: MOONSHINE_BASE,
             },
             Self::WhisperLargeV3Turbo => SpeechSpec {
                 name: "Whisper Large v3 Turbo",
                 languages: WHISPER,
                 about: "Pick it to import recordings in a language the others do not know. Too slow for live use on most computers.",
-                files: &WHISPER_LARGE_V3_TURBO,
+                file: WHISPER_LARGE_V3_TURBO,
             },
             Self::WhisperLargeV3 => SpeechSpec {
                 name: "Whisper Large v3",
                 languages: WHISPER,
                 about: "Whisper at its most accurate, and its slowest. For imports only.",
-                files: &WHISPER_LARGE_V3,
+                file: WHISPER_LARGE_V3,
             },
             Self::WhisperSmall => SpeechSpec {
                 name: "Whisper Small",
                 languages: WHISPER,
                 about: "A small download for English and other widely spoken languages.",
-                files: &WHISPER_SMALL,
+                file: WHISPER_SMALL,
             },
             Self::WhisperBase => SpeechSpec {
                 name: "Whisper Base",
                 languages: WHISPER,
                 about: "The smallest for languages other than English, for older computers. Makes many more mistakes outside English.",
-                files: &WHISPER_BASE,
+                file: WHISPER_BASE,
             },
         }
     }
@@ -303,18 +292,18 @@ impl SpeechModel {
         self.spec().name
     }
 
-    pub fn files(self) -> &'static [ModelFile] {
-        self.spec().files
+    pub fn file(self) -> ModelFile {
+        self.spec().file
     }
 
-    /// The folder its files are in, which is its own.
+    /// The folder its file is in, which is its own.
     pub fn dir(self, models: &Path) -> PathBuf {
         models.join("speech").join(self.id())
     }
 
     /// Bytes on disk once downloaded.
     pub fn size(self) -> u64 {
-        self.files().iter().map(|file| file.size).sum()
+        self.file().size
     }
 }
 
@@ -333,7 +322,7 @@ impl FromStr for SpeechModel {
             .into_iter()
             .find(|model| model.id() == id)
             .ok_or_else(|| {
-                let ids: Vec<&str> = Self::available().map(Self::id).collect();
+                let ids = Self::ALL.map(Self::id);
                 format!("unknown speech model {id:?}; try one of {}", ids.join(", "))
             })
     }
@@ -533,9 +522,10 @@ pub enum Pack {
 }
 
 impl Pack {
-    /// Every pack this build can run, in the order the app lists them.
-    pub fn available() -> impl Iterator<Item = Self> {
-        SpeechModel::available()
+    /// Every pack, in the order the app lists them.
+    pub fn all() -> impl Iterator<Item = Self> {
+        SpeechModel::ALL
+            .into_iter()
             .map(Self::Speech)
             .chain(CleanupModel::ALL.map(Self::Cleanup))
     }
@@ -551,7 +541,7 @@ impl Pack {
     /// Every file it needs. A speech model needs [`SHARED`] too.
     pub fn files(self) -> Vec<ModelFile> {
         match self {
-            Self::Speech(speech) => SHARED.iter().chain(speech.files()).copied().collect(),
+            Self::Speech(speech) => SHARED.into_iter().chain([speech.file()]).collect(),
             Self::Cleanup(cleanup) => vec![cleanup.file()],
         }
     }

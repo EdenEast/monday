@@ -130,10 +130,10 @@ struct FakeDiarizer {
 }
 
 impl Diarizer for FakeDiarizer {
-    fn feed(&mut self, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
+    fn feed(&mut self, samples: &[f32]) -> Result<(), BoxError> {
         thread::sleep(self.delay);
         self.samples += samples.len();
-        Ok(vec![])
+        Ok(())
     }
 
     fn flush(&mut self) -> Result<Vec<Turn>, BoxError> {
@@ -168,12 +168,12 @@ enum Goes {
 struct FakeModels {
     missing: bool,
     diarizer_failures: Arc<AtomicUsize>,
-    /// Each transcriber built, in order.
-    transcribers: Arc<Mutex<Vec<()>>>,
+    /// How many transcribers were built.
+    transcribers: Arc<AtomicUsize>,
     /// Which speech model each transcriber was, in order.
     speech_models: Arc<Mutex<Vec<SpeechModel>>>,
-    /// Each diarizer built, in order.
-    diarizers: Arc<Mutex<Vec<()>>>,
+    /// How many diarizers were built.
+    diarizers: Arc<AtomicUsize>,
     /// How long each chunk takes to transcribe, to keep an import running.
     transcribe_delay: Duration,
     /// Transcribers built from now on write in capitals.
@@ -247,7 +247,7 @@ impl Models for FakeModels {
     }
 
     fn transcriber(&self, speech: SpeechModel) -> Result<Box<dyn Transcriber>, BoxError> {
-        self.transcribers.lock().unwrap().push(());
+        self.transcribers.fetch_add(1, Ordering::Relaxed);
         self.speech_models.lock().unwrap().push(speech);
         if self.unloadable == Some(speech) {
             return Err("the model is damaged".into());
@@ -265,7 +265,7 @@ impl Models for FakeModels {
     }
 
     fn diarizer(&self) -> Result<Box<dyn Diarizer>, BoxError> {
-        self.diarizers.lock().unwrap().push(());
+        self.diarizers.fetch_add(1, Ordering::Relaxed);
         Ok(Box::new(FakeDiarizer {
             samples: 0,
             failures: self.diarizer_failures.clone(),
@@ -795,7 +795,11 @@ fn a_ready_meeting_can_have_its_speakers_found_again() {
         }),
         "{seen:?}"
     );
-    assert_eq!(models.diarizers.lock().unwrap().len(), 2, "diarized twice");
+    assert_eq!(
+        models.diarizers.load(Ordering::Relaxed),
+        2,
+        "diarized twice"
+    );
     // The same voice is found where Ana was, so she keeps her name, and
     // the meeting never left `Ready`.
     let speakers = engine.store().speakers(meeting).unwrap();
@@ -880,7 +884,7 @@ fn a_ready_meeting_can_be_transcribed_again_keeping_its_speakers() {
         MeetingState::Ready { .. }
     ));
     assert_eq!(
-        models.diarizers.lock().unwrap().len(),
+        models.diarizers.load(Ordering::Relaxed),
         1,
         "not diarized again"
     );
@@ -2327,6 +2331,7 @@ fn live(setup: &Setup, models: FakeModels, parts: &[(f64, f32)]) -> Config {
 fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
     let setup = setup();
     let models = FakeModels::default();
+    let transcribers = models.transcribers.clone();
     let (engine, events) = Engine::start(config(&setup, models)).unwrap();
 
     // The replayed mic ends on its own, as if the key were let go.
@@ -2348,6 +2353,7 @@ fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
     let second = dictate(&engine, &events, exact());
     assert_eq!(second[0], DictationEvent::Listening { loading: false });
     assert_eq!(done(&second), heard);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 1);
 
     assert_eq!(engine.store().meetings().unwrap(), []);
     engine.shutdown().unwrap();
@@ -3048,7 +3054,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
         "toggle OFF must not produce dictation segments: {off_segments:?}"
     );
     // Only the recording's single speech model was loaded.
-    assert_eq!(transcribers.lock().unwrap().len(), 1);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 1);
 
     // Flip toggle ON and dictate again: dictation lines are recorded in the
     // meeting and labeled with `dictation == true`.
@@ -3076,7 +3082,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
     );
 
     // Still only 1 transcriber loaded across the recording + both dictations.
-    assert_eq!(transcribers.lock().unwrap().len(), 1);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 1);
     engine.shutdown().unwrap();
 
     // Without models, dictation still fails with ModelsMissing.
@@ -3122,7 +3128,7 @@ fn an_unused_speech_model_is_unloaded_when_asked() {
         DictationEvent::Listening { loading: false }
     );
     engine.shutdown().unwrap();
-    assert_eq!(transcribers.lock().unwrap().len(), 2);
+    assert_eq!(transcribers.load(Ordering::Relaxed), 2);
 }
 
 #[test]

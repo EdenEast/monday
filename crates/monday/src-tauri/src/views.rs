@@ -350,13 +350,14 @@ impl Models {
             in_use: state.settings.speech_model().into(),
             ready: state.models_ready(),
             shared_size: models::SHARED.iter().map(|file| file.size).sum(),
-            speech: models::SpeechModel::available()
+            speech: models::SpeechModel::ALL
+                .into_iter()
                 .map(|speech| SpeechModelInfo {
                     id: speech.into(),
                     name: speech.name().to_owned(),
                     languages: speech.spec().languages.to_owned(),
                     about: speech.spec().about.to_owned(),
-                    credit: speech.files()[0].credit.to_owned(),
+                    credit: speech.file().credit.to_owned(),
                     size: speech.size(),
                     installed: state.models.installed.contains(&speech.into()),
                     used_by: state.modes_needing(speech.into()),

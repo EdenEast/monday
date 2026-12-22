@@ -1,8 +1,9 @@
-//! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux.
-//! The programs look for them in their own folder (see `.cargo/config.toml`).
-//! On Windows transcribe.cpp's own build script copies its DLLs there.
-//! On Linux this also gathers them in `<profile>/transcribe-libs`, the folder
-//! the Linux package takes.
+//! Puts transcribe.cpp's shared libraries next to what cargo builds on Linux
+//! and Android. On Linux, programs look for them in their own folder (see
+//! `.cargo/config.toml`). On Windows transcribe.cpp's own build script copies
+//! its DLLs there. On Linux and Android this also gathers them in
+//! `<profile>/transcribe-libs`, which Linux packaging and Android Gradle/adb
+//! recipes copy from.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -76,16 +77,6 @@ fn main() -> io::Result<()> {
     fs::create_dir_all(&bundle)?;
     for (_, file) in chosen.values() {
         copy(&libs[*file], &bundle.join(file))?;
-    }
-    println!("cargo:rerun-if-env-changed=MONDAY_ANDROID_JNILIBS_DIR");
-    if target_os == "android"
-        && let Some(jni_dir) = env::var_os("MONDAY_ANDROID_JNILIBS_DIR")
-    {
-        let jni_dir = PathBuf::from(jni_dir);
-        fs::create_dir_all(&jni_dir)?;
-        for (_, file) in chosen.values() {
-            copy(&libs[*file], &jni_dir.join(file))?;
-        }
     }
     Ok(())
 }

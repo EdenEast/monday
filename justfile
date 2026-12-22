@@ -140,18 +140,16 @@ android-apk abi="arm64-v8a":
         arm64-v8a) target=aarch64 ;;
         *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
     esac
-    # Clear stale libraries from other ABIs; crates/core/build.rs stages the
-    # shared transcribe.cpp libraries into MONDAY_ANDROID_JNILIBS_DIR.
+    # Clear stale libraries from other ABIs; Gradle's BuildTask copies the
+    # shared transcribe.cpp libraries from transcribe-libs/ into jniLibs/<abi>/.
     rm -rf crates/monday/src-tauri/gen/android/app/src/main/jniLibs
-    jni_dir="$PWD/crates/monday/src-tauri/gen/android/app/src/main/jniLibs/{{ abi }}"
     cd crates/monday
     # Gradle packs into the old APK in place and keeps its dead space.
     rm -rf src-tauri/gen/android/app/build/outputs/apk
     npm install --no-audit --no-fund
     # Without debug info: with it the Rust library is over 300 MB, too big
     # to send to a phone.
-    MONDAY_ANDROID_JNILIBS_DIR="$jni_dir" \
-        CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=debuginfo \
+    CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=debuginfo \
         nix develop ../..#android --command \
         npm run tauri -- android build --debug --apk --target "$target"
     # Named by ABI, so the phone's and the emulator's APKs can sit side by side.
@@ -216,12 +214,10 @@ android-release abi="arm64-v8a":
         *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
     esac
     rm -rf crates/monday/src-tauri/gen/android/app/src/main/jniLibs
-    jni_dir="$PWD/crates/monday/src-tauri/gen/android/app/src/main/jniLibs/{{ abi }}"
     cd crates/monday
     rm -rf src-tauri/gen/android/app/build/outputs/apk
     npm install --no-audit --no-fund
-    MONDAY_ANDROID_JNILIBS_DIR="$jni_dir" \
-        CARGO_PROFILE_RELEASE_STRIP=symbols \
+    CARGO_PROFILE_RELEASE_STRIP=symbols \
         nix develop ../..#android --command \
         npm run tauri -- android build --apk --target "$target"
     cd ../..

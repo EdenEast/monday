@@ -8,8 +8,6 @@
 //! cargo test -p monday-core --test with_models -- --ignored --test-threads 1
 //! ```
 //!
-//! Add `MONDAY_TEST_GPU=1` to run speech and diarization on the GPU.
-//!
 //! `MONDAY_TEST_MODELS` holds the files of `models::required` for Parakeet
 //! Ultra, the default speech model (for example after `monday-cli models
 //! download`). `MONDAY_TEST_PAIR` is spike S3's
@@ -49,10 +47,7 @@ fn models_dir() -> PathBuf {
 }
 
 fn load_parakeet() -> Ggml {
-    let [file] = SpeechModel::default().files() else {
-        panic!("default speech model is not a single GGUF file");
-    };
-    Ggml::load(&file.local_path(&models_dir())).unwrap()
+    Ggml::load(&SpeechModel::default().file().local_path(&models_dir())).unwrap()
 }
 
 fn pair(file: &str) -> PathBuf {
@@ -371,12 +366,10 @@ fn sortformer_streaming_keeps_labels_stable_and_matches_one_shot() {
 
     let mut model = Sortformer::load(&models_dir()).unwrap();
     let started = std::time::Instant::now();
-    let mut streamed = Vec::new();
     for block in whole.chunks(160_000) {
-        streamed.extend(model.feed(block).unwrap());
+        model.feed(block).unwrap();
     }
-    streamed.extend(model.flush().unwrap());
-    let streamed = diarize::merge_turns(streamed);
+    let streamed = diarize::merge_turns(model.flush().unwrap());
     let stream_time = started.elapsed();
 
     let (der_one, conf_one) = der(&reference, &one_shot);
@@ -411,12 +404,10 @@ fn sortformer_streaming_keeps_labels_stable_and_matches_one_shot() {
 fn sortformer_streams_an_hour_long_call() {
     let reference = call_truth("call-60m");
     let mut model = Sortformer::load(&models_dir()).unwrap();
-    let mut turns = Vec::new();
     stream_call("call-60m", &mut |block| {
-        turns.extend(model.feed(block).unwrap());
+        model.feed(block).unwrap();
     });
-    turns.extend(model.flush().unwrap());
-    let turns = diarize::merge_turns(turns);
+    let turns = diarize::merge_turns(model.flush().unwrap());
     let (der, confusion) = der(&reference, &turns);
     println!(
         "60 min streamed: {} speakers, DER {:.2}%, confusion {:.2}%",
@@ -465,13 +456,11 @@ fn quiet_system_audio_diarizes_as_well() {
     let reference = call_truth("call-15m");
     let mut model = Sortformer::load(&models_dir()).unwrap();
     let gain = 10f32.powf(-27.0 / 20.0);
-    let mut turns = Vec::new();
     stream_call("call-15m", &mut |block| {
         let quiet: Vec<f32> = block.iter().map(|s| s * gain).collect();
-        turns.extend(model.feed(&quiet).unwrap());
+        model.feed(&quiet).unwrap();
     });
-    turns.extend(model.flush().unwrap());
-    let turns = diarize::merge_turns(turns);
+    let turns = diarize::merge_turns(model.flush().unwrap());
     let (der, confusion) = der(&reference, &turns);
     println!(
         "-27 dB: {} speakers, DER {:.2}%, confusion {:.2}%",

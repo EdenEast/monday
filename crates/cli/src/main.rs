@@ -552,12 +552,10 @@ fn transcribe(data_dir: &DataDir, speech: SpeechModel, path: &Path, diarize: boo
     );
     if diarize {
         let mut diarizer = Sortformer::load(&models.dir)?;
-        let mut turns = Vec::new();
         for block in audio.chunks(160_000) {
-            turns.extend(diarizer.feed(block)?);
+            diarizer.feed(block)?;
         }
-        turns.extend(diarizer.flush()?);
-        let turns = diarize::merge_turns(turns);
+        let turns = diarize::merge_turns(diarizer.flush()?);
         for relabel in diarize::attach(&segments, &turns) {
             match relabel {
                 monday_core::store::Relabel::Whole { segment, speaker } => {
@@ -605,15 +603,16 @@ fn models_status(data_dir: &DataDir) {
     let state = |installed: bool| if installed { "installed" } else { "missing" };
     println!("Models folder: {}", dir.display());
     println!("Speech models:");
-    for speech in SpeechModel::available() {
-        let installed = speech.files().iter().all(|f| f.is_installed(&dir));
+    for speech in SpeechModel::ALL {
+        let file = speech.file();
+        let installed = file.is_installed(&dir);
         println!(
             "  {:9} {:22} {:>6}  {:21}  ({})",
             state(installed),
             speech.id(),
             file_size(speech.size()),
             speech.spec().languages,
-            speech.files()[0].credit
+            file.credit
         );
     }
     println!("Shared by every speech model:");
