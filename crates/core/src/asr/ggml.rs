@@ -27,7 +27,7 @@ pub struct Ggml {
 }
 
 /// Finds transcribe.cpp's processor libraries, once, before any model loads.
-fn start() -> Result<(), String> {
+pub(crate) fn start() -> Result<(), String> {
     static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
     STARTED
         .get_or_init(|| {
@@ -39,6 +39,10 @@ fn start() -> Result<(), String> {
 
 impl Ggml {
     pub fn load(path: &Path) -> Result<Self, BoxError> {
+        Self::load_with_threads(path, crate::ggml_threads())
+    }
+
+    pub fn load_with_threads(path: &Path, n_threads: i32) -> Result<Self, BoxError> {
         start().map_err(|error| format!("starting transcribe.cpp: {error}"))?;
         let mut word_times = false;
         let session = Tracked::load("speech model load", "speech model unload", || {
@@ -48,7 +52,7 @@ impl Ggml {
                 TimestampKind::Word | TimestampKind::Token
             );
             model.session_with(&SessionOptions {
-                n_threads: crate::ggml_threads(),
+                n_threads,
                 ..SessionOptions::default()
             })
         })

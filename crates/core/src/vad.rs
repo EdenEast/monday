@@ -331,3 +331,48 @@ impl SpeechScorer for Silero {
         Ok(probability)
     }
 }
+
+#[cfg(feature = "transcribe")]
+pub mod ggml {
+    //! Silero VAD through transcribe.cpp (GGUF).
+
+    use std::path::Path;
+
+    use transcribe_cpp::{Model, VadSession, VadSessionOptions};
+
+    use super::SpeechScorer;
+    use crate::BoxError;
+    use crate::memory::Tracked;
+
+    /// Silero VAD running on transcribe.cpp.
+    pub struct GgmlSilero {
+        session: Tracked<VadSession>,
+    }
+
+    impl GgmlSilero {
+        pub fn load(path: &Path) -> Result<Self, BoxError> {
+            crate::asr::ggml::start()
+                .map_err(|error| format!("starting transcribe.cpp: {error}"))?;
+            let session = Tracked::load("vad model load", "vad model unload", || {
+                let model = Model::load(path)?;
+                model.vad_session_with(&VadSessionOptions { n_threads: 1 })
+            })
+            .map_err(|error: transcribe_cpp::Error| format!("loading the VAD model: {error}"))?;
+            Ok(Self { session })
+        }
+    }
+
+    impl SpeechScorer for GgmlSilero {
+        fn score(&mut self, frame: &[f32]) -> Result<f32, BoxError> {
+            let result = self
+                .session
+                .stream_feed(frame)
+                .map_err(|error| format!("VAD failed: {error}"))?;
+            result
+                .probs
+                .first()
+                .copied()
+                .ok_or_else(|| "VAD produced no frame probability".into())
+        }
+    }
+}

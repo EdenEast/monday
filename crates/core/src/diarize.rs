@@ -48,11 +48,20 @@ pub struct Sortformer {
 impl Sortformer {
     /// Loads the model, on the GPU if asked and able, else on the CPU.
     pub fn load(models_dir: &Path, compute: Compute) -> Result<Self, BoxError> {
+        Self::load_with_threads(models_dir, compute, onnx::model_threads())
+    }
+
+    /// Loads the model with an explicit intra-op thread count.
+    pub fn load_with_threads(
+        models_dir: &Path,
+        compute: Compute,
+        threads: usize,
+    ) -> Result<Self, BoxError> {
         let model = Tracked::load("diarization model load", "diarization model unload", || {
             onnx::load("the diarization model", compute, |compute| {
                 Model::with_config(
                     models::DIARIZER.local_path(models_dir),
-                    Some(onnx::config(onnx::model_threads(), compute)?),
+                    Some(onnx::config(threads, compute)?),
                     DiarizationConfig::default(),
                 )
                 .map_err(|error| format!("loading the diarization model: {error}").into())
@@ -247,4 +256,198 @@ pub fn by_speaker(
         }
     }
     pieces
+}
+
+#[cfg(feature = "transcribe")]
+pub mod ggml {
+    //! Streaming Sortformer (Nemotron-3 Diarization) through transcribe.cpp (GGUF).
+
+    use std::num::NonZeroU32;
+    use std::path::Path;
+    use std::sync::mpsc::{self, SyncSender};
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+
+    use transcribe_cpp::{
+        DiarizeOptions, DiarizeSession, DiarizeSessionOptions, Model, SpeakerSegment,
+    };
+
+    use super::{Diarizer, Turn};
+    use crate::BoxError;
+    use crate::meeting::Span;
+    use crate::memory::{self, Tracked};
+
+    enum StreamRequest {
+        Feed(Vec<f32>, SyncSender<Result<(), String>>),
+        Flush(SyncSender<Result<Vec<Turn>, String>>),
+    }
+
+    /// Streaming Sortformer running on transcribe.cpp.
+    ///
+    /// `transcribe_cpp::DiarizeStream<'s>` borrows `&'s mut DiarizeSession`,
+    /// so a dedicated worker thread owns the session and keeps the stream on
+    /// its stack without `unsafe` or self-referential types.
+    pub struct GgmlSortformer {
+        tx: Option<SyncSender<StreamRequest>>,
+        worker: Option<JoinHandle<()>>,
+    }
+
+    impl GgmlSortformer {
+        pub fn load(path: &Path) -> Result<Self, BoxError> {
+            Self::load_with_threads(path, crate::ggml_threads())
+        }
+
+        pub fn load_with_threads(path: &Path, n_threads: i32) -> Result<Self, BoxError> {
+            crate::asr::ggml::start()
+                .map_err(|error| format!("starting transcribe.cpp: {error}"))?;
+            let path = path.to_path_buf();
+            let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+            let (req_tx, req_rx) = mpsc::sync_channel::<StreamRequest>(1);
+            let worker = thread::Builder::new()
+                .name("ggml-diarize".into())
+                .spawn(move || {
+                    let loaded = Tracked::load(
+                        "diarization model load",
+                        "diarization model unload",
+                        || -> Result<DiarizeSession, transcribe_cpp::Error> {
+                            let model = Model::load(&path)?;
+                            model.diarize_session_with(&DiarizeSessionOptions { n_threads })
+                        },
+                    )
+                    .map_err(|error| format!("loading the diarization model: {error}"));
+                    let mut session = match loaded {
+                        Ok(session) => session,
+                        Err(error) => {
+                            let _ = ready_tx.send(Err(error));
+                            return;
+                        }
+                    };
+                    let mut stream = match session.stream(&DiarizeOptions::default()) {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            let _ = ready_tx
+                                .send(Err(format!("starting the diarization stream: {error}")));
+                            return;
+                        }
+                    };
+                    let _ = ready_tx.send(Ok(()));
+                    for request in req_rx {
+                        match request {
+                            StreamRequest::Feed(samples, reply) => {
+                                let before = memory::snapshot_if(log::Level::Debug);
+                                let outcome = stream
+                                    .feed(&samples)
+                                    .map(|_| ())
+                                    .map_err(|error| format!("diarization failed: {error}"));
+                                memory::log_delta(log::Level::Debug, "diarize feed", before);
+                                let _ = reply.send(outcome);
+                            }
+                            StreamRequest::Flush(reply) => {
+                                let before = memory::snapshot_if(log::Level::Debug);
+                                let outcome = stream
+                                    .flush()
+                                    .map(|update| turns(&update.segments))
+                                    .map_err(|error| format!("diarization failed: {error}"));
+                                memory::log_delta(log::Level::Debug, "diarize flush", before);
+                                let _ = reply.send(outcome);
+                                break;
+                            }
+                        }
+                    }
+                    drop(stream);
+                    drop(session);
+                })?;
+            match ready_rx.recv() {
+                Ok(Ok(())) => Ok(Self {
+                    tx: Some(req_tx),
+                    worker: Some(worker),
+                }),
+                Ok(Err(error)) => {
+                    let _ = worker.join();
+                    Err(error.into())
+                }
+                Err(_) => {
+                    let _ = worker.join();
+                    Err("diarization worker stopped before loading".into())
+                }
+            }
+        }
+
+        /// One-shot diarization over a full track, for comparison with streaming.
+        pub fn diarize_all(path: &Path, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
+            crate::asr::ggml::start()
+                .map_err(|error| format!("starting transcribe.cpp: {error}"))?;
+            let mut session = Tracked::load(
+                "diarization model load",
+                "diarization model unload",
+                || -> Result<DiarizeSession, transcribe_cpp::Error> {
+                    let model = Model::load(path)?;
+                    model.diarize_session_with(&DiarizeSessionOptions {
+                        n_threads: crate::ggml_threads(),
+                    })
+                },
+            )
+            .map_err(|error| format!("loading the diarization model: {error}"))?;
+            let segments = session
+                .run(samples, &DiarizeOptions::default())
+                .map_err(|error| format!("diarization failed: {error}"))?;
+            Ok(turns(&segments))
+        }
+    }
+
+    impl Diarizer for GgmlSortformer {
+        fn feed(&mut self, samples: &[f32]) -> Result<Vec<Turn>, BoxError> {
+            let Some(tx) = &self.tx else {
+                return Err("diarization stream already flushed".into());
+            };
+            let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+            tx.send(StreamRequest::Feed(samples.to_vec(), reply_tx))
+                .map_err(|_| "diarization worker stopped")?;
+            reply_rx
+                .recv()
+                .map_err(|_| "diarization worker stopped")??;
+            // transcribe.cpp returns the cumulative speaker turns on every feed
+            // and the complete final list on flush; emit them once at flush.
+            Ok(Vec::new())
+        }
+
+        fn flush(&mut self) -> Result<Vec<Turn>, BoxError> {
+            let Some(tx) = self.tx.take() else {
+                return Ok(Vec::new());
+            };
+            let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+            tx.send(StreamRequest::Flush(reply_tx))
+                .map_err(|_| "diarization worker stopped")?;
+            let turns = reply_rx
+                .recv()
+                .map_err(|_| "diarization worker stopped")??;
+            Ok(turns)
+        }
+    }
+
+    impl Drop for GgmlSortformer {
+        fn drop(&mut self) {
+            self.tx.take();
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    fn turns(segments: &[SpeakerSegment]) -> Vec<Turn> {
+        let at = |ms: i64| Duration::from_millis(u64::try_from(ms).unwrap_or(0));
+        segments
+            .iter()
+            .filter_map(|segment| {
+                // transcribe.cpp speaker_id is already 1-based.
+                let speaker = NonZeroU32::new(u32::try_from(segment.speaker_id).ok()?)?;
+                let start = at(segment.t0_ms);
+                let end = at(segment.t1_ms.max(segment.t0_ms));
+                Some(Turn {
+                    speaker,
+                    span: Span::between(start, end),
+                })
+            })
+            .collect()
+    }
 }

@@ -50,7 +50,16 @@ impl Parakeet {
         speech: SpeechModel,
         compute: Compute,
     ) -> Result<Self, BoxError> {
-        let threads = onnx::model_threads();
+        Self::load_with_threads(models_dir, speech, compute, onnx::model_threads())
+    }
+
+    /// Loads `speech` with an explicit intra-op thread count.
+    pub fn load_with_threads(
+        models_dir: &Path,
+        speech: SpeechModel,
+        compute: Compute,
+        threads: usize,
+    ) -> Result<Self, BoxError> {
         let model = Tracked::load("speech model load", "speech model unload", || {
             onnx::load("the speech model", compute, |compute| {
                 // The decoder runs once per token on tiny tensors. On a GPU
