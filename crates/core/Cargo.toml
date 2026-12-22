@@ -52,7 +52,7 @@ transcribe = ["dep:transcribe-cpp"]
 # `onnx.rs` registers itself to pick the fastest GPU.
 [target.'cfg(windows)'.dependencies]
 parakeet-rs = { version = "=0.5.0", features = ["sortformer", "directml"] }
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 # PipeWire captures system audio by opening an input stream on an output
 # (sink), like WASAPI loopback. cpal falls back to ALSA, which cannot.

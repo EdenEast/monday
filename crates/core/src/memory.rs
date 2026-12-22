@@ -49,7 +49,9 @@ impl ProcessMemory {
 ///
 /// On glibc Linux, ONNX Runtime's protobuf parsing and model unloads leave
 /// hundreds of megabytes in malloc arenas unless `malloc_trim(0)` is called.
-/// No-op on other platforms.
+/// On Windows, `HeapCompact(GetProcessHeap(), 0)` coalesces free blocks and
+/// decommits unused pages in the default process heap. No-op on other
+/// platforms.
 pub fn reclaim() {
     platform::reclaim();
 }
@@ -235,11 +237,12 @@ mod platform {
 #[cfg(windows)]
 #[allow(
     unsafe_code,
-    reason = "Windows exposes process working-set counters via Win32 K32GetProcessMemoryInfo"
+    reason = "Windows exposes process memory counters and heap compaction via Win32 APIs"
 )]
 mod platform {
     use std::mem::{size_of, zeroed};
 
+    use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
     use windows_sys::Win32::System::ProcessStatus::{
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
         PROCESS_MEMORY_COUNTERS_EX2,
@@ -303,7 +306,18 @@ mod platform {
         })
     }
 
-    pub fn reclaim() {}
+    pub fn reclaim() {
+        // SAFETY: `GetProcessHeap()` returns the default process heap handle,
+        // which is always serialized (thread-safe). `HeapCompact(..., 0)`
+        // coalesces adjacent free blocks and decommits unused pages; a 0 return
+        // value simply means no space was available to compact.
+        unsafe {
+            let heap = GetProcessHeap();
+            if !heap.is_null() {
+                let _ = HeapCompact(heap, 0);
+            }
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -350,5 +364,26 @@ RssFile:\t   20480 kB
         assert!(live.private_bytes > 0);
         assert!(live.peak_rss_bytes >= live.rss_bytes);
         assert!(live.private_bytes <= live.rss_bytes);
+    }
+
+    #[test]
+    fn reclaim_runs_cleanly_after_heap_allocations() {
+        let mut blocks: Vec<Vec<u8>> = (0..128).map(|_| vec![0xA5u8; 64 * 1024]).collect();
+        assert_eq!(blocks.len(), 128);
+        blocks.clear();
+        reclaim();
+
+        // Heap remains usable after compaction, and tracked loads/drops also
+        // invoke `reclaim()` cleanly.
+        let tracked = Tracked::load("test load", "test unload", || -> Result<Vec<u8>, ()> {
+            Ok(vec![0x5Au8; 64 * 1024])
+        })
+        .unwrap();
+        assert_eq!(tracked[0], 0x5A);
+        drop(tracked);
+
+        if let Some(after) = ProcessMemory::snapshot() {
+            assert!(after.rss_bytes > 0);
+        }
     }
 }
