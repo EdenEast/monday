@@ -28,12 +28,7 @@ impl DataDir {
     /// The per-user data folder (ARCHITECTURE D11), if the OS supplies one.
     /// On Windows, keep large models and audio local rather than roaming.
     pub fn default_root() -> Option<PathBuf> {
-        let name = if cfg!(any(target_os = "linux", windows)) {
-            "monday"
-        } else {
-            "Monday"
-        };
-        dirs::data_local_dir().map(|dir| dir.join(name))
+        dirs::data_local_dir().map(|dir| dir.join("monday"))
     }
 
     pub fn root(&self) -> &Path {
