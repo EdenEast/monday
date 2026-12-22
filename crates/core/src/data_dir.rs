@@ -36,7 +36,9 @@ impl DataDir {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no per-user data folder"))?;
         #[cfg(target_os = "linux")]
         return linux_root(&base);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        return windows_root(&base);
+        #[cfg(not(any(target_os = "linux", windows)))]
         Ok(base.join("Monday"))
     }
 
@@ -80,6 +82,18 @@ impl DataDir {
     }
 }
 
+#[cfg(any(windows, test))]
+fn windows_root(base: &Path) -> io::Result<PathBuf> {
+    let root = base.join("monday");
+    let legacy = base.join("Monday");
+    // Usually both spellings resolve to the same folder. Keep the old
+    // folder on a case-sensitive volume if there is no lowercase folder.
+    if !root.try_exists()? && legacy.try_exists()? {
+        return Ok(legacy);
+    }
+    Ok(root)
+}
+
 #[cfg(target_os = "linux")]
 fn linux_root(base: &Path) -> io::Result<PathBuf> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -117,6 +131,30 @@ fn linux_root(base: &Path) -> io::Result<PathBuf> {
         )
     })?;
     Ok(root)
+}
+
+#[cfg(test)]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn fresh_install_uses_lowercase_without_creating_the_folder() {
+        let base = tempfile::tempdir().unwrap();
+        let root = windows_root(base.path()).unwrap();
+        assert_eq!(root.as_os_str(), base.path().join("monday").as_os_str());
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn existing_data_is_still_accessible() {
+        let base = tempfile::tempdir().unwrap();
+        let legacy = base.path().join("Monday");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join("monday.db"), b"meetings").unwrap();
+
+        let root = windows_root(base.path()).unwrap();
+        assert_eq!(std::fs::read(root.join("monday.db")).unwrap(), b"meetings");
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

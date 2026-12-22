@@ -63,5 +63,5 @@ cargo test
 
 ```powershell
 npm.cmd run tauri -- build --debug --no-bundle -- --locked
-node verify\verify.mjs --models "$env:LOCALAPPDATA\Monday\models"
+node verify\verify.mjs --models "$env:LOCALAPPDATA\monday\models"
 ```

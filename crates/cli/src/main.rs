@@ -124,7 +124,7 @@ Commands:
   help                    Show this message
 
 The data folder defaults to ~/.local/share/monday on Linux and
-%LOCALAPPDATA%\\Monday on Windows. MONDAY_DATA_DIR or --data-dir overrides it.
+%LOCALAPPDATA%\\monday on Windows. MONDAY_DATA_DIR or --data-dir overrides it.
 MONDAY_LOG sets the log level (default warn).";
 
 type Result<T = ()> = std::result::Result<T, monday_core::BoxError>;

@@ -36,8 +36,10 @@ Use a local Ollama model if your text must stay on your computer.
 
 Everything is in one folder:
 
-- Windows: `%LOCALAPPDATA%\Monday`
+- Windows: `%LOCALAPPDATA%\monday`
 - Linux: `~/.local/share/monday`, or `monday` inside `$XDG_DATA_HOME` if you set it.
+
+On Windows, an existing folder may still appear as `Monday`. The app keeps using the data already there.
 
 On Linux, Monday renames its old `Monday` folder to `monday` when it starts. If both folders already exist, Monday uses `monday` and leaves the old folder untouched.
 

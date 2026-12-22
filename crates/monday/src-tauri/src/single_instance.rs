@@ -47,18 +47,18 @@ pub fn acquire_in(dir: &Path) -> io::Result<Option<InstanceLock>> {
     }
 }
 
-/// Per-user directory for Monday's local state.
-pub fn state_dir() -> io::Result<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-            })
-    };
-    base.map(|dir| dir.join("Monday"))
+/// On Windows the lock lives in the same folder as the meetings.
+#[cfg(windows)]
+fn state_dir() -> io::Result<PathBuf> {
+    monday_core::data_dir::DataDir::default_root()
+}
+
+#[cfg(not(windows))]
+fn state_dir() -> io::Result<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
+        .map(|dir| dir.join("Monday"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no per-user state directory"))
 }
 
