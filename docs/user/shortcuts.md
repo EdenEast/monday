@@ -42,7 +42,7 @@ With the AppImage, use the AppImage's full path in place of `monday`, such as `~
 
 ## macOS
 
-macOS support is new, and has not been tested on a Mac yet.
+macOS support is experimental and not supported yet.
 
 - The shortcuts are the Windows ones, with `⌃⌥` in place of `Ctrl+Alt`.
 - Paste last is `⌃⌥V`.

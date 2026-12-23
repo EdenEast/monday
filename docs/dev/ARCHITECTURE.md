@@ -41,7 +41,7 @@ It is an open source alternative to Granola.
 ### D1. Platforms: Windows first, cross-platform by design
 
 - Windows is the first implemented platform.
-- Linux is second. macOS came later, and has not run on a Mac yet (D29).
+- Linux is second. macOS came later, and is experimental and not supported yet (D29).
 - The Android app is an on-device recorder (mainly mic, for in-person meetings) running the same Rust core. Android blocks capturing most call apps' audio, so it is not a call recorder.
 - Every OS-specific piece (audio capture, tray, hotkeys) sits behind a trait or in the desktop crate, so other platforms add an implementation rather than change callers.
 - Consequence of Android: the core crate must not depend on desktop-only crates.
@@ -430,7 +430,7 @@ It is an open source alternative to Granola.
 
 ### D29. macOS, written without a Mac
 
-- **Never run.** There was no Mac to build or try it on. `just macos-check` compiles it from Linux with `cargo-zigbuild`, which finds type errors only. The [app's README](../../crates/monday/README.md#first-try) lists what to try first.
+- **Experimental, not supported.** It was written without a Mac, and has had only a short first try on one. CI does not build it. `just macos-check` compiles it from Linux with `cargo-zigbuild`, which finds type errors only. The [app's README](../../crates/monday/README.md#first-try) lists what to try first.
 - **Apple silicon and macOS 14.6.** The check builds for Apple silicon only. cpal's loopback needs the taps of 14.6.
 - **System audio** goes through a Core Audio tap. cpal makes one when an output device is opened as an input (D15), but a device that also has inputs, such as a USB interface, would have those recorded instead. `capture/tap.rs` makes the tap for such a device.
 - **Each stream is checked once a second,** because cpal does not say when it goes bad. It reports neither a new default device nor, for a tap Monday made, a device that goes away: cpal then watches Monday's own aggregate device, which stays. The check rebuilds the stream when the default changed, when its device is no longer listed, or when the microphone was refused. A rebuild that finds no device reports it as missing and retries, as elsewhere.

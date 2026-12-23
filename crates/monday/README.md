@@ -26,7 +26,7 @@ Only one copy can open a data folder at a time, so two engines cannot interrupt 
 
 ## Run on macOS
 
-**Nobody has run this on a Mac yet.** The code was written and type-checked on Linux. Use the list below for the first try.
+**macOS is experimental and not supported yet.** The code was written on Linux and has only had a short first try on a Mac. Use the list below to try it.
 
 You need an Apple silicon Mac with macOS 14.6 or newer, and:
 

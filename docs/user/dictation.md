@@ -99,7 +99,7 @@ Monday only pastes when it can tell the window has not changed. Where it cannot 
 
 ## On a Mac
 
-macOS support is new, and has not been tested on a Mac yet.
+macOS support is experimental and not supported yet.
 
 To paste with `⌘V`, and to read your selection for command mode, Monday must be allowed to press keys.
 
