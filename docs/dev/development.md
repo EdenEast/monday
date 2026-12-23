@@ -211,7 +211,7 @@ The [Release workflow](../../.github/workflows/release.yml) builds the Windows i
    ```
 
 4. Wait for the workflow, about 30 to 45 minutes. It fails at once if a file's version does not match the tag.
-5. Open the draft on the Releases page, edit the generated notes, and publish it. Installed copies see the new version within a day, once it is published. A draft is not offered.
+5. Open the draft on the Releases page, edit the generated notes, and publish it. Publish it as a normal release, not a pre-release: the updater and the app's **Download page** button use `releases/latest`, which skips pre-releases and drafts. Installed copies see the new version within a day, once it is published.
 
 Each file has a build provenance attestation, so anyone can check that it came from this workflow:
 

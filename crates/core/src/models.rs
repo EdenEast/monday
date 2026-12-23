@@ -352,7 +352,7 @@ pub const DIARIZER: ModelFile = ModelFile {
     size: 108_664_384,
     sha256: "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
     url: "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf",
-    credit: "Streaming Sortformer v3 by NVIDIA, GGUF by transcribe.cpp (OpenMDW-1.1)",
+    credit: "Nemotron 3 Diarization (Streaming Sortformer) by NVIDIA, GGUF by transcribe.cpp (OpenMDW-1.1)",
 };
 
 /// Voice activity detection: Silero VAD v6.2, F32 GGUF.

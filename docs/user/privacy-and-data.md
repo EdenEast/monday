@@ -51,7 +51,7 @@ Inside it:
 - `settings.json`: your settings.
 - `note-templates/`: your edited and own note templates.
 - `themes/` and `snippets/`: your own themes and CSS snippets.
-- `logs/`: log files, useful when reporting a problem.
+- `logs/`: log files, useful when reporting a problem. They can contain file paths, so read them before you share them.
 
 On Android, everything is in the app's private storage.
 

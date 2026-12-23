@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in Monday does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What went wrong, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a recording from the tray.
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Monday version
+      description: Shown in Settings → Updates.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Monday
+      options:
+        - Windows installer
+        - Linux AppImage
+        - Nix
+        - Built from source
+        - Android
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and desktop
+      description: On Linux, include the distribution and the desktop, such as KDE Plasma 6 or Hyprland.
+      placeholder: Windows 11, or Fedora 41 with GNOME 48
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        Paste the end of `logs/monday.log` from your data folder (`%LOCALAPPDATA%\monday` on Windows, `~/.local/share/monday` on Linux).
+        It can contain file paths and other details about your computer. Read it before you paste it.
+      render: text

@@ -36,6 +36,8 @@ monday paste-last
 
 On Windows the program is `monday.exe`. Use its full path if your system cannot find it.
 
+With the AppImage, use the AppImage's full path in place of `monday`, such as `~/Applications/Monday_0.1.0_amd64.AppImage toggle`.
+
 ## Linux
 
 Wayland only lets the desktop itself own global shortcuts, so this depends on your desktop.

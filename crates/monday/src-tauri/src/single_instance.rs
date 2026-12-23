@@ -59,7 +59,7 @@ fn state_dir() -> io::Result<PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .map(|dir| dir.join("Monday"))
+        .map(|dir| dir.join("monday"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no per-user state directory"))
 }
 
