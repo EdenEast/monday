@@ -33,6 +33,8 @@
       # Nixpkgs builds libsqlite3-sys against the system library.
       buildInputs = deps.core ++ [pkgs.sqlite];
 
+      env.CMAKE_GENERATOR = deps.env.CMAKE_GENERATOR;
+
       # CI runs the tests.
       doCheck = false;
 

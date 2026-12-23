@@ -586,7 +586,10 @@ fn the_engine_records_the_pair_end_to_end() {
 }
 
 /// Needs every `CleanupModel` in `MONDAY_TEST_MODELS`.
-#[cfg(feature = "cleanup")]
+#[cfg(all(
+    feature = "cleanup",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 #[test]
 #[ignore = "needs models"]
 fn cleanup_models_tidy_and_do_not_answer() {

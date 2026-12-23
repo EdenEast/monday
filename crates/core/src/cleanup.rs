@@ -20,7 +20,10 @@
 //! compiles llama.cpp from C++ source. Without the feature, loading a
 //! [`Cleaner`] fails and dictation pastes its text as it was heard.
 
-#[cfg(feature = "cleanup")]
+#[cfg(all(
+    feature = "cleanup",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 pub mod llama;
 pub mod provider;
 

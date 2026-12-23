@@ -1,7 +1,10 @@
 [env]
-# llama.cpp (dictation cleanup) builds through CMake, and ggml wraps its
-# compiler in ccache or sccache when it finds one. On Windows that breaks
-# its debug files (PDBs), so leave caching to cargo.
+# CMake compiler caching (sccache/ccache) and Windows MSVC `/Z7` debug info so
+# sccache works without PDB conflicts. `HOST_CMAKE_TOOLCHAIN_FILE` applies only
+# to native host builds, leaving Android cross-compilation's NDK toolchain alone.
+HOST_CMAKE_TOOLCHAIN_FILE = { value = ".cargo/cmake-cache.cmake", relative = true }
+# Caching is configured via `CMAKE_*_COMPILER_LAUNCHER` in the toolchain file
+# above, so turn off ggml's own `RULE_LAUNCH_COMPILE` to avoid double-wrapping.
 GGML_CCACHE = "OFF"
 # Keep quantized GGUF weights in their mmap'd file instead of repacking a
 # ~205 MB private copy in RAM on AVX2/NEON CPUs (#78).

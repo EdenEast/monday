@@ -33,15 +33,24 @@ installer: build
 appimage: build
     npm run tauri -- bundle --bundles appimage --config src-tauri/tauri.appimage.conf.json
 
-# Build Monday in debug mode
+# Build Monday in debug mode (pass `--no-default-features` to skip llama.cpp)
 [working-directory: 'crates/monday']
-build-debug:
+build-debug *args:
     npm install --no-audit --no-fund
-    npm run tauri -- build --debug --no-bundle -- --locked
+    npm run tauri -- build --debug --no-bundle -- --locked {{ args }}
 
 # Build Monday in debug mode and run it on your meetings
 [working-directory: 'crates/monday']
-run-debug: build-debug
+run-debug *args: (build-debug args)
+    ../../target/debug/monday
+
+# Build Monday in debug mode without llama.cpp (faster local iteration)
+[working-directory: 'crates/monday']
+build-debug-fast: (build-debug "--no-default-features")
+
+# Build and run Monday in debug mode without llama.cpp
+[working-directory: 'crates/monday']
+run-debug-fast: build-debug-fast
     ../../target/debug/monday
 
 [working-directory: 'crates/monday']
