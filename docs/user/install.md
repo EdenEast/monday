@@ -1,6 +1,6 @@
 # Install Monday
 
-Monday runs on Windows and on Linux (Wayland). An Android app is in progress, and is not part of the releases yet.
+The first Monday release is for Windows and Linux (Wayland). The Android app is experimental and still in development.
 
 Download Monday from the [Releases page](https://github.com/EdenEast/monday/releases/latest). You can also build it from this repository.
 
@@ -111,9 +111,9 @@ just run
 - **Shortcuts.** See [Shortcuts](shortcuts.md#linux) for how they work on each desktop.
 - **Computer audio.** Monday records what plays on the chosen output through PipeWire. Under plain ALSA it can only record the microphone.
 
-## Android
+## Android (experimental)
 
-The Android app is in progress. It records the phone's microphone, for meetings in a room.
+The Android app is a work in progress. It records in-person meetings with the phone's microphone.
 
 On first launch it asks for the microphone and notifications. A notification shows while it records or processes, so Android keeps it running in the background.
 

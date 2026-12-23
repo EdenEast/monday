@@ -2,7 +2,7 @@
 
 Monday records two tracks: your microphone, and your computer's audio. Your microphone is "Me". The other voices are split into speakers after the meeting.
 
-On Android, Monday records the phone's microphone only, for meetings in a room. Every voice is split into speakers, and none is "Me". Some features on this page are desktop only, and are marked.
+The experimental Android app records the phone's microphone only, for meetings in a room. Every voice is split into speakers, and none is "Me". Some features on this page are desktop only, and are marked.
 
 ## Before a meeting
 

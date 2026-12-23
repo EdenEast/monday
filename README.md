@@ -55,7 +55,7 @@ Recording and speech recognition run on your own computer. Notes and dictation c
 
 - **Windows:** fully supported.
 - **Linux:** Wayland with PipeWire. Tested on KDE Plasma.
-- **Android:** in progress, and not in the releases yet. Records in-person meetings with the phone's microphone.
+- **Android (experimental):** Work in progress. The first release is desktop only. Android records in-person meetings with the phone's microphone.
 
 ## Quick start
 
