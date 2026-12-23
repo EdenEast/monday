@@ -109,8 +109,11 @@ try {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     return page;
   };
-  const open = async (options) => {
+  // Puts a page on a Mac, which it reads as it loads.
+  const onMac = (page) => page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
+  const open = async (options, mac = false) => {
     const page = await newPage(options);
+    if (mac) await onMac(page);
     await page.route("**/src/api.ts", (route) => route.fulfill({ contentType: "application/javascript", body: mockApi }));
     await page.goto(server.resolvedUrls.local[0]);
     await page.getByRole("tab", { name: "Dictation", exact: true }).click();
@@ -472,8 +475,25 @@ try {
   assert.deepEqual([mine.text, mine.page], ["rgb(200, 255, 200)", clear]);
   assert.notEqual(mine.bars, "rgb(182, 160, 255)", "The accent colour reaches the overlay");
 
+  /* ---------- on a Mac ---------- */
+  await onMac(overlay);
+  await overlay.reload();
+  await overlay.waitForTimeout(300);
+  await choose({ mode: "light", theme: "Default" });
+  await show(listening, { choices }, 480);
+  await overlay.getByText("⌃⌥S for the next one. Keep talking.").waitFor();
+  await show({ kind: "notAllowed" });
+  await overlay.getByText("Allow Monday in System Settings → Privacy & Security → Accessibility.").waitFor();
+  await inside("mac-not-allowed");
+  const mac = await open({ viewport: { width: 1280, height: 1000 } }, true);
+  await mac.getByRole("main").getByRole("button", { name: "Dictation settings" }).click();
+  const macSettings = mac.getByRole("dialog");
+  const pasteKey = macSettings.getByRole("combobox", { name: "Paste key", exact: true });
+  assert.deepEqual(await pasteKey.locator("option").allInnerTexts(), ["⌘V", "Copy only"]);
+  await shot(mac, "mac-settings");
+
   assert.deepEqual(errors, []);
-  console.log("Modes UI passed: list, adding, moving an app, style, models, providers not ready, instructions, deleting, writing again, settings, the setup guide with a provider, narrow widths, and the overlay with its list and the theme.");
+  console.log("Modes UI passed: list, adding, moving an app, style, models, providers not ready, instructions, deleting, writing again, settings, the setup guide with a provider, narrow widths, the overlay with its list and the theme, and a Mac's keys.");
 } finally {
   await browser?.close();
   await server.close();

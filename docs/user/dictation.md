@@ -10,7 +10,7 @@ Dictation is desktop only.
 
 ## Dictate
 
-The keys on this page are the Windows defaults. On Linux, use the keys you set up. See [Shortcuts](shortcuts.md#linux).
+The keys on this page are the Windows defaults. On a Mac, `Ctrl+Alt` is `⌃⌥`. On Linux, use the keys you set up. See [Shortcuts](shortcuts.md#linux).
 
 - **Hold** `Ctrl+Alt+D` while you talk. Let go to paste.
 - **Tap** it to talk hands-free. Tap again to finish.
@@ -23,7 +23,7 @@ The text is pasted only into the window you started in. If you switched windows,
 
 ## Paste again
 
-- `Win+Alt+V` pastes your last dictation again, wherever you are now.
+- `Win+Alt+V` pastes your last dictation again, wherever you are now. On a Mac it is `⌃⌥V`.
 - The tray menu can copy it.
 - The **Dictation** screen lists your last 10 dictations, with **Copy** and **Write again as…**. They are kept in memory only, and are gone when Monday quits.
 
@@ -96,3 +96,17 @@ Monday only pastes when it can tell the window has not changed. Where it cannot 
 
 - Windows does not let Monday paste into an app run as administrator. The text stays on the clipboard, and the overlay says so.
 - Only plain text is put back on the clipboard after pasting. An image on the clipboard is lost.
+
+## On a Mac
+
+macOS support is experimental and not supported yet.
+
+To paste with `⌘V`, and to read your selection for command mode, Monday must be allowed to press keys.
+
+1. Dictate once. macOS asks whether Monday may control your computer.
+2. Open **System Settings → Privacy & Security → Accessibility**.
+3. Turn on **Monday**.
+
+Until then, Monday copies the text instead of pasting it. The overlay says so. Paste it yourself with `⌘V`.
+
+`⌘V` is pressed by its position on the keyboard. On a Dvorak layout that is the wrong key, so set **Paste key** to **Copy only** in **Settings → Dictation**.

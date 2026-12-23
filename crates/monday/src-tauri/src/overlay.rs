@@ -12,6 +12,8 @@
 //!
 //! Platform focus handling:
 //! - Windows: shown with `SWP_NOACTIVATE` so it never becomes the active window.
+//! - macOS: a non-activating panel, ordered to the front on every space and
+//!   over full-screen apps. A click on it never brings Monday to the front.
 //! - Linux (Wayland): initialized as a `wlr-layer-shell` overlay surface via
 //!   `gtk-layer-shell` (`Layer::Overlay`, `KeyboardMode::None`, anchored top or
 //!   bottom) before the GTK window is realized. Regular Wayland `xdg_toplevel`
@@ -76,6 +78,8 @@ fn schedule_idle_destroy(app: &AppHandle, seq: u64) {
                 }
                 if let Some(window) = main_app.get_webview_window(LABEL) {
                     log::info!("dictation overlay idle for {IDLE_DESTROY:?}: closing window");
+                    #[cfg(target_os = "macos")]
+                    platform::release(&window);
                     if let Err(error) = window.close() {
                         log::error!("could not close the dictation overlay: {error}");
                     }
@@ -133,6 +137,8 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .focusable(false)
         .focused(false)
+        // On macOS the first click on a window without focus is dropped.
+        .accept_first_mouse(true)
         .visible(false)
         .build()?;
     platform::configure(&window)?;
@@ -216,11 +222,12 @@ fn place_by_coordinates(
         OverlayAt::Bottom => area.position.y + height - pixels(place.height()) - pixels(MARGIN),
         OverlayAt::Top => area.position.y + pixels(MARGIN),
     };
-    window.set_position(PhysicalPosition::new(x, y))?;
+    // The size first: macOS keeps a window's bottom left corner in place.
     window.set_size(LogicalSize::new(
         f64::from(WIDTH),
         f64::from(place.height()),
-    ))
+    ))?;
+    window.set_position(PhysicalPosition::new(x, y))
 }
 
 #[cfg(windows)]
@@ -341,15 +348,102 @@ mod platform {
     }
 }
 
-/// Elsewhere (macOS) the window cannot take focus, and the OS decides the rest.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "AppKit's window behind Tauri's")]
 mod platform {
+    use objc2::runtime::{AnyClass, NSObject};
+    use objc2::{ClassType, MainThreadOnly, define_class, ffi};
+    use objc2_app_kit::{
+        NSPanel, NSResponder, NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior,
+        NSWindowStyleMask,
+    };
     use tauri::{AppHandle, WebviewWindow};
 
     use super::Place;
 
-    pub fn configure(_: &WebviewWindow) -> tauri::Result<()> {
+    define_class!(
+        /// The overlay's class once configured: a panel that a click does
+        /// not activate, and that never takes the keys.
+        #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MondayOverlayPanel"]
+        struct OverlayPanel;
+
+        impl OverlayPanel {
+            #[unsafe(method(canBecomeKeyWindow))]
+            fn can_become_key_window(&self) -> bool {
+                false
+            }
+
+            #[unsafe(method(canBecomeMainWindow))]
+            fn can_become_main_window(&self) -> bool {
+                false
+            }
+        }
+    );
+
+    fn window_ptr(window: &WebviewWindow) -> tauri::Result<*mut NSWindow> {
+        Ok(window.ns_window()?.cast::<NSWindow>())
+    }
+
+    fn with_window(window: &WebviewWindow, act: impl FnOnce(&NSWindow)) -> tauri::Result<()> {
+        // SAFETY: Tauri gives its live `NSWindow`, and this module is called
+        // on the main thread.
+        if let Some(window) = unsafe { window_ptr(window)?.as_ref() } {
+            act(window);
+        }
         Ok(())
+    }
+
+    /// Makes the window a non-activating panel (ARCHITECTURE D29). Only
+    /// `NSPanel` honours that style, so the window's class is swapped for a
+    /// panel's, as tauri-nspanel does. Tao's own class adds data but no
+    /// behaviour the overlay needs; [`release`] swaps it back before closing,
+    /// so tao frees that data.
+    pub fn configure(window: &WebviewWindow) -> tauri::Result<()> {
+        let ptr = window_ptr(window)?;
+        if ptr.is_null() {
+            return Ok(());
+        }
+        // SAFETY: a live window on the main thread. The panel class is a
+        // subclass of `NSWindow` with no data of its own.
+        let original = unsafe { ffi::object_setClass(ptr.cast(), OverlayPanel::class()) };
+        TAO_CLASS.with(|class| class.set(Some(original)));
+        with_window(window, |window| {
+            window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+            // SAFETY: it is a panel now.
+            let panel = unsafe { &*std::ptr::from_ref(window).cast::<NSPanel>() };
+            // A panel hides whenever its app is not in front, which for
+            // Monday is always.
+            panel.setHidesOnDeactivate(false);
+            panel.setBecomesKeyOnlyIfNeeded(true);
+            window.setLevel(NSStatusWindowLevel);
+            window.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+        })
+    }
+
+    std::thread_local! {
+        /// Tao's window class, which [`configure`] swapped out.
+        static TAO_CLASS: std::cell::Cell<Option<*const AnyClass>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// Gives the window its own class back before it closes.
+    pub fn release(window: &WebviewWindow) {
+        let Some(original) = TAO_CLASS.with(std::cell::Cell::take) else {
+            return;
+        };
+        if let Ok(ptr) = window_ptr(window)
+            && !ptr.is_null()
+        {
+            // SAFETY: the class [`configure`] replaced on this live window.
+            unsafe { ffi::object_setClass(ptr.cast(), original) };
+        }
     }
 
     pub fn place(app: &AppHandle, window: &WebviewWindow, place: Place) -> tauri::Result<()> {
@@ -357,11 +451,12 @@ mod platform {
     }
 
     pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
-        window.show()
+        with_window(window, NSWindow::orderFrontRegardless)
     }
 
+    /// Hidden the same way, since Tauri does not know it is shown.
     pub fn hide(window: &WebviewWindow) -> tauri::Result<()> {
-        window.hide()
+        with_window(window, |window| window.orderOut(None))
     }
 }
 

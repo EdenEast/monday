@@ -314,6 +314,13 @@ pub fn run() {
                 held.0.lock().unwrap_or_else(PoisonError::into_inner).take();
             }
         }
+        // A click on Monday in the Dock, or opening it again in the Finder.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            if let Some(shell) = app.try_state::<Shell>() {
+                shell.show_window();
+            }
+        }
         _ => {}
     });
 }

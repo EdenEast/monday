@@ -11,6 +11,10 @@
 //! - cpal reports `StreamInvalidated` (twice) when the default device
 //!   changes, and does not follow it. The stream is rebuilt on the current
 //!   device after a short debounce, with that device's format.
+//! - On macOS cpal reports neither a new default device nor, for a device
+//!   Monday taps itself, one that goes away. Nor does a microphone the user
+//!   refuses give an error, only silence. So there the capture looks every
+//!   second (see [`LOOK_EVERY`] and [`stale`]).
 //! - A missing device is retried every second; the track gets silence
 //!   meanwhile (the timeline fills it).
 //! - `Xrun` fires whenever loopback restarts after silence. It marks a gap,
@@ -28,8 +32,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
+use cpal::{
+    DeviceId, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig,
+};
 
+#[cfg(target_os = "macos")]
+use super::tap::OutputTap;
 use super::{Buffer, Capture, CaptureSource, Feed, Format, Notice, Sinks};
 use crate::BoxError;
 use crate::meeting::Source;
@@ -38,6 +46,13 @@ use crate::meeting::Source;
 /// second of cpal's two events does not cause a second rebuild.
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(1);
+/// How often to check that each track's stream is still good, where the
+/// system does not say when it stops being so.
+const LOOK_EVERY: Option<Duration> = if cfg!(target_os = "macos") {
+    Some(Duration::from_secs(1))
+} else {
+    None
+};
 /// Used for a track whose device is missing at start.
 const FALLBACK: Format = Format {
     sample_rate_hz: NonZeroU32::new(48_000).unwrap(),
@@ -150,8 +165,14 @@ fn listed(device: &cpal::Device, output: bool) -> bool {
     !follows_default && !output_as_input
 }
 
+/// Core Audio also lists the devices that record the system track.
+#[cfg(target_os = "macos")]
+fn listed(device: &cpal::Device, _: bool) -> bool {
+    !device.id().is_ok_and(|id| super::tap::is_tap(id.id()))
+}
+
 /// Other hosts list only real devices.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn listed(_: &cpal::Device, _: bool) -> bool {
     true
 }
@@ -243,6 +264,18 @@ struct Start {
     mic_only: bool,
 }
 
+/// A stream, and what it records from.
+struct Opened {
+    stream: Stream,
+    format: Format,
+    name: String,
+    /// The host's id of the device.
+    device: Option<DeviceId>,
+    /// Dropped after the stream, which reads from it.
+    #[cfg(target_os = "macos")]
+    _tap: Option<OutputTap>,
+}
+
 /// One track's stream and its repair state.
 struct Track {
     source: Source,
@@ -250,7 +283,7 @@ struct Track {
     endpoint: Option<Endpoint>,
     filter: Option<String>,
     sink: SyncSender<Feed>,
-    stream: Option<Stream>,
+    stream: Option<Opened>,
     rebuild_at: Option<Instant>,
     /// Whether the "no device" notice went out for the current outage.
     reported_missing: bool,
@@ -288,10 +321,15 @@ fn run(
             continue;
         }
         match open(&host, track, start, errors) {
-            Ok((stream, found, name)) => {
-                log::info!("{} capture on {name}, {found:?}", track.source.name());
-                *format = found;
-                track.stream = Some(stream);
+            Ok(opened) => {
+                log::info!(
+                    "{} capture on {}, {:?}",
+                    track.source.name(),
+                    opened.name,
+                    opened.format
+                );
+                *format = opened.format;
+                track.stream = Some(opened);
             }
             Err(reason) => missing(track, reason, &sinks.notices),
         }
@@ -299,8 +337,8 @@ fn run(
     // Starting both streams only after both are built keeps their first
     // buffers close together; the meeting clock was fixed at `origin`.
     for track in &mut tracks {
-        if let Some(stream) = &track.stream
-            && let Err(error) = stream.play()
+        if let Some(opened) = &track.stream
+            && let Err(error) = opened.stream.play()
         {
             track.stream = None;
             missing(track, error.to_string(), &sinks.notices);
@@ -310,6 +348,7 @@ fn run(
         return;
     }
 
+    let mut next_look = LOOK_EVERY.map(|every| Instant::now() + every);
     loop {
         match inbox.recv_timeout(Duration::from_millis(100)) {
             Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -334,7 +373,16 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         let now = Instant::now();
+        let look = next_look.is_some_and(|at| now >= at);
+        if look {
+            next_look = LOOK_EVERY.map(|every| now + every);
+        }
         for track in &mut tracks {
+            if look && let Some(why) = stale(&host, track) {
+                log::info!("{} {why}; rebuilding", track.source.name());
+                track.stream = None;
+                track.rebuild_at = Some(now + DEBOUNCE);
+            }
             if track.rebuild_at.is_some_and(|at| now >= at) {
                 rebuild(&host, track, start, errors, &sinks.notices);
             }
@@ -354,6 +402,33 @@ fn run(
     }
 }
 
+/// Why the track's stream is no longer good, where cpal does not say so
+/// (macOS, see the module docs). A rebuild then finds out what is there now:
+/// another device, or none, which [`missing`] reports.
+fn stale(host: &cpal::Host, track: &Track) -> Option<&'static str> {
+    let (Some(endpoint), Some(opened)) = (track.endpoint, &track.stream) else {
+        return None;
+    };
+    // Refused at the prompt that opening the stream brought up.
+    #[cfg(target_os = "macos")]
+    if endpoint == Endpoint::Mic && microphone_allowed().is_err() {
+        return Some("microphone refused");
+    }
+    // Without an id there is nothing to compare.
+    let id = opened.device.as_ref()?;
+    // When the list of devices cannot be read, nothing is known to be gone.
+    let mut devices = host.devices().ok()?;
+    if !devices.any(|device| device.id().ok().as_ref() == Some(id)) {
+        return Some("device went away");
+    }
+    let current = track
+        .filter
+        .is_none()
+        .then(|| default_device(host, endpoint)?.id().ok())
+        .flatten()?;
+    (&current != id).then_some("default device changed")
+}
+
 /// What a track records from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Endpoint {
@@ -369,6 +444,13 @@ fn endpoint(source: Source) -> Option<Endpoint> {
         Source::Mic => Some(Endpoint::Mic),
         Source::System if cfg!(target_os = "android") => Some(Endpoint::Mic),
         Source::System => Some(Endpoint::Loopback),
+    }
+}
+
+fn default_device(host: &cpal::Host, endpoint: Endpoint) -> Option<cpal::Device> {
+    match endpoint {
+        Endpoint::Mic => host.default_input_device(),
+        Endpoint::Loopback => host.default_output_device(),
     }
 }
 
@@ -391,15 +473,18 @@ fn rebuild(
     errors: &Sender<Control>,
     notices: &Sender<Notice>,
 ) {
-    match open(host, track, start, errors).and_then(|(stream, format, name)| {
-        stream
-            .play()
-            .map(|()| (stream, format, name))
-            .map_err(|e| e.to_string())
+    match open(host, track, start, errors).and_then(|opened| {
+        opened.stream.play().map_err(|e| e.to_string())?;
+        Ok(opened)
     }) {
-        Ok((stream, format, name)) => {
-            log::info!("{} capture now on {name}, {format:?}", track.source.name());
-            track.stream = Some(stream);
+        Ok(opened) => {
+            let name = opened.name.clone();
+            log::info!(
+                "{} capture now on {name}, {:?}",
+                track.source.name(),
+                opened.format
+            );
+            track.stream = Some(opened);
             track.rebuild_at = None;
             track.reported_missing = false;
             let _ = notices.send(Notice::Switched {
@@ -417,16 +502,30 @@ fn open(
     track: &Track,
     start: Start,
     errors: &Sender<Control>,
-) -> Result<(Stream, Format, String), String> {
+) -> Result<Opened, String> {
     let endpoint = track.endpoint.ok_or("this platform records nothing here")?;
-    let device = match (&track.filter, endpoint) {
-        (Some(name), endpoint) => {
+    #[cfg(target_os = "macos")]
+    if endpoint == Endpoint::Mic {
+        microphone_allowed()?;
+    }
+    let device = match &track.filter {
+        Some(name) => {
             find(host, endpoint == Endpoint::Loopback, name).map_err(|e| e.to_string())?
         }
-        (None, Endpoint::Mic) => host.default_input_device(),
-        (None, Endpoint::Loopback) => host.default_output_device(),
+        None => default_device(host, endpoint),
     }
     .ok_or("no such device")?;
+    let name = device.to_string();
+    let id = device.id().ok();
+    // Where a device both plays and records, cpal would record its inputs.
+    #[cfg(target_os = "macos")]
+    let (device, endpoint, tap) = if endpoint == Endpoint::Loopback && device.supports_input() {
+        let uid = id.as_ref().ok_or("the output has no id")?;
+        let tap = OutputTap::new(uid.id())?;
+        (tap.device(host)?, Endpoint::Mic, Some(tap))
+    } else {
+        (device, endpoint, None)
+    };
     let config = match endpoint {
         Endpoint::Mic => device.default_input_config(),
         Endpoint::Loopback => device.default_output_config(),
@@ -436,8 +535,33 @@ fn open(
         sample_rate_hz: NonZeroU32::new(config.sample_rate()).ok_or("device rate is 0")?,
         channels: NonZeroU16::new(config.channels()).ok_or("device has no channels")?,
     };
-    let stream = build(&device, &config, format, track, start, errors)?;
-    Ok((stream, format, device.to_string()))
+    Ok(Opened {
+        stream: build(&device, &config, format, track, start, errors)?,
+        format,
+        name,
+        device: id,
+        #[cfg(target_os = "macos")]
+        _tap: tap,
+    })
+}
+
+/// Why macOS keeps the microphone from Monday, if it does. Without this the
+/// stream would open and record silence. While macOS has not asked the user
+/// yet, opening the stream is what makes it ask.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "macOS only says so through Objective-C")]
+fn microphone_allowed() -> Result<(), String> {
+    use objc2_avf_audio::{AVAudioApplication, AVAudioApplicationRecordPermission};
+    // SAFETY: a plain getter on the one object for this process.
+    let permission = unsafe { AVAudioApplication::sharedInstance().recordPermission() };
+    if permission == AVAudioApplicationRecordPermission::Denied {
+        return Err(
+            "macOS does not let Monday use it. Allow Monday in System Settings → \
+                    Privacy & Security → Microphone, then start Monday again"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn build(

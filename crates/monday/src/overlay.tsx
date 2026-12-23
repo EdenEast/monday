@@ -11,7 +11,7 @@ import { AudioLines, Bookmark, Check, ChevronDown, Clipboard, Cloud, Ear, Hourgl
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { ModeChoice, OverlayMode, OverlayView, Pasted, Pill } from "./bindings";
-import { appName, clock, keyLabel, sentTo } from "./text";
+import { appName, clock, isMac, keyLabel, sentTo } from "./text";
 import { applyAppearance, loadAppearancePrefs, resolveActiveScheme } from "./theme";
 import { readUserCss, useUserCss } from "./themes";
 
@@ -202,9 +202,12 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
     case "blocked":
       return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
         hint="That app runs as administrator. Paste it yourself." />;
+    case "notAllowed":
+      return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
+        hint="Allow Monday in System Settings → Privacy & Security → Accessibility." />;
     case "notPasted":
       return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
-        hint={escape ? "Windows refused the paste keys. Paste it yourself." : "Your desktop blocked the paste. Paste it yourself."} />;
+        hint={isMac ? "macOS blocked the paste. Paste it yourself." : escape ? "Windows refused the paste keys. Paste it yourself." : "Your desktop blocked the paste. Paste it yourself."} />;
     case "keysHeld":
       return <Shell tone="warn" icon={<Clipboard size={16} aria-hidden="true" />} label="Copied, not pasted"
         hint="Keys were still held down. Paste it yourself." />;
@@ -238,6 +241,7 @@ function PillView({ view, level, since }: { view: OverlayView; level: number; si
 function unreadable(why: Pasted): string {
   switch (why) {
     case "blocked": return "That app runs as administrator. Nothing was changed.";
+    case "notAllowed": return "Allow Monday in System Settings → Privacy & Security → Accessibility.";
     case "noTool": return "Install wtype or ydotool. Nothing was changed.";
     case "keysHeld": return "Keys were still held down. Nothing was changed.";
     case "noClipboard": return "The clipboard couldn’t be used. Nothing was changed.";

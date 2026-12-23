@@ -41,7 +41,7 @@ It is an open source alternative to Granola.
 ### D1. Platforms: Windows first, cross-platform by design
 
 - Windows is the first implemented platform.
-- Linux is second. macOS is welcome but not prioritised.
+- Linux is second. macOS came later, and is experimental and not supported yet (D29).
 - The Android app is an on-device recorder (mainly mic, for in-person meetings) running the same Rust core. Android blocks capturing most call apps' audio, so it is not a call recorder.
 - Every OS-specific piece (audio capture, tray, hotkeys) sits behind a trait or in the desktop crate, so other platforms add an implementation rather than change callers.
 - Consequence of Android: the core crate must not depend on desktop-only crates.
@@ -196,7 +196,7 @@ It is an open source alternative to Granola.
 - One SQLite database holds meetings, transcript segments, speakers, notes and tags, with full-text search (FTS5) over transcripts and notes.
 - Audio files live in a folder next to it, one folder per meeting.
 - SQLite works on Android too, so the schema is shared.
-- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The default data folder is `monday` under the OS's local data directory: `%LOCALAPPDATA%\monday` on Windows and `$XDG_DATA_HOME/monday` (normally `~/.local/share/monday`) on Linux. It holds `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. Monday does not rename an existing data folder. An import in progress writes `audio/import-*.opus.part` (D19). The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
+- **Built:** `rusqlite` with bundled SQLite (FTS5 included). The default data folder is `monday` under the OS's local data directory: `%LOCALAPPDATA%\monday` on Windows, `~/Library/Application Support/monday` on macOS, and `$XDG_DATA_HOME/monday` (normally `~/.local/share/monday`) on Linux. It holds `monday.db`, `models/`, and `audio/<meeting>/{mic,system}.opus`. Monday does not rename an existing data folder. An import in progress writes `audio/import-*.opus.part` (D19). The store keeps audio paths relative to it. Each actor (engine, transcriber, processor, UI reads) opens its own connection; the database runs in WAL mode, so readers never block the writer. Schema changes are numbered migrations recorded in `PRAGMA user_version`. Words are stored with their times, so diarization can split segments after a restart. Deleting a meeting removes its rows first, then its folder; a folder left behind is swept on the next start.
 
 ### D12. Concurrency: dedicated threads and bounded channels
 
@@ -427,6 +427,19 @@ It is an open source alternative to Granola.
 - **Signed apart from the build.** Each file has a minisign signature, made with a private key in the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets. The release workflow signs in its own job, which runs only the Tauri CLI that `package-lock.json` pins, so no build script or dependency ever sees the key. The signature binds the version (`requireSignedVersion`), so a tampered `latest.json` cannot offer an old release as a new one. Before anything is published, the job checks each signature against the public key in `tauri.conf.json`.
 - **Not code signing.** The updater's signature is Monday's own. It does not remove Windows SmartScreen warnings.
 - Checked: the release job's signing on fake files, for a pull request, a tag with the right key, a tag with the wrong key and a tag with no key. Not yet: an update installed end to end, on Windows or Linux, which needs two published releases.
+
+### D29. macOS, written without a Mac
+
+- **Experimental, not supported.** It was written without a Mac, and has had only a short first try on one. CI does not build it. `just macos-check` compiles it from Linux with `cargo-zigbuild`, which finds type errors only. The [app's README](../../crates/monday/README.md#first-try) lists what to try first.
+- **Apple silicon and macOS 14.6.** The check builds for Apple silicon only. cpal's loopback needs the taps of 14.6.
+- **System audio** goes through a Core Audio tap. cpal makes one when an output device is opened as an input (D15), but a device that also has inputs, such as a USB interface, would have those recorded instead. `capture/tap.rs` makes the tap for such a device.
+- **Each stream is checked once a second,** because cpal does not say when it goes bad. It reports neither a new default device nor, for a tap Monday made, a device that goes away: cpal then watches Monday's own aggregate device, which stays. The check rebuilds the stream when the default changed, when its device is no longer listed, or when the microphone was refused. A rebuild that finds no device reports it as missing and retries, as elsewhere.
+- **Permissions.** A refused microphone and a refused tap both give silence. Monday reads the microphone's permission before opening it, and again each second, since the first prompt only comes up as the stream opens. A refusal shows as a missing device. Monday cannot read the tap's permission.
+- **Pasting** uses `CGEvent`, which needs the user's permission (Accessibility). Without it macOS drops the keys silently, so Monday checks first, asks once per run, and leaves the text copied (`Pasted::NotAllowed`). The window in front is the process and its first window's number, which need no permission.
+- **The overlay** is a non-activating panel, ordered to the front above full-screen apps, so a click on it never brings Monday to the front and the keys stay where the user is typing. Only `NSPanel` honours that style, and Tauri makes an `NSWindow`, so `overlay.rs` swaps the window's class for a panel subclass that never becomes key, as tauri-nspanel does. It swaps tao's class back before the window closes, so tao frees its data.
+- **The user's commands** (`claude`, `codex`, `obsidian`) are not on the PATH an app gets from the Finder. `process.rs` asks the login shell for its PATH once.
+- **Packaging.** It must be an app bundle, since permissions belong to one. transcribe.cpp's libraries go in `Frameworks`, each once under the name the loader asks for (`libggml.1.dylib`), from the `transcribe-libs` folder `crates/core/build.rs` fills, as for the AppImage. The signature is ad hoc, so it runs only where it was built. Sharing it needs an Apple developer certificate and notarising.
+- llama.cpp and transcribe.cpp run on the processor, as elsewhere. Metal is not tried.
 
 ## Crate layout
 

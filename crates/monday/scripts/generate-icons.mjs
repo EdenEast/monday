@@ -12,10 +12,22 @@ const temporary = await mkdtemp(join(tmpdir(), "monday-icons-"));
 try {
   const release = await generate("icon", join(android, "main/res"));
   await copyFile(join(release, "icon.ico"), join(icons, "icon.ico"));
+  await generateMac();
   // Android's debug resources replace the release ones of the same name.
   await generate("icon-debug", join(android, "debug/res"));
 } finally {
   await rm(temporary, { recursive: true, force: true });
+}
+
+/** Writes `icon.icns`. A Mac's own icons leave a margin around the tile, so without one Monday's looks too big in the Dock. */
+async function generateMac() {
+  const svg = await readFile(join(icons, "icon.svg"), "utf8");
+  const source = join(temporary, "icon-mac.svg");
+  // Apple's grid: an 824 px tile in a 1024 px icon.
+  await writeFile(source, svg.replace(/viewBox="[^"]+"/, 'viewBox="-7.77 -7.77 79.54 79.54"'));
+  const generated = join(temporary, "icon-mac");
+  await run(["icon", source, "--output", generated]);
+  await copyFile(join(generated, "icon.icns"), join(icons, "icon.icns"));
 }
 
 /** Writes `<name>.png` and the Android resources from `icons/<name>.svg`. Returns Tauri's output folder. */

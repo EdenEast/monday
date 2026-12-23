@@ -6,6 +6,7 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import { tags } from "@lezer/highlight";
 import { GFM, type MarkdownConfig } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
+import { linkClick } from "./text";
 
 const HighlightDelim = { resolve: "Highlight", mark: "HighlightMark" };
 
@@ -345,7 +346,7 @@ function buildDecorations(view: EditorView): DecorationSet {
             if (labelFrom < labelTo) {
               decos.push(Decoration.mark({
                 class: "cm-md-link",
-                attributes: url ? { "data-href": url, title: `${url} (Ctrl+Click to open)` } : undefined,
+                attributes: url ? { "data-href": url, title: `${url} (${linkClick} to open)` } : undefined,
               }).range(labelFrom, labelTo));
             }
             if (revealed) {
@@ -379,7 +380,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           if (urlFrom < urlTo) {
             decos.push(Decoration.mark({
               class: "cm-md-link",
-              attributes: { "data-href": href, title: `${url} (Ctrl+Click to open)` },
+              attributes: { "data-href": href, title: `${url} (${linkClick} to open)` },
             }).range(urlFrom, urlTo));
           }
           if (hasAngles) {
@@ -551,7 +552,7 @@ function buildDecorations(view: EditorView): DecorationSet {
             } else {
               const attrs: Record<string, string> = {
                 "data-person": person.name,
-                title: person.open ? `Open ${person.name} (Ctrl+Click)` : person.name,
+                title: person.open ? `Open ${person.name} (${linkClick})` : person.name,
               };
               if (person.color) attrs.style = `--speaker-name: ${person.color}`;
               decos.push(Decoration.mark({ class: "cm-md-mention", attributes: attrs }).range(mentionFrom, mentionTo));

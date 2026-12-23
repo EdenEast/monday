@@ -2,6 +2,8 @@
 
 These are the default shortcuts on Windows. They work from any app. Change them in **Settings → Shortcuts**.
 
+On a Mac, `Ctrl+Alt` is `⌃⌥`, and paste last is `⌃⌥V`. See [macOS](#macos).
+
 On Linux, how shortcuts work depends on your desktop. See [Linux](#linux).
 
 - `Ctrl+Alt+R`: start or stop recording.
@@ -15,7 +17,7 @@ On Linux, how shortcuts work depends on your desktop. See [Linux](#linux).
 
 You can also cancel a dictation by clicking ✕ on the overlay.
 
-A shortcut must include `Ctrl`, `Alt` or the Windows key.
+A shortcut must include `Ctrl`, `Alt` or the Windows key. On a Mac, it must include `⌃`, `⌥` or `⌘`.
 
 ## From a script
 
@@ -37,6 +39,14 @@ monday paste-last
 On Windows the program is `monday.exe`. Use its full path if your system cannot find it.
 
 With the AppImage, use the AppImage's full path in place of `monday`, such as `~/Applications/Monday_0.1.0_amd64.AppImage toggle`.
+
+## macOS
+
+macOS support is experimental and not supported yet.
+
+- The shortcuts are the Windows ones, with `⌃⌥` in place of `Ctrl+Alt`.
+- Paste last is `⌃⌥V`.
+- To paste, and for command mode, Monday must be allowed to press keys. See [Dictation on a Mac](dictation.md#on-a-mac).
 
 ## Linux
 

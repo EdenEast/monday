@@ -194,6 +194,12 @@ export function initials(name: string) {
   return letters.toUpperCase();
 }
 
+/** Whether this is a Mac, which has other keys and its own words for them. */
+export const isMac = /Mac/.test(navigator.platform);
+
+/** Opens a link while editing. */
+export const linkClick = isMac ? "⌘-click" : "Ctrl+Click";
+
 /** Compact display for keyboard shortcuts ("Ctrl+Alt+R" -> "Ctrl Alt R"). */
 export function shortKeys(keys: string) {
   return keyLabel(keys).replace(/\+/g, " ").replace(/Shift/g, "⇧");
@@ -201,13 +207,20 @@ export function shortKeys(keys: string) {
 
 /**
  * A shortcut as Windows people write it: the Windows key, stored as
- * "Super", is called Win and comes first, as in "Win+Alt+V".
+ * "Super", is called Win and comes first, as in "Win+Alt+V". On a Mac it is
+ * symbols in Apple's order, as in "⌥⌘V".
  */
 export function keyLabel(keys: string) {
   const parts = keys.split("+");
+  if (isMac) {
+    const symbols = macModifiers.filter(([name]) => parts.includes(name)).map(([, symbol]) => symbol);
+    return symbols.join("") + parts.filter((part) => !macModifiers.some(([name]) => name === part)).join("+");
+  }
   const win = parts.includes("Super");
   return [...(win ? ["Win"] : []), ...parts.filter((part) => part !== "Super")].join("+");
 }
+
+const macModifiers = [["Ctrl", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"], ["Super", "⌘"]] as const;
 
 const wordChar = String.raw`[\p{L}\p{N}]`;
 

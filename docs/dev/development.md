@@ -24,6 +24,7 @@ docs/
 
 - Rust. The version is pinned in `rust-toolchain.toml`; `rustup` installs it.
 - On Windows, the MSVC build tools.
+- On a Mac: Apple silicon, macOS 14.6 or newer, and Xcode's command line tools (`xcode-select --install`).
 - CMake, to build libopus, transcribe.cpp, and (with the `cleanup` feature) llama.cpp. Installing [Ninja](https://ninja-build.org/) and setting `CMAKE_GENERATOR=Ninja` speeds up C/C++ builds on both Linux and Windows; [sccache](https://github.com/mozilla/sccache) is picked up automatically by `.cargo/cmake-cache.cmake` (with MSVC `/Z7` embedded debug info on Windows — note that Windows CMake caching requires `CMAKE_GENERATOR=Ninja`, since MSBuild ignores compiler launchers). If you build across multiple git worktrees, add their parent folder to `basedirs` in your `sccache` config (or `SCCACHE_BASEDIRS`) so `opusic-sys` — and Rust crates when `RUSTC_WRAPPER=sccache` is set — share cache hits across worktree paths. On Windows, keep the checkout's path under about 95 characters when using MSBuild: llama.cpp's build files nest deep enough to pass the 260-character path limit beyond that (or set `CARGO_TARGET_DIR` to a short folder).
 - On Linux: pkg-config, PipeWire, ALSA and OpenSSL, plus clang for PipeWire's bindings. The Tauri app also needs WebKitGTK 4.1, GTK 3, gtk-layer-shell, libsoup 3 and libayatana-appindicator.
 - For the app: Node.js 22.12+ and [just](https://just.systems).
@@ -56,7 +57,7 @@ The flake builds Monday as a Nix package, and gives the development shells. `fla
 nix/
   args.nix                 pkgs with rust-overlay, the pinned Rust toolchain, and
                            the libraries the packages and the shell share
-  shells.nix               the default and android shells
+  shells.nix               the default, android and macos shells
   packages/monday.nix      the app (also the default package)
   packages/monday-cli.nix  the developer CLI, with the cleanup feature
   overlays.nix             overlays.default, adding the app

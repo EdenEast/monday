@@ -2,13 +2,16 @@
 //! one clock.
 //!
 //! [`cpal`] is the real implementation: the mic as an input device, and the
-//! system output opened as an input, which turns on WASAPI loopback.
+//! system output opened as an input, which turns on WASAPI loopback, or a
+//! Core Audio tap on macOS.
 //! [`mic_test`] checks the mic from settings. [`replay`] plays WAV files
 //! instead, so the whole pipeline can run headless.
 
 pub mod cpal;
 pub mod mic_test;
 pub mod replay;
+#[cfg(target_os = "macos")]
+mod tap;
 
 use std::fmt;
 use std::num::{NonZeroU16, NonZeroU32};
