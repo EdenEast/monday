@@ -14,10 +14,21 @@ function onlyScheme(theme: Theme): ThemeScheme | null {
   return light && dark ? null : light ? "light" : "dark";
 }
 
-/** "Dracula palette · dark only" */
+/** A theme page's line under its name: "Dracula palette · dark only" */
 function aboutLine(theme: Theme): string {
   const only = onlyScheme(theme);
   return [theme.by ?? "In your themes folder", only && `${only} only`].filter(Boolean).join(" · ");
+}
+
+/** The modes a theme has a version for, together on the left, apart from the list button. */
+function Modes({ theme }: { theme: Theme }) {
+  const { light, dark } = themeVars(theme.css);
+  return (
+    <span className="theme-modes">
+      {dark && <small>Dark</small>}
+      {light && <small>Light</small>}
+    </span>
+  );
 }
 
 /** Monday's window in a theme's colours. */
@@ -150,7 +161,7 @@ export function ThemeBrowser({ open, setOpen, appearance, updateAppearance, desk
                         <Preview theme={theme} scheme={onlyScheme(theme) ?? (dark ? "dark" : "light")} />
                         <span className="theme-card-text">
                           <strong>{theme.name}</strong>
-                          <small>{aboutLine(theme)}</small>
+                          <Modes theme={theme} />
                         </span>
                       </button>
                       {inUse(theme) ? <em>In use</em> : (

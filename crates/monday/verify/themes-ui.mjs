@@ -65,6 +65,10 @@ try {
     "Harbor", "Horizon", "Mocha Dark", "Mulberry", "Neutral", "Nightfox", "Nord", "Nordic",
     "Panda Syntax", "Parchment", "Rosé Pine", "Sonokai Espresso", "Tokyo Night",
   ]);
+  // Each card says which modes the theme has, together on the left.
+  const modes = (name) => browse.locator(`.theme-card:has([data-theme-name="${name}"]) .theme-modes small`).allInnerTexts();
+  assert.deepEqual(await modes("Nord"), ["Dark", "Light"]);
+  assert.deepEqual(await modes("Dracula"), ["Dark"]);
   for (const name of names.slice(1)) await browse.getByRole("button", { name: `Add ${name} to list`, exact: true }).click();
   await page.keyboard.press("Escape");
   assert.deepEqual(await listed(), names);
