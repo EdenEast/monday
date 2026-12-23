@@ -259,7 +259,7 @@ The People area shows every meeting where a speaker was given a name. Names matc
 ### Appearance page
 
 - **Light or dark:** Match system, Dark, or Light. Picking applies at once.
-- **Theme:** a list, and **Browse** for every theme with a small picture of Monday in its colours. A theme's own page shows both versions. On a desktop, **Make a copy to edit** writes it to the themes folder.
+- **Light theme** and **Dark theme:** two lists, so light and dark can use different themes. Each offers only the themes with a version for it. **Browse** shows every theme with a small picture of Monday in its colours. A theme's own page shows both versions, and **Use this theme** sets it for each version it has. On a desktop, **Make a copy to edit** writes it to the themes folder.
 - **Accent colour:** the theme's until the user picks one, which then goes on top of every theme.
 - **A theme that cannot show** stays chosen, and Monday shows Default. A note says why: its files are missing, its `theme.css` is empty, or it has no version for light or dark.
 - **CSS snippets:** a switch for each file in the snippets folder, with the file's first comment as its description. A phone has no snippets or folders.

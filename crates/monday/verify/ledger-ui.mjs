@@ -149,7 +149,7 @@ try {
     theme: "dark",
     bg2: "#1e1e1e",
     ac: "#b6a0ff",
-    v3: { mode: "dark", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
+    v3: { mode: "dark", lightTheme: "Default", darkTheme: "Default", accent: null, snippets: [], added: [], colourSpeakerNames: true },
     v2: null,
   });
 
@@ -163,7 +163,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.colourSpeakerNames), "true");
   assert.deepEqual(
     await page.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null")),
-    { mode: "dark", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
+    { mode: "dark", lightTheme: "Default", darkTheme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
   );
 
   // Corrupt legacy storage falls back safely to Match system (light under default headless media).
@@ -177,7 +177,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.colourSpeakerNames), "true");
   assert.deepEqual(
     await page.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null")),
-    { mode: "system", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
+    { mode: "system", lightTheme: "Default", darkTheme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: true },
   );
 
   // Ctrl+, opens Settings when focused, ignoring extra modifiers and leaving an open page intact.
@@ -323,7 +323,7 @@ try {
   await page.getByRole("button", { name: "Use dark theme" }).click();
   assert.deepEqual(
     await page.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3") ?? "null")),
-    { mode: "dark", theme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: false },
+    { mode: "dark", lightTheme: "Default", darkTheme: "Default", added: [], accent: null, snippets: [], colourSpeakerNames: false },
   );
 
   // Reload preserves Dark + colourSpeakerNames=false (neutral in Dark).

@@ -26,13 +26,18 @@ On Linux Wayland, the title bar and task switcher use Monday's app icon.
 
 ![A meeting in the dark theme.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-dark.png)
 
-**Settings → Appearance** picks light, dark or match system, and a theme. It also sets an **Accent colour**, and whether to **Colour speaker names**.
+**Settings → Appearance** picks light, dark or match system. It also sets an **Accent colour**, and whether to **Colour speaker names**.
 
-- The **Theme** list starts with Default only.
+You choose a theme for light and a theme for dark. They can be the same theme or two different ones.
+
+- **Light theme** is used while Monday is light.
+- **Dark theme** is used while Monday is dark.
+- Each list shows only themes that have a version for it. A dark-only theme is not in the light list.
+- The lists start with Default only.
 - Choose **Browse** to see every built-in theme.
-- **+** adds a theme to your list. The tick takes it out again.
-- **Use this theme** also adds it.
-- Your own themes are always in the list.
+- **+** adds a theme to your lists. The tick takes it out again.
+- **Use this theme** also adds it. It becomes your light theme, your dark theme, or both, for each version it has.
+- Your own themes are always in the lists.
 
 ### Make your own theme
 
