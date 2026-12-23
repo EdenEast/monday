@@ -35,6 +35,12 @@
 
       env.CMAKE_GENERATOR = deps.env.CMAKE_GENERATOR;
 
+      # `pkgs.ninja` is in `deps.tools` for CMake sub-builds, not as the
+      # top-level builder; disable its Nixpkgs setup hook so cargo runs.
+      dontUseNinjaBuild = true;
+      dontUseNinjaCheck = true;
+      dontUseNinjaInstall = true;
+
       # CI runs the tests.
       doCheck = false;
 

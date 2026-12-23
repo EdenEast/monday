@@ -96,6 +96,12 @@
         }))
       ];
 
+      # `pkgs.ninja` is in `deps.tools` for CMake sub-builds, not as the
+      # top-level builder; disable its Nixpkgs setup hook so cargo-tauri runs.
+      dontUseNinjaBuild = true;
+      dontUseNinjaCheck = true;
+      dontUseNinjaInstall = true;
+
       # CI runs the tests. Here they would build everything again in the
       # test profile.
       doCheck = false;

@@ -45,7 +45,6 @@ run-debug *args: (build-debug args)
     ../../target/debug/monday
 
 # Build Monday in debug mode without llama.cpp (faster local iteration)
-[working-directory: 'crates/monday']
 build-debug-fast: (build-debug "--no-default-features")
 
 # Build and run Monday in debug mode without llama.cpp
