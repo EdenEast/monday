@@ -1,12 +1,21 @@
 # Install Monday
 
-Monday runs on Windows and on Linux (Wayland). An Android app is in progress.
+Monday runs on Windows and on Linux (Wayland). An Android app is in progress, and is not part of the releases yet.
 
-There are no downloadable releases yet. You build Monday from this repository.
+Download Monday from the [Releases page](https://github.com/EdenEast/monday/releases/latest). You can also build it from this repository.
 
 ## Windows
 
-### What you need
+### Download the installer
+
+1. Download `Monday_<version>_x64-setup.exe` from the [Releases page](https://github.com/EdenEast/monday/releases/latest).
+2. Run it. It installs for your user only, in `%LOCALAPPDATA%\Programs\Monday`, and does not need administrator rights.
+
+The installer is not signed yet, so Windows SmartScreen may warn you. Choose **More info**, then **Run anyway**.
+
+Monday needs 64-bit Windows.
+
+### What you need to build it
 
 - [Rust](https://rustup.rs). The repository pins the version, and `rustup` installs it for you.
 - The Visual Studio C++ build tools (MSVC).
@@ -26,11 +35,7 @@ just installer
 
 The first build takes a while. It compiles the speech engine and downloads the installer tools.
 
-The installer is written to `target/release/bundle/nsis/Monday_<version>_x64-setup.exe`. Run it to install Monday.
-
-- It installs for your user only, in `%LOCALAPPDATA%\Programs\Monday`.
-- It does not need administrator rights.
-- It is not signed. Windows SmartScreen may warn you on another PC. Choose **More info**, then **Run anyway**.
+The installer is written to `target/release/bundle/nsis/Monday_<version>_x64-setup.exe`. Run it to install Monday, as with the downloaded installer.
 
 ### Or run it without installing
 
@@ -43,6 +48,24 @@ This builds Monday and starts it straight away.
 ## Linux
 
 Linux support needs Wayland and PipeWire. X11 is not supported.
+
+### Download the AppImage
+
+The AppImage runs on 64-bit (x86_64) Linux with glibc 2.39 or newer. That means Ubuntu 24.04, Debian 13, Fedora 40, or newer.
+
+1. Download `Monday_<version>_amd64.AppImage` from the [Releases page](https://github.com/EdenEast/monday/releases/latest).
+2. Make it executable, then run it:
+
+   ```sh
+   chmod +x Monday_*_amd64.AppImage
+   ./Monday_*_amd64.AppImage
+   ```
+
+Keep it in a folder you can write to, such as `~/Applications`, so it can update itself.
+
+If it does not start, your system may lack FUSE. Install your distribution's `libfuse2` package, or run it with `--appimage-extract-and-run`.
+
+On NixOS, use [Nix](#with-nix) instead.
 
 ### With Nix
 

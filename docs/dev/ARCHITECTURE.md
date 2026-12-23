@@ -172,7 +172,8 @@ It is an open source alternative to Granola.
   - **Dictation's microphone has its own thread and an unbounded queue** (`dictation::Mic`), open from the moment dictation is asked for. The dictation thread may be busy for longer than any fixed queue: it loads models, transcribes everything again for a new voice model, and writes earlier dictations again.
   - **Compact models, measured** on FLEURS dev clips (read speech, same computer; 40 in English, 20 in each other language). English word errors: Cohere 2 Nano (335 MB) 2.7%, Whisper Base (85 MB) 6.4%, Parakeet 110M (135 MB) 6.5%, Moonshine Base (77 MB) 6.7%. In German, Spanish and French, Cohere 2 Nano makes 3–4% errors and Whisper Base 11–28%. Parakeet 110M runs at about 100 times real time, Moonshine Base 65, Cohere 2 Nano 41 and Whisper Base 31.
   - Left out: Cohere Transcribe 1 (replaced by 2), and Whisper Medium and the English-only ones, which have better choices beside them. Whisper Tiny makes 11% errors in English and 45% in French. Moonshine Tiny writes "You" for silence. Canary 180M Flash turns other languages into English unless told the language, which Monday does not ask for. Granite Speech 470M writes no capitals or punctuation. SenseVoice Small has its own licence, and Cohere 2 Nano does better in Japanese.
-- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), slower laptop CPUs (and whether a Vulkan GPU backend helps there), and a licence review of Sortformer's OpenMDW-1.1.
+- **Sortformer's licence, reviewed.** The model is NVIDIA's Nemotron 3 Diarization, under OpenMDW-1.1. It allows any use, commercial included, places no limits on what the model or its output is used for, and asks for nothing until the model is redistributed: then a copy of the licence and its notices must go with it. Monday downloads the unmodified file from Hugging Face on the user's computer, so it owes nothing beyond the credit it shows. Bundling or mirroring the file would change that. The licence ends for anyone who sues claiming the model infringes a patent or copyright.
+- Still open: accuracy on real calls (expect speaker merge/split fixes in the labelling UI), and slower laptop CPUs (and whether a Vulkan GPU backend helps there).
 
 ### D9. Models download on first run
 
@@ -566,7 +567,6 @@ Interrupted ──finalise──► Processing
 ## Risks
 
 - **Speaker bleed.** Text dedupe (D16) may miss partial overlaps on calls made with laptop speakers.
-- **`ort` is a release candidate** (2.0.0-rc). Pin exact versions.
 - **Sortformer limits.** Up to 8 speakers; accuracy on real calls is not measured.
 - **Long meetings on slow CPUs.** If transcription falls behind real time, live text lags. Queueing keeps it correct.
 

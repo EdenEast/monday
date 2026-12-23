@@ -15,7 +15,7 @@ Recording and speech recognition run on your own computer. Notes and dictation c
 
 ## Why Monday
 
-- **Private by default.** Speech recognition, speaker detection and dictation all run on your device. The only download is the models.
+- **Private by default.** Speech recognition, speaker detection and dictation all run on your device. It downloads only the models, and checks daily for a new version, which you can turn off.
 - **Works with any call app.** Monday records your microphone and your computer's audio. Zoom, Teams, Meet or a phone call through your computer all work, with no bot joining the call.
 - **Knows who said what.** Your microphone is "Me". Other voices are told apart after the meeting, and you name them.
 - **Use the AI you already have.** Run language models locally through Ollama, or use your own Claude, Codex or Gemini subscription. Monday never holds an API key. See [what can leave your computer](docs/user/privacy-and-data.md#what-leaves-your-computer).
@@ -55,11 +55,20 @@ Recording and speech recognition run on your own computer. Notes and dictation c
 
 - **Windows:** fully supported.
 - **Linux:** Wayland with PipeWire. Tested on KDE Plasma.
-- **Android:** in progress. Records in-person meetings with the phone's microphone.
+- **Android:** in progress, and not in the releases yet. Records in-person meetings with the phone's microphone.
 
 ## Quick start
 
-There are no downloadable releases yet, so you build Monday from source.
+Download Monday from the [Releases page](https://github.com/EdenEast/monday/releases/latest):
+
+- **Windows:** `Monday_<version>_x64-setup.exe`. The installer is not signed yet, so SmartScreen may warn you. Choose **More info**, then **Run anyway**.
+- **Linux:** `Monday_<version>_amd64.AppImage`. It needs glibc 2.39 or newer, such as Ubuntu 24.04. Make it executable with `chmod +x`, then run it.
+
+On first run, the setup guide offers to download the speech models. The default setup is about 850 MB.
+
+See [Install Monday](docs/user/install.md) for more detail.
+
+### Build from source
 
 On Windows, install [Rust](https://rustup.rs), the Visual Studio C++ build tools, [CMake](https://cmake.org/download/), [Node.js](https://nodejs.org) 22.12+ and [just](https://just.systems). Then, from the repository root:
 
@@ -77,9 +86,7 @@ just run
 
 On Linux with Nix flakes, `nix run github:EdenEast/monday` builds and starts it.
 
-On first run, the setup guide offers to download the speech models. The default setup is about 850 MB.
-
-See [Install Monday](docs/user/install.md) for Linux setup and more detail.
+See [Install Monday](docs/user/install.md) for Linux setup.
 
 ## Learn more
 
@@ -87,6 +94,10 @@ See [Install Monday](docs/user/install.md) for Linux setup and more detail.
 - [Privacy and your data](docs/user/privacy-and-data.md): what leaves your computer, and where your data lives.
 - [Development](docs/dev/development.md): build, test and contribute.
 - [Architecture](docs/dev/ARCHITECTURE.md): how Monday works, and why.
+
+## Bugs and security
+
+Report bugs on [GitHub Issues](https://github.com/EdenEast/monday/issues). To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 

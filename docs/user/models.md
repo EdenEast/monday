@@ -52,5 +52,5 @@ The models are downloaded separately and keep their own licences:
 - S1-mini by Superwhisper, from Qwen3-0.6B: Apache-2.0, and it must be called "S1-mini" by "Superwhisper".
 - Cleanup 1 by Spokenly, from Qwen3-0.6B by Alibaba Cloud: Apache-2.0.
 - Qwen3.5 2B and 4B by Alibaba Cloud: Apache-2.0.
-- Streaming Sortformer v3 by NVIDIA: OpenMDW-1.1.
+- Nemotron 3 Diarization (Streaming Sortformer) by NVIDIA: [OpenMDW-1.1](https://openmdw.ai/license/1-1/).
 - Silero VAD: MIT.
