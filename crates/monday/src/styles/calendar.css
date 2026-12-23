@@ -61,6 +61,7 @@
   padding: 14px 20px 12px;
   border-bottom: 1px solid var(--ln);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
 }
 .cal-hd-top {
@@ -81,9 +82,7 @@
   font: 600 22px/1.2 var(--sans);
   margin: 0 0 0 8px;
   color: var(--t);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 .cal-title:focus, .cal-side h2:focus { outline: none; }
 .cal-title:focus-visible, .cal-side h2:focus-visible {

@@ -132,7 +132,7 @@ try {
   assert.match(await row("Everyday").innerText(), /Tidied · semi-formal · lists\s+Parakeet Ultra \+ S1-mini\s+Everywhere else/);
   assert.match(await row("Chat").innerText(), /Tidied · casual\s+Parakeet Ultra \+ S1-mini\s+Slack$/);
   assert.equal((await calls(page, "harnesses")).length, 0);
-  await main.getByText("The text stays here too.").waitFor();
+  assert.equal(await main.getByText("send the text away").count(), 0);
   await shot(page, "list");
 
   /* ---------- a new mode, and an app that moves to it ---------- */

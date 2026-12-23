@@ -374,20 +374,14 @@ try {
   }));
   await page.locator(".recstrip .status-badge").getByText(/Recording · 0:12:04/).waitFor();
 
-  // Changing the setting mid-recording updates the Dictation tab without stopping the meeting.
+  // Changing the setting mid-recording does not stop the meeting.
   await page.getByRole("tab", { name: "Dictation" }).click();
-  const guidance = page.getByRole("main").getByText("You can dictate while recording.", { exact: false });
-  await guidance.waitFor();
-  assert.match(await guidance.innerText(), /leaves dictated speech out of its meeting mic track/);
-  assert.match(await guidance.innerText(), /does not mute you in your call app/);
   await page.getByRole("button", { name: "Dictation settings" }).click();
   const recordDictation = page.getByRole("switch", { name: "Record dictation in meetings" });
   assert.equal(await recordDictation.getAttribute("aria-checked"), "false");
   await recordDictation.click();
   await page.getByRole("switch", { name: "Record dictation in meetings", checked: true }).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await guidance.and(page.getByText(/keeps dictated speech.*labels it as dictation/)).waitFor();
-  assert.match(await guidance.innerText(), /does not mute you in your call app/);
   await page.getByRole("group", { name: "Recording controls" }).getByRole("button", { name: "Pause" }).waitFor();
 
   await page.evaluate(() => window.ledgerTest.patch({

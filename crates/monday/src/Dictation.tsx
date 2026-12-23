@@ -116,7 +116,6 @@ export function DictationArea({ overview, run, bar }: {
           )}
         </div>
         <div className="side-foot">
-          <span>Text only. Cleared when Monday quits.</span>
           <button type="button" className="btn ghost" disabled={dictations.length === 0}
             onClick={() => run(api.clearDictations())}>
             Clear
@@ -158,23 +157,14 @@ export function DictationArea({ overview, run, bar }: {
           <small>This box is not saved. What you dictate also appears in Recent dictations.</small>
         </div>
 
-        <section className="policy">
-          <h2>Dictating during a meeting</h2>
-          <p role={overview.recording !== null && !overview.recording.paused ? "status" : undefined}>
-            You can dictate while recording. {settings.dictation.recordInMeeting
-              ? "Monday keeps dictated speech in its meeting mic track and labels it as dictation in the transcript."
-              : "Monday leaves dictated speech out of its meeting mic track. Turn on “Record dictation in meetings” in Dictation settings to include it with a label in the transcript."}{" "}
-            This does not mute you in your call app.
+        {away.length > 0 && (
+          <p className="privacy">
+            <Lock size={13} aria-hidden="true" />
+            <span>
+              These modes send the text away to be written: {away.map(({ mode, to }) => `${mode.name} (${sentTo(to).replace("Sent to ", "to ")})`).join(", ")}.
+            </span>
           </p>
-        </section>
-        <p className="privacy">
-          <Lock size={13} aria-hidden="true" />
-          <span>
-            Monday turns your speech into text on this device.{" "}
-            {away.length === 0 ? "The text stays here too."
-              : `Then these modes send the text away to be written: ${away.map(({ mode, to }) => `${mode.name} (${sentTo(to).replace("Sent to ", "to ")})`).join(", ")}.`}
-          </span>
-        </p>
+        )}
         </>} />
         </div>
         </div>
