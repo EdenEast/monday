@@ -27,7 +27,7 @@
         buildInputs = deps.core ++ deps.app ++ runtimeLibs;
 
         LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibs;
-        inherit (deps.env) MONDAY_KDOTOOL;
+        inherit (deps.env) MONDAY_KDOTOOL CMAKE_GENERATOR;
 
         # GTK's file picker aborts when it cannot find its settings schema.
         shellHook = ''
@@ -81,7 +81,7 @@
           JAVA_HOME = pkgs.jdk17.home;
           # `inputsFrom` passes packages on, not variables: the Tauri CLI
           # still needs liblzma.
-          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL;
+          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL CMAKE_GENERATOR;
         };
     };
   };

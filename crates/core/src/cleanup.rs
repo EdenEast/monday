@@ -16,11 +16,15 @@
 //! - A general chat model gets the same style as instructions in plain words.
 //!   Only these can follow the user's own.
 //!
-//! [`llama`] runs it through llama.cpp, behind the `cleanup` feature, which
-//! compiles llama.cpp from C++ source. Without the feature, loading a
-//! [`Cleaner`] fails and dictation pastes its text as it was heard.
+//! [`llama`] runs it through llama.cpp, behind the `cleanup` feature on
+//! desktop targets, which compiles llama.cpp from C++ source. Without the
+//! feature (or on mobile targets), loading a [`Cleaner`] fails and dictation
+//! pastes its text as it was heard.
 
-#[cfg(feature = "cleanup")]
+#[cfg(all(
+    feature = "cleanup",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 pub mod llama;
 pub mod provider;
 

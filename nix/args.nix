@@ -30,8 +30,9 @@
       deps = with pkgs; {
         tools = [
           pkg-config
-          # libopus, llama.cpp and transcribe.cpp build with CMake.
+          # libopus, llama.cpp and transcribe.cpp build with CMake + Ninja.
           cmake
+          ninja
           # PipeWire's bindings.
           rustPlatform.bindgenHook
         ];
@@ -44,6 +45,9 @@
           # Read at compile time by `paste.rs`, so KDE app detection works
           # wherever the program is started from.
           MONDAY_KDOTOOL = lib.getExe kdotool;
+          # Faster parallel C/C++ builds than Makefiles for libopus,
+          # transcribe.cpp and llama.cpp.
+          CMAKE_GENERATOR = "Ninja";
         };
       };
     };

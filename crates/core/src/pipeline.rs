@@ -93,14 +93,20 @@ impl Models for LocalModels {
         Ok(Box::new(Sortformer::load(&self.dir)?))
     }
 
-    #[cfg(feature = "cleanup")]
+    #[cfg(all(
+        feature = "cleanup",
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     fn cleaner(&self, model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
         Ok(Box::new(crate::cleanup::llama::Llama::load(
             &self.dir, model,
         )?))
     }
 
-    #[cfg(not(feature = "cleanup"))]
+    #[cfg(not(all(
+        feature = "cleanup",
+        not(any(target_os = "android", target_os = "ios"))
+    )))]
     fn cleaner(&self, _model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
         Err("this build of Monday cannot clean up dictations".into())
     }

@@ -26,14 +26,18 @@ sha2 = "=0.11.3"
 # no Opus decoder, so Ogg Opus goes through `audio::opus_file` (libopus).
 symphonia = { version = "=0.6.1", default-features = false, features = ["adpcm", "aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 ureq = "=3.5.2"
+
+[features]
+# Dictation cleanup with a local language model, through llama.cpp (desktop
+# only; Android and iOS have no dictation and skip llama.cpp).
+cleanup = ["dep:llama-cpp-2", "dep:tracing-core"]
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Dictation cleanup with a local language model, through llama.cpp. Opt in
 # with the `cleanup` feature; it compiles llama.cpp from C++ source with CMake.
 llama-cpp-2 = { version = "=0.1.161", optional = true }
 # Bridges llama.cpp's tracing events into Monday's `log` backend at debug level.
 tracing-core = { version = "=0.1.37", optional = true }
-
-[features]
-cleanup = ["dep:llama-cpp-2", "dep:tracing-core"]
 
 # Speech, diarization and VAD models in GGUF files, through transcribe.cpp (D8).
 # On desktop, `dynamic-backends` is required because llama.cpp (dictation
