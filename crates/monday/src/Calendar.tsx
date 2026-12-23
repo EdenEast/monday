@@ -101,7 +101,7 @@ export function CalendarSidebar({ overview, calendar, connect }: {
       </div>
       {!overview.settings.mobile && (
         <div className="side-foot">
-          <span>{configured ? source : "Monday reads a calendar file on this device."}</span>
+          {configured && <span>{source}</span>}
           <button type="button" className="btn ghost" onClick={connect}>{configured ? "Change" : "Connect"}</button>
         </div>
       )}

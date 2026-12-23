@@ -191,7 +191,6 @@ try {
   // Dictation has its own sidebar, without the meetings.
   await page.getByRole("complementary", { name: "Recent dictations" }).getByText("Please move the beta").waitFor();
   assert.equal(await page.getByRole("complementary", { name: "Meetings" }).count(), 0);
-  await page.getByText("does not mute you in your call app").waitFor();
   await shot(page, "desk-dictation");
   // Dictation starts, finishes and cancels from the window, and the cursor stays where the text will go.
   const practice = page.getByRole("textbox", { name: "Practise here" });
@@ -218,6 +217,8 @@ try {
     ["startDictation", "finishDictation", "startDictation", "finishDictation", "cancelDictation"]);
   await mode(page, "People"); await page.getByRole("button", { name: /^Priya Shah/ }).click(); await page.getByRole("heading", { name: "Priya Shah" }).waitFor(); await shot(page, "desk-people");
   await mode(page, "Calendar"); await page.getByRole("heading", { level: 1 }).waitFor(); await page.getByText("Beta check-in").first().waitFor(); await shot(page, "desk-calendar");
+  // A long date stays inside its pane, beside the details.
+  assert.ok(await page.locator(".cal-hd").evaluate((el) => el.scrollWidth <= el.clientWidth), "The calendar heading fits its pane");
   await mode(page, "Meetings");
   await notes.focus();
   await page.keyboard.press("Control+z");

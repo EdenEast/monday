@@ -161,7 +161,7 @@
   color: var(--t2);
 }
 .side-foot span { min-width: 0; overflow-wrap: anywhere; }
-.side-foot .btn { height: 30px; padding: 0 8px; font-size: 13px; }
+.side-foot .btn { margin-left: auto; height: 30px; padding: 0 8px; font-size: 13px; }
 
 .drawer-foot { flex: none; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 4px 8px 4px 16px; border-top: 1px solid var(--ln); font-size: 14px; }
 .drawer-foot .mark { width: 22px; height: 22px; }
