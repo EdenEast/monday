@@ -63,13 +63,15 @@
 .theme-card:has([aria-current]) { border-color: var(--ac); box-shadow: 0 0 0 1px var(--ac); }
 .theme-open { width: 100%; padding: 0; border: 0; background: none; text-align: left; display: flex; flex-direction: column; }
 .theme-open .theme-mini { width: 100%; }
-.theme-card-text { display: block; padding: 9px 12px 11px; overflow-wrap: anywhere; }
-.theme-card strong { display: block; padding-right: 40px; font-weight: 600; }
-/* On the preview's end of the text, beside the name. */
-.theme-card > em, .theme-card > .icon-btn { position: absolute; top: 118px; right: 6px; }
-.theme-card > em { padding: 5px 6px 0 0; font-style: normal; font-size: 12px; color: var(--ac); }
+.theme-card-text { display: block; padding: 9px 46px 11px 12px; overflow-wrap: anywhere; }
+.theme-card strong { display: block; font-weight: 600; }
+/* In a column of its own at the end of the text, so the modes row stays clear. */
+.theme-card > em, .theme-card > .icon-btn { position: absolute; bottom: 11px; right: 6px; }
+.theme-card > em { bottom: 20px; padding-right: 6px; font-style: normal; font-size: 12px; color: var(--ac); }
 .theme-card > .icon-btn:has(.lucide-check) { color: var(--ac); }
+.theme-card:has(> em) .theme-card-text { padding-right: 64px; }
 .theme-card small { display: block; font-size: 12.5px; color: var(--t2); }
+.theme-modes { display: flex; gap: 10px; }
 .theme-about { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-bottom: 18px; }
 .theme-about > div { flex: 1 1 200px; min-width: 0; }
 .theme-about h2 { font-size: 24px; overflow-wrap: anywhere; }
@@ -114,7 +116,8 @@
   .theme-browser-head .search + .sp { display: none; }
   .theme-browser-head .btn, .theme-about .btn { height: 44px; }
   .theme-browser-head .icon-btn { width: 44px; height: 44px; }
-  .theme-card > .icon-btn { width: 44px; height: 44px; top: 114px; right: 2px; }
+  .theme-card > .icon-btn { width: 44px; height: 44px; bottom: 6px; right: 2px; }
+  .theme-card-text { padding-right: 50px; }
   .theme-browser-body { padding: 14px; }
   .theme-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
   .dialog .field-ctl input.accent-input { width: 52px; height: 44px; }

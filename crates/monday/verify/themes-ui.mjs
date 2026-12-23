@@ -46,7 +46,9 @@ try {
 
   const page = await open({ width: 1280, height: 860 });
   await openAppearance(page);
-  const theme = page.getByRole("combobox", { name: "Theme", exact: true });
+  const lightTheme = page.getByRole("combobox", { name: "Light theme", exact: true });
+  const theme = page.getByRole("combobox", { name: "Dark theme", exact: true });
+  const picker = { Light: lightTheme, Dark: theme };
   const note = page.locator(".theme-note");
   const scheme = (name) => page.getByRole("group", { name: "Light or dark" }).getByRole("button", { name }).click();
 
@@ -63,20 +65,22 @@ try {
     "Harbor", "Horizon", "Mocha Dark", "Mulberry", "Neutral", "Nightfox", "Nord", "Nordic",
     "Panda Syntax", "Parchment", "Rosé Pine", "Sonokai Espresso", "Tokyo Night",
   ]);
+  // Each card says which modes the theme has, together on the left.
+  const modes = (name) => browse.locator(`.theme-card:has([data-theme-name="${name}"]) .theme-modes small`).allInnerTexts();
+  assert.deepEqual(await modes("Nord"), ["Dark", "Light"]);
+  assert.deepEqual(await modes("Dracula"), ["Dark"]);
   for (const name of names.slice(1)) await browse.getByRole("button", { name: `Add ${name} to list`, exact: true }).click();
   await page.keyboard.press("Escape");
   assert.deepEqual(await listed(), names);
+  // The light list leaves out themes with no light version.
   const darkOnly = ["Coffee", "Dracula", "Horizon", "Mocha Dark", "Nordic", "Tokyo Night"];
+  assert.deepEqual(await lightTheme.getByRole("option").allInnerTexts(), names.filter((name) => !darkOnly.includes(name)));
   const looks = new Map(names.map((name) => [name, ""]));
   for (const mode of ["Light", "Dark"]) {
     await scheme(mode);
     for (const name of names) {
-      await theme.selectOption(name);
-      if (darkOnly.includes(name) && mode === "Light") {
-        await note.getByText(`${name} has no light version. Monday shows Default while you use light.`).waitFor();
-        assert.equal(await paper(page), "rgb(255, 255, 255)");
-        continue;
-      }
+      if (darkOnly.includes(name) && mode === "Light") continue;
+      await picker[mode].selectOption(name);
       assert.equal(await note.count(), 0, `${name} ${mode} has no note`);
       const { look, weak } = await page.evaluate(() => {
         const context = new OffscreenCanvas(1, 1).getContext("2d");
@@ -186,6 +190,12 @@ try {
   await edit(() => { window.files.themes[0].css = ".theme-dark { --background-primary: rgb(1, 2, 3); --text-muted: #222; }"; });
   await note.getByText("In this look, quiet text may be too faint to read easily.").waitFor();
   assert.equal(await paper(page), "rgb(1, 2, 3)");
+  // The copy was both the light and the dark theme. Its light version is gone now.
+  assert.equal(await lightTheme.inputValue(), "My Paper");
+  await scheme("Light");
+  await note.getByText("My Paper has no light version. Monday shows Default while you use light.").waitFor();
+  assert.equal(await paper(page), "rgb(255, 255, 255)");
+  await scheme("Dark");
   await edit(() => { window.files.themes[0].css = " "; });
   await note.getByText("My Paper has an empty theme.css. Monday shows Default until it is fixed.").waitFor();
   assert.equal(await paper(page), "rgb(30, 30, 30)");
@@ -201,9 +211,11 @@ try {
   };
   const own = await open({ width: 1280, height: 860 }, files);
   await openAppearance(own);
-  const ownTheme = own.getByRole("combobox", { name: "Theme", exact: true });
-  assert.equal((await ownTheme.getByRole("option").allInnerTexts()).filter((name) => name === "Nord").length, 1);
-  await ownTheme.selectOption("Nord");
+  for (const name of ["Light theme", "Dark theme"]) {
+    const ownTheme = own.getByRole("combobox", { name, exact: true });
+    assert.equal((await ownTheme.getByRole("option").allInnerTexts()).filter((option) => option === "Nord").length, 1);
+    await ownTheme.selectOption("Nord");
+  }
   assert.equal(await paper(own), "rgb(16, 32, 48)");
   await own.getByText("Red page", { exact: true }).waitFor();
   await own.getByRole("switch", { name: "red" }).click();
@@ -263,17 +275,26 @@ try {
     ],
   });
   await openAppearance(ways);
-  const way = ways.getByRole("combobox", { name: "Theme", exact: true });
+  const way = { Light: "Light theme", Dark: "Dark theme" };
+  const wayPicker = (mode) => ways.getByRole("combobox", { name: way[mode], exact: true });
   const pick = (mode) => ways.getByRole("group", { name: "Light or dark" }).getByRole("button", { name: mode }).click();
   for (const [mode, name, colour] of [
     ["Light", "Grouped", "rgb(250, 250, 240)"], ["Dark", "Grouped", "rgb(9, 9, 9)"],
     ["Light", "On body", "rgb(20, 30, 40)"], ["Dark", "On body", "rgb(20, 30, 40)"],
-    ["Light", "Only dark", "rgb(255, 255, 255)"], ["Dark", "Only dark", "rgb(8, 8, 8)"],
+    ["Dark", "Only dark", "rgb(8, 8, 8)"],
   ]) {
     await pick(mode);
-    await way.selectOption(name);
+    await wayPicker(mode).selectOption(name);
     assert.equal(await paper(ways), colour, `${name} in ${mode}`);
   }
+  assert.equal((await wayPicker("Light").getByRole("option").allInnerTexts()).includes("Only dark"), false, "The light list has no dark-only theme");
+
+  // The light and dark themes are separate choices.
+  await wayPicker("Light").selectOption("Grouped");
+  await pick("Light");
+  assert.equal(await paper(ways), "rgb(250, 250, 240)");
+  await pick("Dark");
+  assert.equal(await paper(ways), "rgb(8, 8, 8)");
   await ways.getByRole("button", { name: "Browse" }).click();
   const wayBrowse = ways.getByRole("dialog", { name: "Themes" });
   await wayBrowse.getByRole("button", { name: /^Nord / }).click();
@@ -287,12 +308,20 @@ try {
 
   // `monday reset-appearance` can also start the app. It resets once, and keeps the rest of the appearance.
   const saved = () => ways.evaluate(() => JSON.parse(localStorage.getItem("monday.appearance.v3")));
-  assert.equal((await saved()).theme, "Nord");
+  assert.deepEqual([(await saved()).lightTheme, (await saved()).darkTheme], ["Nord", "Nord"], "Nord has both versions");
   await ways.goto(`${server.resolvedUrls.local[0]}?reset-appearance`);
   await ways.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
   assert.equal(await paper(ways), "rgb(30, 30, 30)");
-  const { mode, theme: after, added } = await saved();
-  assert.deepEqual([mode, after, added, new URL(ways.url()).search], ["dark", "Default", ["Nord"], ""]);
+  const { mode, lightTheme: afterLight, darkTheme: afterDark, added } = await saved();
+  assert.deepEqual([mode, afterLight, afterDark, added, new URL(ways.url()).search], ["dark", "Default", "Default", ["Nord"], ""]);
+
+  // An older save has one theme for both schemes. It becomes both.
+  await ways.evaluate(() => localStorage.setItem("monday.appearance.v3", JSON.stringify({ mode: "dark", theme: "Grouped" })));
+  await ways.reload();
+  await ways.getByRole("heading", { name: "Roadmap sync", exact: true }).waitFor();
+  await ways.waitForFunction(() => getComputedStyle(document.body).backgroundColor === "rgb(9, 9, 9)");
+  const migrated = await saved();
+  assert.deepEqual([migrated.lightTheme, migrated.darkTheme, "theme" in migrated], ["Grouped", "Grouped", false]);
   await ways.close();
 
   // A phone has themes to pick, and neither files nor folders.

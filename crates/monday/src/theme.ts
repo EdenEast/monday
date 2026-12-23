@@ -1,6 +1,6 @@
 /**
  * Appearance preferences, and putting them on the page: light or dark, a
- * theme, an accent colour and CSS snippets on top of it, and speaker-name
+ * theme for each, an accent colour and CSS snippets on top of it, and speaker-name
  * colours. `themes.ts` has the themes to choose from.
  */
 import type { UserCss } from "./bindings";
@@ -10,8 +10,10 @@ export type AppearanceMode = "system" | "light" | "dark";
 
 export type AppearancePrefs = {
   mode: AppearanceMode;
-  /** A theme's name. It is kept while the theme's files are missing. */
-  theme: string;
+  /** The light theme's name. It is kept while the theme's files are missing. */
+  lightTheme: string;
+  /** The dark theme's name. It is kept while the theme's files are missing. */
+  darkTheme: string;
   /** The names of Monday's themes that the person added to their list. */
   added: readonly string[];
   /** The person's own accent colour, as `#rrggbb`. `null` is the theme's. */
@@ -23,7 +25,15 @@ export type AppearancePrefs = {
 };
 
 /** Monday's own look, with nothing of the person's on top. */
-export const ownLook = { theme: DEFAULT_THEME, accent: null, snippets: [] } satisfies Partial<AppearancePrefs>;
+export const ownLook = {
+  lightTheme: DEFAULT_THEME,
+  darkTheme: DEFAULT_THEME,
+  accent: null,
+  snippets: [],
+} satisfies Partial<AppearancePrefs>;
+
+/** The preference that holds each scheme's theme. */
+export const themeKey = { light: "lightTheme", dark: "darkTheme" } as const satisfies Record<ThemeScheme, keyof AppearancePrefs>;
 
 const defaults: AppearancePrefs = { mode: "system", ...ownLook, added: [], colourSpeakerNames: true };
 
@@ -50,7 +60,13 @@ export function parseAppearancePrefs(saved: Record<string, unknown>): Partial<Ap
   const patch: Partial<AppearancePrefs> = {};
   const mode = parseMode(saved.mode);
   if (mode !== null) patch.mode = mode;
-  if (typeof saved.theme === "string" && saved.theme.trim() !== "") patch.theme = saved.theme;
+  const name = (value: unknown) => typeof value === "string" && value.trim() !== "" ? value : undefined;
+  // Older files have one `theme` for both schemes.
+  const both = name(saved.theme);
+  const lightTheme = name(saved.lightTheme) ?? both;
+  const darkTheme = name(saved.darkTheme) ?? both;
+  if (lightTheme !== undefined) patch.lightTheme = lightTheme;
+  if (darkTheme !== undefined) patch.darkTheme = darkTheme;
   if (Array.isArray(saved.added)) {
     patch.added = saved.added.filter((name): name is string => typeof name === "string");
   }
@@ -102,11 +118,11 @@ export const alwaysListed = (theme: Theme) => theme.yours || theme.name === DEFA
 /** Whether Settings offers the theme. The others are only in the theme browser. */
 export const isListed = (theme: Theme, added: readonly string[]) => alwaysListed(theme) || added.includes(theme.name);
 
-/** The chosen theme's CSS, or why Monday shows Default instead. */
+/** The CSS of the theme chosen for a scheme, or why Monday shows Default instead. */
 export type ChosenTheme = { css: string } | { problem: "missing" | "empty" | "noScheme" };
 
 export function chosenTheme(prefs: AppearancePrefs, scheme: ThemeScheme, user: UserCss | null): ChosenTheme {
-  const theme = allThemes(user).find(({ name }) => name === prefs.theme);
+  const theme = allThemes(user).find(({ name }) => name === prefs[themeKey[scheme]]);
   if (!theme) return { problem: "missing" };
   if (theme.css.trim() === "") return { problem: "empty" };
   if (!themeVars(theme.css)[scheme]) return { problem: "noScheme" };

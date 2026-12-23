@@ -3,7 +3,7 @@ import { Check, ChevronLeft, Plus, Search, X } from "lucide-react";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "./api";
 import { useShell } from "./shell";
-import { alwaysListed, isListed, type AppearancePrefs } from "./theme";
+import { alwaysListed, isListed, themeKey, type AppearancePrefs } from "./theme";
 import { allThemes, previewVars, readUserCss, themeVars, useUserCss, type Theme, type ThemeScheme } from "./themes";
 
 const SCHEMES = [["light", "Light"], ["dark", "Dark"]] as const;
@@ -14,10 +14,21 @@ function onlyScheme(theme: Theme): ThemeScheme | null {
   return light && dark ? null : light ? "light" : "dark";
 }
 
-/** "Dracula palette · dark only" */
+/** A theme page's line under its name: "Dracula palette · dark only" */
 function aboutLine(theme: Theme): string {
   const only = onlyScheme(theme);
   return [theme.by ?? "In your themes folder", only && `${only} only`].filter(Boolean).join(" · ");
+}
+
+/** The modes a theme has a version for, together on the left, apart from the list button. */
+function Modes({ theme }: { theme: Theme }) {
+  const { light, dark } = themeVars(theme.css);
+  return (
+    <span className="theme-modes">
+      {dark && <small>Dark</small>}
+      {light && <small>Light</small>}
+    </span>
+  );
 }
 
 /** Monday's window in a theme's colours. */
@@ -42,7 +53,10 @@ export function ThemeBrowser({ open, setOpen, appearance, updateAppearance, desk
   run: (request: Promise<unknown>) => void;
 }) {
   const { dark } = useShell();
-  const { theme: using, added } = appearance;
+  const { added } = appearance;
+  const inUse = (theme: Theme) => SCHEMES.some(([scheme]) => appearance[themeKey[scheme]] === theme.name);
+  /** In use for every scheme it has, so there is nothing more to use it for. */
+  const fullyInUse = (theme: Theme) => SCHEMES.every(([scheme]) => !themeVars(theme.css)[scheme] || appearance[themeKey[scheme]] === theme.name);
   const themes = allThemes(useUserCss());
   const [query, setQuery] = useState("");
   const [shownName, setShownName] = useState<string | null>(null);
@@ -56,9 +70,14 @@ export function ThemeBrowser({ open, setOpen, appearance, updateAppearance, desk
     updateAppearance({ added: listed ? [...others, name] : others });
   }
 
+  /** The theme becomes the light theme, the dark theme, or both, for each version it has. */
+  function useFor(name: string, css: string): Partial<AppearancePrefs> {
+    return Object.fromEntries(SCHEMES.filter(([scheme]) => themeVars(css)[scheme]).map(([scheme]) => [themeKey[scheme], name]));
+  }
+
   /** A built-in theme joins the list, so that it is still there after a change to another. */
   function use(theme: Theme) {
-    updateAppearance({ theme: theme.name, ...(!isListed(theme, added) && { added: [...added, theme.name] }) });
+    updateAppearance({ ...useFor(theme.name, theme.css), ...(!isListed(theme, added) && { added: [...added, theme.name] }) });
   }
 
   function back(from: Theme) {
@@ -70,7 +89,7 @@ export function ThemeBrowser({ open, setOpen, appearance, updateAppearance, desk
   async function copy(theme: Theme) {
     const name = await api.copyTheme(theme.name, theme.css);
     await readUserCss();
-    updateAppearance({ theme: name });
+    updateAppearance(useFor(name, theme.css));
     setShownName(name);
     await api.openCssFolder("themes");
   }
@@ -111,12 +130,12 @@ export function ThemeBrowser({ open, setOpen, appearance, updateAppearance, desk
                 {desktop && !shown.yours && (
                   <button type="button" className="btn" onClick={() => run(copy(shown))}>Make a copy to edit</button>
                 )}
-                {shown.name !== using && !alwaysListed(shown) && (
+                {!inUse(shown) && !alwaysListed(shown) && (
                   <button type="button" className="btn" onClick={() => setListed(shown, !isListed(shown, added))}>
                     {isListed(shown, added) ? "Remove from list" : "Add to list"}
                   </button>
                 )}
-                {shown.name === using
+                {fullyInUse(shown)
                   ? <button type="button" className="btn" disabled>In use</button>
                   : <button type="button" className="btn primary" onClick={() => use(shown)}>Use this theme</button>}
               </div>
@@ -138,14 +157,14 @@ export function ThemeBrowser({ open, setOpen, appearance, updateAppearance, desk
                   return (
                     <div key={theme.name} className="theme-card">
                       <button type="button" className="theme-open" data-theme-name={theme.name}
-                        aria-current={theme.name === using || undefined} onClick={() => setShownName(theme.name)}>
+                        aria-current={inUse(theme) || undefined} onClick={() => setShownName(theme.name)}>
                         <Preview theme={theme} scheme={onlyScheme(theme) ?? (dark ? "dark" : "light")} />
                         <span className="theme-card-text">
                           <strong>{theme.name}</strong>
-                          <small>{aboutLine(theme)}</small>
+                          <Modes theme={theme} />
                         </span>
                       </button>
-                      {theme.name === using ? <em>In use</em> : (
+                      {inUse(theme) ? <em>In use</em> : (
                         <button type="button" className="icon-btn" aria-label={label} title={label}
                           disabled={alwaysListed(theme)} onClick={() => setListed(theme, !listed)}>
                           {listed ? <Check size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}

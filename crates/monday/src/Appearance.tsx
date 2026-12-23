@@ -3,9 +3,9 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { UserCss } from "./bindings";
 import { useShell } from "./shell";
-import { chosenTheme, faintText, isListed, shownColour, type AppearanceMode, type AppearancePrefs } from "./theme";
+import { chosenTheme, faintText, isListed, shownColour, themeKey, type AppearanceMode, type AppearancePrefs } from "./theme";
 import { ThemeBrowser } from "./ThemeBrowser";
-import { allThemes, readUserCss, useUserCss, type ThemeScheme } from "./themes";
+import { allThemes, readUserCss, themeVars, useUserCss, type Theme, type ThemeScheme } from "./themes";
 
 const MODES: readonly { value: AppearanceMode; label: string; icon: ReactNode }[] = [
   { value: "system", label: "Match system", icon: <Monitor size={16} aria-hidden="true" /> },
@@ -21,11 +21,39 @@ function themeNote(appearance: AppearancePrefs, scheme: ThemeScheme, user: UserC
   if (!("problem" in theme)) {
     return faint.length > 0 ? `In this look, ${new Intl.ListFormat("en-GB").format(faint)} may be too faint to read easily.` : null;
   }
+  const name = appearance[themeKey[scheme]];
   switch (theme.problem) {
-    case "missing": return `${appearance.theme} is not in your themes folder. Monday shows Default until it is back.`;
-    case "empty": return `${appearance.theme} has an empty theme.css. Monday shows Default until it is fixed.`;
-    case "noScheme": return `${appearance.theme} has no ${scheme} version. Monday shows Default while you use ${scheme}.`;
+    case "missing": return `${name} is not in your themes folder. Monday shows Default until it is back.`;
+    case "empty": return `${name} has an empty theme.css. Monday shows Default until it is fixed.`;
+    case "noScheme": return `${name} has no ${scheme} version. Monday shows Default while you use ${scheme}.`;
   }
+}
+
+/** The theme for one scheme. It offers the listed themes that have a version for that scheme. */
+function ThemePicker({ scheme, label, themes, appearance, updateAppearance }: {
+  scheme: ThemeScheme;
+  label: string;
+  themes: readonly Theme[];
+  appearance: AppearancePrefs;
+  updateAppearance: (patch: Partial<AppearancePrefs>) => void;
+}) {
+  const id = useId();
+  const key = themeKey[scheme];
+  const chosen = appearance[key];
+  const offered = themes.filter(({ css }) => themeVars(css)[scheme]);
+  return (
+    <div className="field">
+      <div>
+        <label className="field-label" htmlFor={id}><strong>{label}</strong></label>
+      </div>
+      <div className="field-ctl">
+        <select id={id} value={chosen} onChange={(event) => updateAppearance({ [key]: event.target.value })}>
+          {!offered.some(({ name }) => name === chosen) && <option>{chosen}</option>}
+          {offered.map(({ name }) => <option key={name}>{name}</option>)}
+        </select>
+      </div>
+    </div>
+  );
 }
 
 /** The first comment in a snippet says what it does. */
@@ -74,7 +102,7 @@ function Snippets({ user, on, setOn, run }: {
   );
 }
 
-/** Settings › Appearance: light or dark, the theme, and the person's own changes to it. */
+/** Settings › Appearance: light or dark, a theme for each, and the person's own changes to it. */
 export function AppearancePage({
   appearance,
   updateAppearance,
@@ -100,7 +128,6 @@ export function AppearancePage({
   const [look, setLook] = useState<{ accent: string; faint: readonly string[] }>({ accent: "#000000", faint: [] });
   useEffect(() => setLook({ accent: shownColour("--interactive-accent"), faint: faintText() }), [appearance, scheme, user]);
   const note = user && themeNote(appearance, scheme, user, look.faint);
-  const themeId = useId();
   const accentId = useId();
   const speakerColoursId = useId();
   const speakerColoursDescId = useId();
@@ -133,16 +160,15 @@ export function AppearancePage({
         </div>
       </div>
 
+      <ThemePicker scheme="light" label="Light theme" themes={themes} appearance={appearance} updateAppearance={updateAppearance} />
+      <ThemePicker scheme="dark" label="Dark theme" themes={themes} appearance={appearance} updateAppearance={updateAppearance} />
+
       <div className="field">
         <div>
-          <label className="field-label" htmlFor={themeId}><strong>Theme</strong></label>
-          <small>Browse has more themes to add to this list.</small>
+          <strong>More themes</strong>
+          <small>Browse has more themes to add to these lists.</small>
         </div>
         <div className="field-ctl">
-          <select id={themeId} value={appearance.theme} onChange={(event) => updateAppearance({ theme: event.target.value })}>
-            {!themes.some(({ name }) => name === appearance.theme) && <option>{appearance.theme}</option>}
-            {themes.map(({ name }) => <option key={name}>{name}</option>)}
-          </select>
           <button type="button" className="btn" onClick={() => setBrowsing(true)}>Browse</button>
           {desktop && (
             <button type="button" className="icon-btn" aria-label="Open themes folder" title="Open themes folder"
