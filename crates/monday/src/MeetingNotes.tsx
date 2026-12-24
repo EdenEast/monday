@@ -2,7 +2,7 @@ import { Check, Copy, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { Detail, Hit, MeetingNotes as WrittenNotes, NotesChoice, Overview, Speaker, Term } from "./bindings";
-import { providerName, providerReady, providerRecipient } from "./notes";
+import { GEMINI_KEEPS_COPY, providerName, providerReady, providerRecipient } from "./notes";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
@@ -37,7 +37,7 @@ export function MeetingNotes({
   const listed = (id: string | null | undefined) => settings.templates.find((t) => t.id === id);
   const writtenWith = listed(notes?.template);
   const template = (listed(pickedTemplate) ?? writtenWith)?.id ?? settings.template;
-  const providerChoices: NotesChoice[] = mobile ? ["ollama"] : ["ollama", "claude", "codex"];
+  const providerChoices: NotesChoice[] = mobile ? ["ollama"] : ["ollama", "claude", "codex", "gemini"];
   const choice: NotesChoice = pickedProvider !== undefined && providerChoices.includes(pickedProvider)
     ? pickedProvider
     : settings.choice;
@@ -88,6 +88,7 @@ export function MeetingNotes({
                   </option>
                   {!mobile && <option value="claude">Claude</option>}
                   {!mobile && <option value="codex">Codex</option>}
+                  {!mobile && <option value="gemini">Gemini</option>}
                 </select>
                 <TemplateSelect className="notes-select" label="Notes template" settings={settings} value={template} choose={setPickedTemplate} />
                 <button type="button" className="btn ghost sm" disabled={!ready} onClick={() => notes?.edited ? setRewriting(true) : writeNotes()}>
@@ -100,7 +101,10 @@ export function MeetingNotes({
           )}
         </div>
         {canWriteNotes && ready && recipient !== null && (
-          <p>Sends this transcript to {recipient}. Audio and your own notes are never sent.</p>
+          <p>
+            Sends this transcript to {recipient}. Audio and your own notes are never sent.
+            {choice === "gemini" && ` ${GEMINI_KEEPS_COPY}`}
+          </p>
         )}
         {error !== undefined && <p className="notes-error" role="alert">Could not write notes. {error}</p>}
       </div>
@@ -109,6 +113,7 @@ export function MeetingNotes({
         disabled={writing || !ready} confirm={writeNotes}>
         Writing new notes replaces your edits. “My notes” stay as they are.
         {recipient !== null && ` This sends the transcript to ${recipient}. Audio is never sent.`}
+        {recipient !== null && choice === "gemini" && ` ${GEMINI_KEEPS_COPY}`}
       </Confirm>
     </section>
   );

@@ -2,9 +2,9 @@
 //! items, written from the labelled transcript by a language model.
 //!
 //! - [`Provider`] says which model writes them: Ollama on this device, or the
-//!   user's own `claude` or `codex` command, which signs in with their
-//!   subscription. Only a local Ollama keeps the transcript on the device.
-//!   Dictation modes also offer Gemini, through the `agy` command.
+//!   user's own `claude`, `codex` or `agy` (Gemini) command, which signs in
+//!   with their subscription. Only a local Ollama keeps the transcript on the
+//!   device.
 //! - [`harness`] says which of those commands are ready, and their models.
 //! - [`templates`] are the prompts to choose from, which the user may edit.
 //! - [`expand`] fills a prompt from a meeting, and [`parse_reply`]
@@ -746,5 +746,6 @@ mod tests {
         }
         assert!(!Provider::Claude { model: None }.stays_on_device());
         assert!(!Provider::Codex { model: None }.stays_on_device());
+        assert!(!Provider::Gemini { model: None }.stays_on_device());
     }
 }

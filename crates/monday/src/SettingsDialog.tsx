@@ -8,7 +8,7 @@ import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
 import type { Devices, LanguageModel, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, Update } from "./bindings";
 import { LanguagePicker } from "./LanguagePicker";
-import { canAutoWriteNotes } from "./notes";
+import { canAutoWriteNotes, GEMINI_KEEPS_COPY } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { DictationStrip } from "./Dictation";
@@ -1065,6 +1065,10 @@ function NotesPage({ settings, mobile, change, openProviders }: {
         <div>
           <strong>Default provider</strong>
           <small>Used when no provider is picked in the meeting summary.</small>
+          {settings.recipient !== null && (
+            <small>Writing notes sends the transcript to {settings.recipient}, only when you ask.</small>
+          )}
+          {settings.choice === "gemini" && <small>{GEMINI_KEEPS_COPY}</small>}
           {settings.choice === "ollama" && (
             <OllamaModelPicker settings={settings} change={change} openProviders={openProviders} />
           )}
@@ -1075,6 +1079,7 @@ function NotesPage({ settings, mobile, change, openProviders }: {
           <option value="ollama">Ollama</option>
           {!mobile && <option value="claude">Claude</option>}
           {!mobile && <option value="codex">Codex</option>}
+          {!mobile && <option value="gemini">Gemini</option>}
         </select>
       </div>
 

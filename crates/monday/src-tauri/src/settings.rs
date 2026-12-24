@@ -363,6 +363,9 @@ pub enum NotesChoice {
     Claude,
     /// The user's `codex` command. The transcript leaves the device.
     Codex,
+    /// The user's `agy` command. The transcript leaves the device, and `agy`
+    /// keeps a copy of it on the computer.
+    Gemini,
 }
 
 /// The keys that paste dictated text. A Mac has one set, ⌘V, so there all but
@@ -522,6 +525,8 @@ pub struct Settings {
     pub claude_model: Option<String>,
     /// The model `codex` uses; `None` is its default.
     pub codex_model: Option<String>,
+    /// The model `agy` uses; `None` is its default.
+    pub gemini_model: Option<String>,
     /// Legacy field kept for loading older settings files; migrated into `command_model`.
     #[serde(default, skip_serializing)]
     pub command_provider: NotesChoice,
@@ -610,6 +615,7 @@ impl Default for Settings {
             ollama_model: None,
             claude_model: None,
             codex_model: None,
+            gemini_model: None,
             command_provider: NotesChoice::Off,
             command_model: None,
             playback_speed: 100,
@@ -746,6 +752,9 @@ impl Settings {
             NotesChoice::Codex => Some(Provider::Codex {
                 model: self.codex_model.clone(),
             }),
+            NotesChoice::Gemini => Some(Provider::Gemini {
+                model: self.gemini_model.clone(),
+            }),
         }
     }
 
@@ -787,6 +796,7 @@ impl Settings {
             }),
             NotesChoice::Claude => ProviderKind::Claude.company().map(str::to_owned),
             NotesChoice::Codex => ProviderKind::Codex.company().map(str::to_owned),
+            NotesChoice::Gemini => ProviderKind::Gemini.company().map(str::to_owned),
         }
     }
 
@@ -884,6 +894,11 @@ impl Settings {
                 NotesChoice::Codex => Some(LanguageModel {
                     runs_on: Runner::Codex,
                     model: settings.codex_model.clone().unwrap_or_default(),
+                    thinking: None,
+                }),
+                NotesChoice::Gemini => Some(LanguageModel {
+                    runs_on: Runner::Gemini,
+                    model: settings.gemini_model.clone().unwrap_or_default(),
                     thinking: None,
                 }),
             };
@@ -1198,6 +1213,35 @@ mod tests {
     }
 
     #[test]
+    fn gemini_writes_notes_through_google_and_never_without_asking() {
+        let settings = Settings {
+            notes: NotesChoice::Gemini,
+            auto_notes: true,
+            gemini_model: Some("gemini-helium-low".to_owned()),
+            ..Settings::default()
+        };
+        let setup = settings.notes_setup();
+        let provider = setup.provider.expect("Gemini needs no setup");
+        assert_eq!(
+            provider,
+            Provider::Gemini {
+                model: Some("gemini-helium-low".to_owned())
+            }
+        );
+        assert_eq!(
+            settings.recipient(NotesChoice::Gemini).as_deref(),
+            Some("Google")
+        );
+        // The engine writes automatic notes only with a provider that keeps the
+        // transcript on the device.
+        assert!(setup.automatic && !provider.stays_on_device());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "sets every field, so each one is saved"
+    )]
     fn settings_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(&dir.path().join("new folder"));
@@ -1224,13 +1268,14 @@ mod tests {
                 create_on_record: true,
                 include_transcript: false,
             },
-            notes: NotesChoice::Codex,
+            notes: NotesChoice::Gemini,
             auto_notes: true,
             notes_template: "standup".to_owned(),
             ollama_url: Some("http://127.0.0.1:9999".to_owned()),
             ollama_model: Some("qwen3.5:2b".to_owned()),
             claude_model: Some("claude-sonnet-5-5".to_owned()),
             codex_model: None,
+            gemini_model: Some("gemini-helium-low".to_owned()),
             command_provider: NotesChoice::Off,
             command_model: Some(LanguageModel {
                 runs_on: Runner::Claude,

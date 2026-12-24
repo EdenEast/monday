@@ -19,6 +19,7 @@ export function notesConfigured(notes: NotesSettings) {
 export function providerRecipient(choice: NotesChoice, notes: NotesSettings): string | null {
   if (choice === "claude") return "Anthropic";
   if (choice === "codex") return "OpenAI";
+  if (choice === "gemini") return "Google";
   if (choice === "ollama") {
     if (notes.choice === "ollama") return notes.recipient;
     if (notes.ollamaUrl === null) return null;
@@ -33,8 +34,11 @@ export function providerRecipient(choice: NotesChoice, notes: NotesSettings): st
   return null;
 }
 
-const providerNames: Record<NotesChoice, string> = { off: "Off", ollama: "Ollama", claude: "Claude", codex: "Codex" };
+const providerNames: Record<NotesChoice, string> = { off: "Off", ollama: "Ollama", claude: "Claude", codex: "Codex", gemini: "Gemini" };
 
 export function providerName(choice: NotesChoice) {
   return providerNames[choice];
 }
+
+/** Antigravity, behind Gemini, keeps a copy of what it is sent, and Monday cannot delete all of it. */
+export const GEMINI_KEEPS_COPY = "Gemini’s app, Antigravity, also keeps a copy of it on this computer. Monday cannot delete all of it.";

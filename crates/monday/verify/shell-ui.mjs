@@ -138,6 +138,7 @@ export const api = {
   wordRules: async () => [],
   obsidianTemplates: async () => [],
   templateText: async () => ({ name: 'Default', prompt: 'Write notes.' }),
+  writeNotes: async (id, choice, template) => { calls.push(['writeNotes', id, choice, template]); },
   devices: async () => ({ inputs: ['Jabra Evolve2'], outputs: ['Realtek Audio'] }),
 };
 export function on(name, handler) {
@@ -446,12 +447,37 @@ try {
   assert.equal(await releaseToggle.getAttribute("aria-checked"), "false");
   await releaseToggle.click();
   assert.deepEqual((await calls(page, "changeSetting")).at(-1), ["changeSetting", { kind: "releaseWindowMemory", on: true }]);
+  // Gemini writes notes, and says that Antigravity keeps a copy of the transcript.
+  const notesBefore = await page.evaluate(() => window.shellTest.overview().settings.notes);
+  await page.evaluate(() => {
+    const { settings } = window.shellTest.overview();
+    window.shellTest.patch({ settings: { ...settings, notes: { ...settings.notes, choice: "gemini", recipient: "Google" } } });
+  });
+  await settings.getByRole("button", { name: "Meeting notes", exact: true }).click();
+  assert.equal(await settings.getByRole("combobox", { name: "Default provider" }).inputValue(), "gemini");
+  await settings.getByText("Writing notes sends the transcript to Google, only when you ask.").waitFor();
+  await settings.getByText(/Antigravity, also keeps a copy of it on this computer/).waitFor();
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
-
-  // A narrow window shows one area at a time.
   await mode(page, "Meetings");
   await page.getByRole("option", { name: /Roadmap sync/ }).click();
+  // The meeting can pick Gemini when another provider is the default.
+  await page.evaluate(() => {
+    const { settings } = window.shellTest.overview();
+    window.shellTest.patch({ settings: { ...settings, notes: { ...settings.notes, choice: "claude", recipient: "Anthropic" } } });
+  });
+  const written = page.getByRole("region", { name: "Meeting notes" });
+  await written.getByRole("button", { name: "Send to Claude" }).waitFor();
+  await written.getByRole("combobox", { name: "Notes provider" }).selectOption("gemini");
+  await written.getByRole("button", { name: "Send to Gemini" }).click();
+  assert.deepEqual((await calls(page, "writeNotes")).at(-1)?.slice(1, 3), [1, "gemini"]);
+  await written.getByText(/Sends this transcript to Google\..*Antigravity, also keeps a copy/).waitFor();
+  await page.evaluate((notes) => {
+    const { settings } = window.shellTest.overview();
+    window.shellTest.patch({ settings: { ...settings, notes } });
+  }, notesBefore);
+
+  // A narrow window shows one area at a time.
   await page.setViewportSize({ width: 820, height: 800 });
   await page.getByRole("group", { name: "Areas" }).getByRole("button", { name: "Transcript" }).click();
   await transcript.waitFor();
