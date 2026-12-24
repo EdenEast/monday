@@ -2,7 +2,8 @@ import { Check, Copy, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { Detail, Hit, MeetingNotes as WrittenNotes, NotesChoice, Overview, Speaker, Term } from "./bindings";
-import { GEMINI_KEEPS_COPY, providerName, providerReady, providerRecipient } from "./notes";
+import { notesProviders, providerKeepsCopy, providerName, providerReady, providerRecipient } from "./notes";
+import { keepsCopyNotice } from "./providers";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
@@ -37,13 +38,14 @@ export function MeetingNotes({
   const listed = (id: string | null | undefined) => settings.templates.find((t) => t.id === id);
   const writtenWith = listed(notes?.template);
   const template = (listed(pickedTemplate) ?? writtenWith)?.id ?? settings.template;
-  const providerChoices: NotesChoice[] = mobile ? ["ollama"] : ["ollama", "claude", "codex", "gemini"];
+  const providerChoices: NotesChoice[] = notesProviders(mobile);
   const choice: NotesChoice = pickedProvider !== undefined && providerChoices.includes(pickedProvider)
     ? pickedProvider
     : settings.choice;
   const ready = providerReady(choice, settings);
   const anyReady = providerChoices.some((candidate) => providerReady(candidate, settings));
   const recipient = ready ? providerRecipient(choice, settings) : null;
+  const copyNotice = recipient !== null && providerKeepsCopy(choice) ? ` ${keepsCopyNotice("the transcript")}` : "";
   const notesAction = recipient !== null ? `Send to ${providerName(choice)}` : notes ? "Rewrite notes" : "Write notes";
   const writeNotes = () => run(api.writeNotes(meeting.id, choice, template));
 
@@ -86,9 +88,7 @@ export function MeetingNotes({
                   <option value="ollama" disabled={!providerReady("ollama", settings)}>
                     {settings.ollamaModel ? `Ollama (${settings.ollamaModel})` : "Ollama (not set up)"}
                   </option>
-                  {!mobile && <option value="claude">Claude</option>}
-                  {!mobile && <option value="codex">Codex</option>}
-                  {!mobile && <option value="gemini">Gemini</option>}
+                  {providerChoices.filter((id) => id !== "ollama").map((id) => <option key={id} value={id}>{providerName(id)}</option>)}
                 </select>
                 <TemplateSelect className="notes-select" label="Notes template" settings={settings} value={template} choose={setPickedTemplate} />
                 <button type="button" className="btn ghost sm" disabled={!ready} onClick={() => notes?.edited ? setRewriting(true) : writeNotes()}>
@@ -102,8 +102,7 @@ export function MeetingNotes({
         </div>
         {canWriteNotes && ready && recipient !== null && (
           <p>
-            Sends this transcript to {recipient}. Audio and your own notes are never sent.
-            {choice === "gemini" && ` ${GEMINI_KEEPS_COPY}`}
+            Sends this transcript to {recipient}. Audio and your own notes are never sent.{copyNotice}
           </p>
         )}
         {error !== undefined && <p className="notes-error" role="alert">Could not write notes. {error}</p>}
@@ -113,7 +112,7 @@ export function MeetingNotes({
         disabled={writing || !ready} confirm={writeNotes}>
         Writing new notes replaces your edits. “My notes” stay as they are.
         {recipient !== null && ` This sends the transcript to ${recipient}. Audio is never sent.`}
-        {recipient !== null && choice === "gemini" && ` ${GEMINI_KEEPS_COPY}`}
+        {copyNotice}
       </Confirm>
     </section>
   );

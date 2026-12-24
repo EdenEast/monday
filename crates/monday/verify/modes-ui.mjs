@@ -291,7 +291,7 @@ try {
   await settings.getByRole("textbox", { name: "Search settings" }).fill("cleanup");
   assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Dictation\nCleanup", "Models\nDictation cleanup models"]);
   await settings.getByRole("textbox", { name: "Search settings" }).fill("antigravity");
-  assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Providers\nAntigravity"]);
+  assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Meeting notes\nAntigravity", "Providers\nAntigravity"]);
   await settings.getByRole("textbox", { name: "Search settings" }).fill("");
   await settings.getByRole("button", { name: "Providers", exact: true }).click();
   await settings.getByRole("heading", { name: "Providers", exact: true }).waitFor();

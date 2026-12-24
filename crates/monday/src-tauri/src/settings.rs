@@ -17,7 +17,7 @@ use global_hotkey::hotkey::HotKey;
 use monday_core::calendar::{CalendarSource, url_host};
 use monday_core::capture::cpal::CpalSource;
 use monday_core::models::SpeechModel;
-use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, ProviderKind, TemplateId};
+use monday_core::notes::{DEFAULT_OLLAMA_URL, Provider, TemplateId};
 use monday_core::obsidian::{NamePattern, ObsidianSetup, VaultFolder, VaultName};
 
 use monday_core::NotesSetup;
@@ -794,9 +794,10 @@ impl Settings {
                 .stays_on_device())
                 .then(|| "another computer".to_owned())
             }),
-            NotesChoice::Claude => ProviderKind::Claude.company().map(str::to_owned),
-            NotesChoice::Codex => ProviderKind::Codex.company().map(str::to_owned),
-            NotesChoice::Gemini => ProviderKind::Gemini.company().map(str::to_owned),
+            NotesChoice::Claude | NotesChoice::Codex | NotesChoice::Gemini => self
+                .provider(choice)
+                .and_then(|provider| provider.kind().company())
+                .map(str::to_owned),
         }
     }
 

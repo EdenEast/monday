@@ -38,6 +38,7 @@ use crate::meeting::{MeetingId, MeetingState, NoteId, SegmentId, format_utc};
 use crate::store::{Store, StoreError};
 use crate::transcript::{Loaded, Transcript, clock, meeting_title, voice_name};
 
+pub use cli::finish_forgetting;
 pub use templates::{BuiltIn, DEFAULT_PROMPT, TemplateId, load_prompt};
 
 /// Where Ollama listens unless the settings say otherwise.

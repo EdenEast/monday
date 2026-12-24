@@ -7,7 +7,7 @@ import { AppPicker, appKey } from "./AppPicker";
 import type { CleanupModelInfo, CleanupStyle, DictationMode, LanguageModel, ModeInfo, Overview, Pack, Runner, SettingChange, SpeechModel, Way } from "./bindings";
 import { Confirm } from "./Confirm";
 import { LanguagePicker } from "./LanguagePicker";
-import { languageName, readinessText, useHarnesses } from "./providers";
+import { accounts, keepsCopyNotice, languageName, readinessText, useHarnesses } from "./providers";
 import { SettingsImportDialog, formatImportSummary, useSettingsTransfer } from "./SettingsTransfer";
 import { useShell } from "./shell";
 import { appName, fileSize, keyLabel, percent } from "./text";
@@ -530,8 +530,6 @@ function MissingModel({ model, overview, run }: {
   );
 }
 
-const companies = { claude: "Anthropic", codex: "OpenAI", gemini: "Google" } as const;
-
 /** Who reads the words. */
 function Destination({ runsOn, elsewhere }: { runsOn: Runner; elsewhere: boolean }) {
   if (runsOn === "device" || (runsOn === "ollama" && !elsewhere)) {
@@ -541,11 +539,9 @@ function Destination({ runsOn, elsewhere }: { runsOn: Runner; elsewhere: boolean
     <>
       <small className="dest">
         <Cloud size={13} aria-hidden="true" />
-        Your words are sent to {runsOn === "ollama" ? "Ollama on another computer" : `${companies[runsOn]}, through your own account`}.
+        Your words are sent to {runsOn === "ollama" ? "Ollama on another computer" : `${accounts[runsOn].company}, through your own account`}.
       </small>
-      {runsOn === "gemini" && (
-        <small>Gemini’s app, Antigravity, also keeps a copy of them on this computer. Monday cannot delete all of it.</small>
-      )}
+      {runsOn !== "ollama" && accounts[runsOn].keepsCopy && <small>{keepsCopyNotice("your words")}</small>}
     </>
   );
 }

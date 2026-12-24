@@ -214,6 +214,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `notes`, `rewrite` and `write` may have sent a request to `agy`.
+    notes::finish_forgetting();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

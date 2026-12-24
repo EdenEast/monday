@@ -8,12 +8,12 @@ import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
 import type { Devices, LanguageModel, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, Update } from "./bindings";
 import { LanguagePicker } from "./LanguagePicker";
-import { canAutoWriteNotes, GEMINI_KEEPS_COPY } from "./notes";
+import { canAutoWriteNotes, notesProviders, providerKeepsCopy, providerName } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { DictationStrip } from "./Dictation";
 import { RecordingStrip } from "./Recording";
-import { NotReady, checkHarnesses, languageName, readinessText, useHarnesses } from "./providers";
+import { NotReady, checkHarnesses, keepsCopyNotice, languageName, readinessText, useHarnesses } from "./providers";
 import { DeviceSelect, MicTest, PortalShortcutControl, ShortcutControl, useShortcutCapture } from "./SetupControls";
 import { useShell, useSwipe } from "./shell";
 import { TemplateEditor, TemplateList, TemplateSelect, type EditedTemplate } from "./Templates";
@@ -54,7 +54,7 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
       { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true,
         options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
       { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" />,
-        options: ["Notes provider", "Ollama", "Anthropic", "OpenAI", "Write notes automatically", "Default template"] },
+        options: ["Notes provider", "Ollama", "Claude", "Anthropic", "Codex", "OpenAI", "Gemini", "Google", "Antigravity", "Write notes automatically", "Default template"] },
     ],
   },
   {
@@ -950,7 +950,7 @@ function ProvidersPage({ settings, mobile, change, run }: {
               <div>
                 <strong>{harness.name}</strong>
                 <small>{readinessText(harness.readiness)} · Text goes to {harness.company}</small>
-                {harness.keepsCopy && <small>Antigravity keeps a copy of each text on this computer.</small>}
+                {harness.keepsCopy && <small>{keepsCopyNotice("each text")}</small>}
                 {harness.readiness.kind !== "ready" && <NotReady harness={harness} run={run} />}
               </div>
             </div>
@@ -1068,7 +1068,7 @@ function NotesPage({ settings, mobile, change, openProviders }: {
           {settings.recipient !== null && (
             <small>Writing notes sends the transcript to {settings.recipient}, only when you ask.</small>
           )}
-          {settings.choice === "gemini" && <small>{GEMINI_KEEPS_COPY}</small>}
+          {providerKeepsCopy(settings.choice) && <small>{keepsCopyNotice("the transcript")}</small>}
           {settings.choice === "ollama" && (
             <OllamaModelPicker settings={settings} change={change} openProviders={openProviders} />
           )}
@@ -1076,10 +1076,7 @@ function NotesPage({ settings, mobile, change, openProviders }: {
         <select aria-label="Default provider" value={settings.choice}
           onChange={({ currentTarget }) => change({ kind: "notes", choice: currentTarget.value as NotesChoice })}>
           <option value="off">Off</option>
-          <option value="ollama">Ollama</option>
-          {!mobile && <option value="claude">Claude</option>}
-          {!mobile && <option value="codex">Codex</option>}
-          {!mobile && <option value="gemini">Gemini</option>}
+          {notesProviders(mobile).map((id) => <option key={id} value={id}>{providerName(id)}</option>)}
         </select>
       </div>
 
