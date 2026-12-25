@@ -512,7 +512,7 @@ pub struct Settings {
     #[serde(default, skip_serializing)]
     pub notes: NotesChoice,
     /// The language model that writes meeting notes (#31). `None` writes
-    /// none. Only Ollama, Claude and Codex write notes.
+    /// none. Only Ollama, Claude, Codex and Gemini write notes.
     #[serde(default)]
     pub notes_model: Option<LanguageModel>,
     /// Writes notes as soon as a meeting is ready, when Ollama on this

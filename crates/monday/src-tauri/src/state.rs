@@ -975,13 +975,18 @@ impl AppState {
             .is_some_and(|cleanup| pack == Pack::Cleanup(cleanup))
     }
 
-    /// Deletes a downloaded model, unless a mode or command mode needs it.
+    /// Deletes a downloaded model, unless new meetings, a mode or command
+    /// mode needs it. The refusal names each of them.
     pub fn delete_models(&mut self, pack: Pack) -> Option<Command> {
-        let mut users: Vec<String> = self
-            .modes_needing(pack)
-            .into_iter()
-            .map(|mode| format!("the {mode} mode"))
-            .collect();
+        let mut users: Vec<String> = Vec::new();
+        if pack == Pack::Speech(self.settings.speech_model()) {
+            users.push("new meetings".to_owned());
+        }
+        users.extend(
+            self.modes_needing(pack)
+                .into_iter()
+                .map(|mode| format!("the {mode} mode")),
+        );
         if self.command_needs(pack) {
             users.push("command mode".to_owned());
         }
@@ -2215,6 +2220,16 @@ mod tests {
         assert_eq!(state.delete_models(qwen), Some(Command::DeleteModels(qwen)));
         state.apply_settings(SettingsChange::DeleteMode(1), None, &path);
         assert_eq!(state.delete_models(v2), Some(Command::DeleteModels(v2)));
+
+        // The voice model for new meetings is refused by name too.
+        let meetings = Pack::Speech(state.settings.speech_model());
+        state.problems.clear();
+        assert_eq!(state.delete_models(meetings), None);
+        assert!(
+            state.problems[0].contains("new meetings"),
+            "{:?}",
+            state.problems
+        );
     }
 
     /// Refuses any keys but the ones it was given.
