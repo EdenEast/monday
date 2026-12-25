@@ -432,8 +432,13 @@ try {
   await settings.getByRole("textbox", { name: "Search settings" }).fill("");
   await settings.getByRole("button", { name: "Models", exact: true }).click();
   const row = (name) => settings.locator(".model-row").filter({ hasText: name });
-  // Installed opens first, with what the models take up.
+  // Voice opens first, under what the models take up.
   await settings.getByText("3 installed · 1.6 GB · 484 MB not in use").waitFor();
+  await settings.getByRole("button", { name: /^Parakeet/ }).click();
+  assert.deepEqual(await settings.getByRole("list", { name: "Uses of Parakeet" }).getByRole("listitem").allInnerTexts(), ["Meetings"]);
+  // Installed models come before the ones to download.
+  await settings.getByRole("group", { name: "Model lists" }).getByRole("button", { name: /Language/ }).click();
+  assert.deepEqual(await settings.locator(".model-group").evaluateAll((groups) => groups.map((group) => group.ariaLabel)), ["Installed", "Available to download"]);
   await row("S1-mini").getByText("In use").waitFor();
   assert.equal(await row("S1-mini").getByRole("button", { name: /^Delete/ }).count(), 0);
   // Opening a row says what it is for and what uses it.
@@ -441,10 +446,7 @@ try {
   assert.deepEqual(await settings.getByRole("list", { name: "Uses of S1-mini" }).getByRole("listitem").allInnerTexts(),
     ["Dictation · Everyday", "Dictation · Chat", "Command mode"]);
   await row("S1-mini").getByText("484 MB", { exact: true }).waitFor();
-  await settings.getByRole("button", { name: /^Parakeet/ }).click();
-  assert.deepEqual(await settings.getByRole("list", { name: "Uses of Parakeet" }).getByRole("listitem").allInnerTexts(), ["Meetings"]);
-  // The catalogs list what can be downloaded.
-  await settings.getByRole("group", { name: "Model lists" }).getByRole("button", { name: /Language/ }).click();
+  // The rest can be downloaded.
   await row("Qwen 3.5 4B").getByText("2.7 GB", { exact: true }).waitFor();
   await row("Qwen 3.5 4B").getByRole("button", { name: "Download Qwen 3.5 4B" }).waitFor();
   await row("Qwen 3.5 2B").getByRole("button", { name: "Delete Qwen 3.5 2B" }).click();

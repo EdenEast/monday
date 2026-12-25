@@ -500,12 +500,13 @@ type ModelFile = {
   meetings: boolean;
 };
 
-type ModelList = "Installed" | "Voice" | "Language";
+type ModelList = "Voice" | "Language";
 
 /**
  * Downloads, storage and deleting (#31). Models are picked where they are
- * used, so this page only links there. Each row opens to say what the model is
- * for and what uses it; its licence opens from there.
+ * used, so this page only links there. Voice and Language each list installed
+ * models first. Each row opens to say what the model is for and what uses it;
+ * its licence opens from there.
  */
 function ModelsPage({ settings, models, run, openTab, openMeeting, openModes }: {
   settings: Overview["settings"];
@@ -515,7 +516,7 @@ function ModelsPage({ settings, models, run, openTab, openMeeting, openModes }: 
   openMeeting: () => void;
   openModes: () => void;
 }) {
-  const [list, setList] = useState<ModelList>("Installed");
+  const [list, setList] = useState<ModelList>("Voice");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Pack>();
   const [deleting, setDeleting] = useState<ModelFile>();
@@ -540,7 +541,7 @@ function ModelsPage({ settings, models, run, openTab, openMeeting, openModes }: 
   const installed = all.filter((model) => model.installed);
   const unused = installed.filter((model) => model.uses.length === 0);
   const total = (files: readonly ModelFile[]) => fileSize(files.reduce((sum, { size }) => sum + size, 0));
-  const lists: Record<ModelList, readonly ModelFile[]> = { Installed: installed, Voice: voice, Language: language };
+  const lists: Record<ModelList, readonly ModelFile[]> = { Voice: voice, Language: language };
   const job = models.download;
   const failed = models.failed !== dismissed ? models.failed : null;
   const nameOf = (id: Pack) => all.find((model) => model.id === id)?.name ?? id;
@@ -659,13 +660,15 @@ function ModelsPage({ settings, models, run, openTab, openMeeting, openModes }: 
         Choose models in {meetingLink}{dictation && <> or {modesLink}</>}. Connect services in {providersLink}.
       </p>
 
-      <div className="models-tabs" role="group" aria-label="Model lists">
-        {(dictation ? ["Installed", "Voice", "Language"] as const : ["Installed", "Voice"] as const).map((name) => (
-          <button key={name} type="button" aria-pressed={list === name} onClick={() => show(name)}>
-            {name} <span>{lists[name].length}</span>
-          </button>
-        ))}
-      </div>
+      {dictation && (
+        <div className="models-tabs" role="group" aria-label="Model lists">
+          {(["Voice", "Language"] as const).map((name) => (
+            <button key={name} type="button" aria-pressed={list === name} onClick={() => show(name)}>
+              {name} <span>{lists[name].length}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {job !== null && (!jobShown || cancelHidden) && (
         <div className="models-status sticky" role="status">
@@ -682,36 +685,25 @@ function ModelsPage({ settings, models, run, openTab, openMeeting, openModes }: 
       )}
       {job === null && failed === null && notice !== undefined && <div className="models-status" role="status">{notice}</div>}
 
-      {list === "Installed" ? (
-        installed.length === 0
-          ? <p className="sub">No models installed. Open Voice{dictation && " or Language"} to download one.</p>
-          : <>
-            {group("Voice models", voice.filter((model) => model.installed))}
-            {group("Language models", language.filter((model) => model.installed))}
-          </>
-      ) : (
-        <>
-          <div className="models-browse">
-            <p>
-              {list === "Voice"
-                ? "Transcribe meetings and dictation."
-                : <>Tidy dictation on this device. For meeting notes, use {providersLink}.</>}
-            </p>
-            <div className="models-search">
-              <Search size={15} aria-hidden="true" />
-              <input type="text" aria-label="Find a model" placeholder="Find a model" value={query}
-                onChange={({ currentTarget }) => setQuery(currentTarget.value)} />
-              {query !== "" && (
-                <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X size={16} aria-hidden="true" /></button>
-              )}
-            </div>
-          </div>
-          {group("Available to download", lists[list].filter((model) => !model.installed))}
-          {group("Installed", lists[list].filter((model) => model.installed))}
-          {shown.length === 0 && (
-            <p className="models-status">No matches. <button type="button" className="link-btn" onClick={() => setQuery("")}>Clear search</button></p>
+      <div className="models-browse">
+        <p>
+          {list === "Voice"
+            ? "Transcribe meetings and dictation."
+            : <>Tidy dictation on this device. For meeting notes, use {providersLink}.</>}
+        </p>
+        <div className="models-search">
+          <Search size={15} aria-hidden="true" />
+          <input type="text" aria-label="Find a model" placeholder="Find a model" value={query}
+            onChange={({ currentTarget }) => setQuery(currentTarget.value)} />
+          {query !== "" && (
+            <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X size={16} aria-hidden="true" /></button>
           )}
-        </>
+        </div>
+      </div>
+      {group("Installed", lists[list].filter((model) => model.installed))}
+      {group("Available to download", lists[list].filter((model) => !model.installed))}
+      {shown.length === 0 && (
+        <p className="models-status">No matches. <button type="button" className="link-btn" onClick={() => setQuery("")}>Clear search</button></p>
       )}
 
       <Confirm open={deleting !== undefined} setOpen={(isOpen) => { if (!isOpen) setDeleting(undefined); }}

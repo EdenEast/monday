@@ -23,8 +23,8 @@ Each picker lists the models you have. It also links to **Settings → Models**,
 
 **Settings → Models** keeps the models on your computer. You do not choose models here.
 
-- **Installed** lists what you have, and how much space it takes. It also says how much space unused models take.
-- **Voice** and **Language** list every model you can download.
+- **Voice** and **Language** each list the models you have first, then the ones you can download.
+- The top of the page says how much space your models take, and how much of it unused models take.
 - Under each name are a few short tags, such as **Fast** or **Compact**.
 - Click a model to see more. It shows what the model is good at, and where it is used. A link takes you there to switch.
 - **Model details and licence** has the full description and its licence.
