@@ -473,7 +473,7 @@ export type NoteLink = { "kind": "sent", vault: string, path: string, } | { "kin
 /**
  * Who writes meeting notes, or rewrites text in command mode.
  */
-export type NotesChoice = "off" | "ollama" | "claude" | "codex";
+export type NotesChoice = "off" | "ollama" | "claude" | "codex" | "gemini";
 
 export type NotesFailure = { meeting: number, error: string, };
 

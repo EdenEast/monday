@@ -11,14 +11,15 @@ Pick a provider in **Settings → Meeting notes**.
 - **Ollama** runs a local language model on your computer. It can also use cloud models. Install [Ollama](https://ollama.com) and pull a model first. When Ollama runs on this computer with a local model, nothing leaves it.
 - **Claude** uses your installed Claude Code (`claude`) and your own subscription.
 - **Codex** uses your installed Codex (`codex`) and your own subscription.
+- **Gemini** uses your installed Antigravity (`agy`) and your own Google account.
 
-Claude and Codex send the transcript to Anthropic or OpenAI. Monday tells you before it does, and the button on the meeting names where it goes. Monday never holds an API key.
+Claude, Codex and Gemini send the transcript to Anthropic, OpenAI or Google. Monday tells you before it does, and the button on the meeting names where it goes. Monday never holds an API key.
 
 Set up each provider in **Settings → Providers**. See [Providers](providers.md).
 
 For Ollama, also choose a model in **Settings → Meeting notes**. Monday lists the models your Ollama has.
 
-Gemini is not offered for meeting notes yet. It is available in [dictation modes](dictation.md#modes).
+Gemini's app, Antigravity, also keeps a copy of the transcript on your computer. Monday cannot delete all of it. Settings and the button on the meeting say so.
 
 ## Write notes
 
@@ -26,13 +27,13 @@ Gemini is not offered for meeting notes yet. It is available in [dictation modes
 2. In its notes panel, check the provider and template. They start as your defaults, and you can pick others for this meeting. If the meeting already has notes, the template starts as the one that wrote them.
 3. Choose **Write notes**. If the meeting already has notes, the button says **Rewrite notes**.
 
-With Claude or Codex, the button says where the transcript goes instead, such as **Send to Claude**. With Ollama on another computer, it says **Send to Ollama**.
+With Claude, Codex or Gemini, the button says where the transcript goes instead, such as **Send to Gemini**. With Ollama on another computer, it says **Send to Ollama**.
 
 With an Ollama cloud model on your own computer, the button still says **Write notes** or **Rewrite notes**, even though the transcript goes to Ollama's servers.
 
 Writing notes again replaces the notes Monday wrote. **My notes** are never changed.
 
-With Ollama on your own computer, Monday can also write notes as soon as each meeting is ready. Turn this on with **Write notes automatically**.
+Claude, Codex and Gemini only write notes when you choose the button. With Ollama on your own computer, Monday can also write notes as soon as each meeting is ready. Turn this on with **Write notes automatically**.
 
 Monday checks Ollama's address, not its model. If you pick an Ollama cloud model, automatic notes send each transcript to Ollama's servers. Use a local model, or turn off Ollama's cloud features, before you turn this on.
 

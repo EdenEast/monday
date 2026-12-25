@@ -18,13 +18,11 @@ Claude, Codex and Gemini use the subscription you already pay for. Monday never 
 
 ## What each provider can do
 
-- **Meeting notes:** Ollama, Claude or Codex.
+- **Meeting notes:** Ollama, Claude, Codex or Gemini.
 - **Dictation modes:** this device, Ollama, Claude, Codex or Gemini.
 - **Command mode:** this device, Ollama, Claude, Codex or Gemini.
 
 On this device, S1-mini and Spokenly Cleanup 1 can only tidy dictation. They cannot follow your own instructions or rewrite text. Use a Qwen model for those.
-
-Meeting notes cannot use Gemini yet.
 
 ## Ollama
 
@@ -77,6 +75,7 @@ Monday warns you when your text goes to Claude, Codex, Gemini or Ollama on anoth
 
 - Settings name the company that gets your text.
 - A meeting's button says where its transcript goes, such as **Send to Claude**.
+- For Gemini, settings and the button also say that Antigravity keeps a copy on your computer.
 - The dictation overlay says when a mode sends your words away. If you turn the overlay off, check the mode in **Settings → Dictation** instead.
 
 Monday never sends a meeting to these providers without a click.

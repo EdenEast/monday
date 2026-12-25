@@ -13,6 +13,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -224,21 +226,22 @@ pub(super) fn gemini(
     );
     let input = json!({ "event": "user", "message": { "content": content } }).to_string() + "\n";
     let output = run("agy", &args, &input, scratch.path(), ask.timeout, stop)?;
-    let reply = gemini_reply(&output.stdout).unwrap_or_else(|| Err(failure(&output, "agy")))?;
+    let reply = gemini_reply(&output.stdout).ok_or_else(|| failure(&output, "agy"))?;
+    // A failed request is in the list too, with the whole message.
     forget(reply.conversation);
     Ok(Reply {
-        text: reply.text,
+        text: reply.text?,
         model: model.map(str::to_owned),
     })
 }
 
 struct GeminiReply {
-    text: String,
+    text: Result<String, NotesError>,
     conversation: String,
 }
 
 /// Reads the last `result` event `agy` wrote; `None` if there is none.
-fn gemini_reply(stdout: &str) -> Option<Result<GeminiReply, NotesError>> {
+fn gemini_reply(stdout: &str) -> Option<GeminiReply> {
     #[derive(Deserialize)]
     struct Line {
         result: Outcome,
@@ -256,17 +259,31 @@ fn gemini_reply(stdout: &str) -> Option<Result<GeminiReply, NotesError>> {
         .lines()
         .rev()
         .find_map(|line| serde_json::from_str(line).ok())?;
-    Some(if result.status == "SUCCESS" {
-        Ok(GeminiReply {
-            text: result.response,
-            conversation: result.conversation_id,
-        })
+    let text = if result.status == "SUCCESS" {
+        Ok(result.response)
     } else {
         Err(NotesError::Provider(format!(
             "Gemini: {}",
             result.error.unwrap_or(result.status)
         )))
+    };
+    Some(GeminiReply {
+        text,
+        conversation: result.conversation_id,
     })
+}
+
+/// The threads still taking requests out of `agy`'s list.
+static FORGETTING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Waits until `agy` has forgotten every request sent to it. A program that
+/// exits right after a request calls this first, or the request stays in
+/// the user's list.
+pub fn finish_forgetting() {
+    let threads = std::mem::take(&mut *FORGETTING.lock().unwrap_or_else(PoisonError::into_inner));
+    for thread in threads {
+        let _ = thread.join();
+    }
 }
 
 /// Takes a finished request out of the user's list of `agy` conversations,
@@ -275,7 +292,7 @@ fn forget(conversation: String) {
     if conversation.is_empty() {
         return;
     }
-    let _ = std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("agy-forget".into())
         .spawn(move || {
             let args = ["conversations", "clean", "--yes", &conversation];
@@ -291,6 +308,15 @@ fn forget(conversation: String) {
                 log::warn!("could not remove a conversation from agy: {error}");
             }
         });
+    match thread {
+        Ok(thread) => {
+            let mut threads = FORGETTING.lock().unwrap_or_else(PoisonError::into_inner);
+            // The app runs for days, so finished threads are let go.
+            threads.retain(|thread| !thread.is_finished());
+            threads.push(thread);
+        }
+        Err(error) => log::warn!("could not start removing a conversation from agy: {error}"),
+    }
 }
 
 /// The command did not answer: its last words on stderr say why.
@@ -397,12 +423,15 @@ mod tests {
         let stdout = r#"{"event":"init","conversation_id":"c1","init":{"tools":[]}}
 {"event":"step_update","step_update":{"state":"DONE"}}
 {"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"{\"text\":\"Hi.\"}\n"}}"#;
-        let reply = gemini_reply(stdout).unwrap().unwrap();
-        assert_eq!(reply.text.trim(), r#"{"text":"Hi."}"#);
+        let reply = gemini_reply(stdout).unwrap();
+        assert_eq!(reply.text.unwrap().trim(), r#"{"text":"Hi."}"#);
         assert_eq!(reply.conversation, "c1");
 
-        let failed = r#"{"event":"result","result":{"status":"ERROR","error":"quota reached"}}"#;
-        let Some(Err(error)) = gemini_reply(failed) else {
+        // A failed request still names its conversation, so it is forgotten too.
+        let failed = r#"{"event":"result","result":{"conversation_id":"c2","status":"ERROR","error":"quota reached"}}"#;
+        let reply = gemini_reply(failed).unwrap();
+        assert_eq!(reply.conversation, "c2");
+        let Err(error) = reply.text else {
             panic!("expected an error");
         };
         assert!(error.to_string().contains("quota reached"), "{error}");

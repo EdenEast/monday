@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { CleanupModelInfo, LanguageModel } from "./bindings";
-import { NotReady, checkHarnesses, readinessText, runnerName, runners, useHarnesses } from "./providers";
+import { NotReady, checkHarnesses, keepsCopyNotice, readinessText, runnerName, runners, useHarnesses } from "./providers";
 
 type Run = (request: Promise<unknown>) => void;
 type Row = { id: string; name: string; tag?: string; disabled?: boolean };
@@ -91,7 +91,7 @@ export function LanguagePicker({ language, follow, device, run, more, choose }: 
             </ul>
             {view === "ollama" && ollama.state !== null && <p className="mode-note" role="status">{ollama.state}</p>}
             {harness?.keepsCopy && (
-              <p className="mode-note">Antigravity keeps a copy of each text on this computer. Monday cannot delete all of it.</p>
+              <p className="mode-note">{keepsCopyNotice("each text")}</p>
             )}
           </>
         )}

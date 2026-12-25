@@ -1,4 +1,10 @@
 import type { NotesChoice, NotesSettings } from "./bindings";
+import { accounts, isAccount } from "./providers";
+
+/** The providers that can write notes, in the order the pickers show them. A phone has only Ollama. */
+export function notesProviders(mobile: boolean): Exclude<NotesChoice, "off">[] {
+  return mobile ? ["ollama"] : ["ollama", "claude", "codex", "gemini"];
+}
 
 /** Notes are written automatically only by a local Ollama model, so nothing is sent without asking. */
 export function canAutoWriteNotes(notes: NotesSettings) {
@@ -17,8 +23,7 @@ export function notesConfigured(notes: NotesSettings) {
 
 /** Who receives the transcript for `choice`, or `null` when it stays on this device. */
 export function providerRecipient(choice: NotesChoice, notes: NotesSettings): string | null {
-  if (choice === "claude") return "Anthropic";
-  if (choice === "codex") return "OpenAI";
+  if (isAccount(choice)) return accounts[choice].company;
   if (choice === "ollama") {
     if (notes.choice === "ollama") return notes.recipient;
     if (notes.ollamaUrl === null) return null;
@@ -33,7 +38,12 @@ export function providerRecipient(choice: NotesChoice, notes: NotesSettings): st
   return null;
 }
 
-const providerNames: Record<NotesChoice, string> = { off: "Off", ollama: "Ollama", claude: "Claude", codex: "Codex" };
+/** Whether the command behind `choice` keeps its own copy of the transcript. */
+export function providerKeepsCopy(choice: NotesChoice) {
+  return isAccount(choice) && accounts[choice].keepsCopy;
+}
+
+const providerNames: Record<NotesChoice, string> = { off: "Off", ollama: "Ollama", claude: "Claude", codex: "Codex", gemini: "Gemini" };
 
 export function providerName(choice: NotesChoice) {
   return providerNames[choice];

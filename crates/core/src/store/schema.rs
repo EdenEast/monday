@@ -242,4 +242,22 @@ CREATE TABLE moments (
 ) STRICT;
 CREATE INDEX moments_by_meeting ON moments (meeting_id, at_ms);
 ",
+    r"
+-- Notes may come from any provider, so a new one needs no rebuild: the
+-- first CHECK refused Gemini (#4). SQLite cannot change a CHECK in place.
+-- This runs with foreign keys off (Store::open), or dropping the old table
+-- would delete every note item.
+CREATE TABLE notes_new (
+    meeting_id    INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+    provider      TEXT NOT NULL CHECK (provider <> ''),
+    model         TEXT,
+    written_at_ms INTEGER NOT NULL,
+    edited        INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1)),
+    template      TEXT
+) STRICT;
+INSERT INTO notes_new (meeting_id, provider, model, written_at_ms, edited, template)
+    SELECT meeting_id, provider, model, written_at_ms, edited, template FROM notes;
+DROP TABLE notes;
+ALTER TABLE notes_new RENAME TO notes;
+",
 ];

@@ -1262,7 +1262,8 @@ fn search_finds_my_notes_as_they_change() {
 }
 
 /// Takes a database back to the schema before my notes (`typed` false) or
-/// before searching them (`typed` true), as those builds left it.
+/// before searching them (`typed` true), as those builds left it. The notes
+/// table keeps its newer form, which rebuilding it again leaves as it is.
 fn age_database(data: &DataDir, typed: bool) {
     let conn = rusqlite::Connection::open(data.database()).unwrap();
     let version: i64 = conn
@@ -1278,8 +1279,109 @@ fn age_database(data: &DataDir, typed: bool) {
         conn.execute_batch("ALTER TABLE meetings DROP COLUMN my_notes;")
             .unwrap();
     }
-    conn.pragma_update(None, "user_version", version - if typed { 2 } else { 3 })
+    conn.pragma_update(None, "user_version", version - if typed { 3 } else { 4 })
         .unwrap();
+}
+
+/// Takes the notes table back to the CHECK that refused Gemini, one schema
+/// version earlier, as those builds left it.
+fn age_notes(data: &DataDir) {
+    let conn = rusqlite::Connection::open(data.database()).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE notes_old (
+             meeting_id    INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+             provider      TEXT NOT NULL CHECK (provider IN ('ollama', 'claude', 'codex')),
+             model         TEXT,
+             written_at_ms INTEGER NOT NULL,
+             edited        INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1)),
+             template      TEXT
+         ) STRICT;
+         INSERT INTO notes_old SELECT * FROM notes;
+         DROP TABLE notes;
+         ALTER TABLE notes_old RENAME TO notes;",
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", version - 1)
+        .unwrap();
+}
+
+#[test]
+fn an_older_database_keeps_its_notes_and_takes_gemini_ones() {
+    let (_dir, data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+    let line = store
+        .insert_segment(
+            id,
+            Source::Mic,
+            Span::between(secs(0.0), secs(1.0)),
+            "Budget.",
+            &[],
+        )
+        .unwrap()
+        .id;
+    let ollama = Author {
+        provider: ProviderKind::Ollama,
+        model: Some("qwen3.5:2b".into()),
+    };
+    store
+        .replace_notes(
+            id,
+            &ollama,
+            Some(TemplateId::Own(7)),
+            at(2),
+            &[note(NoteKind::Summary, "Budget is fine.", &[line])],
+        )
+        .unwrap();
+    store
+        .edit_note(store.notes(id).unwrap().unwrap().items[0].id, "Edited")
+        .unwrap();
+    drop(store);
+    age_notes(&data);
+    let old = rusqlite::Connection::open(data.database()).unwrap();
+    assert!(
+        old.execute("UPDATE notes SET provider = 'gemini'", [])
+            .is_err(),
+        "the old schema refuses Gemini"
+    );
+    drop(old);
+
+    let store = Store::open(&data).unwrap();
+    let kept = store.notes(id).unwrap().unwrap();
+    assert_eq!(kept.author, ollama);
+    assert_eq!(kept.template, Some(TemplateId::Own(7)));
+    assert!(kept.edited);
+    assert_eq!(kept.items.len(), 1);
+    assert_eq!(kept.items[0].text, "Edited");
+    assert_eq!(kept.items[0].sources, [line]);
+
+    let gemini = Author {
+        provider: ProviderKind::Gemini,
+        model: Some("gemini-helium-low".into()),
+    };
+    store
+        .replace_notes(
+            id,
+            &gemini,
+            None,
+            at(3),
+            &[note(NoteKind::Decision, "Ship.", &[line])],
+        )
+        .unwrap();
+    assert_eq!(store.notes(id).unwrap().unwrap().author, gemini);
+    // Foreign keys still hold after the rebuild: deleting the meeting takes
+    // its notes, items and sources with it.
+    store.delete_meeting(id).unwrap();
+    assert!(store.notes(id).unwrap().is_none());
+    drop(store);
+    let conn = rusqlite::Connection::open(data.database()).unwrap();
+    let items: i64 = conn
+        .query_row("SELECT count(*) FROM note_items", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(items, 0);
 }
 
 #[test]

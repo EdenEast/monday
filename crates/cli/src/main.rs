@@ -75,16 +75,17 @@ Commands:
                           or writes FILE (a .txt FILE is plain text)
   notes ID PROVIDER [--model NAME] [--url URL] [--prompt FILE]
                           Write a ready meeting's notes and print them.
-                          PROVIDER is ollama (needs --model), claude or
-                          codex; claude and codex send the transcript to
-                          Anthropic or OpenAI. --url is where Ollama listens.
+                          PROVIDER is ollama (needs --model), claude, codex
+                          or gemini; these last three send the transcript to
+                          Anthropic, OpenAI or Google. --url is where Ollama
+                          listens.
                           --prompt uses FILE instead of the general template
   rewrite PROVIDER INSTRUCTION [--model NAME] [--url URL]
                           Rewrite the text on stdin as INSTRUCTION asks, as
                           command mode does, and print it with the time it
                           took. PROVIDER and the options are as for notes;
-                          claude and codex send the text to Anthropic or
-                          OpenAI
+                          claude, codex and gemini send the text to
+                          Anthropic, OpenAI or Google
   finalise ID             Process an interrupted or failed meeting
   retranscribe ID [FROM TO]
                           Transcribe a ready meeting again with --speech:
@@ -213,6 +214,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `notes`, `rewrite` and `write` may have sent a request to `agy`.
+    notes::finish_forgetting();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

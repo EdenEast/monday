@@ -66,6 +66,20 @@ export const runners: readonly { id: Runner; name: string }[] = [
 
 export const runnerName = (id: Runner) => runners.find((runner) => runner.id === id)?.name ?? id;
 
+/** The commands that sign in with the person's own account: who gets the text, and whether the command keeps a copy. */
+export const accounts = {
+  claude: { company: "Anthropic", keepsCopy: false },
+  codex: { company: "OpenAI", keepsCopy: false },
+  gemini: { company: "Google", keepsCopy: true },
+} as const satisfies Partial<Record<Runner, { company: string; keepsCopy: boolean }>>;
+
+export type Account = keyof typeof accounts;
+
+export const isAccount = (id: string): id is Account => id in accounts;
+
+/** What every screen says about a command that keeps a copy of `what`, such as "the transcript". */
+export const keepsCopyNotice = (what: string) => `Antigravity keeps a copy of ${what} on this computer. Monday cannot delete all of it.`;
+
 /** "S1-mini", or "Claude Haiku 5.5 (Claude)". A model not looked up yet goes by its id. */
 export function languageName({ runsOn, model }: LanguageModel, device: readonly CleanupModelInfo[], known: readonly HarnessView[]) {
   if (runsOn === "device") return device.find(({ id }) => id === model)?.name ?? model;

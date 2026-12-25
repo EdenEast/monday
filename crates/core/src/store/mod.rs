@@ -266,12 +266,16 @@ impl Store {
         // WAL with NORMAL survives an app crash; only power loss can lose
         // the last commits.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", true)?;
         let mut store = Self {
             conn,
             data_dir: data_dir.clone(),
         };
+        // Foreign keys go on only after the migrations, so a migration can
+        // rebuild a table that others reference without cascading deletes.
+        // The bundled SQLite turns them on by default, so turn them off first.
+        store.conn.pragma_update(None, "foreign_keys", false)?;
         store.migrate()?;
+        store.conn.pragma_update(None, "foreign_keys", true)?;
         Ok(store)
     }
 
@@ -293,6 +297,19 @@ impl Store {
         }
         for sql in &MIGRATIONS[version..] {
             tx.execute_batch(sql)?;
+        }
+        // Foreign keys are off here, so check that no migration broke one.
+        let broken: i64 = if version < MIGRATIONS.len() {
+            tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?
+        } else {
+            0
+        };
+        if broken > 0 {
+            return Err(StoreError::Invalid(format!(
+                "upgrading the database left {broken} rows pointing nowhere"
+            )));
         }
         tx.pragma_update(
             None,
