@@ -2,12 +2,10 @@ import { MenuTrigger } from "@ui-sdk/react/menu";
 import { Bookmark, Ellipsis, Mic, Pause, X } from "lucide-react";
 import { memo, useState, type CSSProperties } from "react";
 import { api } from "./api";
-import type { LineVoice, NoteKind, Speaker, Term, TranscriptRow } from "./bindings";
+import type { LineVoice, Speaker, Term, TranscriptRow } from "./bindings";
 import { clock, displayName, Highlight, speakerColor, speakerNameColor } from "./text";
 
 export type Line = Extract<TranscriptRow, { kind: "line" }>;
-/** The note kinds a transcript line is tagged with when a note cites it. */
-export type CiteKind = Exclude<NoteKind, "summary">;
 
 export function PauseMark({ at, length, live }: { at: number; length: number | null; live: boolean }) {
   return (
@@ -69,7 +67,6 @@ type LineProps = {
   /** Ringed in the speaker's colour when opened via "Show in transcript". */
   highlighted?: boolean;
   heard: Heard;
-  citation: CiteKind | undefined;
   canPlay: boolean;
   liveTail: boolean;
   moving: boolean;

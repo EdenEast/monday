@@ -1,9 +1,11 @@
 //! Note templates (#13): the prompts notes can be written with.
 //!
-//! - Five are built in. A user's edit of one is a file that replaces its
+//! - Four are built in. A user's edit of one is a file that replaces its
 //!   prompt, and removing the file brings the built-in prompt back.
 //! - The user's own are files too: the name as a `# heading`, a blank line,
 //!   then the prompt.
+//! - A prompt is Markdown. Its `## ` headings are the sections its notes
+//!   have ([`super::layout`]).
 //!
 //! Prompts are read each time notes are written, so an edit applies at once.
 
@@ -16,90 +18,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::NotesError;
+use super::{Layout, NotesError};
 use crate::data_dir::DataDir;
 
-/// A built-in prompt: what goes in each list, then what all of them share.
-/// See [`super::expand`] for the placeholders.
-macro_rules! prompt {
-    ($($part:literal),+) => {
-        concat!(
-            $($part,)+
-            "
-Write only what the transcript says. Write in the language of the transcript. \
-Keep each item to one or two sentences.
-
-Meeting: {{TITLE}}
-Date: {{DATE}}
-Speakers: {{SPEAKERS}}
-
-Transcript:
-{{TRANSCRIPT}}
-"
-        )
-    };
-}
+// The built-in prompts, one Markdown file each, named by the template's key.
+// Each says what the notes are for, the meeting, then the sections. The
+// transcript comes before the sections, so their instructions are what a
+// small model reads last. See [`super::expand`] for the placeholders. The
+// rules every section follows are the system prompt's ([`Layout::system`]).
 
 /// The prompt of the general template, used until the user picks or writes
-/// another.
-pub const DEFAULT_PROMPT: &str = prompt!(
-    "\
-Write notes for this meeting.
-
-- summary: the main points of the meeting, as a few short sentences.
-- decisions: what was agreed or decided. Leave it empty if nothing was.
-- actions: tasks someone will do, each starting with who will do it, such as \"Ada: send the budget\". \
-Leave it empty if there are none.
-"
-);
-
-const ONE_ON_ONE_PROMPT: &str = prompt!(
-    "\
-Write notes for this one-on-one conversation.
-
-- summary: what each person raised, such as progress, concerns, feedback and goals. \
-Say who raised each point.
-- decisions: what the two of them agreed. Leave it empty if nothing was.
-- actions: what either of them will do before they next talk, each starting with who will do it, \
-such as \"Ada: send the budget\". Leave it empty if there are none.
-"
-);
-
-const STANDUP_PROMPT: &str = prompt!(
-    "\
-Write notes for this standup.
-
-- summary: one item for each person who gave an update, starting with their name: what they did, \
-what they will do next, and what blocks them.
-- decisions: what the team agreed, such as a change of plan. Leave it empty if nothing was.
-- actions: follow-ups beyond each person's own planned work, above all who will clear a blocker. \
-Start each with who will do it, such as \"Ada: send the budget\". Leave it empty if there are none.
-"
-);
-
-const INTERVIEW_PROMPT: &str = prompt!(
-    "\
-Write notes for this job interview.
-
-- summary: what the candidate said about their experience, how they answered the main questions, \
-and what they asked. Give the evidence, and do not judge the candidate yourself.
-- decisions: what was agreed, such as a start date or the next stage. Leave it empty if nothing was.
-- actions: what either side will do next, each starting with who will do it, \
-such as \"Ada: send the budget\". Leave it empty if there are none.
-"
-);
-
-const CLIENT_CALL_PROMPT: &str = prompt!(
-    "\
-Write notes for this call with a client.
-
-- summary: the client's goals, needs, concerns and questions, and the answers they were given. \
-Include any budgets, dates and names.
-- decisions: what the client and the team agreed. Leave it empty if nothing was.
-- actions: what either side promised, each starting with who will do it, \
-such as \"Ada: send the budget\", and with the date if one was given. Leave it empty if there are none.
-"
-);
+/// another, and the one a new template starts from.
+pub const DEFAULT_PROMPT: &str = include_str!("templates/general.md");
+const ONE_ON_ONE_PROMPT: &str = include_str!("templates/one-on-one.md");
+const INTERVIEW_PROMPT: &str = include_str!("templates/interview.md");
+const DESIGN_REVIEW_PROMPT: &str = include_str!("templates/design-review.md");
 
 /// A template that comes with Monday.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -107,28 +40,25 @@ pub enum BuiltIn {
     #[default]
     General,
     OneOnOne,
-    Standup,
     Interview,
-    ClientCall,
+    DesignReview,
 }
 
 impl BuiltIn {
     /// In the order they are listed.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::General,
         Self::OneOnOne,
-        Self::Standup,
         Self::Interview,
-        Self::ClientCall,
+        Self::DesignReview,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::OneOnOne => "1:1",
-            Self::Standup => "Standup",
-            Self::Interview => "Interview",
-            Self::ClientCall => "Client call",
+            Self::Interview => "Job interview",
+            Self::DesignReview => "Design review",
         }
     }
 
@@ -137,19 +67,19 @@ impl BuiltIn {
         match self {
             Self::General => DEFAULT_PROMPT,
             Self::OneOnOne => ONE_ON_ONE_PROMPT,
-            Self::Standup => STANDUP_PROMPT,
             Self::Interview => INTERVIEW_PROMPT,
-            Self::ClientCall => CLIENT_CALL_PROMPT,
+            Self::DesignReview => DESIGN_REVIEW_PROMPT,
         }
     }
 
+    /// Kept as it was when a template is renamed, since settings, stored
+    /// notes and edited prompt files name it.
     fn key(self) -> &'static str {
         match self {
             Self::General => "general",
             Self::OneOnOne => "one-on-one",
-            Self::Standup => "standup",
             Self::Interview => "interview",
-            Self::ClientCall => "client-call",
+            Self::DesignReview => "design-review",
         }
     }
 }
@@ -252,7 +182,7 @@ pub fn load_prompt(data_dir: &DataDir, id: TemplateId) -> Result<String, NotesEr
 }
 
 /// Replaces a built-in template's prompt. The built-in text, or none, goes
-/// back to it.
+/// back to it. A prompt whose sections are bad is refused.
 pub fn save_built_in(
     data_dir: &DataDir,
     built_in: BuiltIn,
@@ -263,11 +193,13 @@ pub fn save_built_in(
     if prompt.is_empty() || prompt == built_in.prompt().trim() {
         remove(&path)
     } else {
+        Layout::parse(prompt)?;
         write(&path, &format!("{prompt}\n"))
     }
 }
 
-/// Saves one of the user's own templates. `None` adds one.
+/// Saves one of the user's own templates. `None` adds one. A prompt whose
+/// sections are bad is refused.
 pub fn save_own(
     data_dir: &DataDir,
     number: Option<u64>,
@@ -282,6 +214,7 @@ pub fn save_own(
     if prompt.is_empty() {
         return Err(NotesError::Template("a template needs a prompt".into()));
     }
+    Layout::parse(prompt)?;
     let id = TemplateId::Own(number.unwrap_or_else(|| new_number(data_dir)));
     write(&file(data_dir, id), &format!("# {name}\n\n{prompt}\n"))?;
     Ok(id)
@@ -345,7 +278,8 @@ fn read_own(data_dir: &DataDir, number: u64) -> Result<(String, String), NotesEr
     })?;
     // The user may have edited the file, so anything goes.
     let text = text.trim_start();
-    let (name, prompt) = match text.strip_prefix('#') {
+    // A `## ` line is a section, not the name.
+    let (name, prompt) = match text.strip_prefix('#').filter(|rest| !rest.starts_with('#')) {
         Some(rest) => rest.split_once('\n').unwrap_or((rest, "")),
         None => ("", text),
     };
@@ -358,7 +292,12 @@ fn read_own(data_dir: &DataDir, number: u64) -> Result<(String, String), NotesEr
 
 fn read(path: &Path) -> Result<Option<String>, NotesError> {
     match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
+        // Some editors start a file with a byte order mark, which would hide
+        // a first `## ` heading.
+        Ok(text) => Ok(Some(match text.strip_prefix('\u{feff}') {
+            Some(rest) => rest.to_owned(),
+            None => text,
+        })),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(failed("read", path, &error)),
     }
@@ -438,7 +377,7 @@ mod tests {
         assert_eq!(load_prompt(&data, TemplateId::default()).unwrap(), "Mine.");
         assert_eq!(
             names(&data),
-            ["General", "1:1", "Standup", "Interview", "Client call"]
+            ["General", "1:1", "Job interview", "Design review"]
         );
     }
 
@@ -452,7 +391,7 @@ mod tests {
         let first = save_own(&data, None, " Sales:\n demo ", "Say #1.\n\nThen #2.").unwrap();
         let second = save_own(&data, None, "Retro", "What went well?").unwrap();
         assert_ne!(first, second);
-        assert_eq!(names(&data)[5..], ["Sales: demo", "Retro"]);
+        assert_eq!(names(&data)[4..], ["Sales: demo", "Retro"]);
         assert_eq!(load_prompt(&data, first).unwrap(), "Say #1.\n\nThen #2.\n");
 
         let TemplateId::Own(number) = first else {
@@ -460,12 +399,12 @@ mod tests {
         };
         let same = save_own(&data, Some(number), "Demo", "# Heading\nText").unwrap();
         assert_eq!(same, first);
-        assert_eq!(names(&data)[5..], ["Demo", "Retro"]);
+        assert_eq!(names(&data)[4..], ["Demo", "Retro"]);
         assert_eq!(load_prompt(&data, first).unwrap(), "# Heading\nText\n");
 
         delete_own(&data, number).unwrap();
         delete_own(&data, number).unwrap();
-        assert_eq!(names(&data)[5..], ["Retro"]);
+        assert_eq!(names(&data)[4..], ["Retro"]);
         let error = load_prompt(&data, first).unwrap_err().to_string();
         assert!(error.contains("deleted"), "{error}");
     }
@@ -477,11 +416,77 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("own-1.md"), "No heading here.").unwrap();
         fs::write(folder.join("own-2.md"), "#Named\r\n\r\nText").unwrap();
+        // A section, not a name.
+        fs::write(folder.join("own-4.md"), "\u{feff}## Points\nThe points.").unwrap();
         fs::write(folder.join("own-3.md.tmp"), "# Half").unwrap();
         fs::write(folder.join("readme.md"), "# Not one").unwrap();
-        assert_eq!(names(&data)[5..], ["Untitled template", "Named"]);
+        assert_eq!(
+            names(&data)[4..],
+            ["Untitled template", "Named", "Untitled template"]
+        );
         let prompt = |number| load_prompt(&data, TemplateId::Own(number)).unwrap();
         assert_eq!(prompt(1), "No heading here.");
         assert_eq!(prompt(2), "Text");
+        // A byte order mark does not hide the first section.
+        assert_eq!(prompt(4), "## Points\nThe points.");
+    }
+
+    #[test]
+    fn each_built_in_has_its_own_sections_with_one_for_tasks() {
+        let headings = |built_in: BuiltIn| {
+            let layout = Layout::parse(built_in.prompt()).unwrap();
+            assert!(layout.prompt().contains("{{TRANSCRIPT}}"));
+            layout
+                .sections()
+                .map(|s| format!("{}{}", s.heading, if s.tasks { " (tasks)" } else { "" }))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            headings(BuiltIn::General),
+            ["Summary", "Decisions", "Action items (tasks)"]
+        );
+        assert_eq!(
+            headings(BuiltIn::OneOnOne),
+            [
+                "What we discussed",
+                "Feedback and advice",
+                "Next steps (tasks)"
+            ]
+        );
+        assert_eq!(
+            headings(BuiltIn::Interview),
+            [
+                "Candidate's answers",
+                "Candidate's questions",
+                "Role and process",
+                "Next steps (tasks)"
+            ]
+        );
+        assert_eq!(
+            headings(BuiltIn::DesignReview),
+            [
+                "Outcome",
+                "Proposal",
+                "Concerns and open questions",
+                "Action items (tasks)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prompt_with_bad_sections_is_not_saved() {
+        let (_dir, data) = data();
+        let bad = "## Next\n## next (tasks)\n";
+        let error = save_built_in(&data, BuiltIn::OneOnOne, bad).unwrap_err();
+        assert!(error.to_string().contains("Next"), "{error}");
+        assert_eq!(
+            load_prompt(&data, TemplateId::BuiltIn(BuiltIn::OneOnOne)).unwrap(),
+            BuiltIn::OneOnOne.prompt()
+        );
+        assert!(save_own(&data, None, "Mine", bad).is_err());
+        // Saving trims the prompt, which must not turn an empty heading into
+        // text.
+        assert!(save_own(&data, None, "Mine", "## Outcome\nThe outcome.\n##   \n").is_err());
+        assert_eq!(list(&data).len(), BuiltIn::ALL.len());
     }
 }

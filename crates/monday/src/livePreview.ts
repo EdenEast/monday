@@ -137,6 +137,8 @@ class CheckboxWidget extends WidgetType {
     input.type = "checkbox";
     input.className = "cm-md-checkbox";
     input.checked = this.checked;
+    // A read-only view, such as the summary, shows tasks without ticking them.
+    input.disabled = view.state.readOnly;
     input.setAttribute("aria-label", this.checked ? "Mark task incomplete" : "Mark task complete");
     input.addEventListener("mousedown", (event) => {
       // Toggle directly without moving the editor cursor onto the raw `- [ ]` syntax.
@@ -146,6 +148,7 @@ class CheckboxWidget extends WidgetType {
     input.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      if (view.state.readOnly) return;
       const next = this.checked ? "[ ]" : "[x]";
       view.dispatch({
         changes: { from: this.from, to: this.to, insert: next },
@@ -301,6 +304,13 @@ function buildDecorations(view: EditorView): DecorationSet {
               decos.push(hideDeco.range(hideFrom, hideTo));
             }
           });
+          return;
+        }
+
+        // `\*` shows as `*`: the backslash is a mark like the others.
+        if (name === "Escape") {
+          const revealed = selectionOverlaps(state, hasFocus, node.from, node.to);
+          decos.push((revealed ? markDeco : hideDeco).range(node.from, node.from + 1));
           return;
         }
 

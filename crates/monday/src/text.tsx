@@ -234,18 +234,24 @@ const macModifiers = [["Ctrl", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"], ["Super
 const wordChar = String.raw`[\p{L}\p{N}]`;
 
 /**
- * Marks the search's terms in `text` as the store matches them: a phrase's
- * words in order, and the last word as a prefix if the term is one.
+ * Matches the search's terms as the store does: a phrase's words in order,
+ * and the last word as a prefix if the term is one. `undefined` without terms.
  */
-export function Highlight({ text, terms }: { text: string; terms: readonly Term[] }) {
-  if (!terms.length) return text;
+export function termPattern(terms: readonly Term[]): RegExp | undefined {
+  if (!terms.length) return undefined;
   // Longer terms first, so a phrase wins over its first word.
   const alternatives = [...terms]
     .sort((a, b) => b.words.length - a.words.length)
     .map(({ words, prefix }) =>
       words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)).join(String.raw`[^\p{L}\p{N}]+`)
       + (prefix ? `${wordChar}*` : `(?!${wordChar})`));
-  const pattern = new RegExp(`(?<!${wordChar})(${alternatives.join("|")})`, "giu");
+  return new RegExp(`(?<!${wordChar})(${alternatives.join("|")})`, "giu");
+}
+
+/** Marks the search's terms in `text`. */
+export function Highlight({ text, terms }: { text: string; terms: readonly Term[] }) {
+  const pattern = termPattern(terms);
+  if (!pattern) return text;
   // The captured matches land at odd positions.
   return text.split(pattern).map((part, n) => (n % 2 ? <mark key={n}>{part}</mark> : part));
 }

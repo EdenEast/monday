@@ -269,4 +269,42 @@ ALTER TABLE meetings ADD COLUMN speech_model TEXT;
 -- are out of date. NULL: never.
 ALTER TABLE meetings ADD COLUMN transcribed_again_at_ms INTEGER;
 ",
+    r"
+-- A template declares the sections its notes have (ARCHITECTURE D4), so an
+-- item keeps its section's heading, and whether the section holds tasks,
+-- instead of one of three kinds. Item ids stay, so sources and search do too.
+-- This runs with foreign keys off (Store::open), or dropping the old table
+-- would delete every source. A checkbox a model wrote in front of an item,
+-- `[ ] ` or `[x] `, is dropped as notes::clean now does, since the summary
+-- shows items as Markdown and it would become a box of its own.
+CREATE TABLE note_items_new (
+    id         INTEGER PRIMARY KEY,
+    meeting_id INTEGER NOT NULL REFERENCES notes(meeting_id) ON DELETE CASCADE,
+    heading    TEXT NOT NULL CHECK (heading <> ''),
+    tasks      INTEGER NOT NULL CHECK (tasks IN (0, 1)),
+    position   INTEGER NOT NULL,
+    text       TEXT NOT NULL
+) STRICT;
+INSERT INTO note_items_new (id, meeting_id, heading, tasks, position, text)
+    SELECT id, meeting_id,
+        CASE kind WHEN 'summary' THEN 'Summary' WHEN 'decision' THEN 'Decisions' ELSE 'Action items' END,
+        kind = 'action', position,
+        CASE WHEN text GLOB '[[][ xX][]] *' AND trim(substr(text, 5)) <> ''
+            THEN trim(substr(text, 5)) ELSE text END
+    FROM note_items;
+DROP TABLE note_items;
+ALTER TABLE note_items_new RENAME TO note_items;
+CREATE INDEX note_items_by_meeting ON note_items (meeting_id, position);
+CREATE TRIGGER note_items_ai AFTER INSERT ON note_items BEGIN
+    INSERT INTO note_items_fts (rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER note_items_ad AFTER DELETE ON note_items BEGIN
+    INSERT INTO note_items_fts (note_items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER note_items_au AFTER UPDATE OF text ON note_items BEGIN
+    INSERT INTO note_items_fts (note_items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO note_items_fts (rowid, text) VALUES (new.id, new.text);
+END;
+INSERT INTO note_items_fts (note_items_fts) VALUES ('rebuild');
+",
 ];

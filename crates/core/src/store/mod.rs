@@ -35,7 +35,7 @@ use crate::meeting::{
     Span, Speaker, SpeakerId, Track, Voice, Word,
 };
 use crate::models::SpeechModel;
-use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, TemplateId};
+use crate::notes::{Author, NewNote, Note, Notes, ProviderKind, Section, TemplateId};
 use crate::word_list::{self, NewRule, Rule, RuleId, RuleKind, Use, WordList};
 
 mod find;
@@ -1221,7 +1221,7 @@ impl Store {
     // ---- notes ----------------------------------------------------------
 
     /// Stores a meeting's notes, replacing any it had, edits included.
-    /// They are kept grouped by kind, each kind in the given order.
+    /// Items are kept in the given order, which is the template's sections.
     pub fn replace_notes(
         &self,
         meeting: MeetingId,
@@ -1244,14 +1244,14 @@ impl Store {
                 template.map(String::from)
             ],
         )?;
-        let mut ordered: Vec<&NewNote> = notes.iter().collect();
-        ordered.sort_by_key(|note| NoteKind::ALL.iter().position(|&kind| kind == note.kind));
-        for (position, note) in ordered.into_iter().enumerate() {
+        for (position, note) in notes.iter().enumerate() {
             tx.execute(
-                "INSERT INTO note_items (meeting_id, kind, position, text) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO note_items (meeting_id, heading, tasks, position, text) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     meeting,
-                    note.kind.key(),
+                    note.section.heading,
+                    note.section.tasks,
                     i64::try_from(position).unwrap_or(i64::MAX),
                     note.text
                 ],
@@ -1303,20 +1303,14 @@ impl Store {
             return Ok(None);
         };
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, text FROM note_items WHERE meeting_id = ?1 ORDER BY position, id",
+            "SELECT id, heading, tasks, text FROM note_items WHERE meeting_id = ?1 \
+             ORDER BY position, id",
         )?;
         let rows = stmt.query_map(params![meeting], |row| {
-            let kind: String = row.get(1)?;
             Ok(Note {
                 id: row.get(0)?,
-                kind: NoteKind::from_key(&kind).ok_or_else(|| {
-                    rusqlite::Error::InvalidColumnType(
-                        1,
-                        format!("note kind {kind}"),
-                        rusqlite::types::Type::Text,
-                    )
-                })?,
-                text: row.get(2)?,
+                section: Section::new(row.get::<_, String>(1)?, row.get(2)?),
+                text: row.get(3)?,
                 sources: Vec::new(),
             })
         })?;

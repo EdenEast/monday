@@ -8,7 +8,6 @@ use rusqlite::params;
 
 use super::{Result, Store, collect, from_unix_ms, meeting_row, speaker_meeting};
 use crate::meeting::{Meeting, MeetingId, Segment, Speaker, SpeakerId, Voice};
-use crate::notes::NoteKind;
 use crate::people::{self, Similar};
 
 /// Everyone named in the library.
@@ -206,7 +205,7 @@ impl Store {
             .count()
             == 1;
         Ok(notes
-            .of_kind(NoteKind::Action)
+            .tasks()
             .filter(|note| {
                 people::names(&note.text, name)
                     || (first_is_theirs && people::names(&note.text, &first))

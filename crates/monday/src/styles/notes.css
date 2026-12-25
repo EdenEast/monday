@@ -367,3 +367,19 @@
   color: var(--ac);
   opacity: 0.85;
 }
+
+/* The summary uses the same live preview, read-only: no box to type in. */
+.note-box.summary-view {
+  min-height: 0;
+  margin-top: 4px;
+  cursor: auto;
+}
+.note-box.summary-view:hover,
+.note-box.summary-view:focus-within {
+  background: transparent;
+  box-shadow: none;
+}
+.note-box.summary-view .cm-editor,
+.note-box.summary-view .cm-content {
+  min-height: 0;
+}

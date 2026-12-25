@@ -356,7 +356,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
         <div className="dbody-head">
           <div>
             <h3>Templates</h3>
-            <div className="sub">Prompts used to write summaries, decisions and action items.</div>
+            <div className="sub">Prompts that say which sections a summary has, and what goes in each.</div>
           </div>
         </div>
         <TemplateList settings={settings.notes} edit={edit} focus={edited}

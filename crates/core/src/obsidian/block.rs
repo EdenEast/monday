@@ -27,9 +27,12 @@
 //! The transcript is left out when the user turned it off, and My notes,
 //! what the user typed in Monday, when there is none.
 //!
-//! Text rules, this module's own (the Markdown export escapes `[[` and
-//! `- [ ]`, which this block needs):
-//! - Meeting text is folded to one line, so it can never start a list item,
+//! Each section of the notes gets a `###` heading, and the items of a section
+//! that holds tasks are Obsidian tasks.
+//!
+//! Text rules, this module's own:
+//! - Meeting text, and section headings, which come from templates, are
+//!   folded to one line, so they can never start a list item,
 //!   a heading, or a line outside the transcript callout.
 //! - `<!--` and `-->` in meeting text lose their hyphens' meaning
 //!   (U+2010), so meeting text can never fake or end a marker.
@@ -44,8 +47,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::meeting::{MeetingId, Voice};
-use crate::notes::NoteKind;
-use crate::transcript::{Loaded, Row, clock, rows, voice_name};
+use crate::transcript::{Loaded, Row, clock, escape, rows, voice_name};
 
 /// What `note.js` receives, written to the temp payload file.
 #[derive(Debug, Serialize)]
@@ -130,18 +132,13 @@ pub(super) fn render(
     match notes {
         None => body.push_str("\n*Notes are not written yet.*\n"),
         Some(notes) => {
-            for kind in NoteKind::ALL {
-                let mut items = notes.of_kind(kind).peekable();
-                if items.peek().is_none() {
-                    continue;
-                }
-                let _ = writeln!(body, "\n### {}", kind.heading());
+            for (section, items) in notes.sections() {
+                // A heading is the user's, from a template, so it is folded
+                // like any text, and escaped so it stays literal: no tags,
+                // links or emphasis.
+                let _ = writeln!(body, "\n### {}", escape(&fold(&section.heading)));
+                let mark = if section.tasks { "- [ ] " } else { "- " };
                 for note in items {
-                    let mark = if kind == NoteKind::Action {
-                        "- [ ] "
-                    } else {
-                        "- "
-                    };
                     let _ = writeln!(body, "{mark}{}", fold(&note.text));
                 }
             }
@@ -252,7 +249,7 @@ mod tests {
     use crate::meeting::{
         Meeting, MeetingState, NoteId, Pause, Segment, SegmentId, Span, Speaker, SpeakerId,
     };
-    use crate::notes::{Author, Note, Notes, ProviderKind};
+    use crate::notes::{Author, Note, Notes, ProviderKind, Section};
 
     fn start() -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)
@@ -272,9 +269,9 @@ mod tests {
             voice,
             dictation,
         };
-        let note = |id, kind, text: &str| Note {
+        let note = |id, section, text: &str| Note {
             id: NoteId::new(id),
-            kind,
+            section,
             text: text.into(),
             sources: vec![],
         };
@@ -327,8 +324,12 @@ mod tests {
                 written_at: SystemTime::UNIX_EPOCH,
                 edited: false,
                 items: vec![
-                    note(1, NoteKind::Summary, "We met."),
-                    note(2, NoteKind::Action, "Send Bob\nthe draft"),
+                    note(1, Section::new("Summary", false), "We met."),
+                    note(
+                        2,
+                        Section::new("Next --> steps", true),
+                        "Send Bob\nthe draft",
+                    ),
                 ],
             }),
             my_notes: String::new(),
@@ -353,7 +354,7 @@ mod tests {
                  ### Summary\n\
                  - We met.\n\
                  \n\
-                 ### Action items\n\
+                 ### Next \u{2010}\u{2010}\\> steps\n\
                  - [ ] Send Bob the draft\n\
                  \n\
                  > [!quote]- Transcript\n\
@@ -382,7 +383,7 @@ mod tests {
                  ### Summary\n\
                  - We met.\n\
                  \n\
-                 ### Action items\n\
+                 ### Next \u{2010}\u{2010}\\> steps\n\
                  - [ ] Send Bob the draft\n\
                  <!-- monday:end mn-1/42 -->"
             )

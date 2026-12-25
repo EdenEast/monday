@@ -33,7 +33,7 @@ use monday_core::dictation::{
 };
 use monday_core::meeting::{MeetingId, MeetingState, Pause, Segment, Source, Span, Voice, Word};
 use monday_core::models::{CleanupModel, ModelFile, Pack, SpeechModel};
-use monday_core::notes::{Author, BuiltIn, NoteKind, Provider, ProviderKind, TemplateId};
+use monday_core::notes::{Author, BuiltIn, Provider, ProviderKind, Section, TemplateId};
 use monday_core::pipeline::Models;
 use monday_core::redo::Redo;
 use monday_core::search::Query;
@@ -2036,16 +2036,17 @@ struct FakeOllama {
 }
 
 impl FakeOllama {
-    /// Answers with one summary point citing the first transcript line.
+    /// Answers with one point citing the first transcript line, in the first
+    /// section the request's schema asks for.
     fn start() -> Self {
         Self::answering(|body| {
             let line = body
                 .split('[')
                 .find_map(|part| part.split(']').next()?.parse::<u64>().ok())
                 .unwrap_or(0);
-            format!(
-                r#"{{"summary":[{{"text":"They counted.","sources":[{line}]}}],"decisions":[],"actions":[]}}"#
-            )
+            let request: serde_json::Value = serde_json::from_str(body).unwrap();
+            let key = request["format"]["required"][0].as_str().unwrap();
+            format!(r#"{{"{key}":[{{"text":"They counted.","sources":[{line}]}}]}}"#)
         })
     }
 
@@ -2111,7 +2112,7 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
     let config = config(&setup, FakeModels::default()).with_notes(NotesSetup {
         provider: Some(ollama.provider()),
         automatic: true,
-        template: TemplateId::BuiltIn(BuiltIn::Standup),
+        template: TemplateId::BuiltIn(BuiltIn::OneOnOne),
     });
     let (engine, events) = Engine::start(config).unwrap();
     let (meeting, _) = record(&engine, &events);
@@ -2130,11 +2131,14 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
             model: Some("fake-model".into())
         }
     );
-    let standup = TemplateId::BuiltIn(BuiltIn::Standup);
-    assert_eq!(notes.template, Some(standup));
+    let one_on_one = TemplateId::BuiltIn(BuiltIn::OneOnOne);
+    assert_eq!(notes.template, Some(one_on_one));
     let first_line = engine.store().transcript(meeting).unwrap()[0].id;
     assert_eq!(notes.items.len(), 1);
-    assert_eq!(notes.items[0].kind, NoteKind::Summary);
+    assert_eq!(
+        notes.items[0].section,
+        Section::new("What we discussed", false)
+    );
     assert_eq!(notes.items[0].text, "They counted.");
     assert_eq!(notes.items[0].sources, [first_line]);
 
@@ -2152,7 +2156,7 @@ fn automatic_notes_from_a_local_provider_are_written_once_the_meeting_is_ready()
     );
 
     assert!(
-        transcript.starts_with("Write notes for this standup."),
+        transcript.starts_with("Write notes for this one-on-one conversation."),
         "{transcript}"
     );
 

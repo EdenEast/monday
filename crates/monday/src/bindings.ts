@@ -485,18 +485,20 @@ export type Moment = { id: number, at: number, };
 export type NoteItem = { text: string, sources: number[], };
 
 /**
- * Which part of the notes a section is, so the window need not read its heading.
- */
-export type NoteKind = "summary" | "decision" | "action";
-
-/**
  * Where a meeting's Obsidian note stands.
  */
 export type NoteLink = { "kind": "sent", vault: string, path: string, } | { "kind": "waiting", vault: string, path: string, reason: string, };
 
 export type NotesFailure = { meeting: number, error: string, };
 
-export type NotesSection = { kind: NoteKind, heading: string, items: Array<NoteItem>, };
+/**
+ * A part of the notes, as the template that wrote them declared it.
+ */
+export type NotesSection = { heading: string, 
+/**
+ * Its items are tasks, which go to People and to Obsidian as tasks.
+ */
+tasks: boolean, items: Array<NoteItem>, };
 
 export type NotesSettings = { 
 /**

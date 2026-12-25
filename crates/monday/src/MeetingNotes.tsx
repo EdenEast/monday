@@ -1,4 +1,4 @@
-import { Check, Copy, Pause, Play, RefreshCw } from "lucide-react";
+import { Check, Copy, Play, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import type { Detail, Hit, LanguageModel, MeetingNotes as WrittenNotes, Overview, Speaker, Term } from "./bindings";
@@ -8,7 +8,8 @@ import { accounts, isAccount, keepsCopyNotice, runnerName } from "./providers";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
-import { clock, displayName, Highlight, recipientName, Snippet, speakerNameColor } from "./text";
+import { clock, displayName, recipientName, Snippet, speakerNameColor } from "./text";
+import { SummaryView } from "./SummaryView";
 import type { Line } from "./TranscriptLine";
 
 /**
@@ -75,13 +76,13 @@ export function MeetingNotes({
         </p>
       )}
       {notes ? (
-        <NotesContent notes={notes} speakers={detail.speakers} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
+        <SummaryView notes={notes} speakers={detail.speakers} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
       ) : !writing && (
         <p className="notes-empty">
           {meeting.state.kind === "processing"
             ? "The summary is written after speakers are found."
             : canWriteNotes
-              ? "No summary yet. Monday can write a summary, decisions and action items from the transcript."
+              ? "No summary yet. Monday can write one from the transcript, in the sections the template asks for."
               : "No summary yet."}
         </p>
       )}
@@ -120,7 +121,7 @@ export function MeetingNotes({
         </label>
         {notes && !noServer && (
           <p className="notes-replace">
-            Replaces the summary, decisions and action items{notes.edited && ", with your edits"}. This can’t be undone. My notes stay as they are.
+            Replaces the whole summary{notes.edited && ", with your edits"}. This can’t be undone. My notes stay as they are.
           </p>
         )}
         {language === null ? (
@@ -196,70 +197,5 @@ export function Matches({ hits, speakers, lineById, active, otherMatchCount, ope
         </div>
       )}
     </>
-  );
-}
-
-function NotesContent({ notes, speakers, terms, lineById, currentId, playing, openSource }: {
-  notes: WrittenNotes;
-  speakers: readonly Speaker[];
-  terms: readonly Term[];
-  lineById: ReadonlyMap<number, Line>;
-  currentId: number | undefined;
-  playing: boolean;
-  openSource: (segment: number) => void;
-}) {
-  return (
-    <div className="notes-content">
-      {notes.sections.map(({ kind, heading, items }) => {
-        const isSummary = kind === "summary";
-        const plainSummary = isSummary && items.length === 1 && items[0].sources.length === 0;
-        return (
-          <section key={kind}>
-            {/* The summary's own heading is the section's. */}
-            {!isSummary && <h3>{heading}</h3>}
-            {plainSummary ? (
-              <p className="summary-lead"><Highlight text={items[0].text} terms={terms} /></p>
-            ) : (
-              <ul>
-                {items.map(({ text, sources }, index) => {
-                  const cited = sources.map((id) => lineById.get(id)).filter((line): line is Line => line !== undefined)
-                    .sort((a, b) => a.at - b.at);
-                  return (
-                    <li key={index}>
-                      <span><Highlight text={text} terms={terms} /></span>
-                      {cited.length > 0 && (
-                        <span className="note-meta">
-                          {cited.map(({ id, at, name, voice }) => {
-                            const isCurrent = id === currentId;
-                            const nameColor = speakerNameColor(voice, speakers);
-                            return (
-                              <span key={id} className="note-cite">
-                                <button type="button" className={isCurrent ? "note-source on" : "note-source"}
-                                  aria-label={`Show transcript at ${clock(at)}, ${displayName(name)}`}
-                                  title={`${displayName(name)} · ${clock(at)}`}
-                                  onClick={() => openSource(id)}>
-                                  {isCurrent && playing && <Pause size={9} strokeWidth={3} aria-hidden="true" />}
-                                  <span
-                                    className="note-source-name"
-                                    style={nameColor ? { "--speaker-name": nameColor } as CSSProperties : undefined}
-                                  >
-                                    @{displayName(name).split(" ")[0]}
-                                  </span>
-                                  <span className="note-source-time">{clock(at)}</span>
-                                </button>
-                              </span>
-                            );
-                          })}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        );
-      })}
-    </div>
   );
 }
