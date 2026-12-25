@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use monday_core::dedupe::duplicates;
-use monday_core::meeting::{MeetingId, Segment, SegmentId, Span, Voice};
+use stenna_core::dedupe::duplicates;
+use stenna_core::meeting::{MeetingId, Segment, SegmentId, Span, Voice};
 
 fn line(id: u64, voice: Voice, a: f64, b: f64, text: &str) -> Segment {
     Segment {

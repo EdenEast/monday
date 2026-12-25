@@ -1,8 +1,8 @@
-//! Where Monday keeps its files (D11): one per-user folder holding the
+//! Where Stenna keeps its files (D11): one per-user folder holding the
 //! database, the models and one audio folder per meeting.
 //!
 //! ```text
-//! <root>/monday.db
+//! <root>/stenna.db
 //! <root>/notes-prompt.md     the user's prompt for general notes (D4)
 //! <root>/note-templates/     the user's other prompts for notes (#13)
 //! <root>/themes/, snippets/  the user's CSS, which only the app reads
@@ -26,11 +26,11 @@ impl DataDir {
     }
 
     /// The per-user data folder (ARCHITECTURE D11), if the OS supplies one:
-    /// `%LOCALAPPDATA%\monday` on Windows, `~/Library/Application
-    /// Support/monday` on macOS, the XDG data folder on Linux. On Windows,
+    /// `%LOCALAPPDATA%\stenna` on Windows, `~/Library/Application
+    /// Support/stenna` on macOS, the XDG data folder on Linux. On Windows,
     /// keep large models and audio local rather than roaming.
     pub fn default_root() -> Option<PathBuf> {
-        dirs::data_local_dir().map(|dir| dir.join("monday"))
+        dirs::data_local_dir().map(|dir| dir.join("stenna"))
     }
 
     pub fn root(&self) -> &Path {
@@ -38,7 +38,7 @@ impl DataDir {
     }
 
     pub fn database(&self) -> PathBuf {
-        self.root.join("monday.db")
+        self.root.join("stenna.db")
     }
 
     pub fn models(&self) -> PathBuf {

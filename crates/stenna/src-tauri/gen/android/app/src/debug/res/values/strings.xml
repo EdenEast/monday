@@ -1,0 +1,5 @@
+<resources>
+    <!-- Debug builds install beside the release app (app.stenna.debug). -->
+    <string name="app_name">"Stenna Debug"</string>
+    <string name="main_activity_title">"Stenna Debug"</string>
+</resources>

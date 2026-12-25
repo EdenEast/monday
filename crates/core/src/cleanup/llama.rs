@@ -111,7 +111,7 @@ fn map_level(level: tracing_core::Level) -> log::Level {
     }
 }
 
-/// Bridges `llama-cpp-2`'s tracing events into Monday's `log` backend:
+/// Bridges `llama-cpp-2`'s tracing events into Stenna's `log` backend:
 /// warnings and errors stay at their level so failures remain visible, while
 /// info/debug lines (including buffer sizes) log at `debug` level.
 struct LlamaLogBridge;
@@ -120,7 +120,7 @@ impl tracing_core::Subscriber for LlamaLogBridge {
     fn enabled(&self, metadata: &tracing_core::Metadata<'_>) -> bool {
         metadata.target() == "llama-cpp-2"
             && log::log_enabled!(
-                target: "monday_core::cleanup::llama",
+                target: "stenna_core::cleanup::llama",
                 map_level(*metadata.level())
             )
     }
@@ -153,10 +153,10 @@ impl tracing_core::Subscriber for LlamaLogBridge {
                 let level = map_level(*event.metadata().level());
                 match visitor.module.as_deref() {
                     Some(module) => {
-                        log::log!(target: "monday_core::cleanup::llama", level, "{module}: {trimmed}");
+                        log::log!(target: "stenna_core::cleanup::llama", level, "{module}: {trimmed}");
                     }
                     None => {
-                        log::log!(target: "monday_core::cleanup::llama", level, "{trimmed}");
+                        log::log!(target: "stenna_core::cleanup::llama", level, "{trimmed}");
                     }
                 }
             }

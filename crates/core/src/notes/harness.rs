@@ -147,7 +147,7 @@ pub fn check(harness: Harness) -> HarnessStatus {
     }
 }
 
-/// Opens the harness's own sign-in, which goes on in the browser. Monday
+/// Opens the harness's own sign-in, which goes on in the browser. Stenna
 /// never sees the account. Does not wait for it to finish.
 pub fn sign_in(harness: Harness) -> std::io::Result<()> {
     let mut command = process::command(harness.program());
@@ -193,7 +193,7 @@ fn readiness(
         Ok(output) => match signed_in(&output) {
             Some(true) => Readiness::Ready,
             Some(false) => Readiness::SignedOut,
-            None => Readiness::Unknown("it gave an answer Monday cannot read".into()),
+            None => Readiness::Unknown("it gave an answer Stenna cannot read".into()),
         },
         Err(RunError::NotFound) => Readiness::NotInstalled,
         Err(error) => Readiness::Unknown(error.to_string()),

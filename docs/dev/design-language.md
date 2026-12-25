@@ -1,6 +1,6 @@
-# Monday's design language
+# Stenna's design language
 
-Monday treats a meeting as a note you reread. The note is the page. The transcript and the speakers support it from the side, with each speaker's name beside their words, like a play script.
+Stenna treats a meeting as a note you reread. The note is the page. The transcript and the speakers support it from the side, with each speaker's name beside their words, like a play script.
 
 This document is the reference for the approved shell, colour schemes, panels, note typography and responsive phone layout.
 
@@ -27,11 +27,11 @@ These were decided after seeing earlier versions. Do not reopen them without new
 - **No talk-time bars**, on library rows or in the Speakers panel. Talk time is plain text, such as "7 min".
 - **No speaker shapes or icons.** Speakers are told apart by name, plus their colour on the name and margin rule.
 - **No reassurance copy**, such as "Everything stays on this computer".
-- **Remote voices show as "Others"** with a dashed grey rule until speakers are identified. Monday only identifies speakers after the recording ends.
+- **Remote voices show as "Others"** with a dashed grey rule until speakers are identified. Stenna only identifies speakers after the recording ends.
 - **Filled red means recording now, and nothing else.** The idle Record button is outlined with a red dot. "Start recording" on a new meeting is the accent colour with a red dot.
 - **Times are durations in h:mm:ss everywhere**, such as `0:15:03`, so they never look like a clock time. The only clock times are start times, such as "Started at 11:20".
 - **Sentence case for all labels.** No all-caps headings.
-- **Themes work as they do in Obsidian.** This replaces the earlier rule of two colour schemes only. Light, Dark or Match system stays the first choice, and Default stays the look Monday is designed in. A theme is a stylesheet with a light and a dark version. Monday comes with its own themes, well-known palettes and the colour schemes of the Chroma theme for Obsidian, and the user's own are files in a folder. There is no theme editor and no online catalogue. A built-in theme is added to the list in Settings, and **Make a copy to edit** makes it a file. The list starts with Default only, so it stays short.
+- **Themes work as they do in Obsidian.** This replaces the earlier rule of two colour schemes only. Light, Dark or Match system stays the first choice, and Default stays the look Stenna is designed in. A theme is a stylesheet with a light and a dark version. Stenna comes with its own themes, well-known palettes and the colour schemes of the Chroma theme for Obsidian, and the user's own are files in a folder. There is no theme editor and no online catalogue. A built-in theme is added to the list in Settings, and **Make a copy to edit** makes it a file. The list starts with Default only, so it stays short.
 - **Reading settings win over themes.** A theme sets the interface's font, and never the reading font, size, spacing or width.
 - **Four modes, always in the same place:** Meetings, Dictation, People and Calendar. Each has its own left sidebar, and Dictation never shows the meeting list. Without a calendar, the Calendar mode offers to connect one.
 - **Only Transcript and Speakers move.** On a wide window each can sit in the left or right sidebar. The modes, sidebars and note stay put.
@@ -55,7 +55,7 @@ Surfaces are separated by a 1px `--ln` border. No shadows inside the app, except
 
 ## Colour tokens
 
-Screens use Monday's short tokens only, never raw colours. `crates/monday/src/styles/tokens.css` takes each one from a public variable, which the theme sets. Default's values, light and dark, are in `crates/monday/src/themes/default.css`, which lists every public variable.
+Screens use Stenna's short tokens only, never raw colours. `crates/stenna/src/styles/tokens.css` takes each one from a public variable, which the theme sets. Default's values, light and dark, are in `crates/stenna/src/themes/default.css`, which lists every public variable.
 
 The public names are a promise to people who write themes, so do not rename one. They follow Obsidian's where it has one:
 
@@ -214,7 +214,7 @@ Recording must be impossible to miss.
 ### The note
 
 - The title and "My notes" are text boxes that look like the page. They save as you type.
-- Written notes use the same Markdown live preview as "My notes", read-only. Each section the template declares has a heading, except a first "Summary", which the panel already names. Items are bullets. Tasks show as checkboxes that cannot be ticked here, because Monday does not store whether one is done; Obsidian does. Each item links to its lines in the transcript.
+- Written notes use the same Markdown live preview as "My notes", read-only. Each section the template declares has a heading, except a first "Summary", which the panel already names. Items are bullets. Tasks show as checkboxes that cannot be ticked here, because Stenna does not store whether one is done; Obsidian does. Each item links to its lines in the transcript.
 - Owners are coloured with their speaker colour. Due dates never wrap.
 - The written notes and "My notes" are separate. Writing notes again never touches "My notes".
 
@@ -259,9 +259,9 @@ The People area shows every meeting where a speaker was given a name. Names matc
 ### Appearance page
 
 - **Light or dark:** Match system, Dark, or Light. Picking applies at once.
-- **Light theme** and **Dark theme:** two lists, so light and dark can use different themes. Each offers only the themes with a version for it. **Browse** shows every theme with a small picture of Monday in its colours. Each card has the theme's name, then a row with the modes it has, Dark and Light together on the left. They stay apart from the list button so they do not read as part of it. A theme's own page shows both versions, and **Use this theme** sets it for each version it has. On a desktop, **Make a copy to edit** writes it to the themes folder.
+- **Light theme** and **Dark theme:** two lists, so light and dark can use different themes. Each offers only the themes with a version for it. **Browse** shows every theme with a small picture of Stenna in its colours. Each card has the theme's name, then a row with the modes it has, Dark and Light together on the left. They stay apart from the list button so they do not read as part of it. A theme's own page shows both versions, and **Use this theme** sets it for each version it has. On a desktop, **Make a copy to edit** writes it to the themes folder.
 - **Accent colour:** the theme's until the user picks one, which then goes on top of every theme.
-- **A theme that cannot show** stays chosen, and Monday shows Default. A note says why: its files are missing, its `theme.css` is empty, or it has no version for light or dark.
+- **A theme that cannot show** stays chosen, and Stenna shows Default. A note says why: its files are missing, its `theme.css` is empty, or it has no version for light or dark.
 - **CSS snippets:** a switch for each file in the snippets folder, with the file's first comment as its description. A phone has no snippets or folders.
 - **Reset appearance** is in the tray menu, because the user's CSS can hide anything in the window.
 - **Colour speaker names:** On by default. Colours speaker names only (not timestamps, quotes, rules, or body text) in the transcript, note citations, and Speakers panel using `--sp0`–`--sp5`, keeping unknown speakers neutral. Turning it off reverts speaker names to neutral text immediately and persists across restarts and theme changes.
@@ -271,7 +271,7 @@ The People area shows every meeting where a speaker was given a name. Names matc
 
 - A dark floating pill near the bottom of the screen, 56px tall and fully rounded, with the state's icon in a tinted circle.
 - The circle is rose while listening, violet while working, green when done, and amber for a problem.
-- States are the real ones, such as "Listening 0:00:04", "Writing it down…" and "Paste sent · 12 words". Monday cannot know that a paste arrived, so it does not say so.
+- States are the real ones, such as "Listening 0:00:04", "Writing it down…" and "Paste sent · 12 words". Stenna cannot know that a paste arrived, so it does not say so.
 - While listening, the pill has a button with the dictation mode's name. It, or the change-mode key, opens the list of modes. The list opens away from the screen's edge, so the pill never moves.
 - The list says why a mode is in use: "Picked for Slack", "Just this time", "Stays for Slack" or "Used everywhere else". A cloud marks a mode that sends words away.
 - When a mode's language model cannot write the words, the pill says "Pasted as you said it".
@@ -289,7 +289,7 @@ The People area shows every meeting where a speaker was given a name. Names matc
 - Name states with one word: Recording, Paused, Others, Ready.
 - Use "…" (one character), not three full stops.
 - Write sources as what they are: "You · mic", "5 others · computer audio".
-- Source freshness is factual: "words 6s ago", "words now". Monday has no live audio levels, so never show a level meter.
+- Source freshness is factual: "words 6s ago", "words now". Stenna has no live audio levels, so never show a level meter.
 
 ## Accessibility
 

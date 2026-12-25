@@ -195,12 +195,12 @@ mod macos {
     /// file, as a shell's setup may print things, or leave programs running
     /// that keep its output open.
     fn shell_path() -> Option<String> {
-        let file = std::env::temp_dir().join(format!("monday-path-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("stenna-path-{}", std::process::id()));
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
         let mut child = Command::new(shell)
             .args(["-l", "-i", "-c"])
-            .arg("/usr/bin/printenv PATH > \"$MONDAY_PATH_FILE\"")
-            .env("MONDAY_PATH_FILE", &file)
+            .arg("/usr/bin/printenv PATH > \"$STENNA_PATH_FILE\"")
+            .env("STENNA_PATH_FILE", &file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

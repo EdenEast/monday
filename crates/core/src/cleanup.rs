@@ -3,7 +3,7 @@
 //! punctuation without changing what was said, or to follow the user's own
 //! instructions.
 //!
-//! The model is one Monday runs ([`crate::models::CleanupModel`]), so nothing leaves the
+//! The model is one Stenna runs ([`crate::models::CleanupModel`]), so nothing leaves the
 //! device, or one behind a [`crate::notes::Provider`]. [`prompt`] turns the
 //! task into what a model on the device expects to be asked:
 //!

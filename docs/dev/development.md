@@ -1,24 +1,24 @@
 # Development
 
-How to build, run and check Monday from source. For how it is designed, see [ARCHITECTURE.md](ARCHITECTURE.md).
+How to build, run and check Stenna from source. For how it is designed, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Repository layout
 
 ```
 crates/
-  core/      monday-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
-  cli/       monday-cli      Developer tool, not shipped: record, import, transcribe, notes, models, meetings.
-  monday/    monday          The Tauri app for desktop and Android. Not a workspace member.
+  core/      stenna-core     Engine, capture, VAD, ASR, diarization, storage. No UI or async runtime.
+  cli/       stenna-cli      Developer tool, not shipped: record, import, transcribe, notes, models, meetings.
+  stenna/    stenna          The Tauri app for desktop and Android. Not a workspace member.
 docs/
   user/      The user guide.
   .vitepress/  Builds the user guide into a website with VitePress.
   dev/       Architecture, design language and this guide.
 ```
 
-- UIs talk to `monday-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
+- UIs talk to `stenna-core` through one API: `Engine::start`, `Engine::send(Command)`, a channel of `Event`s, and `Engine::store()` for reads.
 - Capture uses `cpal`: the mic, plus system audio through WASAPI loopback on Windows and PipeWire on Linux.
 - Models run on `transcribe.cpp` from single-file GGUF models: Silero VAD, Parakeet, Sortformer for diarization, Cohere Transcribe 2, Moonshine and Whisper. Dictation cleanup runs on `llama.cpp`.
-- The app has its own developer notes in [crates/monday/README.md](../../crates/monday/README.md).
+- The app has its own developer notes in [crates/stenna/README.md](../../crates/stenna/README.md).
 
 ## Prerequisites
 
@@ -51,15 +51,15 @@ just appimage               # the Linux AppImage
 
 ## Nix
 
-The flake builds Monday as a Nix package, and gives the development shells. `flake.nix` only lists its inputs. Everything else is in `nix/`, one [flake-parts](https://flake.parts) module per file, which [import-tree](https://github.com/vic/import-tree) loads. Files whose names start with `_` are plain Nix files that the modules import.
+The flake builds Stenna as a Nix package, and gives the development shells. `flake.nix` only lists its inputs. Everything else is in `nix/`, one [flake-parts](https://flake.parts) module per file, which [import-tree](https://github.com/vic/import-tree) loads. Files whose names start with `_` are plain Nix files that the modules import.
 
 ```
 nix/
   args.nix                 pkgs with rust-overlay, the pinned Rust toolchain, and
                            the libraries the packages and the shell share
   shells.nix               the default, android and macos shells
-  packages/monday.nix      the app (also the default package)
-  packages/monday-cli.nix  the developer CLI, with the cleanup feature
+  packages/stenna.nix      the app (also the default package)
+  packages/stenna-cli.nix  the developer CLI, with the cleanup feature
   overlays.nix             overlays.default, adding the app
   formatter.nix            nix fmt
 ```
@@ -67,7 +67,7 @@ nix/
 ```sh
 nix build                  # the app, in result/
 nix run                    # build and start it
-nix build .#monday-cli     # the developer CLI
+nix build .#stenna-cli     # the developer CLI
 nix fmt                    # format the Nix files
 nix flake check            # check their formatting and lints
 ```
@@ -81,73 +81,73 @@ nix flake check            # check their formatting and lints
 
 ## The CLI
 
-`monday-cli` runs the engine without a window. It is the quickest way to measure models and the pipeline.
+`stenna-cli` runs the engine without a window. It is the quickest way to measure models and the pipeline.
 
-It is a tool for developers, not part of Monday for users. Users get only the app. The commands they use, such as `monday dictate` or `monday paste-last`, are passed to the running app and are listed in the user guide.
+It is a tool for developers, not part of Stenna for users. Users get only the app. The commands they use, such as `stenna dictate` or `stenna paste-last`, are passed to the running app and are listed in the user guide.
 
 Download the models once:
 
 ```sh
-cargo run --release -p monday-cli -- models download
+cargo run --release -p stenna-cli -- models download
 ```
 
 Other speech models download the same way, and `--speech` picks one for any command:
 
 ```sh
-cargo run --release -p monday-cli -- models status
-cargo run --release -p monday-cli -- models download parakeet-v2
-cargo run --release -p monday-cli -- --speech parakeet-v2 transcribe call.wav
+cargo run --release -p stenna-cli -- models status
+cargo run --release -p stenna-cli -- models download parakeet-v2
+cargo run --release -p stenna-cli -- --speech parakeet-v2 transcribe call.wav
 ```
 
 Dictation cleanup needs the `cleanup` feature:
 
 ```sh
-cargo run --release -p monday-cli -- models download cohere-v2-nano
-cargo run --release -p monday-cli -- --speech cohere-v2-nano transcribe call.wav
-cargo run --release -p monday-cli -- models download s1-mini
-cargo run --release -p monday-cli --features cleanup -- cleanup "um so I need milk eggs and uh bread"
+cargo run --release -p stenna-cli -- models download cohere-v2-nano
+cargo run --release -p stenna-cli -- --speech cohere-v2-nano transcribe call.wav
+cargo run --release -p stenna-cli -- models download s1-mini
+cargo run --release -p stenna-cli --features cleanup -- cleanup "um so I need milk eggs and uh bread"
 ```
 
 Record from the default mic and speakers. Live lines print as they are transcribed. Press Enter to stop, and the labelled transcript follows:
 
 ```sh
-cargo run --release -p monday-cli -- record
+cargo run --release -p stenna-cli -- record
 ```
 
-Other commands (`monday-cli --help` lists them all):
+Other commands (`stenna-cli --help` lists them all):
 
 ```sh
-monday-cli record --seconds 60              # stop by itself
-monday-cli record --replay mic.wav system.wav [--fast]   # replay files instead of capturing
-monday-cli import memo.m4a                  # a recording as a meeting; Enter cancels
-monday-cli transcribe call.wav --diarize    # one file, offline
-monday-cli meetings                         # list meetings
-monday-cli show 3                           # print a transcript
-monday-cli export 3 [--text] [--out FILE]   # as Markdown or plain text
-monday-cli finalise 3                       # process an interrupted or failed meeting
-monday-cli search '"next quarter" tag:acme speaker:ada from:2026-03'
-monday-cli tag 3 Acme                       # untag 3 Acme removes it
-monday-cli tags
-monday-cli notes 3 claude --prompt FILE     # write notes; try a prompt without saving it
-monday-cli rewrite claude "make it shorter" # rewrite stdin, as command mode does
-monday-cli retranscribe 3 [FROM TO]         # transcribe again, all or between two times
-monday-cli detect-speakers 3 [FROM TO]      # find speakers again
-monday-cli devices                          # list audio devices
-monday-cli play clip.wav --device Steam     # play into a device, e.g. a silent loopback target
+stenna-cli record --seconds 60              # stop by itself
+stenna-cli record --replay mic.wav system.wav [--fast]   # replay files instead of capturing
+stenna-cli import memo.m4a                  # a recording as a meeting; Enter cancels
+stenna-cli transcribe call.wav --diarize    # one file, offline
+stenna-cli meetings                         # list meetings
+stenna-cli show 3                           # print a transcript
+stenna-cli export 3 [--text] [--out FILE]   # as Markdown or plain text
+stenna-cli finalise 3                       # process an interrupted or failed meeting
+stenna-cli search '"next quarter" tag:acme speaker:ada from:2026-03'
+stenna-cli tag 3 Acme                       # untag 3 Acme removes it
+stenna-cli tags
+stenna-cli notes 3 claude --prompt FILE     # write notes; try a prompt without saving it
+stenna-cli rewrite claude "make it shorter" # rewrite stdin, as command mode does
+stenna-cli retranscribe 3 [FROM TO]         # transcribe again, all or between two times
+stenna-cli detect-speakers 3 [FROM TO]      # find speakers again
+stenna-cli devices                          # list audio devices
+stenna-cli play clip.wav --device Steam     # play into a device, e.g. a silent loopback target
 ```
 
-- `--data-dir DIR` or `MONDAY_DATA_DIR` uses another data folder.
-- `MONDAY_LOG=info` (or `debug`) prints what the engine is doing, including live latency.
+- `--data-dir DIR` or `STENNA_DATA_DIR` uses another data folder.
+- `STENNA_LOG=info` (or `debug`) prints what the engine is doing, including live latency.
 
 ## Run without your own meetings
 
-Set `MONDAY_DATA_DIR` to use another folder. The app then runs beside your own copy. To record nothing either, replay two WAV files in place of the devices:
+Set `STENNA_DATA_DIR` to use another folder. The app then runs beside your own copy. To record nothing either, replay two WAV files in place of the devices:
 
 ```powershell
-$env:MONDAY_DATA_DIR = "$env:TEMP\monday-try"
-$env:MONDAY_REPLAY_MIC = "mic.wav"
-$env:MONDAY_REPLAY_SYSTEM = "system.wav"
-.\target\release\monday.exe
+$env:STENNA_DATA_DIR = "$env:TEMP\stenna-try"
+$env:STENNA_REPLAY_MIC = "mic.wav"
+$env:STENNA_REPLAY_SYSTEM = "system.wav"
+.\target\release\stenna.exe
 ```
 
 While files are replayed, no device is listed, opened or played to.
@@ -162,29 +162,29 @@ cargo test --workspace
 
 After changing the Nix files, run `nix flake check`, and `nix build` to see that the package still builds.
 
-CI runs these, [the app's checks](../../crates/monday/README.md#checks) except `verify.mjs`, and the Obsidian script test on every pull request, on Linux. It also runs the app's clippy on Windows, which is reported but not required. Each job runs only when its files change. The core and app jobs on Linux build in the Nix shell, so CI uses the same toolchain and libraries as `nix develop`. A change to the Nix files also runs `nix flake check`. See [ci.yml](../../.github/workflows/ci.yml).
+CI runs these, [the app's checks](../../crates/stenna/README.md#checks) except `verify.mjs`, and the Obsidian script test on every pull request, on Linux. It also runs the app's clippy on Windows, which is reported but not required. Each job runs only when its files change. The core and app jobs on Linux build in the Nix shell, so CI uses the same toolchain and libraries as `nix develop`. A change to the Nix files also runs `nix flake check`. See [ci.yml](../../.github/workflows/ci.yml).
 
 Tests that need real models, test audio or audio devices are ignored by default:
 
 ```sh
 # Models and test audio:
 # Replace the paths with your own.
-MONDAY_TEST_MODELS="$HOME/.local/share/monday/models" \
-MONDAY_TEST_PAIR="$HOME/monday-test-data/pair" \
-MONDAY_TEST_CALLS="$HOME/monday-test-data" \
-cargo test --release -p monday-core --test with_models -- --ignored --test-threads 1
+STENNA_TEST_MODELS="$HOME/.local/share/stenna/models" \
+STENNA_TEST_PAIR="$HOME/stenna-test-data/pair" \
+STENNA_TEST_CALLS="$HOME/stenna-test-data" \
+cargo test --release -p stenna-core --test with_models -- --ignored --test-threads 1
 
 # A microphone:
-cargo test -p monday-core --test devices -- --ignored
+cargo test -p stenna-core --test devices -- --ignored
 ```
 
-The test audio is not in this repository. `MONDAY_TEST_PAIR` is a folder with a synthetic two-track call: `mic.wav`, `system.wav` and `turns.csv` (who spoke when). `MONDAY_TEST_CALLS` holds `call-15m.wav` and `call-60m.wav` with their `.turns.csv` speaker turns. The header of `crates/core/tests/with_models.rs` lists every file the tests read.
+The test audio is not in this repository. `STENNA_TEST_PAIR` is a folder with a synthetic two-track call: `mic.wav`, `system.wav` and `turns.csv` (who spoke when). `STENNA_TEST_CALLS` holds `call-15m.wav` and `call-60m.wav` with their `.turns.csv` speaker turns. The header of `crates/core/tests/with_models.rs` lists every file the tests read.
 
-The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/monday/README.md#checks).
+The app has its own Rust, page and end-to-end checks. See [its checks](../../crates/stenna/README.md#checks).
 
 ## User guide website
 
-The user guide in `docs/user/` is published at https://edeneast.github.io/monday/. [VitePress](https://vitepress.dev) builds it. Its settings, sidebar and theme are in `docs/.vitepress/`.
+The user guide in `docs/user/` is published at https://edeneast.github.io/stenna/. [VitePress](https://vitepress.dev) builds it. Its settings, sidebar and theme are in `docs/.vitepress/`.
 
 ```sh
 just docs                       # serve it, reloading as you edit
@@ -193,17 +193,17 @@ cd docs && npm run build        # build it into target/docs/
 
 - Add each new page to the sidebar in `docs/.vitepress/config.mts`, and as a card on the home page, `docs/user/index.md`. The build fails on a page missing from the sidebar, and on a dead link.
 - Link between pages with relative `.md` links.
-- The colours are the app's Default theme, copied into `docs/.vitepress/theme/monday.css`. Update them there when Default changes.
+- The colours are the app's Default theme, copied into `docs/.vitepress/theme/stenna.css`. Update them there when Default changes.
 - `{.light-only}` or `{.dark-only}` after an image shows it in one colour scheme only.
-- The logo is the app's own `icon.svg`. The config serves it from `crates/monday/src-tauri/icons/`, so there is no copy.
+- The logo is the app's own `icon.svg`. The config serves it from `crates/stenna/src-tauri/icons/`, so there is no copy.
 - The [Docs workflow](../../.github/workflows/docs.yml) builds the site for pull requests that change it, and publishes it from `main`.
 
 ## Release
 
 The [Release workflow](../../.github/workflows/release.yml) builds the Windows installer and the Linux AppImage when a `v*` tag is pushed. It runs `just installer` on GitHub's Windows runner and `just appimage` on its Ubuntu 24.04 runner, then puts both files and their checksums in a draft GitHub Release. It also signs both files for the app's updater and writes `latest.json`, which installed copies read (ARCHITECTURE D28).
 
-1. Set the new version in `Cargo.toml`, `crates/monday/src-tauri/Cargo.toml`, `crates/monday/src-tauri/tauri.conf.json` and `crates/monday/package.json`.
-2. Update the lockfiles: run `cargo check` here and in `crates/monday/src-tauri`, and `npm install` in `crates/monday`.
+1. Set the new version in `Cargo.toml`, `crates/stenna/src-tauri/Cargo.toml`, `crates/stenna/src-tauri/tauri.conf.json` and `crates/stenna/package.json`.
+2. Update the lockfiles: run `cargo check` here and in `crates/stenna/src-tauri`, and `npm install` in `crates/stenna`.
 3. Merge that to `main`, then tag it:
 
    ```sh
@@ -217,14 +217,14 @@ The [Release workflow](../../.github/workflows/release.yml) builds the Windows i
 Each file has a build provenance attestation, so anyone can check that it came from this workflow:
 
 ```sh
-gh attestation verify Monday_0.2.0_x64-setup.exe --repo EdenEast/monday
+gh attestation verify Stenna_0.2.0_x64-setup.exe --repo EdenEast/stenna
 ```
 
 Running the workflow by hand from the Actions tab builds both files as workflow artifacts without creating a release. It signs them with a throwaway key.
 
 ### The update signing key
 
-Updates are signed with one key pair, made once with `tauri signer generate`. The public key is in `crates/monday/src-tauri/tauri.conf.json`, under `plugins.updater.pubkey`. The private key and its password are the Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The maintainer keeps an encrypted copy of both in a private repository.
+Updates are signed with one key pair, made once with `tauri signer generate`. The public key is in `crates/stenna/src-tauri/tauri.conf.json`, under `plugins.updater.pubkey`. The private key and its password are the Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The maintainer keeps an encrypted copy of both in a private repository.
 
 A tag fails before anything is published if the secret is missing or does not match the public key.
 
@@ -237,7 +237,7 @@ The README and user guide show screenshots. They are not in `main`. They live on
 - `just screenshots` takes them from the real app, run against demo data, into `target/screenshots/`. The clock and locale are fixed, so a rerun gives the same files until the UI changes.
 - `just screenshots-publish` replaces the `media` branch with them and force-pushes it. It pushes nothing when the images have not changed.
 
-To add one, add a step to `crates/monday/scripts/screenshots.mjs`, publish, then link it as `https://github.com/EdenEast/monday/raw/media/screenshots/<name>.png`.
+To add one, add a step to `crates/stenna/scripts/screenshots.mjs`, publish, then link it as `https://github.com/EdenEast/stenna/raw/media/screenshots/<name>.png`.
 
 ## Android
 
@@ -247,24 +247,24 @@ The Android app is the same Tauri app, recording the phone's microphone only. Th
 just android-apk                   # debug APK for a phone (arm64-v8a), in target/android-apk/
 just android-apk x86_64            # the same for the emulator
 just android-install x86_64        # adb install it (the default is arm64-v8a)
-just android-keystore              # create a local release keystore in ~/.config/monday/
+just android-keystore              # create a local release keystore in ~/.config/stenna/
 just android-keystore debug        # optional: a shared debug keystore there too
 just android-release               # release-signed APK for a phone (arm64-v8a)
 just android-install-release       # adb install the release-signed APK
 ```
 
-- The debug APK installs as a separate app, "Monday Debug" (`app.monday.debug`), next to the release app. It keeps its own meetings, settings and models.
-- It is signed with the shared debug keystore when `~/.config/monday/android-debug-keystore.properties` exists, or `MONDAY_DEBUG_KEYSTORE_PROPERTIES` points to one. Debug builds from any machine can then update each other. Without it, Gradle's per-machine debug key signs it.
+- The debug APK installs as a separate app, "Stenna Debug" (`app.stenna.debug`), next to the release app. It keeps its own meetings, settings and models.
+- It is signed with the shared debug keystore when `~/.config/stenna/android-debug-keystore.properties` exists, or `STENNA_DEBUG_KEYSTORE_PROPERTIES` points to one. Debug builds from any machine can then update each other. Without it, Gradle's per-machine debug key signs it.
 - On first launch the app asks for the microphone and notifications, then offers to download the models (about 850 MB).
 - Import, **Save as…**, the export folder, the calendar, dictation, Obsidian, your own themes, and the Claude, Codex and Gemini providers are desktop only for now.
 
-`monday-cli` also runs on a device or emulator over `adb`:
+`stenna-cli` also runs on a device or emulator over `adb`:
 
 ```sh
 just android-emulator              # headless x86_64 emulator; leave it running
-just android-push                  # build monday-cli and copy it over (arm64-v8a for a phone)
+just android-push                  # build stenna-cli and copy it over (arm64-v8a for a phone)
 just android-run models download
-just android-run transcribe speech.wav --diarize   # after: adb push speech.wav /data/local/tmp/monday/
+just android-run transcribe speech.wav --diarize   # after: adb push speech.wav /data/local/tmp/stenna/
 ```
 
 To use a phone plugged into another machine, run its adb server with `adb -a nodaemon server start` there. Point this machine at it with `export ADB_SERVER_SOCKET=tcp:<that machine>:5037`. Both must run the same adb version.

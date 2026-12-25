@@ -1,6 +1,6 @@
 # Models
 
-Monday uses two kinds of model:
+Stenna uses two kinds of model:
 
 - A **voice model** turns speech into text.
 - A **language model** tidies dictation, rewrites text and writes meeting notes.

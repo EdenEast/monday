@@ -3,14 +3,14 @@
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use monday_core::data_dir::DataDir;
-use monday_core::meeting::{
+use stenna_core::data_dir::DataDir;
+use stenna_core::meeting::{
     MeetingId, MeetingState, Pause, SegmentId, Source, Span, SpeakerId, Track, Voice, Word,
 };
-use monday_core::notes::{Author, NewNote, ProviderKind, Section, TemplateId};
-use monday_core::search::Query;
-use monday_core::store::{Place, Processed, Relabel, Store, StoreError, join_words};
-use monday_core::word_list::{NewRule, RuleKind};
+use stenna_core::notes::{Author, NewNote, ProviderKind, Section, TemplateId};
+use stenna_core::search::Query;
+use stenna_core::store::{Place, Processed, Relabel, Store, StoreError, join_words};
+use stenna_core::word_list::{NewRule, RuleKind};
 
 fn secs(s: f64) -> Duration {
     Duration::from_secs_f64(s)
@@ -130,7 +130,7 @@ fn transcript_interleaves_tracks_by_time() {
 fn tracks_are_stored_relative_and_returned_absolute() {
     let (_dir, data, store) = open();
     let id = store.create_meeting(at(1)).unwrap();
-    let path = monday_core::store::track_path(&data, id, Source::Mic);
+    let path = stenna_core::store::track_path(&data, id, Source::Mic);
     let track = Track {
         meeting: id,
         source: Source::Mic,
@@ -262,7 +262,7 @@ fn a_failed_finish_changes_nothing() {
             },
             // A segment that does not exist makes the transaction fail.
             Relabel::Whole {
-                segment: monday_core::meeting::SegmentId::new(999),
+                segment: stenna_core::meeting::SegmentId::new(999),
                 speaker: ordinal(2),
             },
         ],
@@ -284,8 +284,8 @@ fn a_failed_finish_changes_nothing() {
 fn labelled_meeting(
     store: &Store,
 ) -> (
-    monday_core::meeting::MeetingId,
-    Vec<monday_core::meeting::Segment>,
+    stenna_core::meeting::MeetingId,
+    Vec<stenna_core::meeting::Segment>,
 ) {
     let id = store.create_meeting(at(1)).unwrap();
     let a = store
@@ -397,7 +397,7 @@ fn search(store: &Store, query: &str) -> Vec<(MeetingId, Vec<Place>)> {
         .collect()
 }
 
-fn line(segment: &monday_core::meeting::Segment) -> Place {
+fn line(segment: &stenna_core::meeting::Segment) -> Place {
     Place::Line {
         segment: segment.id,
         start: segment.span.start,
@@ -1549,7 +1549,7 @@ fn an_older_database_gains_my_notes_and_keeps_its_meetings() {
 }
 
 #[test]
-fn a_database_from_a_newer_monday_is_refused_and_left_alone() {
+fn a_database_from_a_newer_stenna_is_refused_and_left_alone() {
     let (_dir, data, store) = open();
     store.create_meeting(at(1)).unwrap();
     drop(store);
@@ -1600,5 +1600,5 @@ fn words_are_joined_as_their_language_is_written() {
     };
     assert_eq!(joined(&["Hello,", "world."]), "Hello, world.");
     assert_eq!(joined(&["今日", "は", "晴れ。"]), "今日は晴れ。");
-    assert_eq!(joined(&["用", "Monday", "开会"]), "用 Monday 开会");
+    assert_eq!(joined(&["用", "Stenna", "开会"]), "用 Stenna 开会");
 }

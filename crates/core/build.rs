@@ -3,7 +3,7 @@
 //! folder (see `.cargo/config.toml`). On Windows transcribe.cpp's own build script copies
 //! its DLLs there. On Linux, Android and macOS this also gathers them in
 //! `<profile>/transcribe-libs`, which Linux packaging, Android Gradle/adb
-//! recipes and `Monday.app` copy from.
+//! recipes and `Stenna.app` copy from.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -54,7 +54,7 @@ fn main() -> io::Result<()> {
             copy(path, &to.join(file))?;
         }
     }
-    // The AppImage and Monday.app take this whole folder (ARCHITECTURE
+    // The AppImage and Stenna.app take this whole folder (ARCHITECTURE
     // Deployment (Linux), D29), so it holds each library once, under the name
     // the loader asks for: `libggml.so.1`, not also `libggml.so` and
     // `libggml.so.1.1.0`, and on macOS `libggml.1.dylib`. That is the
@@ -95,7 +95,7 @@ fn split_version(file: &str) -> (&str, usize) {
     (stem, parts)
 }
 
-/// Replaces `to`, rather than writing over it: a running Monday may have the
+/// Replaces `to`, rather than writing over it: a running Stenna may have the
 /// old one open.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let _ = fs::remove_file(to);

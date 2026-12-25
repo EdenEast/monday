@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use monday_core::audio::decode;
+use stenna_core::audio::decode;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -24,7 +24,7 @@ struct Decoded {
     rms: f64,
 }
 
-fn decode_file(path: &Path) -> Result<Decoded, monday_core::BoxError> {
+fn decode_file(path: &Path) -> Result<Decoded, stenna_core::BoxError> {
     let (mut rate, mut channels, mut frames, mut squares, mut samples) = (0, 0, 0u64, 0f64, 0u64);
     decode::decode(path, &mut |block| {
         rate = block.rate.get();

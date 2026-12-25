@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Monday does not work as it should.
+description: Something in Stenna does not work as it should.
 labels: [bug]
 body:
   - type: textarea
@@ -19,7 +19,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Monday version
+      label: Stenna version
       description: Shown in Settings → Updates.
       placeholder: "0.1.0"
     validations:
@@ -27,7 +27,7 @@ body:
   - type: dropdown
     id: install
     attributes:
-      label: How you installed Monday
+      label: How you installed Stenna
       options:
         - Windows installer
         - Linux AppImage
@@ -49,6 +49,6 @@ body:
     attributes:
       label: Log
       description: |
-        Paste the end of `logs/monday.log` from your data folder (`%LOCALAPPDATA%\monday` on Windows, `~/.local/share/monday` on Linux).
+        Paste the end of `logs/stenna.log` from your data folder (`%LOCALAPPDATA%\stenna` on Windows, `~/.local/share/stenna` on Linux).
         It can contain file paths and other details about your computer. Read it before you paste it.
       render: text

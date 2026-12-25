@@ -1,5 +1,5 @@
 //! Plays audio through an output device with `cpal`: a meeting's tracks or
-//! one of its segments in the app, or a test file in `monday-cli play`.
+//! one of its segments in the app, or a test file in `stenna-cli play`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

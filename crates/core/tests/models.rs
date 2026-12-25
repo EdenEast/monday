@@ -7,10 +7,10 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
-use monday_core::models::{
+use sha2::{Digest, Sha256};
+use stenna_core::models::{
     self, CleanupModel, DownloadError, ModelFile, Pack, Progress, SpeechModel,
 };
-use sha2::{Digest, Sha256};
 
 /// How the server answers one request.
 #[derive(Clone, Copy)]

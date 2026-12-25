@@ -17,29 +17,29 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use monday_core::asr::{Transcriber, Transcript};
-use monday_core::audio::opus_file;
-use monday_core::capture::cpal::CpalSource;
-use monday_core::capture::replay::{Pace, ReplaySource};
-use monday_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
-use monday_core::cleanup::{Cleaner, Style, Styling, Task};
-use monday_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
+use stenna_core::asr::{Transcriber, Transcript};
+use stenna_core::audio::opus_file;
+use stenna_core::capture::cpal::CpalSource;
+use stenna_core::capture::replay::{Pace, ReplaySource};
+use stenna_core::capture::{Buffer, Capture, CaptureSource, Feed, Format, Sinks};
+use stenna_core::cleanup::{Cleaner, Style, Styling, Task};
+use stenna_core::rewrite::{RewriteError, RewriteEvent, Rewritten};
 
-use monday_core::NotesSetup;
-use monday_core::data_dir::DataDir;
-use monday_core::diarize::{Diarizer, Turn};
-use monday_core::dictation::{
+use stenna_core::NotesSetup;
+use stenna_core::data_dir::DataDir;
+use stenna_core::diarize::{Diarizer, Turn};
+use stenna_core::dictation::{
     Dictated, DictationError, DictationEvent, Recipe, WriteAgainEvent, Writer, Writing,
 };
-use monday_core::meeting::{MeetingId, MeetingState, Pause, Segment, Source, Span, Voice, Word};
-use monday_core::models::{CleanupModel, ModelFile, Pack, SpeechModel};
-use monday_core::notes::{Author, BuiltIn, Provider, ProviderKind, Section, TemplateId};
-use monday_core::pipeline::Models;
-use monday_core::redo::Redo;
-use monday_core::search::Query;
-use monday_core::store::{Relabel, Store};
-use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
-use monday_core::{BoxError, Command, Config, Engine, EngineError, Event};
+use stenna_core::meeting::{MeetingId, MeetingState, Pause, Segment, Source, Span, Voice, Word};
+use stenna_core::models::{CleanupModel, ModelFile, Pack, SpeechModel};
+use stenna_core::notes::{Author, BuiltIn, Provider, ProviderKind, Section, TemplateId};
+use stenna_core::pipeline::Models;
+use stenna_core::redo::Redo;
+use stenna_core::search::Query;
+use stenna_core::store::{Relabel, Store};
+use stenna_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
+use stenna_core::{BoxError, Command, Config, Engine, EngineError, Event};
 
 /// Loud frames are speech.
 struct Loud;
@@ -658,14 +658,14 @@ fn a_crash_while_recording_leaves_an_interrupted_meeting_that_can_be_finalised()
     let meeting = {
         let store = Store::open(&setup.data).unwrap();
         let meeting = store.create_meeting(started_at).unwrap();
-        let path = monday_core::store::track_path(&setup.data, meeting, Source::System);
+        let path = stenna_core::store::track_path(&setup.data, meeting, Source::System);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut writer = opus_file::OpusWriter::create(&path, 1).unwrap();
         writer.write(&vec![0.5; 48_000 * 3]).unwrap();
         writer.write(&vec![0.0; 10_000]).unwrap();
         std::mem::forget(writer);
         store
-            .add_track(&monday_core::meeting::Track {
+            .add_track(&stenna_core::meeting::Track {
                 meeting,
                 source: Source::System,
                 audio_path: path,
@@ -1218,7 +1218,7 @@ fn labelling_and_deleting() {
     engine.shutdown().unwrap();
 }
 
-/// A room whose sound plays on the wall clock whether or not Monday
+/// A room whose sound plays on the wall clock whether or not Stenna
 /// listens, like real devices: a capture hears only what plays while it
 /// runs. `(from, to, level)` parts in seconds after the first start.
 #[derive(Clone)]
@@ -1468,8 +1468,8 @@ fn new_devices_take_over_a_recording_without_a_pause() {
     // silence while capture keeps looking for them.
     engine
         .send(Command::UseDevices(CpalSource {
-            mic: Some("monday test: no such mic".into()),
-            system: Some("monday test: no such output".into()),
+            mic: Some("stenna test: no such mic".into()),
+            system: Some("stenna test: no such output".into()),
         }))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -2411,7 +2411,7 @@ fn a_dictation_is_text_from_the_mic_and_not_a_meeting() {
 
 #[test]
 fn a_dictation_uses_the_word_list_snippets_too() {
-    use monday_core::word_list::{NewRule, RuleKind};
+    use stenna_core::word_list::{NewRule, RuleKind};
     let setup = setup();
     let (engine, events) = Engine::start(config(&setup, FakeModels::default())).unwrap();
     let rule = |kind, heard: &str, write: &str| NewRule {
@@ -2503,7 +2503,7 @@ fn a_dictation_is_kept_as_heard_when_it_cannot_be_written() {
 
 #[test]
 fn cleanup_runs_before_the_word_list_so_snippets_are_never_rewritten() {
-    use monday_core::word_list::{NewRule, RuleKind};
+    use stenna_core::word_list::{NewRule, RuleKind};
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
@@ -3063,7 +3063,7 @@ fn dictation_during_recording_reuses_model_and_respects_toggle() {
         unreachable!()
     };
 
-    let collect_dictation = || -> (Vec<DictationEvent>, Vec<monday_core::meeting::Segment>) {
+    let collect_dictation = || -> (Vec<DictationEvent>, Vec<stenna_core::meeting::Segment>) {
         let mut dict = Vec::new();
         let mut segs = Vec::new();
         for event in until(&events, |e| {
@@ -3180,7 +3180,7 @@ fn an_unused_speech_model_is_unloaded_when_asked() {
 
 #[test]
 fn an_instruction_gets_fixes_but_no_snippets_or_cleanup() {
-    use monday_core::word_list::{NewRule, RuleKind};
+    use stenna_core::word_list::{NewRule, RuleKind};
     let setup = setup();
     let models = FakeModels::default();
     let cleanups = models.cleanups.clone();
@@ -3301,8 +3301,8 @@ fn a_rewrite_can_be_cancelled_and_a_bad_reply_fails() {
 mod obsidian {
     use std::fs;
 
-    use monday_core::calendar::CalendarSource;
-    use monday_core::obsidian::{
+    use stenna_core::calendar::CalendarSource;
+    use stenna_core::obsidian::{
         NamePattern, NoteLink, ObsidianEvent, ObsidianSetup, Subject, VaultFolder,
     };
 
@@ -3473,7 +3473,7 @@ mod obsidian {
         });
         assert!(!off.contains("Transcript"), "{off}");
         assert!(!off.contains("alpha beta gamma delta"), "{off}");
-        assert_eq!(off.matches("<!-- monday:begin").count(), 1, "{off}");
+        assert_eq!(off.matches("<!-- stenna:begin").count(), 1, "{off}");
         assert_eq!(on, before);
         engine.shutdown().unwrap();
     }
@@ -3503,9 +3503,9 @@ mod obsidian {
         );
         let text = vault.read(path);
         for part in [
-            "monday-note: \"mn-",
+            "stenna-note: \"mn-",
             "## Notes",
-            "<!-- monday:begin mn-",
+            "<!-- stenna:begin mn-",
             "> [!quote]- Transcript",
             "alpha beta gamma delta",
         ] {
@@ -3524,7 +3524,7 @@ mod obsidian {
         fs::write(vault.path("Planning.md"), &mine).unwrap();
         fs::remove_file(vault.path(path)).unwrap();
 
-        // A change in Monday rewrites only its block, in the moved note.
+        // A change in Stenna rewrites only its block, in the moved note.
         rename(&engine, &events, meeting, "Ada");
         assert_eq!(vault.notes(), ["Planning.md"]);
         let text = vault.read("Planning.md");
@@ -3534,7 +3534,7 @@ mod obsidian {
             text.contains("**[0:02] Ada:** alpha beta gamma delta"),
             "{text}"
         );
-        assert_eq!(text.matches("<!-- monday:begin").count(), 1, "{text}");
+        assert_eq!(text.matches("<!-- stenna:begin").count(), 1, "{text}");
 
         // Obsidian closes: the change waits, and the note is untouched.
         vault.set_running(false);
@@ -3562,23 +3562,23 @@ mod obsidian {
     }
 
     /// The same against a real Obsidian, run by hand: set
-    /// `MONDAY_OBSIDIAN_CLI` to the `obsidian` command and
-    /// `MONDAY_OBSIDIAN_VAULT_DIR` to the open vault's folder. Writes one
-    /// note into `monday-test/` in that vault. Use a scratch vault.
+    /// `STENNA_OBSIDIAN_CLI` to the `obsidian` command and
+    /// `STENNA_OBSIDIAN_VAULT_DIR` to the open vault's folder. Writes one
+    /// note into `stenna-test/` in that vault. Use a scratch vault.
     #[test]
     #[ignore = "needs a running Obsidian and a scratch vault"]
     fn a_meeting_goes_into_a_real_obsidian() {
         let (Ok(program), Ok(dir)) = (
-            std::env::var("MONDAY_OBSIDIAN_CLI"),
-            std::env::var("MONDAY_OBSIDIAN_VAULT_DIR"),
+            std::env::var("STENNA_OBSIDIAN_CLI"),
+            std::env::var("STENNA_OBSIDIAN_VAULT_DIR"),
         ) else {
-            panic!("set MONDAY_OBSIDIAN_CLI and MONDAY_OBSIDIAN_VAULT_DIR");
+            panic!("set STENNA_OBSIDIAN_CLI and STENNA_OBSIDIAN_VAULT_DIR");
         };
         let setup = setup();
         let obsidian = ObsidianSetup {
             program: program.into(),
             vault: None,
-            folder: VaultFolder::parse("monday-test").unwrap(),
+            folder: VaultFolder::parse("stenna-test").unwrap(),
             name: NamePattern::parse("{date} {time} {title} {title}").unwrap(),
             template: None,
             create_on_record: false,
@@ -3595,11 +3595,11 @@ mod obsidian {
         let file = Path::new(&dir).join(&path);
         let text = fs::read_to_string(&file).unwrap();
         assert!(
-            text.contains("monday-note:") && text.contains("<!-- monday:begin"),
+            text.contains("stenna-note:") && text.contains("<!-- stenna:begin"),
             "{text}"
         );
 
-        // The user writes in the note; a change in Monday keeps it.
+        // The user writes in the note; a change in Stenna keeps it.
         fs::write(
             &file,
             text.replace("## Notes\n", "## Notes\nTyped in Obsidian.\n"),
@@ -3612,7 +3612,7 @@ mod obsidian {
             text.contains("Typed in Obsidian.") && text.contains("[[Ada]]"),
             "{text}"
         );
-        assert_eq!(text.matches("<!-- monday:begin").count(), 1, "{text}");
+        assert_eq!(text.matches("<!-- stenna:begin").count(), 1, "{text}");
         eprintln!("{}:\n{text}", file.display());
 
         let [off, on] = toggle_transcript(&engine, &events, meeting, &obsidian, || {
@@ -3672,7 +3672,7 @@ mod obsidian {
             prepped.contains("Ada Lovelace") && prepped.contains("Bob"),
             "{prepped}"
         );
-        assert!(!prepped.contains("monday:begin"), "{prepped}");
+        assert!(!prepped.contains("stenna:begin"), "{prepped}");
 
         engine
             .send(Command::StartRecordingForEvent {
@@ -3696,7 +3696,7 @@ mod obsidian {
         });
         assert_eq!(vault.notes(), notes);
         let text = vault.read(path);
-        assert!(text.contains("<!-- monday:begin"), "{text}");
+        assert!(text.contains("<!-- stenna:begin"), "{text}");
         assert!(
             text.contains(&format!("calendar-event: \"{event}\"")),
             "{text}"

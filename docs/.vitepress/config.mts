@@ -4,11 +4,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type DefaultTheme, type Plugin } from 'vitepress'
 
-const repo = 'https://github.com/EdenEast/monday'
+const repo = 'https://github.com/EdenEast/stenna'
 
 // Every page in docs/user/, in reading order. The home page is not listed.
 const guide: DefaultTheme.SidebarItem[] = [
-  { text: 'Install Monday', link: '/install' },
+  { text: 'Install Stenna', link: '/install' },
   { text: 'Record and review meetings', link: '/meetings' },
   { text: 'Meeting notes', link: '/meeting-notes' },
   { text: 'Dictation', link: '/dictation' },
@@ -32,10 +32,10 @@ if (unlisted.length > 0) {
 
 // The app's icon, served as /icon.svg from where the app keeps it, so the
 // site never holds a copy that falls out of date.
-const iconFile = fileURLToPath(new URL('../../crates/monday/src-tauri/icons/icon.svg', import.meta.url))
+const iconFile = fileURLToPath(new URL('../../crates/stenna/src-tauri/icons/icon.svg', import.meta.url))
 function appIcon(): Plugin {
   return {
-    name: 'monday-app-icon',
+    name: 'stenna-app-icon',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url?.split('?')[0].endsWith('/icon.svg')) {
@@ -53,15 +53,15 @@ function appIcon(): Plugin {
 }
 
 export default defineConfig({
-  title: 'Monday',
+  title: 'Stenna',
   description: 'Record your meetings, get the notes, and dictate into any app. Speech recognition runs on your own computer.',
   lang: 'en',
   srcDir: 'user',
   outDir: '../target/docs',
-  // Published at https://edeneast.github.io/monday/.
-  base: '/monday/',
+  // Published at https://edeneast.github.io/stenna/.
+  base: '/stenna/',
   cleanUrls: true,
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/monday/icon.svg' }]],
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/stenna/icon.svg' }]],
   vite: { plugins: [appIcon()] },
   themeConfig: {
     logo: '/icon.svg',

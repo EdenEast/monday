@@ -1,18 +1,18 @@
 [package]
-name = "monday-cli"
-description = "Monday's headless dev tool: record, transcribe and manage models from a terminal."
+name = "stenna-cli"
+description = "Stenna's headless dev tool: record, transcribe and manage models from a terminal."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-monday-core.workspace = true
+stenna-core.workspace = true
 log = "=0.4.35"
 
 [features]
-# `monday-cli cleanup` with llama.cpp, which compiles from C++ source.
-cleanup = ["monday-core/cleanup"]
+# `stenna-cli cleanup` with llama.cpp, which compiles from C++ source.
+cleanup = ["stenna-core/cleanup"]
 
 [lints]
 workspace = true

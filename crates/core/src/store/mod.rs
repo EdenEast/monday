@@ -312,7 +312,7 @@ impl Store {
         let version = usize::try_from(version).unwrap_or(usize::MAX);
         if version > MIGRATIONS.len() {
             return Err(StoreError::Invalid(format!(
-                "the database is from a newer Monday (schema {version}, this build knows {})",
+                "the database is from a newer Stenna (schema {version}, this build knows {})",
                 MIGRATIONS.len()
             )));
         }

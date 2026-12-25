@@ -71,19 +71,19 @@ jobs:
             app:
               - *nix
               - crates/core/**
-              - crates/monday/src-tauri/**
-              - crates/monday/src/bindings.ts
+              - crates/stenna/src-tauri/**
+              - crates/stenna/src/bindings.ts
               - rust-toolchain.toml
               - .cargo/**
             page:
               - *ci
-              - crates/monday/src/**
-              - crates/monday/verify/**
-              - crates/monday/*.html
-              - crates/monday/package.json
-              - crates/monday/package-lock.json
-              - crates/monday/tsconfig.json
-              - crates/monday/vite.config.ts
+              - crates/stenna/src/**
+              - crates/stenna/verify/**
+              - crates/stenna/*.html
+              - crates/stenna/package.json
+              - crates/stenna/package-lock.json
+              - crates/stenna/tsconfig.json
+              - crates/stenna/vite.config.ts
             obsidian:
               - *ci
               - crates/core/src/obsidian/**
@@ -102,8 +102,8 @@ jobs:
       # rustfmt needs no libraries, so this skips the Nix shell's setup.
       - run: rustup toolchain install --profile minimal
       - run: cargo fmt --all --check
-      # The app is its own workspace (crates/monday/README.md).
-      - run: cargo fmt --check --manifest-path crates/monday/src-tauri/Cargo.toml
+      # The app is its own workspace (crates/stenna/README.md).
+      - run: cargo fmt --check --manifest-path crates/stenna/src-tauri/Cargo.toml
 
   core:
     name: Core and CLI (Linux)
@@ -137,7 +137,7 @@ jobs:
     defaults:
       run:
         # Its own .cargo/config.toml applies only when cargo runs here.
-        working-directory: crates/monday/src-tauri
+        working-directory: crates/stenna/src-tauri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,7 +149,10 @@ jobs:
       - uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/monday/src-tauri -> ../../../target
+          workspaces: crates/stenna/src-tauri -> ../../../target
+          # Build scripts record paths through this folder, so a cache from
+          # when it was crates/monday does not work here.
+          key: stenna
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Tauri embeds the built page and fails to compile without its folder.
       # Clippy and the tests do not need the page itself.
@@ -161,11 +164,11 @@ jobs:
       - name: Check bindings.ts is up to date
         run: |
           git diff --exit-code -- ../src/bindings.ts || {
-            echo "::error file=crates/monday/src/bindings.ts::Out of date. Run cargo test in crates/monday/src-tauri and commit the result."
+            echo "::error file=crates/stenna/src/bindings.ts::Out of date. Run cargo test in crates/stenna/src-tauri and commit the result."
             exit 1
           }
 
-  # Monday is Windows first (ARCHITECTURE D1), but this build is the slowest,
+  # Stenna is Windows first (ARCHITECTURE D1), but this build is the slowest,
   # so it is reported and not required: `ci-ok` does not wait for it.
   app-windows:
     name: App (Windows, optional)
@@ -179,7 +182,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: crates/monday/src-tauri
+        working-directory: crates/stenna/src-tauri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -187,10 +190,10 @@ jobs:
       - run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: crates/monday/src-tauri -> ../../../target
+          workspaces: crates/stenna/src-tauri -> ../../../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: mkdir -p ../dist
-      # Clippy also compiles monday-core's Windows code, with every feature.
+      # Clippy also compiles stenna-core's Windows code, with every feature.
       - run: cargo clippy --all-targets --locked -- -D warnings
 
   page:
@@ -201,7 +204,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: crates/monday
+        working-directory: crates/stenna
     env:
       # The runner's Chrome, so Playwright needs no browser download.
       PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
@@ -211,10 +214,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # The oldest Node the app supports (crates/monday/README.md).
+          # The oldest Node the app supports (crates/stenna/README.md).
           node-version: 22
           cache: npm
-          cache-dependency-path: crates/monday/package-lock.json
+          cache-dependency-path: crates/stenna/package-lock.json
       - run: npm ci --no-audit --no-fund
       - name: Type-check and build
         run: npm run build

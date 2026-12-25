@@ -1,4 +1,4 @@
 import DefaultTheme from 'vitepress/theme'
-import './monday.css'
+import './stenna.css'
 
 export default DefaultTheme

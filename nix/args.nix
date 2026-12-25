@@ -3,7 +3,7 @@
 #   - `rustToolchain`: the toolchain `rust-toolchain.toml` pins. The shells
 #     and the packages build with this one, so they agree.
 #   - `rustPlatform`: nixpkgs' Rust builders, on that toolchain.
-#   - `deps`: what both the packages and the dev shell build Monday with,
+#   - `deps`: what both the packages and the dev shell build Stenna with,
 #     listed once so they cannot drift apart.
 #
 # See https://flake.parts/module-arguments#pkgs on replacing `pkgs`.
@@ -36,7 +36,7 @@
           # PipeWire's bindings.
           rustPlatform.bindgenHook
         ];
-        # What `monday-core`, and so the CLI, links: cpal's PipeWire and ALSA
+        # What `stenna-core`, and so the CLI, links: cpal's PipeWire and ALSA
         # hosts, and OpenSSL for TLS.
         core = [pipewire alsa-lib openssl];
         # Tauri's window, dialogs, tray and Wayland overlay.
@@ -44,7 +44,7 @@
         env = {
           # Read at compile time by `paste.rs`, so KDE app detection works
           # wherever the program is started from.
-          MONDAY_KDOTOOL = lib.getExe kdotool;
+          STENNA_KDOTOOL = lib.getExe kdotool;
           # Faster parallel C/C++ builds than Makefiles for libopus,
           # transcribe.cpp and llama.cpp.
           CMAKE_GENERATOR = "Ninja";

@@ -3,17 +3,17 @@
 //! Run them with:
 //!
 //! ```sh
-//! MONDAY_TEST_MODELS=<data dir>/models \
-//! MONDAY_TEST_PAIR=<spikes>/s3-models/data/pair \
-//! cargo test -p monday-core --test with_models -- --ignored --test-threads 1
+//! STENNA_TEST_MODELS=<data dir>/models \
+//! STENNA_TEST_PAIR=<spikes>/s3-models/data/pair \
+//! cargo test -p stenna-core --test with_models -- --ignored --test-threads 1
 //! ```
 //!
-//! `MONDAY_TEST_MODELS` holds the files of `models::required` for Parakeet
-//! Ultra, the default speech model (for example after `monday-cli models
-//! download`). `MONDAY_TEST_PAIR` is spike S3's
+//! `STENNA_TEST_MODELS` holds the files of `models::required` for Parakeet
+//! Ultra, the default speech model (for example after `stenna-cli models
+//! download`). `STENNA_TEST_PAIR` is spike S3's
 //! synthetic call: `mic.wav` ("Me"), `system.wav` (three remote speakers)
 //! and `turns.csv` (who spoke when; speaker 0 is "Me"). The diarization
-//! tests also need `MONDAY_TEST_CALLS`, the folder holding S3's
+//! tests also need `STENNA_TEST_CALLS`, the folder holding S3's
 //! `call-15m.wav` and `call-60m.wav` with their `.turns.csv` files.
 #![allow(
     clippy::cast_precision_loss,
@@ -27,12 +27,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use monday_core::asr::{Ggml, Transcriber};
-use monday_core::audio::wav::Wav;
-use monday_core::diarize::{self, Diarizer, Sortformer};
-use monday_core::meeting::{Source, Span};
-use monday_core::models::{self, SpeechModel};
-use monday_core::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
+use stenna_core::asr::{Ggml, Transcriber};
+use stenna_core::audio::wav::Wav;
+use stenna_core::diarize::{self, Diarizer, Sortformer};
+use stenna_core::meeting::{Source, Span};
+use stenna_core::models::{self, SpeechModel};
+use stenna_core::vad::{self, Chunker, ChunkerConfig, Silero, SpeechChunk, Vad};
 
 fn env_dir(name: &str) -> PathBuf {
     let Some(dir) = std::env::var_os(name).map(PathBuf::from) else {
@@ -43,7 +43,7 @@ fn env_dir(name: &str) -> PathBuf {
 }
 
 fn models_dir() -> PathBuf {
-    env_dir("MONDAY_TEST_MODELS")
+    env_dir("STENNA_TEST_MODELS")
 }
 
 fn load_parakeet() -> Ggml {
@@ -51,7 +51,7 @@ fn load_parakeet() -> Ggml {
 }
 
 fn pair(file: &str) -> PathBuf {
-    env_dir("MONDAY_TEST_PAIR").join(file)
+    env_dir("STENNA_TEST_PAIR").join(file)
 }
 
 /// One utterance of the reference.
@@ -232,7 +232,7 @@ fn parakeet_transcribes_both_tracks_accurately_with_word_times() {
 
 /// Reference turns of a synthetic call: (start, end, speaker) in seconds.
 fn call_truth(name: &str) -> Vec<(f64, f64, usize)> {
-    std::fs::read_to_string(env_dir("MONDAY_TEST_CALLS").join(format!("{name}.turns.csv")))
+    std::fs::read_to_string(env_dir("STENNA_TEST_CALLS").join(format!("{name}.turns.csv")))
         .unwrap()
         .lines()
         .skip(1)
@@ -249,7 +249,7 @@ fn call_truth(name: &str) -> Vec<(f64, f64, usize)> {
 
 /// Streams a 16 kHz mono WAV in ten-second blocks, without loading it all.
 fn stream_call(name: &str, sink: &mut dyn FnMut(&[f32])) {
-    let path = env_dir("MONDAY_TEST_CALLS").join(format!("{name}.wav"));
+    let path = env_dir("STENNA_TEST_CALLS").join(format!("{name}.wav"));
     let mut reader = hound::WavReader::open(path).unwrap();
     assert_eq!(
         (reader.spec().sample_rate, reader.spec().channels),
@@ -477,11 +477,11 @@ fn quiet_system_audio_diarizes_as_well() {
 #[test]
 #[ignore = "needs models and test audio"]
 fn the_engine_records_the_pair_end_to_end() {
-    use monday_core::capture::replay::{Pace, ReplaySource};
-    use monday_core::data_dir::DataDir;
-    use monday_core::meeting::{MeetingState, Voice};
-    use monday_core::pipeline::LocalModels;
-    use monday_core::{Command, Config, Engine, Event};
+    use stenna_core::capture::replay::{Pace, ReplaySource};
+    use stenna_core::data_dir::DataDir;
+    use stenna_core::meeting::{MeetingState, Voice};
+    use stenna_core::pipeline::LocalModels;
+    use stenna_core::{Command, Config, Engine, Event};
 
     let dir = tempfile::tempdir().unwrap();
     let config = Config::new(DataDir::new(dir.path()))
@@ -585,7 +585,7 @@ fn the_engine_records_the_pair_end_to_end() {
     engine.shutdown().unwrap();
 }
 
-/// Needs every `CleanupModel` in `MONDAY_TEST_MODELS`.
+/// Needs every `CleanupModel` in `STENNA_TEST_MODELS`.
 #[cfg(all(
     feature = "cleanup",
     not(any(target_os = "android", target_os = "ios"))
@@ -593,8 +593,8 @@ fn the_engine_records_the_pair_end_to_end() {
 #[test]
 #[ignore = "needs models"]
 fn cleanup_models_tidy_and_do_not_answer() {
-    use monday_core::cleanup::{Cleaner, Style, Task, llama::Llama};
-    use monday_core::models::CleanupModel;
+    use stenna_core::cleanup::{Cleaner, Style, Task, llama::Llama};
+    use stenna_core::models::CleanupModel;
 
     for model in CleanupModel::ALL {
         let mut llama = Llama::load(&models_dir(), model).unwrap();

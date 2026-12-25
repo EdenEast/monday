@@ -8,9 +8,9 @@
 
 use std::time::Duration;
 
-use monday_core::BoxError;
-use monday_core::meeting::Source;
-use monday_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
+use stenna_core::BoxError;
+use stenna_core::meeting::Source;
+use stenna_core::vad::{Chunker, ChunkerConfig, SpeechChunk, SpeechScorer, Vad};
 
 const RATE: usize = 16_000;
 

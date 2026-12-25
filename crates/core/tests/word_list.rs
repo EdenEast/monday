@@ -3,11 +3,11 @@
 use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use monday_core::data_dir::DataDir;
-use monday_core::meeting::{MeetingId, Source, Span, Word};
-use monday_core::search::Query;
-use monday_core::store::{Processed, Relabel, Store, StoreError};
-use monday_core::word_list::{NewRule, RuleKind};
+use stenna_core::data_dir::DataDir;
+use stenna_core::meeting::{MeetingId, Source, Span, Word};
+use stenna_core::search::Query;
+use stenna_core::store::{Processed, Relabel, Store, StoreError};
+use stenna_core::word_list::{NewRule, RuleKind};
 
 fn secs(s: f64) -> Duration {
     Duration::from_secs_f64(s)

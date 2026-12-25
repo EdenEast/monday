@@ -1,4 +1,4 @@
-//! Reading WAV files, for `monday-cli transcribe` and file replay.
+//! Reading WAV files, for `stenna-cli transcribe` and file replay.
 
 use std::io;
 use std::path::Path;

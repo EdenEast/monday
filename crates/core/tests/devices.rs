@@ -1,12 +1,12 @@
 //! Capture on the real audio devices. Ignored by default; run with
-//! `cargo test -p monday-core --test devices -- --ignored`.
+//! `cargo test -p stenna-core --test devices -- --ignored`.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use monday_core::capture::cpal::CpalSource;
-use monday_core::capture::{Buffer, CaptureSource, Feed, Sinks};
-use monday_core::meeting::Source;
+use stenna_core::capture::cpal::CpalSource;
+use stenna_core::capture::{Buffer, CaptureSource, Feed, Sinks};
+use stenna_core::meeting::Source;
 
 #[test]
 #[ignore = "needs a microphone"]
@@ -110,7 +110,7 @@ fn a_resumed_capture_starts_at_its_pause_point() {
 #[cfg(target_os = "linux")]
 fn named_microphones_do_not_resolve_to_loopback_sinks() {
     use cpal::traits::DeviceTrait;
-    use monday_core::capture::cpal::{devices, find};
+    use stenna_core::capture::cpal::{devices, find};
 
     let host = cpal::default_host();
     assert_eq!(host.id(), cpal::HostId::PipeWire);

@@ -1,5 +1,5 @@
 {
-  description = "Monday: a local-first meeting recorder and dictation app";
+  description = "Stenna: a local-first meeting recorder and dictation app";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -34,7 +34,7 @@
   outputs = inputs:
     inputs.flake-parts.lib.mkFlake {inherit inputs;} {
       imports = [(inputs.import-tree ./nix)];
-      # Monday supports Linux and Windows; Nix builds the Linux app.
+      # Stenna supports Linux and Windows; Nix builds the Linux app.
       systems = ["x86_64-linux" "aarch64-linux"];
     };
 }

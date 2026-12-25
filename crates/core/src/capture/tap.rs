@@ -29,7 +29,7 @@ use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 
 /// Starts the id of every device made here.
-const UID_PREFIX: &str = "app.monday.tap.";
+const UID_PREFIX: &str = "app.stenna.tap.";
 /// Starts the id of every device cpal makes for the same purpose.
 const CPAL_UID_PREFIX: &str = "com.cpal.LoopbackRecordAggregateDevice.";
 
@@ -70,7 +70,7 @@ impl OutputTap {
         };
         // SAFETY: plain setters on an object no one else has.
         unsafe {
-            description.setName(&NSString::from_str("Monday"));
+            description.setName(&NSString::from_str("Stenna"));
             description.setPrivate(true);
             // The list of processes, here empty, is the ones left out.
             description.setExclusive(true);
@@ -136,7 +136,7 @@ fn device_properties(uid: &str, tap_uid: &NSString) -> Retained<NSDictionary<NSS
     ]);
     dictionary(&[
         (kAudioAggregateDeviceUIDKey, &NSString::from_str(uid)),
-        (kAudioAggregateDeviceNameKey, &NSString::from_str("Monday")),
+        (kAudioAggregateDeviceNameKey, &NSString::from_str("Stenna")),
         (
             kAudioAggregateDeviceTapListKey,
             &NSArray::from_retained_slice(&[tap]),

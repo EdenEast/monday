@@ -1,4 +1,4 @@
-//! A minimal `log` backend: one stderr line per record. `MONDAY_LOG` picks
+//! A minimal `log` backend: one stderr line per record. `STENNA_LOG` picks
 //! the level (error, warn, info, debug, trace); the default is warn.
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
@@ -27,7 +27,7 @@ impl Log for Stderr {
 }
 
 pub fn init() {
-    let level = std::env::var("MONDAY_LOG")
+    let level = std::env::var("STENNA_LOG")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(LevelFilter::Warn);

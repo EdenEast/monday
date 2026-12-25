@@ -6,7 +6,7 @@
 //!   always comes first.
 //! - On Windows the CLI is `Obsidian.com`. `Obsidian.exe` (what a bare
 //!   `obsidian` runs from Rust) is the app itself: it starts every reply
-//!   with an extra `\r\n` and prints nothing for `open`. So Monday runs
+//!   with an extra `\r\n` and prints nothing for `open`. So Stenna runs
 //!   `obsidian.com` there, and drops a leading `\r\n` in case someone points
 //!   it at the `.exe` (checked on 1.15.1).
 //! - Exit codes: 1 with "unable to find Obsidian" on stderr when Obsidian is
@@ -65,7 +65,7 @@ fn js_path(path: &Path) -> Result<String, ObsidianError> {
     let text = path.to_string_lossy().replace('\\', "/");
     if text.contains(['\'', '\n', '\r']) {
         return Err(ObsidianError::Refused(format!(
-            "Monday's temporary folder has a character the Obsidian command line cannot carry: {text}"
+            "Stenna's temporary folder has a character the Obsidian command line cannot carry: {text}"
         )));
     }
     Ok(format!("'{text}'"))
@@ -344,15 +344,15 @@ mod tests {
     #[test]
     fn the_loader_carries_no_backslash_even_for_windows_paths() {
         let loader = Loader::new(
-            Path::new(r"C:\Users\ada\AppData\Local\Monday\obsidian\note.js"),
-            Path::new("/tmp/monday/obsidian/payload-1.json"),
+            Path::new(r"C:\Users\ada\AppData\Local\Stenna\obsidian\note.js"),
+            Path::new("/tmp/stenna/obsidian/payload-1.json"),
         )
         .unwrap();
         assert!(!loader.0.contains('\\'));
         assert!(
             loader
                 .0
-                .contains("'C:/Users/ada/AppData/Local/Monday/obsidian/note.js'")
+                .contains("'C:/Users/ada/AppData/Local/Stenna/obsidian/note.js'")
         );
         assert!(Loader::new(Path::new("/tmp/it's/note.js"), Path::new("/tmp/p.json")).is_err());
     }

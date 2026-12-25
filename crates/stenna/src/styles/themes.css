@@ -1,0 +1,124 @@
+/* ---------- Settings › Appearance: themes and CSS snippets ---------- */
+.dialog .field-ctl input.accent-input {
+  width: 44px;
+  height: 34px;
+  padding: 3px;
+  border-color: var(--ctl);
+  background: var(--bg2);
+  cursor: pointer;
+}
+/* It may be about colours that cannot be read, so it uses the system's. */
+.theme-note {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--ctl);
+  border-radius: var(--rc);
+  background: Canvas;
+  color: CanvasText;
+  font-size: 13.5px;
+}
+.snippets-head { display: flex; align-items: center; gap: 2px; margin: 24px 0 8px; }
+.snippets-head .settings-group { flex: 1; margin: 0; }
+
+/* ---------- the theme browser ---------- */
+.dialog.theme-browser {
+  width: min(1140px, calc(100vw - 48px));
+  height: min(820px, calc(100dvh - 48px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.theme-browser-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ln);
+}
+.theme-browser-head .search { flex: 0 1 360px; }
+.dialog .theme-browser-head .search input { padding: 0; border: 0; background: transparent; }
+.theme-browser-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px;
+  scrollbar-width: thin;
+}
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 14px; }
+.theme-card {
+  display: flex;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--ln);
+  border-radius: 10px;
+  background: var(--side);
+}
+.theme-card:hover { border-color: var(--ctl); }
+.theme-card:has([aria-current]) { border-color: var(--ac); box-shadow: 0 0 0 1px var(--ac); }
+.theme-open { width: 100%; padding: 0; border: 0; background: none; text-align: left; display: flex; flex-direction: column; }
+.theme-open .theme-mini { width: 100%; }
+.theme-card-text { display: block; padding: 9px 46px 11px 12px; overflow-wrap: anywhere; }
+.theme-card strong { display: block; font-weight: 600; }
+/* In a column of its own at the end of the text, so the modes row stays clear. */
+.theme-card > em, .theme-card > .icon-btn { position: absolute; bottom: 11px; right: 6px; }
+.theme-card > em { bottom: 20px; padding-right: 6px; font-style: normal; font-size: 12px; color: var(--ac); }
+.theme-card > .icon-btn:has(.lucide-check) { color: var(--ac); }
+.theme-card:has(> em) .theme-card-text { padding-right: 64px; }
+.theme-card small { display: block; font-size: 12.5px; color: var(--t2); }
+.theme-modes { display: flex; gap: 10px; }
+.theme-about { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-bottom: 18px; }
+.theme-about > div { flex: 1 1 200px; min-width: 0; }
+.theme-about h2 { font-size: 24px; overflow-wrap: anywhere; }
+.theme-about p { color: var(--t2); }
+.theme-shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; margin-bottom: 16px; }
+.theme-shots figure { margin: 0; }
+.theme-shots .theme-mini { height: 220px; border: 1px solid var(--ln); border-radius: 8px; }
+.theme-shots figcaption { margin-top: 5px; font-size: 13px; color: var(--t2); }
+
+/* Stenna's window, small: ribbon, list, note and transcript. It reads the
+   theme's variables directly, because the preview sets those on itself. */
+.theme-mini {
+  display: grid;
+  grid-template-columns: 9px 27% minmax(0, 1fr) 27%;
+  height: 112px;
+  overflow: hidden;
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.theme-mini i {
+  min-width: 0;
+  padding: 10px 7px;
+  background: var(--background-secondary);
+  border-right: 1px solid var(--background-modifier-border);
+}
+.theme-mini i:first-child { padding: 0; background: var(--background-modifier-hover); }
+.theme-mini i:nth-child(3) { padding: 12px 10px; background: none; }
+.theme-mini i:last-child { border-right: 0; }
+.theme-mini u { display: block; height: 4px; margin-bottom: 6px; border-radius: 2px; background: var(--text-muted); }
+.theme-mini i:nth-child(2) u:first-child { height: 12px; background: var(--background-modifier-active-hover); }
+.theme-mini i:nth-child(3) u:first-child { width: 75%; height: 8px; background: var(--text-normal); }
+.theme-mini i:nth-child(3) u:last-child { width: 28px; height: 10px; background: var(--interactive-accent); }
+.theme-mini i:last-child u:nth-child(odd) { width: 50%; }
+.theme-mini i:last-child u:nth-child(1) { background: var(--speaker-1); }
+.theme-mini i:last-child u:nth-child(3) { background: var(--speaker-2); }
+.theme-mini i:last-child u:nth-child(5) { background: var(--speaker-3); }
+
+@media (max-width: 660px), (max-height: 500px) {
+  .dialog.theme-browser { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+  .theme-browser-head { padding: 6px; }
+  .theme-browser-head .search { flex: 1; height: 44px; }
+  .theme-browser-head .search + .sp { display: none; }
+  .theme-browser-head .btn, .theme-about .btn { height: 44px; }
+  .theme-browser-head .icon-btn { width: 44px; height: 44px; }
+  .theme-card > .icon-btn { width: 44px; height: 44px; bottom: 6px; right: 2px; }
+  .theme-card-text { padding-right: 50px; }
+  .theme-browser-body { padding: 14px; }
+  .theme-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .dialog .field-ctl input.accent-input { width: 52px; height: 44px; }
+}

@@ -89,7 +89,7 @@ impl Layout {
             let key = key(sections.len() + 1, heading);
             sections.push((key, Section::new(heading, tasks)));
             // The model is told which sections hold tasks; the mark is for
-            // Monday.
+            // Stenna.
             let _ = write!(
                 prompt,
                 "## {heading}{}",

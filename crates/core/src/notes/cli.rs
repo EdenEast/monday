@@ -1,6 +1,6 @@
 //! The user's own `claude` (Claude Code), `codex` and `agy` (Google
 //! Antigravity, for Gemini) commands. They sign in with the user's account,
-//! so requests count against their subscription, and Monday never holds a
+//! so requests count against their subscription, and Stenna never holds a
 //! key.
 //!
 //! Each runs once per request, in an empty scratch folder, with no tools
@@ -374,7 +374,7 @@ impl Scratch {
     fn new() -> Result<Self, NotesError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
-            "monday-notes-{}-{}",
+            "stenna-notes-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

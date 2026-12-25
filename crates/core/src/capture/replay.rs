@@ -1,5 +1,5 @@
 //! Replays a mic and a system WAV file as if they were being captured, so
-//! the whole pipeline can run without audio devices: `monday-cli record
+//! the whole pipeline can run without audio devices: `stenna-cli record
 //! --replay`, and engine tests.
 //!
 //! Unlike a device callback, replay may block: it sends with `send`, so
