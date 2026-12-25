@@ -260,4 +260,13 @@ INSERT INTO notes_new (meeting_id, provider, model, written_at_ms, edited, templ
 DROP TABLE notes;
 ALTER TABLE notes_new RENAME TO notes;
 ",
+    r"
+-- The speech model that transcribed a meeting (#31), by id. NULL: not known,
+-- such as for meetings from before this was kept, or after part of one was
+-- transcribed again with another model.
+ALTER TABLE meetings ADD COLUMN speech_model TEXT;
+-- When the meeting was last transcribed again. Notes written before then
+-- are out of date. NULL: never.
+ALTER TABLE meetings ADD COLUMN transcribed_again_at_ms INTEGER;
+",
 ];

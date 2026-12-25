@@ -3,9 +3,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  CalendarListing, CssFolder, Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, MicReading, NotesChoice, Overview, Pack, People,
+  CalendarListing, CssFolder, Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, LanguageModel, MicReading, Overview, Pack, People,
   PersonMeetingView, Redo, Runner, SettingChange, SettingsExportOptions, SettingsImportOptions, SettingsImportPreview, SettingsImportResult,
-  ShortcutName, TemplateText, UserCss, WordKind, WordRule,
+  ShortcutName, SpeechModel, TemplateText, UserCss, WordKind, WordRule,
 } from "./bindings";
 
 export const api = {
@@ -33,12 +33,12 @@ export const api = {
   processMeeting: (meeting: number) => invoke<void>("process_meeting", { meeting }),
   /**
    * Transcribes a ready meeting again, keeping its speakers, or detects its speakers again, keeping the words:
-   * all of it, or from one line id to another.
+   * all of it, or from one line id to another. `speech` transcribes with that model instead of the meetings' one.
    */
-  redo: (meeting: number, redo: Redo, lines: [number, number] | null) =>
-    invoke<void>("redo", { meeting, redo, lines }),
-  writeNotes: (meeting: number, choice: NotesChoice, template: string) =>
-    invoke<void>("write_notes", { meeting, choice, template }),
+  redo: (meeting: number, redo: Redo, lines: [number, number] | null, speech: SpeechModel | null = null) =>
+    invoke<void>("redo", { meeting, redo, lines, speech }),
+  writeNotes: (meeting: number, language: LanguageModel, template: string) =>
+    invoke<void>("write_notes", { meeting, language, template }),
   /** `null` gives the start of a new template. */
   templateText: (template: string | null) => invoke<TemplateText>("template_text", { template }),
   /** `null` adds a template. The saved template's id. */

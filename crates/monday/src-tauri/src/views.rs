@@ -12,8 +12,7 @@ use crate::hotkeys::ShortcutsMode;
 use crate::library;
 use crate::modes::{DictationMode, LanguageModel, Runner, Way, Why};
 use crate::settings::{
-    self, CalendarChoice, NotesChoice, OverlayAt, PasteApp, PasteWith, SecretUrl, SettingsChange,
-    Shortcut,
+    self, CalendarChoice, OverlayAt, PasteApp, PasteWith, SecretUrl, SettingsChange, Shortcut,
 };
 pub use crate::settings_bundle::ImportStrategy;
 use crate::state::AppState;
@@ -362,6 +361,14 @@ impl Models {
                     size: speech.size(),
                     installed: state.models.installed.contains(&speech.into()),
                     used_by: state.modes_needing(speech.into()),
+                    brief: speech.spec().brief.to_owned(),
+                    tags: speech
+                        .spec()
+                        .tags
+                        .iter()
+                        .map(|&tag| tag.to_owned())
+                        .collect(),
+                    recommended: speech == models::SpeechModel::default(),
                 })
                 .collect(),
             cleanup: models::CleanupModel::ALL
@@ -376,6 +383,15 @@ impl Models {
                     installed: state.models.installed.contains(&cleanup.into()),
                     follows_instructions: cleanup.follows_instructions(),
                     used_by: state.modes_needing(cleanup.into()),
+                    command_mode: state.command_needs(cleanup.into()),
+                    brief: cleanup.spec().brief.to_owned(),
+                    tags: cleanup
+                        .spec()
+                        .tags
+                        .iter()
+                        .map(|&tag| tag.to_owned())
+                        .collect(),
+                    recommended: cleanup == models::CleanupModel::default(),
                 })
                 .collect(),
             download: state.models.download.map(|(pack, progress)| ModelDownload {
@@ -532,6 +548,10 @@ impl From<Pack> for models::Pack {
 #[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate fact about the model"
+)]
 pub struct CleanupModelInfo {
     pub id: CleanupModel,
     pub name: String,
@@ -547,6 +567,14 @@ pub struct CleanupModelInfo {
     pub follows_instructions: bool,
     /// The modes that need it, by name. It is not deleted while there are any.
     pub used_by: Vec<String>,
+    /// Command mode rewrites with it, so it is not deleted either.
+    pub command_mode: bool,
+    /// One short sentence: what it is good for.
+    pub brief: String,
+    /// A few words each, on what sets it apart.
+    pub tags: Vec<String>,
+    /// Monday's default.
+    pub recommended: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -566,6 +594,12 @@ pub struct SpeechModelInfo {
     pub installed: bool,
     /// The modes that need it, by name. It is not deleted while there are any.
     pub used_by: Vec<String>,
+    /// One short sentence: what it is good for.
+    pub brief: String,
+    /// A few words each, on what sets it apart.
+    pub tags: Vec<String>,
+    /// Monday's default.
+    pub recommended: bool,
 }
 
 /// In bytes.
@@ -1060,11 +1094,13 @@ fn shortcut_keys(state: &AppState, which: Shortcut) -> String {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct NotesSettings {
-    pub choice: NotesChoice,
+    /// The language model that writes notes for new meetings; `None` writes
+    /// none.
+    pub language: Option<LanguageModel>,
     pub ollama_url: Option<String>,
-    pub ollama_model: Option<String>,
+    /// Who reads what Ollama is sent: this device, or another computer.
+    pub ollama_to: Recipient,
     pub auto_notes: bool,
-    pub recipient: Option<String>,
     /// The template used unless another is picked for a meeting.
     #[cfg_attr(test, ts(type = "string"))]
     pub template: TemplateId,
@@ -1138,6 +1174,8 @@ pub struct Detail {
     pub moments: Vec<Moment>,
     pub rows: Vec<TranscriptRow>,
     pub notes: Option<MeetingNotes>,
+    /// The speech model that wrote the transcript, if known (#31).
+    pub speech_model: Option<SpeechModel>,
     /// What the person typed, apart from the written notes.
     pub my_notes: String,
     /// Lines the word list would now write differently, because it changed
@@ -1190,6 +1228,8 @@ pub struct MeetingNotes {
     #[cfg_attr(test, ts(type = "string | null"))]
     pub template: Option<TemplateId>,
     pub edited: bool,
+    /// The meeting was transcribed again after they were written.
+    pub outdated: bool,
     pub sections: Vec<NotesSection>,
 }
 
@@ -1439,14 +1479,11 @@ pub enum SettingChange {
         create: bool,
         transcript: bool,
     },
-    Notes {
-        choice: NotesChoice,
+    NotesModel {
+        language: Option<LanguageModel>,
     },
     OllamaUrl {
         url: String,
-    },
-    OllamaModel {
-        model: String,
     },
     AutoNotes {
         on: bool,
@@ -1595,9 +1632,8 @@ impl From<SettingChange> for SettingsChange {
                 create_on_record: create,
                 include_transcript: transcript,
             }),
-            SettingChange::Notes { choice } => Self::Notes(choice),
+            SettingChange::NotesModel { language } => Self::NotesModel(language),
             SettingChange::OllamaUrl { url } => Self::OllamaUrl(url),
-            SettingChange::OllamaModel { model } => Self::OllamaModel(model),
             SettingChange::AutoNotes { on } => Self::AutoNotes(on),
             SettingChange::CommandModel { language } => Self::CommandModel(language),
             SettingChange::NotesTemplate { template } => Self::NotesTemplate(template),
@@ -1766,7 +1802,6 @@ impl MeetingItem {
 impl Settings {
     fn new(state: &AppState) -> Self {
         let settings = &state.settings;
-        let recipient = settings.recipient(settings.notes);
         let shortcut = |which: Shortcut| ShortcutSetting {
             keys: if state.shortcuts_mode == ShortcutsMode::Portal {
                 state.portal_triggers.shortcuts.get(which).clone()
@@ -1822,11 +1857,10 @@ impl Settings {
             },
 
             notes: NotesSettings {
-                choice: settings.notes,
+                language: settings.notes_model.clone(),
                 ollama_url: settings.ollama_url().map(str::to_owned),
-                ollama_model: settings.ollama_model.clone(),
+                ollama_to: settings.ollama_recipient(),
                 auto_notes: settings.auto_notes,
-                recipient,
                 template: settings.notes_template(),
                 templates: state
                     .templates
@@ -1879,6 +1913,10 @@ impl Detail {
                 author: notes.author.to_string(),
                 template: notes.template,
                 edited: notes.edited,
+                outdated: detail
+                    .transcription
+                    .again_at
+                    .is_some_and(|again| again > notes.written_at),
                 sections: notes::NoteKind::ALL
                     .into_iter()
                     .filter_map(|kind| {
@@ -1897,6 +1935,7 @@ impl Detail {
                     })
                     .collect(),
             }),
+            speech_model: detail.transcription.speech.map(SpeechModel::from),
             my_notes: detail.my_notes.clone(),
             paused,
             speakers: detail
@@ -2383,17 +2422,15 @@ mod tests {
     #[test]
     fn ollama_recipient_reflects_whether_the_address_is_unset_local_or_remote() {
         let (_dir, _store, mut state) = setup();
-        state.settings.notes = NotesChoice::Ollama;
-
         state.settings.ollama_url = None;
         let unset = Overview::new(&state, 0, 0).settings.notes;
         assert_eq!(unset.ollama_url, None);
-        assert_eq!(unset.recipient, None);
+        assert_eq!(unset.ollama_to, Recipient::ThisDevice);
 
         state.settings.ollama_url = Some("http://localhost:11434".to_owned());
         let local = Overview::new(&state, 0, 0).settings.notes;
         assert_eq!(local.ollama_url.as_deref(), Some("http://localhost:11434"));
-        assert_eq!(local.recipient, None);
+        assert_eq!(local.ollama_to, Recipient::ThisDevice);
 
         state.settings.ollama_url = Some("http://100.64.0.5:11434".to_owned());
         let remote = Overview::new(&state, 0, 0).settings.notes;
@@ -2401,7 +2438,7 @@ mod tests {
             remote.ollama_url.as_deref(),
             Some("http://100.64.0.5:11434")
         );
-        assert_eq!(remote.recipient.as_deref(), Some("another computer"));
+        assert_eq!(remote.ollama_to, Recipient::AnotherComputer);
     }
 
     #[test]

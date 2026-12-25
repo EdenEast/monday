@@ -264,6 +264,17 @@ impl SettingsBundle {
                 merged.insert(key.clone(), value.clone());
             }
         }
+        // An export from before the language model fields names a provider
+        // instead. Drop the current model, so the old choice moves into it
+        // when the merged settings are read.
+        for (legacy, model) in [
+            ("notes", "notes_model"),
+            ("command_provider", "command_model"),
+        ] {
+            if incoming.contains_key(legacy) && !incoming.contains_key(model) {
+                merged.remove(model);
+            }
+        }
         let settings = Settings::parse_value(serde_json::Value::Object(merged))
             .map_err(|error| format!("Invalid settings in export file: {error}"))?;
         Ok(Some(settings))
@@ -446,7 +457,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::modes::Way;
+    use crate::modes::{LanguageModel, Runner, Way};
     use crate::settings::CalendarChoice;
 
     fn sample_rule(id: u64, kind: RuleKind, heard: &[&str], write: &str) -> Rule {
@@ -567,6 +578,31 @@ mod tests {
         assert_eq!(merged.mic.as_deref(), Some("Desk Mic"));
         assert_eq!(merged.export_folder, Some(PathBuf::from("/local/notes")));
         assert_eq!(merged.calendar, CalendarChoice::Url);
+    }
+
+    #[test]
+    fn an_older_export_s_notes_provider_replaces_the_current_model() {
+        let current = Settings {
+            notes_model: Some(LanguageModel {
+                runs_on: Runner::Ollama,
+                model: "qwen3.5:2b".to_owned(),
+                thinking: None,
+            }),
+            ..Settings::default()
+        };
+        let bundle = SettingsBundle::parse(
+            r#"{"version": 1, "settings": {"notes": "claude", "claude_model": "claude-sonnet-5-5"}}"#,
+        )
+        .unwrap();
+        let merged = bundle.overlay_settings(&current).unwrap().unwrap();
+        assert_eq!(
+            merged.notes_model,
+            Some(LanguageModel {
+                runs_on: Runner::Claude,
+                model: "claude-sonnet-5-5".to_owned(),
+                thinking: None,
+            })
+        );
     }
 
     #[test]

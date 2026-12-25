@@ -221,15 +221,16 @@ pub enum Command {
     DeleteMoment(MomentId),
     /// Finalises an `Interrupted` meeting or retries a `Failed` one.
     ProcessMeeting(MeetingId),
-    /// Transcribes a `Ready` meeting again with the speech model in use, or
-    /// finds its speakers again: all of it (`part` is `None`), or the lines
-    /// within `part`, on the meeting clock. Speaker names are kept, and the
-    /// meeting stays `Ready`. Its outcome arrives as [`Event::Redone`] or
-    /// [`Event::RedoFailed`].
+    /// Transcribes a `Ready` meeting again with `speech`, or the speech
+    /// model in use when `None`, or finds its speakers again: all of it
+    /// (`part` is `None`), or the lines within `part`, on the meeting clock.
+    /// Speaker names are kept, and the meeting stays `Ready`. Its outcome
+    /// arrives as [`Event::Redone`] or [`Event::RedoFailed`].
     Redo {
         meeting: MeetingId,
         redo: Redo,
         part: Option<Span>,
+        speech: Option<SpeechModel>,
     },
     /// Downloads the files this pack still needs (D9). A speech model's
     /// pack includes the models every speech model shares. One download
@@ -787,7 +788,7 @@ enum Work {
         meeting: MeetingId,
         redo: Redo,
         part: Option<Span>,
-        /// The speech model: the setting when queued.
+        /// The speech model: the one asked for, or the setting when queued.
         speech: SpeechModel,
     },
 }
@@ -1099,7 +1100,8 @@ impl EngineThread {
                 meeting,
                 redo,
                 part,
-            } => self.redo(meeting, redo, part),
+                speech,
+            } => self.redo(meeting, redo, part, speech),
             Command::DownloadModels(pack) => self.download_models(pack),
             Command::CancelDownload => {
                 if let Some(download) = self.download.as_ref().filter(|d| d.is_running()) {
@@ -1411,6 +1413,9 @@ impl EngineThread {
         self.dictate(dictation::Request::Cancel);
         self.dictate(dictation::Request::Unload);
         let meeting = self.store.create_meeting(SystemTime::now())?;
+        if let Err(error) = self.store.set_speech_model(meeting, self.config.speech) {
+            log::warn!("could not note the speech model of meeting {meeting}: {error}");
+        }
         if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty())
             && let Err(error) = self.store.rename_meeting(meeting, Some(title))
         {
@@ -1754,7 +1759,13 @@ impl EngineThread {
 
     /// Queues doing part of a ready meeting again. The meeting stays ready,
     /// so nothing changes until the result is stored.
-    fn redo(&self, meeting: MeetingId, redo: Redo, part: Option<Span>) -> Result<(), EngineError> {
+    fn redo(
+        &self,
+        meeting: MeetingId,
+        redo: Redo,
+        part: Option<Span>,
+        speech: Option<SpeechModel>,
+    ) -> Result<(), EngineError> {
         let found = self
             .store
             .meeting(meeting)?
@@ -1764,7 +1775,8 @@ impl EngineThread {
                 "meeting {meeting} is not ready, so it cannot be processed again"
             )));
         }
-        if !self.missing_models().is_empty() {
+        let speech = speech.unwrap_or(self.config.speech);
+        if !self.config.models.missing(Pack::Speech(speech)).is_empty() {
             return Err(EngineError::ModelsMissing);
         }
         // It may wait behind another meeting before any progress is sent.
@@ -1777,7 +1789,7 @@ impl EngineThread {
             meeting,
             redo,
             part,
-            speech: self.config.speech,
+            speech,
         });
         Ok(())
     }

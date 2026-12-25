@@ -1,0 +1,171 @@
+/* ---------- picking models (#31): the same two buttons everywhere ---------- */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; container-type: inline-size; font: 14px/1.5 var(--sans); color: var(--t); }
+.pair-buttons { display: flex; gap: 8px; }
+.model-choice {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1;
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--ln);
+  border-radius: 10px;
+  background: var(--side);
+  color: var(--t);
+  text-align: left;
+}
+.model-choice svg { flex: none; color: var(--t2); }
+.model-choice span { flex: 1; min-width: 0; }
+.model-choice small, .model-choice b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.model-choice small { font-size: 12.5px; color: var(--t2); }
+.model-choice b { font-weight: 550; }
+.model-choice:hover:not(:disabled) { background: var(--sunk); }
+.model-choice:disabled { opacity: 1; color: var(--t2); }
+.model-choice[aria-expanded="true"] { border-color: var(--ac); background: var(--acs); }
+.model-choice[aria-expanded="true"] svg { color: var(--ac); }
+.pair > .picker {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  border: 1px solid var(--ctl);
+  border-radius: 10px;
+  background: var(--bg2);
+  overflow: hidden;
+}
+.pair > .picker > .picker-models:only-child { grid-column: 1 / -1; }
+.pair .picker li small { margin: 0; font-size: 12.5px; color: var(--t2); }
+.pair .rail small { display: block; font-size: 12px; font-weight: 400; color: var(--t2); }
+.pair .pair-providers { justify-self: start; }
+.pair .dest { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--t2); }
+.pair .dest svg, .pair-note svg { flex: none; }
+.pair-note { display: flex; align-items: center; gap: 6px; }
+.pair .mode-missing { margin-top: 0; }
+@container (max-width: 480px) {
+  .pair-buttons { flex-direction: column; }
+  .pair > .picker { grid-template-columns: 108px minmax(0, 1fr); }
+  .pair .picker li small { display: none; }
+}
+.meeting-models h2 { font: 600 15px/1.5 var(--sans); margin-bottom: 8px; }
+.command-mode { display: grid; gap: 10px; margin-top: 24px; }
+.mode-editor .pair { margin-top: 8px; }
+.livepanel .pair { margin-block: 8px; }
+.confirm-body { display: grid; gap: 10px; font-size: 14px; line-height: 1.55; color: var(--t2); }
+.confirm-body .model-choice { background: var(--bg2); }
+.dialog.small:has(.pair) { width: min(490px, calc(100vw - 28px)); max-height: 90dvh; overflow: auto; }
+
+/* ---------- Settings → Models: manage what is on this device ---------- */
+.models-page { font: 14px/1.5 var(--sans); color: var(--t); }
+.models-head, .models-browse { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.models-head span { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.models-tabs { display: flex; gap: 22px; margin: 20px 0 16px; border-bottom: 1px solid var(--ln); }
+.models-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 9px 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--t2);
+  font-weight: 550;
+}
+.models-tabs button span { font-size: 12px; font-weight: 500; color: var(--t2); }
+.models-tabs button:hover { color: var(--ac); }
+.models-tabs button[aria-pressed="true"] { border-color: var(--ac); color: var(--ac); }
+.models-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--ln);
+  border-radius: 8px;
+  background: var(--side);
+}
+.models-status.sticky { position: sticky; top: 0; z-index: 2; background: var(--bg2); box-shadow: 0 1px 4px #0002; }
+.models-status.failure { border-left: 3px solid var(--warn); color: var(--warn); }
+.models-status.failure span { flex: 1 1 185px; }
+.models-browse { color: var(--t2); }
+/* On a phone there is no Language list, so no tabs sit above. */
+.sub + .models-browse { margin-top: 16px; }
+.models-search { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--ctl); border-radius: 7px; }
+.models-search:focus-within { outline: 2px solid var(--ac); }
+.dbody .models-search input { width: 140px; min-width: 0; height: 26px; padding: 0 2px; border: 0; background: none; color: var(--t); font-size: 14px; }
+.dbody .models-search input:focus { outline: none; }
+.models-search button { display: flex; padding: 4px; border: 0; background: transparent; color: var(--t2); }
+.model-group h4 { display: flex; align-items: center; gap: 8px; margin: 21px 0 9px; font-size: 17px; font-weight: 600; }
+.model-group h4 span { font-size: 12px; font-weight: 500; color: var(--t2); }
+.model-list { border: 1px solid var(--ln); border-radius: 11px; background: var(--side); }
+.model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 124px;
+  grid-template-areas: "name size act";
+  align-items: center;
+  gap: 0 12px;
+  padding: 10px 16px 10px 12px;
+}
+.model-row + .model-row { border-top: 1px solid var(--ln); }
+.model-row.open { border-radius: 9px; background: var(--bg2); }
+.model-name {
+  grid-area: name;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 5px 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--t);
+  font-weight: 600;
+  text-align: left;
+}
+.model-name:hover { color: var(--ac); }
+.model-name svg { align-self: center; color: var(--t2); }
+.model-name[aria-expanded="true"] svg { transform: rotate(90deg); }
+.model-label { font-size: 15px; line-height: 1.4; }
+.model-tags { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12.5px; line-height: 1.5; font-weight: 500; color: var(--t2); }
+.model-tags span { padding: 1px 7px; border-radius: 5px; background: var(--sunk); color: var(--t); }
+.model-tags .recommended { background: var(--acs); color: var(--ac); }
+.model-tags small { font: inherit; font-weight: 400; }
+.model-tags span + small { padding-left: 3px; }
+.model-size { grid-area: size; text-align: right; font-size: 13.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.model-action { grid-area: act; justify-self: end; }
+.model-action .btn { border-color: var(--ln); background: transparent; }
+.model-action .btn:hover:not(:disabled) { background: var(--sunk); }
+.model-action .btn[aria-label^="Delete"]:hover { color: var(--rec); }
+.model-in-use { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--t2); }
+.model-progress, .model-problem, .model-details { grid-column: 1 / -1; padding: 8px 0 0 24px; }
+.model-progress { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--t2); }
+.model-progress progress { flex: 1; min-width: 55px; accent-color: var(--ac); }
+.model-progress span { white-space: nowrap; }
+.model-problem { color: var(--warn); font-size: 13.5px; }
+.model-details { padding-bottom: 6px; font-size: 14px; }
+.model-uses { margin-block: 12px; }
+.model-uses strong { font-weight: 600; }
+.model-uses ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 5px 12px; margin: 4px 0 0; padding: 0; list-style: disc; }
+.model-uses li { margin-left: 17px; overflow-wrap: anywhere; }
+.model-uses li::marker { color: var(--t2); }
+.model-switch, .model-details details { margin-top: 8px; font-size: 13.5px; color: var(--t2); }
+.model-details details { margin-top: 12px; }
+.model-details summary { display: flex; align-items: center; gap: 5px; width: fit-content; list-style: none; cursor: pointer; }
+.model-details summary::-webkit-details-marker { display: none; }
+.model-details details[open] summary svg { transform: rotate(90deg); }
+.model-details details p { margin-top: 8px; }
+.model-details details p:last-child { font-size: 12.5px; }
+@container page (max-width: 560px) {
+  .models-tabs { gap: 0; justify-content: space-between; margin-top: 14px; }
+  .models-search { width: 100%; min-height: 42px; }
+  .dbody .models-search input { width: 100%; }
+  .model-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "size act"; gap: 4px; padding: 9px 13px 10px 9px; }
+  .model-row:has(.model-details) { grid-template-areas: "name name" "details details" "size act"; }
+  .model-row .model-details { grid-area: details; padding: 6px 0 4px 24px; }
+  .model-size { padding-left: 24px; text-align: left; }
+  .model-action .btn { height: 40px; }
+  .model-details summary { padding-block: 6px; }
+  .models-status button { min-height: 44px; min-width: 60px; padding-inline: 6px; }
+}
+@container page (max-width: 420px) {
+  .models-head { flex-direction: column; align-items: flex-start; }
+}

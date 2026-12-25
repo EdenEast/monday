@@ -71,7 +71,7 @@ export function SourceModeToggle({ sourceMode, toggle }: { sourceMode: boolean; 
       onClick={toggle}
     >
       <Code2 size={14} aria-hidden="true" />
-      Source
+      Markdown source
     </button>
   );
 }
@@ -267,12 +267,12 @@ export function MyNotes({ meeting, saved, people, action }: {
   }, [meeting]);
 
   return (
-    <section className="my-notes">
+    // Focusable, so "Jump to My notes" lands here.
+    <section className="my-notes" tabIndex={-1}>
       <div className="my-notes-head">
         <h2>My notes</h2>
-        <button type="button" className="icon-btn my-notes-edit" aria-label="Edit notes" title="Edit notes"
-          onClick={() => box.current?.focus()}>
-          <Pencil size={15} aria-hidden="true" />
+        <button type="button" className="btn ghost sm my-notes-edit" onClick={() => box.current?.focus()}>
+          <Pencil size={14} aria-hidden="true" /> Edit notes
         </button>
         <SourceModeToggle sourceMode={sourceMode} toggle={toggleSourceMode} />
         {action?.(box)}

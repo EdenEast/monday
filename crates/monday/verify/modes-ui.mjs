@@ -36,7 +36,7 @@ let overview = {
     record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'),
     command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'), cancel: shortcut('Escape'),
     chimes: true, consentReminder: true, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 100, mic: null, output: null, exportFolder: null, setupCompleted: true,
-    notes: { choice: 'off', ollamaUrl: 'http://localhost:11434', ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    notes: { language: null, ollamaUrl: 'http://localhost:11434', ollamaTo: 'thisDevice', autoNotes: false, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom', unloadSpeechModel: null,
@@ -167,10 +167,14 @@ try {
   await shot(page, "editor", { fullPage: true });
 
   /* ---------- models ---------- */
-  await main.getByRole("combobox", { name: "Voice model" }).selectOption("cohere-v2");
+  // The same two buttons as New meeting. A mode may follow the meetings' voice model.
+  await main.getByRole("button", { name: "Voice model: Same as meetings · Parakeet Ultra" }).click();
+  const voices = main.getByRole("list", { name: "Voice models" }).getByRole("button");
+  assert.deepEqual((await voices.allInnerTexts()).map((text) => text.split("\n")[0]),
+    ["Same as meetings · Parakeet Ultra", "Parakeet Ultra", "Cohere Transcribe 2", "Manage voice models"]);
+  await voices.filter({ hasText: "Cohere Transcribe 2" }).click();
   assert.equal((await lastChange(page)).mode.voice, "cohere-v2");
-  assert.deepEqual(await main.getByRole("combobox", { name: "Voice model" }).getByRole("option").allInnerTexts(),
-    ["Same as recordings (Parakeet Ultra)", "Parakeet Ultra", "Cohere Transcribe 2", "Get more models…"]);
+  await main.getByRole("button", { name: "Voice model: Cohere Transcribe 2" }).waitFor();
   const language = main.getByRole("button", { name: /^Language model:/ });
   const picker = main.getByRole("group", { name: "Choose a language model" });
   await language.click();
@@ -249,13 +253,24 @@ try {
   // A change made elsewhere, as in the setup guide, shows and is not undone.
   await name.fill("Daily");
   await page.evaluate(() => window.modesTest.everyday({ voice: "cohere-v2" }));
-  await page.waitForFunction(() => [...document.querySelectorAll(".mode-editor select")].some(({ value }) => value === "cohere-v2"));
+  await main.getByRole("button", { name: "Voice model: Cohere Transcribe 2" }).waitFor();
   assert.equal(await name.inputValue(), "Daily", "Typing is kept");
   await main.getByRole("button", { name: "Casual", exact: true }).click();
   const { mode: merged } = await lastChange(page);
   assert.deepEqual([merged.name, merged.voice, merged.style.styling], ["Daily", "cohere-v2", "casual"]);
   await page.evaluate(() => window.modesTest.everyday({ name: "Everyday", voice: null, style: { styling: "semi-formal", structure: "lists", context: "general" } }));
   await main.getByRole("button", { name: "Dictation", exact: true }).click();
+
+  /* ---------- command mode ---------- */
+  // Picked on the Dictation page with the same buttons, and turned off from the picker.
+  const command = main.getByRole("region", { name: "Command mode" });
+  await command.getByRole("button", { name: "Language model: Off" }).click();
+  await command.getByRole("button", { name: "Claude", exact: true }).click();
+  await command.getByRole("button", { name: /Claude Haiku 5\.5/ }).click();
+  assert.deepEqual(await lastChange(page), { kind: "commandModel", language: { runsOn: "claude", model: "claude-haiku-5-5", thinking: "low" } });
+  await command.getByRole("button", { name: /^Language model:/ }).click();
+  await command.getByRole("button", { name: "Off", exact: true }).click();
+  assert.deepEqual(await lastChange(page), { kind: "commandModel", language: null });
 
   /* ---------- recent dictations ---------- */
   const recents = page.getByRole("complementary", { name: "Recent dictations" });
@@ -291,7 +306,7 @@ try {
   await settings.getByRole("textbox", { name: "Search settings" }).fill("cleanup");
   assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Dictation\nCleanup", "Models\nDictation cleanup models"]);
   await settings.getByRole("textbox", { name: "Search settings" }).fill("antigravity");
-  assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Meeting notes\nAntigravity", "Providers\nAntigravity"]);
+  assert.deepEqual(await settings.getByRole("navigation").getByRole("button").allInnerTexts(), ["Providers\nAntigravity"]);
   await settings.getByRole("textbox", { name: "Search settings" }).fill("");
   await settings.getByRole("button", { name: "Providers", exact: true }).click();
   await settings.getByRole("heading", { name: "Providers", exact: true }).waitFor();
@@ -352,7 +367,7 @@ try {
     await small.getByRole("button", { name: "Sign in to Gemini" }).waitFor();
     await fits(small);
     const clipped = await small.evaluate(() => [...document.querySelectorAll(".mode-editor *")]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1 && !["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName) && getComputedStyle(el).display !== "inline" && !el.closest("svg, .pickbtn"))
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 && !["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName) && getComputedStyle(el).display !== "inline" && !el.closest("svg, .pickbtn, .model-choice"))
       .map((el) => el.className || el.tagName));
     assert.deepEqual(clipped, [], `${label}: nothing is cut off`);
     await small.getByRole("button", { name: "Sign in to Gemini" }).scrollIntoViewIfNeeded();

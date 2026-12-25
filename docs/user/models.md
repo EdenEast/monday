@@ -1,20 +1,47 @@
 # Models
 
-The models in **Settings → Models** run on your computer. Download, switch and delete them there. It also says which dictation modes use each one.
+Monday uses two kinds of model:
+
+- A **voice model** turns speech into text.
+- A **language model** tidies dictation, rewrites text and writes meeting notes.
+
+The models on this page run on your computer. Language models can also run in Ollama, Claude, Codex or Gemini. See [Providers](providers.md).
 
 Every download is checked against a pinned checksum before it is used.
+
+## Choose a model
+
+You choose models where you use them. Each place has the same two buttons: one for the voice model and one for the language model.
+
+- **New meeting:** the models for your next meetings. See [Meetings](meetings.md#before-a-meeting).
+- **A finished meeting:** a voice model when you transcribe it again, and a language model when you write its summary.
+- **Dictation:** each mode, and command mode. See [Dictation](dictation.md#modes).
+
+Each picker lists the models you have. It also links to **Settings → Models**, to get more.
+
+## Manage models
+
+**Settings → Models** keeps the models on your computer. You do not choose models here.
+
+- **Voice** and **Language** each list the models you have first, then the ones you can download.
+- The top of the page says how much space your models take, and how much of it unused models take.
+- Under each name are a few short tags, such as **Fast** or **Compact**.
+- Click a model to see more. It shows what the model is good at, and where it is used. A link takes you there to switch.
+- **Model details and licence** has the full description and its licence.
+
+You cannot delete a model that is in use. Pick another model where it is used first.
 
 ## Always needed
 
 The setup guide offers these on first run. Together they are about 850 MB:
 
-- **Parakeet Ultra**, the default speech model.
+- **Parakeet Ultra**, the default voice model.
 - **Sortformer**, which tells speakers apart.
 - **Silero VAD**, which finds where speech starts and stops.
 
-## Speech models
+## Voice models
 
-Pick another speech model if the default mishears you, or for another language.
+Pick another voice model if the default mishears you, or for another language.
 
 - **Parakeet Ultra.** Fast and accurate for clear speech. The default.
 - **Parakeet TDT v3.** NVIDIA's original multilingual Parakeet.
@@ -27,11 +54,11 @@ Pick another speech model if the default mishears you, or for another language.
 - **Whisper Small** and **Whisper Base.** Small downloads for many languages.
 - **Whisper Large v3** and **Large v3 Turbo.** For importing recordings in languages the others do not know. Too slow for live use on most computers.
 
-Each extra speech model is 0.1 to 1.7 GB.
+Each extra voice model is 0.1 to 1.7 GB.
 
-## Dictation models
+## Language models
 
-These small language models tidy dictation. See [Dictation](dictation.md#tidying-up).
+These small language models tidy dictation. The Qwen models can also follow your own instructions and rewrite text. See [Dictation](dictation.md#tidying-up).
 
 - **S1-mini** (0.5 GB). Made to tidy dictation. The fastest, and the best choice for English.
 - **Spokenly Cleanup 1** (0.6 GB). Nearly as fast. The best choice for German, Spanish, French, Russian, Chinese and Japanese.

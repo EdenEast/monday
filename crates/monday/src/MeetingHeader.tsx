@@ -1,13 +1,14 @@
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { Check, Copy, Ellipsis, X } from "lucide-react";
+import { ArrowDown, Check, Copy, Ellipsis } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { api } from "./api";
-import type { Detail, ExportFormat, Overview, Redo } from "./bindings";
+import type { Detail, ExportFormat, Overview, Redo, SpeechModel } from "./bindings";
 import { Confirm } from "./Confirm";
+import { ModelPair } from "./ModelPair";
 import { storeNotes } from "./myNotes";
 import { fit } from "./NoteEditor";
 import { TagEditor } from "./Tags";
-import { clock, durationLabel, meetingDateTime, speechModel, time } from "./text";
+import { clock, durationLabel, meetingDateTime, speechName, time } from "./text";
 import type { Line } from "./TranscriptLine";
 
 type Props = {
@@ -17,20 +18,32 @@ type Props = {
   isLive: boolean;
   openSpeakers: () => void;
   close: () => void;
+  /** What is being asked about doing again, which the transcript panel can ask too. */
+  asking: Redo | undefined;
+  ask: (redo: Redo | undefined) => void;
   run: (request: Promise<unknown>) => void;
   say: (message: string) => void;
 };
 
 /** The top of a meeting's note: its title, when it was, who spoke, its tags and quiet actions. */
 export function MeetingHeader({
-  overview, detail, lines, isLive, openSpeakers, close,
+  overview, detail, lines, isLive, openSpeakers, close, asking, ask,
   run, say,
 }: Props) {
   const { meeting, speakers } = detail;
+  const { models } = overview;
   const busy = overview.redoing.some((r) => r.meeting === meeting.id);
   const deletable = meeting.state.kind !== "recording" && meeting.state.kind !== "processing" && !busy;
   const canRedo = meeting.state.kind === "ready" && !busy && overview.models.ready;
-  const [asking, setAsking] = useState<Redo>();
+  // Picked for this meeting only, starting from the meetings' own.
+  const [voice, setVoice] = useState<SpeechModel>(models.inUse);
+  const voiceReady = models.speech.some(({ id, installed }) => id === voice && installed);
+  const longNotes = detail.notes?.sections.some(({ items }) => items.length > 3 || items.some(({ text }) => text.length > 280)) ?? false;
+  const setAsking = ask;
+  // Each time it is asked, from here or from the transcript.
+  useEffect(() => {
+    if (asking === "transcript") setVoice(models.inUse);
+  }, [asking]);
   const canExport = lines.some((l) => !l.dictation) || detail.myNotes.trim() !== "";
   const obsidian = overview.settings.obsidian.on && !overview.settings.mobile;
   const note = detail.obsidian;
@@ -106,9 +119,6 @@ export function MeetingHeader({
               onDelete={() => setDeleting(true)}
             />
           )}
-          <button type="button" className="icon-btn" aria-label="Close meeting" title="Close meeting" onClick={close}>
-            <X size={16} aria-hidden="true" />
-          </button>
         </div>
       </div>
 
@@ -162,6 +172,16 @@ export function MeetingHeader({
         </div>
       </div>
 
+      {longNotes && !isLive && (
+        <button type="button" className="btn ghost sm jump-notes" onClick={({ currentTarget }) => {
+          const notes = currentTarget.closest("article")?.querySelector<HTMLElement>(".my-notes");
+          notes?.scrollIntoView({ block: "start" });
+          notes?.focus({ preventScroll: true });
+        }}>
+          Jump to My notes <ArrowDown size={14} aria-hidden="true" />
+        </button>
+      )}
+
       {meeting.state.kind === "interrupted" && (
         <p className="callout">
           Monday stopped while this was recording. Finalise it to separate the speakers.
@@ -176,11 +196,18 @@ export function MeetingHeader({
       )}
 
       <Confirm open={asking === "transcript"} setOpen={(open) => setAsking(open ? "transcript" : undefined)}
-        title={`Transcribe “${meeting.title}” again?`} action="Transcribe again" disabled={!canRedo}
-        confirm={() => run(api.redo(meeting.id, "transcript", null))}>
-        Monday listens to the recording again with {speechModel(overview.models).name}. Every line is replaced.
-        Speaker names are kept. Lines you edited by hand are replaced too. Notes keep their text, but may lose their
-        links to lines.
+        title={`Transcribe “${meeting.title}” again?`} action="Transcribe again" disabled={!canRedo || !voiceReady}
+        confirm={() => run(api.redo(meeting.id, "transcript", null, voice))}>
+        {detail.speechModel !== null && <p>Current transcript · {speechName(models, detail.speechModel)}</p>}
+        <p>Audio is transcribed on this device.</p>
+        <ModelPair models={models} run={run} voice={{ value: voice, choose: setVoice }} />
+        <p>
+          Replaces the entire transcript, with lines you edited by hand. This can’t be undone. Speaker names and My notes
+          stay as they are.
+        </p>
+        {detail.notes && (
+          <p>The summary won’t change. Rewrite it afterwards to match the new transcript and restore its links.</p>
+        )}
       </Confirm>
 
       <Confirm open={asking === "speakers"} setOpen={(open) => setAsking(open ? "speakers" : undefined)}

@@ -2,6 +2,7 @@ import { Bookmark, Megaphone, Mic, Monitor, Pause, Play, X } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { Overview, Recording } from "./bindings";
+import { MeetingModels } from "./ModelPair";
 import { canAutoWriteNotes } from "./notes";
 import { clock } from "./text";
 import type { Line } from "./TranscriptLine";
@@ -118,12 +119,11 @@ function ConsentReminder({ run }: { run: Run }) {
 }
 
 /** What is being recorded, whether dictation joins it, and what happens to the notes. Under a live meeting's own notes. */
-export function RecordingDetails({ overview, recording, lines = [], run, openNotesSettings }: {
+export function RecordingDetails({ overview, recording, lines = [], run }: {
   overview: Overview;
   recording: Recording;
   lines?: readonly Line[];
   run: Run;
-  openNotesSettings: () => void;
 }) {
   const { settings } = overview;
   const { notes } = settings;
@@ -186,17 +186,14 @@ export function RecordingDetails({ overview, recording, lines = [], run, openNot
       <div className="lp-notes">
         <h3>Notes</h3>
         <p className="lp-muted">Notes are written after speakers are found.</p>
-        {canAutoWriteNotes(notes) ? (
+        <MeetingModels overview={overview} run={run} voice={false} />
+        {canAutoWriteNotes(notes) && (
           <div className="row-check">
             <button type="button" className="toggle" role="switch" aria-checked={notes.autoNotes}
               aria-label="Write notes with Ollama automatically"
               onClick={() => run(api.changeSetting({ kind: "autoNotes", on: !notes.autoNotes }))} />
             <span>Write notes automatically with Ollama</span>
           </div>
-        ) : notes.choice === "off" && (
-          <p className="lp-muted">
-            <button type="button" className="link-btn" onClick={openNotesSettings}>Set up notes</button>
-          </p>
         )}
       </div>
     </section>

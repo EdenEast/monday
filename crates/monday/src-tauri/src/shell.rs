@@ -27,13 +27,11 @@ use crate::hotkeys::portal::{self, PortalAction, PortalHandle, PortalSink};
 use crate::hotkeys::{Hotkeys, Shortcuts, ShortcutsMode};
 use crate::library::Library;
 use crate::look::Look;
-use crate::modes::Modes;
+use crate::modes::{LanguageModel, Modes};
 #[cfg(desktop)]
 use crate::overlay::{self, Place};
 use crate::paste::{self, Destination, Front, Paste};
-use crate::settings::{
-    self, NotesChoice, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut,
-};
+use crate::settings::{self, PasteWith, PerShortcut, Settings, SettingsChange, Shortcut};
 use crate::settings_bundle::{ImportStrategy, ImportedModes, SettingsBundle};
 use crate::state::{AppState, Playhead, Start, WelcomeLaunch};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -1675,16 +1673,17 @@ impl Shell {
         self.change(|state| state.templates = templates);
     }
 
-    pub fn write_notes(&self, meeting: MeetingId, choice: NotesChoice, template: TemplateId) {
+    pub fn write_notes(&self, meeting: MeetingId, language: &LanguageModel, template: TemplateId) {
+        let language = language.clone();
         // Keep provider changes and requests in order on the main thread.
         self.on_main_thread(move |shell| {
             let provider = shell.change(|state| {
                 if state.writing_notes.contains(&meeting) {
                     return None;
                 }
-                let Some(provider) = state.settings.provider(choice) else {
+                let Some(provider) = state.settings.notes_provider(&language) else {
                     state.problem(
-                        "Choose a notes provider first (or configure Ollama in Providers).".into(),
+                        "Choose a language model first (or configure Ollama in Providers).".into(),
                     );
                     return None;
                 };

@@ -2,6 +2,7 @@ import { Download, Keyboard, Mic, Monitor } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { Overview } from "./bindings";
 import { isImportRunning } from "./Import";
+import { MeetingModels } from "./ModelPair";
 import { loadDraft, saveDraft } from "./myNotes";
 import { NoteBox, SourceModeToggle, useSourceMode, type NoteBoxHandle } from "./NoteEditor";
 import { SwipeHint, useShell } from "./shell";
@@ -18,8 +19,9 @@ export function shownKeys(settings: Overview["settings"], which: "record" | "dic
  * will be recorded. The draft stays on this device and moves into the meeting
  * when a recording starts.
  */
-export function Prepare({ overview, start, openLive, importFile, openRecordingSettings, openDictation, calendar }: {
+export function Prepare({ overview, run, start, openLive, importFile, openRecordingSettings, openDictation, calendar }: {
   overview: Overview;
+  run: (request: Promise<unknown>) => void;
   start: (title: string) => void;
   openLive: () => void;
   importFile: () => void;
@@ -70,6 +72,11 @@ export function Prepare({ overview, start, openLive, importFile, openRecordingSe
             )}
             {recordKeys && !recording && <span className="prepare-keys"><kbd>{recordKeys}</kbd> from anywhere</span>}
           </div>
+
+          <section className="meeting-models" aria-labelledby="meeting-models">
+            <h2 id="meeting-models">Models for new meetings</h2>
+            <MeetingModels overview={overview} run={run} />
+          </section>
 
           <section className="my-notes">
             <div className="my-notes-head">

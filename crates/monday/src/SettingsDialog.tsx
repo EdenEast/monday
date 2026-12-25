@@ -1,14 +1,14 @@
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, Gauge, HardDrive, Keyboard, Lock, Mic, Plug, RefreshCw, Search, Sparkles, Sun, Type, X } from "lucide-react";
+import { AudioLines, BookA, BookOpen, Boxes, Calendar, ChevronDown, ChevronLeft, ChevronRight, Cloud, Download, FileText, Gauge, HardDrive, Keyboard, Lock, Mic, Plug, RefreshCw, Search, Sparkles, Sun, Trash2, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { AppPicker } from "./AppPicker";
 import { AppearancePage } from "./Appearance";
 import { CalendarPage } from "./CalendarSettings";
 import { ObsidianPage } from "./ObsidianSettings";
-import type { Devices, LanguageModel, NotesChoice, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, Update } from "./bindings";
+import type { Devices, LanguageModel, NotesSettings as NotesPreferences, Overview, Pack, PasteApp, PasteWith, SettingChange, Update } from "./bindings";
 import { LanguagePicker } from "./LanguagePicker";
-import { canAutoWriteNotes, notesProviders, providerKeepsCopy, providerName } from "./notes";
+import { canAutoWriteNotes } from "./notes";
 import { readingOption, readingOptions, type ReadingKey, type ReadingPrefs } from "./reading";
 import { Confirm } from "./Confirm";
 import { DictationStrip } from "./Dictation";
@@ -52,9 +52,9 @@ const navGroups: readonly { title: string; items: readonly NavItem[] }[] = [
       { id: "recording", label: "Recording", icon: <Mic size={16} aria-hidden="true" />,
         options: ["Microphone", "Test microphone", "System audio output", "Start and stop sounds", "Recording reminder"] },
       { id: "dictation", label: "Dictation", icon: <AudioLines size={16} aria-hidden="true" />, desktopOnly: true,
-        options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Command mode", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
+        options: ["Modes", "Cleanup", "Style", "Keep the mode I pick", "Paste key", "Paste key per app", "Add a space", "Press Enter after pasting", "Show the overlay", "Record dictation in meetings", "Keep the speech model loaded"] },
       { id: "notes", label: "Meeting notes", icon: <Sparkles size={16} aria-hidden="true" />,
-        options: ["Notes provider", "Ollama", "Claude", "Anthropic", "Codex", "OpenAI", "Gemini", "Google", "Antigravity", "Write notes automatically", "Default template"] },
+        options: ["Write notes automatically", "Default template"] },
     ],
   },
   {
@@ -110,7 +110,7 @@ function findPages(query: string, mobile: boolean) {
  * Settings: search and categories on the left, the category's options on the
  * right. On a phone each category opens its own page, with a way back.
  */
-export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openModes, onDirtyChange, run }: {
+export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openMeeting, openModes, onDirtyChange, run }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   /** `null` is the list of categories on a phone, and the first one elsewhere. */
@@ -122,6 +122,8 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   openWelcome: () => void;
+  /** Shows New meeting, where meetings' models are picked. */
+  openMeeting: () => void;
   /** Shows the Dictation page, where the modes are. */
   openModes: () => void;
   /** Reports whether an unsaved template edit is open in Settings. */
@@ -274,6 +276,10 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
                     reading={reading}
                     updateReading={updateReading}
                     openWelcome={openWelcome}
+                    openMeeting={() => {
+                      applyLeave({ kind: "dialog" });
+                      openMeeting();
+                    }}
                     openModes={() => {
                       applyLeave({ kind: "dialog" });
                       openModes();
@@ -301,7 +307,7 @@ export function SettingsDialog({ open, setOpen, tab, setTab, overview, appearanc
   );
 }
 
-function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openModes, run, edit, edited, openTab }: {
+function SettingsPage({ tab, overview, appearance, updateAppearance, reading, updateReading, openWelcome, openMeeting, openModes, run, edit, edited, openTab }: {
   tab: SettingsTab;
   overview: Overview;
   appearance: AppearancePrefs;
@@ -309,6 +315,7 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
   reading: ReadingPrefs;
   updateReading: (patch: Partial<ReadingPrefs>) => void;
   openWelcome: () => void;
+  openMeeting: () => void;
   openModes: () => void;
   run: Run;
   edit: (template: EditedTemplate) => void;
@@ -329,19 +336,19 @@ function SettingsPage({ tab, overview, appearance, updateAppearance, reading, up
     return <ObsidianPage settings={settings} change={change} />;
   }
   if (tab === "models") {
-    return <ModelsPage settings={settings} models={overview.models} change={change} run={run} />;
+    return <ModelsPage settings={settings} models={overview.models} run={run} openTab={openTab} openMeeting={openMeeting} openModes={openModes} />;
   }
   if (tab === "providers") {
     return <ProvidersPage settings={settings.notes} mobile={settings.mobile} change={change} run={run} />;
   }
   if (tab === "dictation") {
-    return <DictationPage settings={settings} models={overview.models} change={change} run={run} openModes={openModes} openModels={() => openTab("models")} />;
+    return <DictationPage settings={settings} change={change} run={run} openModes={openModes} />;
   }
   if (tab === "words") {
     return <WordsPage desktop={!settings.mobile} />;
   }
   if (tab === "notes") {
-    return <NotesPage settings={settings.notes} mobile={settings.mobile} change={change} openProviders={() => openTab("providers")} />;
+    return <NotesPage settings={settings.notes} change={change} />;
   }
   if (tab === "templates") {
     return (
@@ -414,7 +421,7 @@ function RecordingPage({ settings, recording, change, run }: {
       <div className="dbody-head">
         <div>
           <h3>Recording</h3>
-          <div className="sub">Audio devices and on-device speech processing.</div>
+          <div className="sub">Audio devices for meetings.</div>
         </div>
       </div>
 
@@ -475,150 +482,257 @@ function RecordingPage({ settings, recording, change, run }: {
   );
 }
 
-/** A model the person can download or delete. Both speech and cleanup models fit this shape. */
-type ModelFile = { id: Pack; name: string; size: number; installed: boolean; credit: string };
+/** A model Monday can download, run and delete, voice or language, with what uses it. */
+type ModelFile = {
+  id: Pack;
+  name: string;
+  languages: string;
+  brief: string;
+  tags: readonly string[];
+  recommended: boolean;
+  about: string;
+  credit: string;
+  size: number;
+  installed: boolean;
+  /** Where it is used, such as "Meetings" or "Dictation · Email". It cannot be deleted while used. */
+  uses: readonly string[];
+  /** Meetings use it, so New meeting is where to pick another. */
+  meetings: boolean;
+};
 
-function ModelsPage({ settings, models, change, run }: {
+type ModelList = "Voice" | "Language";
+
+/**
+ * Downloads, storage and deleting (#31). Models are picked where they are
+ * used, so this page only links there. Voice and Language each list installed
+ * models first. Each row opens to say what the model is for and what uses it;
+ * its licence opens from there.
+ */
+function ModelsPage({ settings, models, run, openTab, openMeeting, openModes }: {
   settings: Overview["settings"];
   models: Overview["models"];
-  change: (change: SettingChange) => void;
   run: Run;
+  openTab: (tab: SettingsTab) => void;
+  openMeeting: () => void;
+  openModes: () => void;
 }) {
+  const [list, setList] = useState<ModelList>("Voice");
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<Pack>();
   const [deleting, setDeleting] = useState<ModelFile>();
-  const [installedOnly, setInstalledOnly] = useState(false);
-  const speech = installedOnly ? models.speech.filter((model) => model.installed) : models.speech;
-  const cleanup = installedOnly ? models.cleanup.filter((model) => model.installed) : models.cleanup;
-  return (
-    <>
-      <div className="dbody-head">
-        <div style={{ flex: 1 }}>
-          <h3>Models</h3>
-          <div className="sub">Monday runs these models on this device. Download the ones you need here.</div>
-        </div>
-        <label className="models-filter">
-          <span>Installed only</span>
-          <button type="button" className="toggle" role="switch" aria-label="Installed only"
-            aria-checked={installedOnly} onClick={() => setInstalledOnly((on) => !on)} />
-        </label>
-      </div>
+  const [notice, setNotice] = useState<string>();
+  const [dismissed, setDismissed] = useState<Overview["models"]["failed"]>(null);
+  // The running download's Cancel, which may be scrolled away.
+  const [cancel, setCancel] = useState<HTMLButtonElement | null>(null);
+  const cancelHidden = useOutOfView(cancel);
+  const dictation = !settings.mobile;
 
-      <div className="settings-group">Speech</div>
-      {speech.length === 0 ? (
-        <p className="models-note">No speech models installed yet.</p>
-      ) : (
-        <div className="choices">
-          {speech.map((model) => {
-            const inUse = model.id === models.inUse;
-            return (
-              <ModelRow key={model.id} model={model} on={inUse} tag={model.languages} about={model.about}
-                models={models} run={run} group="speech-model" pick={() => change({ kind: "speechModel", speech: model.id })}>
-                {inUse && <span className="model-using">In use</span>}
-                {model.usedBy.length > 0 && <span className="model-using">{usedBy(model.usedBy)}</span>}
-                {!inUse && model.usedBy.length === 0 && (
-                  <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>
-                )}
-              </ModelRow>
-            );
-          })}
-        </div>
-      )}
-      {speech.some(({ id }) => id.startsWith("whisper") || id.startsWith("moonshine")) && (
-        <p className="models-note">
-          Whisper and Moonshine don’t record word timing, so a meeting line where two people talk goes to one of them.
-        </p>
-      )}
+  const voice: ModelFile[] = models.speech.map((model) => ({
+    ...model,
+    meetings: model.id === models.inUse,
+    uses: [...(model.id === models.inUse ? ["Meetings"] : []), ...model.usedBy.map((mode) => `Dictation · ${mode}`)],
+  }));
+  const language: ModelFile[] = dictation ? models.cleanup.map((model) => ({
+    ...model,
+    meetings: false,
+    uses: [...model.usedBy.map((mode) => `Dictation · ${mode}`), ...(model.commandMode ? ["Command mode"] : [])],
+  })) : [];
+  const all = [...voice, ...language];
+  const installed = all.filter((model) => model.installed);
+  const unused = installed.filter((model) => model.uses.length === 0);
+  const total = (files: readonly ModelFile[]) => fileSize(files.reduce((sum, { size }) => sum + size, 0));
+  const lists: Record<ModelList, readonly ModelFile[]> = { Voice: voice, Language: language };
+  const job = models.download;
+  const failed = models.failed !== dismissed ? models.failed : null;
+  const nameOf = (id: Pack) => all.find((model) => model.id === id)?.name ?? id;
+  const typed = query.trim().toLowerCase();
+  const matches = (model: ModelFile) => typed === "" || [model.name, model.languages, ...model.tags].join(" ").toLowerCase().includes(typed);
+  const shown = lists[list].filter(matches);
 
-      {!settings.mobile && (
-        <>
-          <div className="settings-group">Dictation language models</div>
-          {cleanup.length === 0 ? (
-            <p className="models-note">No dictation language models installed yet.</p>
+  useEffect(() => {
+    if (notice === undefined) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const meetingLink = <button type="button" className="link-btn" onClick={openMeeting}>New meeting</button>;
+  const modesLink = <button type="button" className="link-btn" onClick={openModes}>Dictation modes</button>;
+  const providersLink = <button type="button" className="link-btn" onClick={() => openTab("providers")}>Providers</button>;
+
+  function show(to: ModelList) {
+    setList(to);
+    setQuery("");
+    setOpen(undefined);
+    setNotice(undefined);
+  }
+
+  function row(model: ModelFile) {
+    const mine = job?.pack === model.id ? job : null;
+    const problem = failed?.pack === model.id ? failed.error : null;
+    const expanded = open === model.id;
+    const used = model.uses.length > 0;
+    const dictationUse = model.uses.some((use) => use !== "Meetings");
+    return (
+      <div className={expanded ? "model-row open" : "model-row"} key={model.id}>
+        <button type="button" className="model-name" aria-expanded={expanded} aria-controls={expanded ? `model-${model.id}` : undefined}
+          onClick={() => setOpen(expanded ? undefined : model.id)}>
+          <ChevronRight size={16} aria-hidden="true" />
+          <span className="model-label">{model.name}</span>
+          <span className="model-tags">
+            {model.recommended && <span className="recommended">Recommended</span>}
+            {model.tags.map((tag) => <span key={tag}>{tag}</span>)}
+            <small>{model.languages}</small>
+          </span>
+        </button>
+        <span className="model-size">{fileSize(model.size)}</span>
+        <div className="model-action">
+          {mine ? (
+            <button ref={setCancel} type="button" className="btn" onClick={() => run(api.cancelModelDownload())}>Cancel</button>
+          ) : model.installed ? (
+            used
+              ? <span className="model-in-use"><Lock size={14} aria-hidden="true" /> In use</span>
+              : <button type="button" className="btn" aria-label={`Delete ${model.name}`} onClick={() => setDeleting(model)}>
+                <Trash2 size={15} aria-hidden="true" /> Delete
+              </button>
           ) : (
-            <div className="choices">
-              {cleanup.map((model) => (
-                <ModelRow key={model.id} model={model} tag={model.languages} about={model.about} models={models} run={run}>
-                  {model.usedBy.length > 0
-                    ? <span className="model-using">{usedBy(model.usedBy)}</span>
-                    : <button type="button" className="btn ghost model-delete" onClick={() => setDeleting(model)}>Delete</button>}
-                </ModelRow>
-              ))}
-            </div>
+            <button type="button" className="btn" disabled={job !== null} aria-label={`${problem ? "Retry" : "Download"} ${model.name}`}
+              title={job !== null ? "Another model is downloading" : undefined} onClick={() => run(api.downloadModels(model.id))}>
+              <Download size={15} aria-hidden="true" /> {problem ? "Retry" : "Download"}
+            </button>
           )}
-        </>
+        </div>
+        {mine && (
+          <div className="model-progress">
+            <progress value={mine.done} max={mine.total} aria-label={`Downloading ${model.name}`} />
+            <span>{fileSize(mine.done)} of {fileSize(mine.total)} · {percent(mine.done / Math.max(1, mine.total))}</span>
+          </div>
+        )}
+        {problem && <p className="model-problem" role="alert">The download failed: {problem}</p>}
+        {expanded && (
+          <div className="model-details" id={`model-${model.id}`}>
+            <p>{model.brief}</p>
+            {used && (
+              <div className="model-uses">
+                <strong>Used by</strong>
+                <ul aria-label={`Uses of ${model.name}`}>{model.uses.map((use) => <li key={use}>{use}</li>)}</ul>
+                <p className="model-switch">
+                  Before deleting, switch models in {model.meetings && meetingLink}
+                  {model.meetings && dictationUse && " and "}{dictationUse && modesLink}.
+                </p>
+              </div>
+            )}
+            <details>
+              <summary><ChevronRight size={14} aria-hidden="true" /> Model details and licence</summary>
+              <p>{model.about}</p>
+              {/^(whisper|moonshine)/.test(model.id) && <p>No word timing. Overlapping speech may go to one speaker.</p>}
+              <p>{model.credit}</p>
+            </details>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function group(title: string, files: readonly ModelFile[]) {
+    const found = files.filter(matches);
+    if (found.length === 0) return null;
+    return (
+      <section className="model-group" key={title} aria-label={title}>
+        <h4>{title} <span>{found.length}</span></h4>
+        <div className="model-list">{found.map(row)}</div>
+      </section>
+    );
+  }
+
+  const jobShown = job !== null && shown.some(({ id }) => id === job.pack);
+  const failedShown = failed !== null && shown.some(({ id }) => id === failed.pack);
+
+  return (
+    <div className="models-page">
+      <div className="models-head">
+        <h3>Models</h3>
+        <span>
+          <HardDrive size={16} aria-hidden="true" />
+          {installed.length} installed · {total(installed)}{unused.length > 0 && <> · {total(unused)} not in use</>}
+        </span>
+      </div>
+      <p className="sub">
+        Choose models in {meetingLink}{dictation && <> or {modesLink}</>}. Connect services in {providersLink}.
+      </p>
+
+      {dictation && (
+        <div className="models-tabs" role="group" aria-label="Model lists">
+          {(["Voice", "Language"] as const).map((name) => (
+            <button key={name} type="button" aria-pressed={list === name} onClick={() => show(name)}>
+              {name} <span>{lists[name].length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {job !== null && (!jobShown || cancelHidden) && (
+        <div className="models-status sticky" role="status">
+          Downloading {nameOf(job.pack)} · {percent(job.done / Math.max(1, job.total))}
+          <button type="button" className="link-btn" onClick={() => run(api.cancelModelDownload())}>Cancel</button>
+        </div>
+      )}
+      {failed !== null && !failedShown && (
+        <div className="models-status failure" role="alert">
+          <span>{nameOf(failed.pack)} did not download.</span>
+          <button type="button" className="link-btn" onClick={() => run(api.downloadModels(failed.pack))}>Retry</button>
+          <button type="button" className="link-btn" onClick={() => setDismissed(failed)}>Dismiss</button>
+        </div>
+      )}
+      {job === null && failed === null && notice !== undefined && <div className="models-status" role="status">{notice}</div>}
+
+      <div className="models-browse">
+        <p>
+          {list === "Voice"
+            ? "Transcribe meetings and dictation."
+            : <>Tidy dictation on this device. For meeting notes, use {providersLink}.</>}
+        </p>
+        <div className="models-search">
+          <Search size={15} aria-hidden="true" />
+          <input type="text" aria-label="Find a model" placeholder="Find a model" value={query}
+            onChange={({ currentTarget }) => setQuery(currentTarget.value)} />
+          {query !== "" && (
+            <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X size={16} aria-hidden="true" /></button>
+          )}
+        </div>
+      </div>
+      {group("Installed", lists[list].filter((model) => model.installed))}
+      {group("Available to download", lists[list].filter((model) => !model.installed))}
+      {shown.length === 0 && (
+        <p className="models-status">No matches. <button type="button" className="link-btn" onClick={() => setQuery("")}>Clear search</button></p>
       )}
 
       <Confirm open={deleting !== undefined} setOpen={(isOpen) => { if (!isOpen) setDeleting(undefined); }}
         title={`Delete ${deleting?.name ?? "this model"}?`} action="Delete model"
-        confirm={() => { if (deleting) run(api.deleteModels(deleting.id)); }}>
-        This frees {fileSize(deleting?.size ?? 0)}. You can download it again later.
+        confirm={() => {
+          if (!deleting) return;
+          const { id, name, size } = deleting;
+          run(api.deleteModels(id).then(() => setNotice(`${name} deleted. ${fileSize(size)} freed.`)));
+        }}>
+        This frees {fileSize(deleting?.size ?? 0)} on this device. Your meetings and notes stay as they are. You can download the model again.
       </Confirm>
-    </>
+    </div>
   );
 }
 
-/** The modes that need a model, so it cannot be deleted. */
-const usedBy = (modes: readonly string[]) => `Used by ${modes.join(", ")}`;
-
-/** One model. With a `pick`, clicking anywhere on it picks it, once it is on this device.
- *  Its size is always at the top right; at the bottom right is its download,
- *  or `children` once it is on this device. */
-function ModelRow({ model, on = false, tag, about, models, run, group, pick, children }: {
-  model: ModelFile;
-  on?: boolean;
-  tag?: string;
-  about: string;
-  models: Overview["models"];
-  run: Run;
-  /** The radio group: one model in it is picked at a time. */
-  group?: string;
-  pick?: () => void;
-  children: ReactNode;
-}) {
-  const running = models.download;
-  const mine = running?.pack === model.id ? running : null;
-  const failed = models.failed?.pack === model.id ? models.failed.error : null;
-  return (
-    <div className={on ? "choice model on" : "choice model"}>
-      {pick && (
-        <label className="model-pick" title={model.installed ? undefined : "Download it first"}>
-          <input type="radio" name={group} aria-label={model.name} checked={on} disabled={!model.installed} onChange={pick} />
-          <span className="radio" aria-hidden="true" />
-        </label>
-      )}
-      <div className="model-top">
-        <div className="model-title">
-          <strong>{model.name}</strong>
-          {model.installed && <span className="badge">On this device</span>}
-          {tag !== undefined && <span className="badge lang">{tag}</span>}
-        </div>
-        <span className="model-size">{fileSize(model.size)}</span>
-      </div>
-      <small>{about}</small>
-      {failed !== null && <p className="setting-problem">The download failed: {failed}</p>}
-      <div className="model-foot">
-        <small className="model-credit">{model.credit}</small>
-        <div className="model-acts">
-          {mine ? (
-            <>
-              <progress value={mine.done} max={mine.total} aria-label={`Downloading ${model.name}`} />
-              <span className="model-progress">
-                {fileSize(mine.done)} of {fileSize(mine.total)} · {percent(mine.done / Math.max(1, mine.total))}
-              </span>
-              <button type="button" className="btn ghost" onClick={() => run(api.cancelModelDownload())}>Cancel</button>
-            </>
-          ) : model.installed ? (
-            children
-          ) : (
-            <button type="button" className="btn" disabled={running !== null}
-              onClick={() => run(api.downloadModels(model.id))}
-              title={running !== null ? "Another model is downloading" : undefined}>
-              <Download size={14} aria-hidden="true" /> Download
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+/** Whether the element is scrolled out of its settings page, so its control needs showing elsewhere. */
+function useOutOfView(target: HTMLElement | null) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    if (!target) {
+      setHidden(false);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => setHidden(entry ? !entry.isIntersecting : false),
+      { root: target.closest(".dbody") });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [target]);
+  return hidden;
 }
 
 /** Every app on a Mac pastes with ⌘V. */
@@ -646,13 +760,11 @@ const unloadChoices: readonly { minutes: number | null; label: string }[] = [
   { minutes: 30, label: "Unload after 30 minutes" },
 ];
 
-function DictationPage({ settings, models, change, run, openModes, openModels }: {
+function DictationPage({ settings, change, run, openModes }: {
   settings: Overview["settings"];
-  models: Overview["models"];
   change: (change: SettingChange) => void;
   run: Run;
   openModes: () => void;
-  openModels: () => void;
 }) {
   const { dictation } = settings;
   const copyOnly = dictation.pasteWith === "copyOnly" && dictation.pasteApps.every((entry) => entry.with === "copyOnly");
@@ -744,8 +856,6 @@ function DictationPage({ settings, models, change, run, openModes, openModels }:
       </div>
 
       <ModesSection dictation={dictation} change={change} openModes={openModes} />
-
-      <CommandSection settings={settings} models={models} change={change} run={run} openModels={openModels} />
 
       <div className="settings-group">Memory</div>
       <div className="field">
@@ -970,85 +1080,9 @@ function ProvidersPage({ settings, mobile, change, run }: {
   );
 }
 
-const thinkingLevels = [
-  { id: "low", name: "Low" },
-  { id: "medium", name: "Medium" },
-  { id: "high", name: "High" },
-] as const;
-
-/** Command mode (#82): which on-device model or provider rewrites selected text. */
-function CommandSection({ settings, models, change, run, openModels }: {
-  settings: Overview["settings"];
-  models: Overview["models"];
-  change: (change: SettingChange) => void;
-  run: Run;
-  openModels: () => void;
-}) {
-  const { dictation } = settings;
-  const chosen = dictation.commandModel;
-  const [picking, setPicking] = useState(false);
-  const { list: known } = useHarnesses(chosen !== null && chosen.runsOn !== "device" && chosen.runsOn !== "ollama");
-  const label = chosen === null ? "Off" : languageName(chosen, models.cleanup, known);
-
-  return (
-    <>
-      <div className="settings-group">Command mode</div>
-      <div className="field">
-        <div>
-          <strong>Rewrite with</strong>
-          <small>{chosen === null ? "Choose an on-device model or provider to rewrite selected text." : "Rewrites selected text using your spoken instruction."}</small>
-          {chosen !== null && (
-            <small className="dest">
-              {dictation.commandRecipient === "thisDevice"
-                ? <><Lock size={13} aria-hidden="true" /> Your selected text stays on this device</>
-                : <><Cloud size={13} aria-hidden="true" /> {sentTo(dictation.commandRecipient)}</>}
-            </small>
-          )}
-        </div>
-        <div className="field-ctl">
-          {chosen !== null && (
-            <button type="button" className="btn ghost" onClick={() => {
-              setPicking(false);
-              change({ kind: "commandModel", language: null });
-            }}>Turn off</button>
-          )}
-          <button type="button" className="btn pickbtn" aria-expanded={picking}
-            aria-label={`Rewrite with: ${label}`} onClick={() => setPicking((open) => !open)}>
-            <span>{label}</span> <ChevronDown size={14} aria-hidden="true" />
-          </button>
-        </div>
-        {picking && (
-          <LanguagePicker language={chosen} follow device={models.cleanup} run={run}
-            more={openModels}
-            choose={(language) => {
-              change({ kind: "commandModel", language });
-              setPicking(false);
-            }} />
-        )}
-      </div>
-      {chosen !== null && (chosen.runsOn === "claude" || chosen.runsOn === "codex") && (
-        <div className="field">
-          <div>
-            <strong>Thinking</strong>
-            <small>Lower is faster.</small>
-          </div>
-          <div className="seg" role="group" aria-label="Command mode thinking">
-            {thinkingLevels.map(({ id, name }) => (
-              <button key={id} type="button" aria-pressed={chosen.thinking === id}
-                onClick={() => change({ kind: "commandModel", language: { ...chosen, thinking: id } })}>{name}</button>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-function NotesPage({ settings, mobile, change, openProviders }: {
+function NotesPage({ settings, change }: {
   settings: NotesPreferences;
-  mobile: boolean;
   change: (change: SettingChange) => void;
-  openProviders: () => void;
 }) {
   const autoNotes = canAutoWriteNotes(settings);
 
@@ -1057,27 +1091,8 @@ function NotesPage({ settings, mobile, change, openProviders }: {
       <div className="dbody-head">
         <div>
           <h3>Meeting notes</h3>
-          <div className="sub">Defaults for meeting notes. You can also choose a provider in each meeting’s summary section.</div>
+          <div className="sub">How meeting notes are written. Choose the language model in New meeting, or in each meeting’s summary.</div>
         </div>
-      </div>
-
-      <div className="field">
-        <div>
-          <strong>Default provider</strong>
-          <small>Used when no provider is picked in the meeting summary.</small>
-          {settings.recipient !== null && (
-            <small>Writing notes sends the transcript to {settings.recipient}, only when you ask.</small>
-          )}
-          {providerKeepsCopy(settings.choice) && <small>{keepsCopyNotice("the transcript")}</small>}
-          {settings.choice === "ollama" && (
-            <OllamaModelPicker settings={settings} change={change} openProviders={openProviders} />
-          )}
-        </div>
-        <select aria-label="Default provider" value={settings.choice}
-          onChange={({ currentTarget }) => change({ kind: "notes", choice: currentTarget.value as NotesChoice })}>
-          <option value="off">Off</option>
-          {notesProviders(mobile).map((id) => <option key={id} value={id}>{providerName(id)}</option>)}
-        </select>
       </div>
 
       <div className="field">
@@ -1135,60 +1150,6 @@ function useOllamaConnection(savedUrl: string | null) {
     loading: savedUrl !== null && result === undefined,
     reload: () => setRefresh((count) => count + 1),
   };
-}
-
-function OllamaModelPicker({ settings, change, openProviders }: {
-  settings: NotesPreferences;
-  change: (change: SettingChange) => void;
-  openProviders: () => void;
-}) {
-  const savedUrl = settings.ollamaUrl;
-  const { result, loading, reload } = useOllamaConnection(savedUrl);
-
-  const connected = savedUrl !== null && result !== undefined && "models" in result;
-  const models = connected ? result.models : [];
-  const chosen = settings.ollamaModel;
-  const showModelPicker = connected && models.length > 0;
-
-  return (
-    <>
-      {showModelPicker && (
-        <div className="choice-extra">
-          <select aria-label="Ollama model" value={chosen ?? ""}
-            onChange={({ currentTarget }) => change({ kind: "ollamaModel", model: currentTarget.value })}>
-            <option value="" disabled>Choose an Ollama model</option>
-            {models.map((model) => <option key={model} value={model}>{model}</option>)}
-            {chosen !== null && !models.includes(chosen) && <option value={chosen}>{chosen}</option>}
-          </select>
-          <button type="button" className="btn" disabled={loading} onClick={reload}>
-            <RefreshCw size={13} aria-hidden="true" /> Refresh
-          </button>
-          <button type="button" className="btn ghost" onClick={openProviders}>Server settings</button>
-        </div>
-      )}
-      {savedUrl === null && (
-        <div className="choice-extra">
-          <small>Set an Ollama server address in Providers.</small>
-          <button type="button" className="btn" onClick={openProviders}>Open Providers</button>
-        </div>
-      )}
-      {loading && <small className="choice-extra">Looking for Ollama models…</small>}
-      {savedUrl !== null && result && "error" in result && (
-        <div className="choice-extra">
-          <p className="setting-problem" role="alert" style={{ marginTop: 0 }}>{result.error}</p>
-          <button type="button" className="btn" onClick={openProviders}>Open Providers</button>
-        </div>
-      )}
-      {connected && models.length === 0 && (
-        <div className="choice-extra">
-          <small>Ollama has no models. Install one with <code>ollama pull</code>, then refresh.</small>
-          <button type="button" className="btn" disabled={loading} onClick={reload}>
-            <RefreshCw size={13} aria-hidden="true" /> Refresh
-          </button>
-        </div>
-      )}
-    </>
-  );
 }
 
 /** The Reading page's fields, in order. Each is a row of buttons over `readingOptions`. */

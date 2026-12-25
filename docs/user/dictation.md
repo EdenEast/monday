@@ -34,7 +34,7 @@ A mode decides how your words are written. The app you are typing in picks the m
 - **Everyday** covers every app until you add other modes.
 - Add a mode on the **Dictation** screen, such as Chat for Slack or Email for Outlook.
 - A mode can type your exact words, tidy them in a style, or follow your own instructions.
-- Each mode has its own speech model and language model.
+- Each mode has its own voice model and language model. Choose them in the mode, under **Models**. A voice model can be **Same as meetings**.
 
 To change mode while you talk, press `Ctrl+Alt+S`. Press it again to move down the list. The whole dictation is written in the mode you end on.
 
@@ -44,7 +44,7 @@ A picked mode is used once. Turn on **Keep the mode I pick** to keep it for that
 
 A tidying mode removes filler words such as "um", fixes punctuation, and can turn spoken lists into lists.
 
-It uses a small language model on your computer. S1-mini is the default. See [Models](models.md#dictation-models) for the others.
+It uses a small language model on your computer. S1-mini is the default. See [Models](models.md#language-models) for the others.
 
 A mode can also use Ollama, or your own Claude, Codex or Gemini account. Monday says when a mode sends your words away. It cannot tell for an Ollama cloud model on your own computer. See [Providers](providers.md#when-your-text-leaves-your-computer).
 
@@ -60,7 +60,7 @@ Rewrite selected text by saying what you want.
 
 Undo in that app brings back the original.
 
-Command mode is off until you choose what rewrites. Choose it in **Settings → Dictation → Command mode**. It can be a Qwen model on this device, Ollama, Claude, Codex or Gemini. See [Providers](providers.md).
+Command mode is off until you choose what rewrites. Choose it on the **Dictation** screen, under **Command mode**. It can be a Qwen model on this device, Ollama, Claude, Codex or Gemini. See [Providers](providers.md).
 
 ## Words and snippets
 

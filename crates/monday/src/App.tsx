@@ -553,7 +553,7 @@ export function App() {
     />
   );
   const meetingState = shown === null ? "New meeting" : isViewingLive ? "Recording"
-    : !detailShown || detail.meeting.state.kind === "ready" ? "Review" : "Processing";
+    : !detailShown || detail.meeting.state.kind === "ready" ? "Note" : "Processing";
   const meetingCrumb = layout === "wide" ? `Meetings / ${meetingState}` : meetingState;
   const meetingAreas = [
     { pane: "list" as const, label: "Meetings" },
@@ -632,10 +632,11 @@ export function App() {
             />
             <MainBar title={meetingCrumb} areas={meetingAreas} back={back}>
               {upNext}
-              {recordButton}
+              {/* A phone has room for one: New meeting leads to Record. */}
+              {(layout !== "phone" || preparing) && recordButton}
               {layout === "phone" && !preparing && (
-                <button type="button" className="icon-btn" aria-label="New meeting" onClick={closeMeeting}>
-                  <Plus size={18} aria-hidden="true" />
+                <button type="button" className="btn ghost sm" onClick={closeMeeting}>
+                  <Plus size={16} aria-hidden="true" /> New meeting
                 </button>
               )}
               {layout === "wide" && rightPanels && (
@@ -671,6 +672,7 @@ export function App() {
             ) : shown === null ? (
               <Prepare
                 overview={overview}
+                run={run}
                 start={startRecording}
                 openLive={openLive}
                 importFile={() => run(api.chooseImport())}
@@ -770,6 +772,10 @@ export function App() {
         updateAppearance={updateAppearance}
         reading={reading}
         updateReading={updateReading}
+        openMeeting={() => {
+          follow("meetings");
+          closeMeeting();
+        }}
         openModes={() => follow("dictation")}
         openWelcome={() => {
           setSettingsOpen(false);

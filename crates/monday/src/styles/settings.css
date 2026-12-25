@@ -183,7 +183,6 @@
 .ollama-url-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .provider-field .ollama-url-form { margin-top: 10px; }
 .ollama-url-form input { flex: 1 1 220px; min-width: 0; height: 34px; font-size: 13.5px; }
-.models-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--t2); cursor: pointer; white-space: nowrap; }
 .obsidian-fields { display: grid; gap: 10px; margin-top: 10px; }
 .obsidian-field { display: grid; gap: 4px; }
 .obsidian-field span { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
@@ -537,60 +536,9 @@
   .words-row .write { grid-column: 1; }
 }
 
-/* ---------- speech models ---------- */
-.model-top, .model-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px 16px;
-}
-.choice.model:has(.model-pick) { padding-left: 44px; }
+/* ---------- providers ---------- */
 .field.provider-field { grid-template-columns: minmax(0, 1fr); }
 .provider-field .notready { margin-top: 10px; }
-.model-top { align-items: baseline; margin-bottom: 3px; }
-/* The radio's label covers the card, so a click anywhere picks the model. */
-.model-pick .radio { position: absolute; left: 14px; top: 12px; }
-.model-pick:has(input:enabled)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
-.model-pick:has(input:disabled) .radio { opacity: 0.4; }
-.model-foot { align-items: flex-end; flex-wrap: wrap; margin-top: 4px; }
-.model-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  min-width: 0;
-}
-.choice .model-title strong { display: inline; }
-.model-size {
-  flex: none;
-  font-size: 13px;
-  font-weight: 560;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
-}
-.badge.lang { background: var(--s4-bg); color: var(--s4); }
-.choice small.model-credit { flex: 1 1 200px; font-size: 12px; }
-.model-acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px 10px;
-  margin-left: auto;
-}
-/* Above the label that covers the card. */
-.model-acts .btn { position: relative; z-index: 1; }
-.btn.model-delete:hover:not(:disabled) { background: var(--rec-soft); color: var(--rec-ink); }
-.model-acts progress { width: 150px; accent-color: var(--accent); }
-.model-progress { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
-.model-using {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--accent-ink);
-}
-.models-note { margin-top: 14px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
 
 /* ---------- Appearance page ---------- */
 .theme-choices {

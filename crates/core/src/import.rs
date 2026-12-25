@@ -40,6 +40,7 @@ use crate::audio::timeline::frames_to_duration;
 use crate::data_dir::DataDir;
 use crate::engine::{Config, Event};
 use crate::meeting::{MeetingId, MeetingState, Source};
+use crate::models::SpeechModel;
 use crate::pipeline::{self, PROGRESS_EVERY, ProcessError, SpeechPath};
 use crate::store::{Import, NewSegment, Store};
 
@@ -222,7 +223,7 @@ pub fn import(
         if stop.load(Ordering::Relaxed) {
             return Err(ProcessError::Cancelled);
         }
-        land(store, file, &scratch, &track)
+        land(store, file, &scratch, &track, config.speech)
     });
     if result.is_err() {
         let _ = std::fs::remove_file(&scratch);
@@ -342,6 +343,7 @@ fn land(
     file: &Path,
     scratch: &Path,
     track: &Track,
+    speech: SpeechModel,
 ) -> Result<Imported, ProcessError> {
     let ended_at = std::fs::metadata(file)
         .and_then(|meta| meta.modified())
@@ -356,6 +358,7 @@ fn land(
         ended_at,
         audio: scratch,
         segments: &track.segments,
+        speech,
     })?;
     Ok(Imported { meeting, ended_at })
 }

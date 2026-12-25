@@ -34,6 +34,7 @@ use crate::meeting::{
     Meeting, MeetingId, MeetingState, Moment, MomentId, NoteId, Pause, Segment, SegmentId, Source,
     Span, Speaker, SpeakerId, Track, Voice, Word,
 };
+use crate::models::SpeechModel;
 use crate::notes::{Author, NewNote, Note, NoteKind, Notes, ProviderKind, TemplateId};
 use crate::word_list::{self, NewRule, Rule, RuleId, RuleKind, Use, WordList};
 
@@ -148,6 +149,26 @@ pub struct Import<'a> {
     pub audio: &'a Path,
     /// Its transcript, in order.
     pub segments: &'a [NewSegment],
+    /// The speech model that wrote the transcript.
+    pub speech: SpeechModel,
+}
+
+/// The speech model that wrote new lines for [`Store::replace_lines`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transcribed {
+    pub speech: SpeechModel,
+    /// The whole meeting was transcribed, not one stretch.
+    pub whole: bool,
+}
+
+/// How a meeting's transcript was made (#31).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Transcription {
+    /// The speech model that wrote it. `None` when not known, or when
+    /// stretches of it came from different models.
+    pub speech: Option<SpeechModel>,
+    /// When it was last transcribed again, if ever.
+    pub again_at: Option<SystemTime>,
 }
 
 /// The speaker for one stored system segment, decided after diarization.
@@ -336,12 +357,13 @@ impl Store {
     pub fn add_import(&self, import: &Import<'_>) -> Result<MeetingId> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
-            "INSERT INTO meetings (title, started_at_ms, state, ended_at_ms)
-             VALUES (?1, ?2, 'processing', ?3)",
+            "INSERT INTO meetings (title, started_at_ms, state, ended_at_ms, speech_model)
+             VALUES (?1, ?2, 'processing', ?3, ?4)",
             params![
                 import.title,
                 to_unix_ms(import.started_at),
-                to_unix_ms(import.ended_at)
+                to_unix_ms(import.ended_at),
+                import.speech.id()
             ],
         )?;
         let meeting = MeetingId::new(id_from_rowid(tx.last_insert_rowid()));
@@ -386,6 +408,40 @@ impl Store {
             return Err(error.into());
         }
         Ok(meeting)
+    }
+
+    /// Records the speech model that transcribes a meeting as it is recorded
+    /// (ARCHITECTURE D30).
+    pub fn set_speech_model(&self, meeting: MeetingId, speech: SpeechModel) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE meetings SET speech_model = ?2 WHERE id = ?1",
+            params![meeting, speech.id()],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound("meeting"));
+        }
+        Ok(())
+    }
+
+    /// Which speech model wrote the meeting's transcript, and when it was
+    /// last transcribed again.
+    pub fn transcription(&self, meeting: MeetingId) -> Result<Transcription> {
+        self.conn
+            .query_row(
+                "SELECT speech_model, transcribed_again_at_ms FROM meetings WHERE id = ?1",
+                params![meeting],
+                |row| {
+                    Ok(Transcription {
+                        // One this build does not know counts as unknown.
+                        speech: row
+                            .get::<_, Option<String>>(0)?
+                            .and_then(|id| id.parse().ok()),
+                        again_at: row.get::<_, Option<i64>>(1)?.map(from_unix_ms),
+                    })
+                },
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound("meeting"))
     }
 
     /// Records a track. `audio_path` must be inside the data directory.
@@ -613,12 +669,14 @@ impl Store {
     /// transaction, so a failure leaves the transcript as it was. Lines in
     /// `remove` that are already gone are skipped. A speaker that is gone,
     /// such as one merged away meanwhile, leaves its line without one.
-    /// Notes keep their text, but lose links to the lines removed.
+    /// Notes keep their text, but lose links to the lines removed. The
+    /// meeting keeps `by`'s speech model only if it wrote all of it.
     pub fn replace_lines(
         &self,
         meeting: MeetingId,
         remove: &[SegmentId],
         lines: &[NewLine],
+        by: Transcribed,
     ) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         match meeting_state(&tx, meeting)?.as_deref() {
@@ -662,6 +720,17 @@ impl Store {
                 dictation,
             )?;
         }
+        tx.execute(
+            "UPDATE meetings SET transcribed_again_at_ms = ?2,
+                 speech_model = CASE WHEN ?3 OR speech_model = ?4 THEN ?4 END
+             WHERE id = ?1",
+            params![
+                meeting,
+                to_unix_ms(SystemTime::now()),
+                by.whole,
+                by.speech.id()
+            ],
+        )?;
         tx.commit()?;
         Ok(())
     }

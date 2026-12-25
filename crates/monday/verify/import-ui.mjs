@@ -17,7 +17,7 @@ let overview = {
   update: { version: '0.1.0', supported: true, status: { kind: 'upToDate' }, banner: false, canRestart: true },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, changeMode: shortcut, pause: shortcut, mark: shortcut, pasteLast: shortcut, command: shortcut, playbackSpeed: 100,
-    notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    notes: { language: null, ollamaUrl: null, ollamaTo: 'thisDevice', autoNotes: false, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandModel: null, commandRecipient: 'thisDevice', modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }] } }
@@ -36,7 +36,7 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 60000, speakers: [], moments: [], rows: [], notes: null, myNotes: '', staleLines: 0 }),
+  detail: async (id) => ({ meeting: overview.meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 60000, speakers: [], moments: [], rows: [], notes: null, myNotes: '', staleLines: 0, speechModel: null }),
   select: async (id) => { calls.push(['select', id]); patch({ shown: id }); },
   search: async () => ({ terms: [], meetings: [] }),
   chooseImport: async () => { calls.push(['chooseImport']); },

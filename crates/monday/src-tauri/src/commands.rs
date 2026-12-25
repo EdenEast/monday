@@ -7,7 +7,7 @@
 //! `(async)` runs a command off the main thread, so a slow read never holds
 //! up the window.
 
-use crate::settings::{self, NotesChoice, SettingsChange, Shortcut};
+use crate::settings::{self, SettingsChange, Shortcut};
 use crate::settings_bundle::{ExportSelection, SettingsBundle};
 use std::io::Read as _;
 use std::time::Duration;
@@ -24,7 +24,7 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 use crate::dictation::Dictation;
 use crate::library::Selection;
-use crate::modes::Runner;
+use crate::modes::{LanguageModel, Runner};
 use crate::shell::Shell;
 use crate::themes::{self, CssFolder, UserCss};
 use crate::updates;
@@ -32,7 +32,7 @@ use crate::views::{
     Detail, Devices, ExportFormat, Found, HarnessView, HeardPreview, HeldKeys, OverlayView,
     Overview, Pack, People, PersonMeetingView, Placeholder, Redo, SettingChange,
     SettingsExportOptions, SettingsImportOptions, SettingsImportPreview, SettingsImportResult,
-    ShortcutName, TemplateText, WordKind, WordRule,
+    ShortcutName, SpeechModel, TemplateText, WordKind, WordRule,
 };
 
 /// Lines shown as examples of what a new word rule would change.
@@ -170,6 +170,7 @@ pub fn redo(
     meeting: u64,
     redo: Redo,
     lines: Option<(u64, u64)>,
+    speech: Option<SpeechModel>,
 ) -> Answer<()> {
     let meeting = MeetingId::new(meeting);
     let part = match lines {
@@ -195,6 +196,7 @@ pub fn redo(
         meeting,
         redo: redo.into(),
         part,
+        speech: speech.map(Into::into),
     });
     Ok(())
 }
@@ -203,10 +205,10 @@ pub fn redo(
 pub fn write_notes(
     shell: State<'_, Shell>,
     meeting: u64,
-    choice: NotesChoice,
+    language: LanguageModel,
     template: TemplateId,
 ) {
-    shell.write_notes(MeetingId::new(meeting), choice, template);
+    shell.write_notes(MeetingId::new(meeting), &language, template);
 }
 
 /// A template to edit. `null` gives the start of a new one.

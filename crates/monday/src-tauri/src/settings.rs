@@ -349,11 +349,11 @@ impl CalendarLinks {
     }
 }
 
-/// Who writes meeting notes, or rewrites text in command mode.
+/// Who wrote meeting notes, or rewrote text in command mode, in settings
+/// files from before both took a [`LanguageModel`]. Read only to move it
+/// over.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
-#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub enum NotesChoice {
     #[default]
     Off,
@@ -420,9 +420,9 @@ pub enum SettingsChange {
     CalendarFile(Option<PathBuf>),
     CalendarUrl(SecretUrl),
     Obsidian(ObsidianSettings),
-    Notes(NotesChoice),
+    /// The language model that writes meeting notes; `None` writes none.
+    NotesModel(Option<LanguageModel>),
     OllamaUrl(String),
-    OllamaModel(String),
     AutoNotes(bool),
     CommandModel(Option<LanguageModel>),
     NotesTemplate(TemplateId),
@@ -508,8 +508,13 @@ pub struct Settings {
     pub calendar_file: Option<PathBuf>,
     /// Meeting notes in an Obsidian vault.
     pub obsidian: ObsidianSettings,
-    /// Who writes meeting notes.
+    /// Legacy field kept for loading older settings files; migrated into `notes_model`.
+    #[serde(default, skip_serializing)]
     pub notes: NotesChoice,
+    /// The language model that writes meeting notes (#31). `None` writes
+    /// none. Only Ollama, Claude, Codex and Gemini write notes.
+    #[serde(default)]
+    pub notes_model: Option<LanguageModel>,
     /// Writes notes as soon as a meeting is ready, when Ollama on this
     /// device writes them.
     pub auto_notes: bool,
@@ -519,13 +524,16 @@ pub struct Settings {
     /// Where Ollama listens. Defaults to localhost on desktop; `None` on
     /// mobile until the user sets one.
     pub ollama_url: Option<String>,
-    /// The Ollama model that writes notes.
+    /// Legacy fields kept for loading older settings files: the models
+    /// that wrote notes for each provider. Migrated into `notes_model`, and
+    /// `command_model` from `command_provider`.
+    #[serde(default, skip_serializing)]
     pub ollama_model: Option<String>,
-    /// The model `claude` uses; `None` is its default.
+    #[serde(default, skip_serializing)]
     pub claude_model: Option<String>,
-    /// The model `codex` uses; `None` is its default.
+    #[serde(default, skip_serializing)]
     pub codex_model: Option<String>,
-    /// The model `agy` uses; `None` is its default.
+    #[serde(default, skip_serializing)]
     pub gemini_model: Option<String>,
     /// Legacy field kept for loading older settings files; migrated into `command_model`.
     #[serde(default, skip_serializing)]
@@ -609,6 +617,7 @@ impl Default for Settings {
             calendar_file: None,
             obsidian: ObsidianSettings::default(),
             notes: NotesChoice::Off,
+            notes_model: None,
             auto_notes: false,
             notes_template: TemplateId::default().to_string(),
             ollama_url: default_ollama_url(MOBILE),
@@ -733,28 +742,20 @@ impl Settings {
             .filter(|url| !url.is_empty())
     }
 
-    /// The provider a choice names, with its settings. `None` when off, or
-    /// Ollama without an address or model.
-    pub fn provider(&self, choice: NotesChoice) -> Option<Provider> {
-        match choice {
-            NotesChoice::Off => None,
-            NotesChoice::Ollama => {
-                self.ollama_url()
-                    .zip(self.ollama_model.as_deref())
-                    .map(|(url, model)| Provider::Ollama {
-                        url: url.to_owned(),
-                        model: model.to_owned(),
-                    })
-            }
-            NotesChoice::Claude => Some(Provider::Claude {
-                model: self.claude_model.clone(),
+    /// The provider that writes notes with `language`. `None` for one that
+    /// cannot write them: Monday's own models, or Ollama without an
+    /// address or model.
+    pub fn notes_provider(&self, language: &LanguageModel) -> Option<Provider> {
+        let model = Some(language.model.trim().to_owned()).filter(|model| !model.is_empty());
+        match language.runs_on {
+            Runner::Ollama => Some(Provider::Ollama {
+                url: self.ollama_url()?.to_owned(),
+                model: model?,
             }),
-            NotesChoice::Codex => Some(Provider::Codex {
-                model: self.codex_model.clone(),
-            }),
-            NotesChoice::Gemini => Some(Provider::Gemini {
-                model: self.gemini_model.clone(),
-            }),
+            Runner::Claude => Some(Provider::Claude { model }),
+            Runner::Codex => Some(Provider::Codex { model }),
+            Runner::Gemini => Some(Provider::Gemini { model }),
+            Runner::Device => None,
         }
     }
 
@@ -781,30 +782,22 @@ impl Settings {
         }
     }
 
-    /// Who receives text sent to the provider `choice` names: a company, or
-    /// "another computer" for Ollama elsewhere. `None` keeps it on the device.
-    pub fn recipient(&self, choice: NotesChoice) -> Option<String> {
-        match choice {
-            NotesChoice::Off => None,
-            NotesChoice::Ollama => self.ollama_url().and_then(|url| {
-                (!Provider::Ollama {
-                    url: url.to_owned(),
-                    model: String::new(),
-                }
-                .stays_on_device())
-                .then(|| "another computer".to_owned())
-            }),
-            NotesChoice::Claude | NotesChoice::Codex | NotesChoice::Gemini => self
-                .provider(choice)
-                .and_then(|provider| provider.kind().company())
-                .map(str::to_owned),
-        }
+    /// Who receives text sent to Ollama at its address.
+    pub fn ollama_recipient(&self) -> crate::dictation::Recipient {
+        let url = self.ollama_url().unwrap_or(DEFAULT_OLLAMA_URL).to_owned();
+        crate::dictation::Recipient::of(&Provider::Ollama {
+            url,
+            model: String::new(),
+        })
     }
 
     /// Who writes notes, and how without asking.
     pub fn notes_setup(&self) -> NotesSetup {
         NotesSetup {
-            provider: self.provider(self.notes),
+            provider: self
+                .notes_model
+                .as_ref()
+                .and_then(|language| self.notes_provider(language)),
             automatic: self.auto_notes,
             template: self.notes_template(),
         }
@@ -879,33 +872,44 @@ impl Settings {
         if let Some(old) = old {
             settings.modes = serde_json::from_value::<OldCleanup>(old)?.into();
         }
-        if settings.command_model.is_none() && settings.command_provider != NotesChoice::Off {
-            settings.command_model = match settings.command_provider {
-                NotesChoice::Off => None,
-                NotesChoice::Ollama => settings.ollama_model.clone().map(|model| LanguageModel {
-                    runs_on: Runner::Ollama,
-                    model,
-                    thinking: None,
-                }),
-                NotesChoice::Claude => Some(LanguageModel {
-                    runs_on: Runner::Claude,
-                    model: settings.claude_model.clone().unwrap_or_default(),
-                    thinking: None,
-                }),
-                NotesChoice::Codex => Some(LanguageModel {
-                    runs_on: Runner::Codex,
-                    model: settings.codex_model.clone().unwrap_or_default(),
-                    thinking: None,
-                }),
-                NotesChoice::Gemini => Some(LanguageModel {
-                    runs_on: Runner::Gemini,
-                    model: settings.gemini_model.clone().unwrap_or_default(),
-                    thinking: None,
-                }),
-            };
-            settings.command_provider = NotesChoice::Off;
+        if settings.command_model.is_none() {
+            settings.command_model = settings.legacy_language(settings.command_provider);
         }
+        settings.command_provider = NotesChoice::Off;
+        if settings.notes_model.is_none() {
+            settings.notes_model = settings.legacy_language(settings.notes);
+        }
+        settings.notes = NotesChoice::Off;
+        (
+            settings.ollama_model,
+            settings.claude_model,
+            settings.codex_model,
+            settings.gemini_model,
+        ) = (None, None, None, None);
         Ok(settings)
+    }
+
+    /// The language model an old provider choice meant, with the model the
+    /// settings named for that provider.
+    fn legacy_language(&self, choice: NotesChoice) -> Option<LanguageModel> {
+        let (runs_on, model) = match choice {
+            NotesChoice::Off => return None,
+            NotesChoice::Ollama => (Runner::Ollama, self.ollama_model.clone()?),
+            NotesChoice::Claude => (
+                Runner::Claude,
+                self.claude_model.clone().unwrap_or_default(),
+            ),
+            NotesChoice::Codex => (Runner::Codex, self.codex_model.clone().unwrap_or_default()),
+            NotesChoice::Gemini => (
+                Runner::Gemini,
+                self.gemini_model.clone().unwrap_or_default(),
+            ),
+        };
+        Some(LanguageModel {
+            runs_on,
+            model,
+            thinking: None,
+        })
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -1216,9 +1220,12 @@ mod tests {
     #[test]
     fn gemini_writes_notes_through_google_and_never_without_asking() {
         let settings = Settings {
-            notes: NotesChoice::Gemini,
+            notes_model: Some(LanguageModel {
+                runs_on: Runner::Gemini,
+                model: "gemini-helium-low".to_owned(),
+                thinking: None,
+            }),
             auto_notes: true,
-            gemini_model: Some("gemini-helium-low".to_owned()),
             ..Settings::default()
         };
         let setup = settings.notes_setup();
@@ -1229,20 +1236,14 @@ mod tests {
                 model: Some("gemini-helium-low".to_owned())
             }
         );
-        assert_eq!(
-            settings.recipient(NotesChoice::Gemini).as_deref(),
-            Some("Google")
-        );
+        assert_eq!(provider.kind().company(), Some("Google"));
         // The engine writes automatic notes only with a provider that keeps the
         // transcript on the device.
         assert!(setup.automatic && !provider.stays_on_device());
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "sets every field, so each one is saved"
-    )]
+    #[expect(clippy::too_many_lines, reason = "it sets every setting")]
     fn settings_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(&dir.path().join("new folder"));
@@ -1269,14 +1270,19 @@ mod tests {
                 create_on_record: true,
                 include_transcript: false,
             },
-            notes: NotesChoice::Gemini,
+            notes: NotesChoice::Off,
+            notes_model: Some(LanguageModel {
+                runs_on: Runner::Gemini,
+                model: "gemini-helium-low".to_owned(),
+                thinking: None,
+            }),
             auto_notes: true,
             notes_template: "standup".to_owned(),
             ollama_url: Some("http://127.0.0.1:9999".to_owned()),
-            ollama_model: Some("qwen3.5:2b".to_owned()),
-            claude_model: Some("claude-sonnet-5-5".to_owned()),
+            ollama_model: None,
+            claude_model: None,
             codex_model: None,
-            gemini_model: Some("gemini-helium-low".to_owned()),
+            gemini_model: None,
             command_provider: NotesChoice::Off,
             command_model: Some(LanguageModel {
                 runs_on: Runner::Claude,
@@ -1404,6 +1410,57 @@ mod tests {
     }
 
     #[test]
+    fn an_old_notes_provider_becomes_the_meetings_language_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        let language = |json: &str| {
+            fs::write(&file, json).unwrap();
+            let (settings, problem) = Settings::load(&file);
+            assert_eq!(problem, None);
+            settings.notes_model
+        };
+        let model = |runs_on, model: &str| {
+            Some(LanguageModel {
+                runs_on,
+                model: model.to_owned(),
+                thinking: None,
+            })
+        };
+        assert_eq!(
+            language(r#"{ "notes": "ollama", "ollama_model": "qwen3.5:2b" }"#),
+            model(Runner::Ollama, "qwen3.5:2b")
+        );
+        assert_eq!(
+            language(r#"{ "notes": "claude", "claude_model": "claude-sonnet-5-5" }"#),
+            model(Runner::Claude, "claude-sonnet-5-5")
+        );
+        assert_eq!(
+            language(r#"{ "notes": "gemini", "gemini_model": "gemini-helium-low" }"#),
+            model(Runner::Gemini, "gemini-helium-low")
+        );
+        // No model named: the command picks its own.
+        assert_eq!(
+            language(r#"{ "notes": "codex" }"#),
+            model(Runner::Codex, "")
+        );
+        // Ollama without a model wrote nothing, and still writes nothing.
+        assert_eq!(language(r#"{ "notes": "ollama" }"#), None);
+        assert_eq!(
+            language(r#"{ "notes": "off", "ollama_model": "qwen3.5:2b" }"#),
+            None
+        );
+
+        // Saved again, only the new field is written.
+        language(r#"{ "notes": "claude", "claude_model": "claude-sonnet-5-5" }"#);
+        let (settings, _) = Settings::load(&file);
+        settings.save(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("notes_model"), "{text}");
+        assert!(!text.contains("claude_model"), "{text}");
+        assert_eq!(Settings::load(&file).0, settings);
+    }
+
+    #[test]
     fn an_unknown_template_is_the_general_one_and_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let file = path(dir.path());
@@ -1486,9 +1543,12 @@ mod tests {
     #[test]
     fn ollama_notes_stay_off_without_an_address() {
         let mut settings = Settings {
-            notes: NotesChoice::Ollama,
+            notes_model: Some(LanguageModel {
+                runs_on: Runner::Ollama,
+                model: "qwen3.5:2b".to_owned(),
+                thinking: None,
+            }),
             ollama_url: None,
-            ollama_model: Some("qwen3.5:2b".to_owned()),
             ..Settings::default()
         };
         assert_eq!(settings.ollama_url(), None);

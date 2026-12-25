@@ -18,7 +18,7 @@ Claude, Codex and Gemini use the subscription you already pay for. Monday never 
 
 ## What each provider can do
 
-- **Meeting notes:** Ollama, Claude, Codex or Gemini.
+- **Meeting summaries:** Ollama, Claude, Codex or Gemini.
 - **Dictation modes:** this device, Ollama, Claude, Codex or Gemini.
 - **Command mode:** this device, Ollama, Claude, Codex or Gemini.
 
@@ -32,7 +32,7 @@ On this device, S1-mini and Spokenly Cleanup 1 can only tidy dictation. They can
 
 On a computer, the address is `http://localhost:11434` unless you change it. Monday lists the models Ollama has.
 
-Then choose which Ollama model to use where you use it. For meeting notes, that is **Settings → Meeting notes**.
+Then choose which Ollama model to use where you use it. See [Models](models.md#choose-a-model).
 
 On a phone, enter the address of a computer on your network that runs Ollama, such as `http://192.168.1.10:11434`.
 
@@ -63,7 +63,7 @@ These providers are desktop only.
 
 ### Choosing a model
 
-You choose the model where you use the provider: in a dictation mode, in command mode, or for Ollama notes in **Settings → Meeting notes**. For Claude and Codex you can also choose how long the model thinks first. Less thinking is faster.
+You choose the model where you use the provider: in a dictation mode, in command mode, under **New meeting**, or when you write a meeting's summary. For Claude and Codex you can also choose how long the model thinks first. Less thinking is faster.
 
 You can type a model's name, so a new model works before Monday lists it.
 

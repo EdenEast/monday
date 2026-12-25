@@ -14,7 +14,7 @@ import type { SettingsTab } from "./SettingsDialog";
 import { SwipeHint, useShell, type Panel } from "./shell";
 import { SidePanel, type Panels } from "./SidePanel";
 import { SpeakersPanel, type PersonLink } from "./SpeakersPanel";
-import { clock, displayName, percent, shortClock, speakerNameColor } from "./text";
+import { clock, displayName, percent, shortClock, speakerNameColor, speechName } from "./text";
 import { MomentMark, PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
 
 const exactly = (at: number) => at;
@@ -117,6 +117,7 @@ export function MeetingPane({
   }, [active, lineById, showDictation]);
 
   const busy = overview.redoing.some((r) => r.meeting === meeting.id);
+  const [asking, setAsking] = useState<Redo>();
   const lineActions = !isLive && meeting.state.kind === "ready" && !busy && !picking;
   const picked = useMemo(() => {
     if (picking?.first === undefined) return [];
@@ -382,6 +383,8 @@ export function MeetingPane({
               isLive={isLive}
               openSpeakers={() => panels.show("speakers")}
               close={close}
+              asking={asking}
+              ask={setAsking}
               run={run}
               say={say}
             />
@@ -455,7 +458,6 @@ export function MeetingPane({
                 recording={overview.recording}
                 lines={lines}
                 run={run}
-                openNotesSettings={() => openSettings("notes")}
               />
             )}
           </article>
@@ -478,6 +480,13 @@ export function MeetingPane({
       </main>
 
       <SidePanel id="transcript" panels={panels} count={count} about={panelTitle} footer={transcriptFooter}>
+        {!isLive && meeting.state.kind === "ready" && (
+          <div className="transcript-model">
+            <span>{detail.speechModel !== null ? speechName(overview.models, detail.speechModel) : "Voice model not recorded"}</span>
+            <button type="button" className="btn ghost sm" disabled={busy || picking !== undefined}
+              onClick={() => setAsking("transcript")}>Transcribe again…</button>
+          </div>
+        )}
         {hasSearchHits && (
           <div className="findbar" role="group" aria-label="Matching lines">
             <Search size={15} aria-hidden="true" />

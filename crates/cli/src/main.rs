@@ -881,6 +881,7 @@ fn redo_meeting(
         meeting,
         redo,
         part,
+        speech: None,
     })?;
     let started = Instant::now();
     let mut done = false;
