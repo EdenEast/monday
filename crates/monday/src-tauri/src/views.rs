@@ -23,8 +23,8 @@ use monday_core::capture::{cpal, mic_test};
 use monday_core::cleanup;
 use monday_core::meeting::{self, Voice};
 use monday_core::models;
+use monday_core::notes::TemplateId;
 use monday_core::notes::harness::{self, Harness};
-use monday_core::notes::{self, TemplateId};
 use monday_core::obsidian;
 use monday_core::transcript::{self, Row};
 use serde::{Deserialize, Serialize};
@@ -1233,34 +1233,15 @@ pub struct MeetingNotes {
     pub sections: Vec<NotesSection>,
 }
 
+/// A part of the notes, as the template that wrote them declared it.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
 pub struct NotesSection {
-    pub kind: NoteKind,
-    pub heading: &'static str,
+    pub heading: String,
+    /// Its items are tasks, which go to People and to Obsidian as tasks.
+    pub tasks: bool,
     pub items: Vec<NoteItem>,
-}
-
-/// Which part of the notes a section is, so the window need not read its heading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(TS))]
-#[serde(rename_all = "lowercase")]
-#[cfg_attr(test, ts(export, export_to = "../../src/bindings.ts"))]
-pub enum NoteKind {
-    Summary,
-    Decision,
-    Action,
-}
-
-impl From<notes::NoteKind> for NoteKind {
-    fn from(kind: notes::NoteKind) -> Self {
-        match kind {
-            notes::NoteKind::Summary => Self::Summary,
-            notes::NoteKind::Decision => Self::Decision,
-            notes::NoteKind::Action => Self::Action,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1917,21 +1898,19 @@ impl Detail {
                     .transcription
                     .again_at
                     .is_some_and(|again| again > notes.written_at),
-                sections: notes::NoteKind::ALL
+                sections: notes
+                    .sections()
                     .into_iter()
-                    .filter_map(|kind| {
-                        let items: Vec<_> = notes
-                            .of_kind(kind)
+                    .map(|(section, items)| NotesSection {
+                        heading: section.heading.clone(),
+                        tasks: section.tasks,
+                        items: items
+                            .into_iter()
                             .map(|note| NoteItem {
                                 text: note.text.clone(),
                                 sources: note.sources.iter().map(|id| id.get()).collect(),
                             })
-                            .collect();
-                        (!items.is_empty()).then_some(NotesSection {
-                            kind: kind.into(),
-                            heading: kind.heading(),
-                            items,
-                        })
+                            .collect(),
                     })
                     .collect(),
             }),
@@ -2102,7 +2081,7 @@ mod tests {
     use monday_core::audio::opus_file::OpusWriter;
     use monday_core::data_dir::DataDir;
     use monday_core::meeting::{MeetingId, Source, Span, Track};
-    use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind};
+    use monday_core::notes::{Author, NewNote, ProviderKind, Section};
     use monday_core::store::{Processed, Store, track_path};
 
     use super::*;
@@ -2330,7 +2309,7 @@ mod tests {
                 None,
                 UNIX_EPOCH,
                 &[NewNote {
-                    kind: NoteKind::Decision,
+                    section: Section::new("Outcome", false),
                     text: "The pilot starts Monday.".into(),
                     sources: vec![first.id, second.id],
                 }],
@@ -2339,7 +2318,8 @@ mod tests {
 
         let detail = Detail::new(&state.library.load(meeting).unwrap().unwrap());
         let notes = serde_json::to_value(detail.notes.unwrap()).unwrap();
-        assert_eq!(notes["sections"][0]["kind"], "decision");
+        assert_eq!(notes["sections"][0]["heading"], "Outcome");
+        assert_eq!(notes["sections"][0]["tasks"], false);
         assert_eq!(
             notes["sections"][0]["items"][0],
             serde_json::json!({

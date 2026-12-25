@@ -1,6 +1,6 @@
 # Meeting notes
 
-Monday can write a summary from a meeting's transcript: an overview, decisions and action items. Each item links back to the lines it came from.
+Monday can write a summary from a meeting's transcript, in the sections its template asks for, such as an overview, decisions and action items. Each item links back to the lines it came from.
 
 Summaries are off until you choose a language model to write them.
 
@@ -34,6 +34,8 @@ The small models on this device are not offered for summaries yet.
 
 With an Ollama cloud model on your own computer, Monday cannot tell that the transcript goes to Ollama's servers.
 
+The summary shows each section under its heading, with Markdown formatting such as bold text, like **My notes**. Tasks show as boxes, which you tick in Obsidian.
+
 Writing again replaces the summary Monday wrote. **My notes** are never changed.
 
 If you transcribe the meeting again after its summary was written, Monday says the summary may be out of date.
@@ -44,11 +46,27 @@ Monday checks Ollama's address, not its model. If you pick an Ollama cloud model
 
 ## Templates
 
-A template is the prompt the model gets. Monday comes with five: General, 1:1, Standup, Interview and Client call.
+A template is the prompt the model gets. It also decides the sections of the summary. Monday comes with four:
 
-- Edit them, or add your own, in **Settings → Templates**.
-- Pick the default in **Settings → Meeting notes**, or another one when you write a meeting's summary.
-- A prompt can use `{{TITLE}}`, `{{DATE}}`, `{{SPEAKERS}}` and `{{TRANSCRIPT}}`.
+- **General**: Summary, Decisions and Action items.
+- **1:1**: What we discussed, Feedback and advice, and Next steps.
+- **Job interview**: the candidate's answers, the candidate's questions, the role and hiring process, and Next steps. It works whether you are the interviewer or the candidate. It never rates the candidate.
+- **Design review**: Outcome, Proposal, Concerns and open questions, and Action items.
+
+Edit them, or add your own, in **Settings → Templates**. Pick the default in **Settings → Meeting notes**, or another one when you write a meeting's summary.
+
+A template is written in Markdown:
+
+- Each line that starts with `## ` is a section, such as `## Risks`.
+- End a section's heading with `(tasks)` to make its items tasks, such as `## Next steps (tasks)`. Tasks go to the person's page, and to Obsidian as tasks.
+- Under each heading, say what goes in that section.
+- A template with no `## ` lines gets Summary, Decisions and Action items.
+- A template can have up to eight sections. Each needs its own name.
+- A prompt can use `{{TITLE}}`, `{{DATE}}`, `{{SPEAKERS}}` and `{{TRANSCRIPT}}`. Without `{{TRANSCRIPT}}`, the transcript goes just before the first section.
+
+If you already use `## ` lines in a template for something else, they now become sections.
+
+Monday's rules for every summary are always added for you. The model writes only what the transcript says, in its language, and leaves a section empty when nothing fits.
 
 ## Obsidian
 
@@ -56,8 +74,8 @@ Monday can keep each meeting as a note in your [Obsidian](https://obsidian.md) v
 
 Monday's block holds:
 
-- The summary and decisions.
-- Action items, as Obsidian tasks.
+- The summary, one heading for each section.
+- Action items and other tasks, as Obsidian tasks.
 - Named speakers, as `[[links]]`.
 - The transcript, folded away. You can turn this off.
 

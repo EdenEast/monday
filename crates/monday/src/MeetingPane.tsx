@@ -15,7 +15,7 @@ import { SwipeHint, useShell, type Panel } from "./shell";
 import { SidePanel, type Panels } from "./SidePanel";
 import { SpeakersPanel, type PersonLink } from "./SpeakersPanel";
 import { clock, displayName, percent, shortClock, speakerNameColor, speechName } from "./text";
-import { MomentMark, PauseMark, TranscriptLine, type CiteKind, type Heard, type Line } from "./TranscriptLine";
+import { MomentMark, PauseMark, TranscriptLine, type Heard, type Line } from "./TranscriptLine";
 
 const exactly = (at: number) => at;
 
@@ -146,17 +146,6 @@ export function MeetingPane({
 
   const writingNotes = overview.writingNotes.includes(meeting.id);
   const notesError = overview.notesFailure?.meeting === meeting.id ? overview.notesFailure.error : undefined;
-
-  const lineCitations = useMemo(() => {
-    const map = new Map<number, CiteKind>();
-    for (const { kind, items } of detail.notes?.sections ?? []) {
-      if (kind === "summary") continue;
-      for (const { sources } of items) {
-        for (const source of sources) if (!map.has(source)) map.set(source, kind);
-      }
-    }
-    return map;
-  }, [detail.notes]);
 
   // The note comes back where it was left.
   const note = useRef<HTMLDivElement>(null);
@@ -600,7 +589,6 @@ export function MeetingPane({
                   found={found >= 0 && active === row.id}
                   highlighted={highlighted?.segment === row.id}
                   heard={row.id !== currentId ? undefined : (!playhead?.example && playhead?.playing) ? "playing" : "paused"}
-                  citation={lineCitations.get(row.id)}
                   canPlay={!isLive}
                   liveTail={isLive && !overview.recording?.paused && row.id === lastLineId}
                   moving={moving === row.id}

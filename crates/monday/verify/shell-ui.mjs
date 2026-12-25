@@ -40,9 +40,9 @@ const words = ["Let's start with the Android beta. How did the first tests go?",
 const rows = Array.from({ length: 40 }, (_, i) => ({ kind: 'line', id: i + 1, at: 852000 + i * 14000, dictation: false, text: words[i % 3],
   voice: i % 3 === 0 ? { kind: 'me' } : { kind: 'remote', speaker: i % 3 }, name: ['Me', 'Priya Shah', 'Speaker 2'][i % 3] }));
 const notes = { author: 'Ollama', template: 'default', edited: false, sections: [
-  { kind: 'summary', heading: 'Summary', items: [{ text: 'The Android beta is ready for a small round of device testing.', sources: [] }] },
-  { kind: 'decisions', heading: 'Decisions', items: [{ text: 'Start with the internal team.', sources: [2] }, { text: 'Fix recording issues before adding features.', sources: [30] }] },
-  { kind: 'actions', heading: 'Next steps', items: [{ text: 'Test Bluetooth audio on two phones.', sources: [3] }] },
+  { heading: 'Summary', tasks: false, items: [{ text: 'The Android beta is ready for a small round of device testing.', sources: [] }] },
+  { heading: 'Decisions', tasks: false, items: [{ text: 'Start with the **internal team**.', sources: [2] }, { text: 'Fix recording issues before adding features.', sources: [30] }] },
+  { heading: 'Next *steps*', tasks: true, items: [{ text: 'Test Bluetooth audio on two phones.', sources: [3] }] },
 ] };
 const myNotes = { 1: 'Check how recording recovers after a call interruption.', 2: '', 3: '' };
 const momentsByMeeting = { 1: [{ id: 101, at: 860000 }, { id: 102, at: 1280000 }], 2: [], 3: [] };
@@ -180,6 +180,12 @@ try {
   const speakers = page.getByRole("complementary", { name: "Speakers" });
   await transcript.waitFor();
   await shot(page, "desk-light");
+  // The summary is Markdown, in the same live preview as My notes: marks hidden, tasks shown but not ticked here.
+  const summaryView = page.locator(".summary-view");
+  await summaryView.locator(".cm-md-strong", { hasText: "internal team" }).waitFor();
+  assert.ok(!(await summaryView.innerText()).includes("**"), "The summary hides Markdown marks");
+  assert.ok(await summaryView.locator(".cm-md-checkbox").isDisabled(), "A task in the summary cannot be ticked");
+  assert.ok((await summaryView.innerText()).includes("Next *steps*"), "A heading from a template shows literally, with no backslash");
 
   // Typing is stored, and a mode change, a stored copy coming back and undo all leave the text box alone.
   await notes.click();
@@ -254,7 +260,7 @@ try {
   await page.keyboard.press("Control+a");
   await page.keyboard.insertText(sampleMd);
   await notes.blur();
-  await page.locator(".note-box .cm-md-hr").waitFor();
+  await page.locator(".my-notes .note-box .cm-md-hr").waitFor();
   const previewText = await noteText(notes);
   assert.ok(!previewText.includes("##"), "Opening and closing heading syntax are hidden in Live Preview");
   assert.ok(!previewText.includes("**"), "Bold syntax is hidden in Live Preview");
@@ -263,9 +269,9 @@ try {
   assert.equal(await page.locator(".note-box [data-href='https://monday.test']").count(), 1, "Angle-bracket autolink exposes clean href");
   assert.equal(await page.locator(".note-box [data-href='mailto:notes@example.com']").count(), 1, "Email autolink uses mailto href");
   assert.ok(!previewText.includes("```"), "Fenced code markers are hidden in Live Preview");
-  assert.equal(await page.locator(".note-box .cm-md-bullet").count(), 1, "Bullet list renders bullet widget");
-  assert.equal(await page.locator(".note-box .cm-md-hr").count(), 1, "Horizontal rule renders hr widget");
-  const checkbox = page.locator(".note-box .cm-md-checkbox");
+  assert.equal(await page.locator(".my-notes .note-box .cm-md-bullet").count(), 1, "Bullet list renders bullet widget");
+  assert.equal(await page.locator(".my-notes .note-box .cm-md-hr").count(), 1, "Horizontal rule renders hr widget");
+  const checkbox = page.locator(".my-notes .note-box .cm-md-checkbox");
   assert.equal(await checkbox.count(), 1, "Task list renders checkbox widget");
   assert.equal(await checkbox.isChecked(), false);
   await shot(page, "desk-notes-preview");
@@ -281,7 +287,7 @@ try {
   }, toldBeforeCheck);
 
   // Moving the cursor onto the heading reveals only that line's syntax while other items stay rendered.
-  await page.locator(".note-box .cm-md-h2").click();
+  await page.locator(".my-notes .note-box .cm-md-h2").click();
   assert.ok((await noteText(notes)).includes("## Action items ##"), "Heading syntax reveals when cursor is on the line");
   assert.ok(!(await noteText(notes)).includes("**bold**"), "Bold on another line stays rendered");
   await shot(page, "desk-notes-cursor");
@@ -305,7 +311,7 @@ try {
   await page.keyboard.press("Control+a");
   await page.keyboard.insertText("```ts\nconst kept = 42;");
   await notes.blur();
-  await page.locator(".note-box .cm-md-fence-collapsed").waitFor({ state: "attached" });
+  await page.locator(".my-notes .note-box .cm-md-fence-collapsed").waitFor({ state: "attached" });
   assert.ok((await noteText(notes)).includes("const kept = 42;"), "Unclosed fenced code block keeps code visible");
 
   // Typing `@` opens an autocomplete list of people in the meeting that filters and inserts a linked mention.
@@ -323,7 +329,7 @@ try {
   await menu.waitFor({ state: "hidden" });
   assert.equal(await noteText(notes), "Follow up with @Priya Shah");
   await notes.blur();
-  const mention = page.locator(".note-box .cm-md-mention[data-person='Priya Shah']");
+  const mention = page.locator(".my-notes .note-box .cm-md-mention[data-person='Priya Shah']");
   await mention.waitFor();
   await shot(page, "desk-notes-mention-rendered");
   // Ctrl+Clicking a linked person opens their page in People.

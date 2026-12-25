@@ -1,12 +1,14 @@
-//! Meeting notes (ARCHITECTURE D4): a summary, decisions and action
-//! items, written from the labelled transcript by a language model.
+//! Meeting notes (ARCHITECTURE D4): lists of Markdown items, written from
+//! the labelled transcript by a language model, in the sections the
+//! template declares ([`layout`]).
 //!
 //! - [`Provider`] says which model writes them: Ollama on this device, or the
 //!   user's own `claude`, `codex` or `agy` (Gemini) command, which signs in
 //!   with their subscription. Only a local Ollama keeps the transcript on the
 //!   device.
 //! - [`harness`] says which of those commands are ready, and their models.
-//! - [`templates`] are the prompts to choose from, which the user may edit.
+//! - [`templates`] are the prompts to choose from, which the user may edit,
+//!   and [`layout`] reads the sections a prompt declares.
 //! - [`expand`] fills a prompt from a meeting, and [`parse_reply`]
 //!   turns the model's JSON into notes. Both are pure, so they are tested
 //!   without a model.
@@ -20,6 +22,7 @@
 
 mod cli;
 pub mod harness;
+pub mod layout;
 pub mod ollama;
 pub mod templates;
 
@@ -32,57 +35,24 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::meeting::{MeetingId, MeetingState, NoteId, SegmentId, format_utc};
 use crate::store::{Store, StoreError};
 use crate::transcript::{Loaded, Transcript, clock, meeting_title, voice_name};
 
 pub use cli::finish_forgetting;
+pub use layout::{Layout, Section};
 pub use templates::{BuiltIn, DEFAULT_PROMPT, TemplateId, load_prompt};
 
 /// Where Ollama listens unless the settings say otherwise.
 pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
 
-/// The parts of a meeting's notes, in the order they are shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NoteKind {
-    Summary,
-    Decision,
-    Action,
-}
-
-impl NoteKind {
-    pub const ALL: [Self; 3] = [Self::Summary, Self::Decision, Self::Action];
-
-    /// The heading the part is shown under.
-    pub fn heading(self) -> &'static str {
-        match self {
-            Self::Summary => "Summary",
-            Self::Decision => "Decisions",
-            Self::Action => "Action items",
-        }
-    }
-
-    /// The name stored in the database.
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            Self::Summary => "summary",
-            Self::Decision => "decision",
-            Self::Action => "action",
-        }
-    }
-
-    pub(crate) fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.key() == key)
-    }
-}
-
-/// One item of a meeting's notes: a summary point, a decision or an action.
+/// One item of a meeting's notes, in Markdown, under its section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub id: NoteId,
-    pub kind: NoteKind,
+    pub section: Section,
     pub text: String,
     /// The transcript lines it is based on, for source links.
     pub sources: Vec<SegmentId>,
@@ -91,7 +61,7 @@ pub struct Note {
 /// A note before it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewNote {
-    pub kind: NoteKind,
+    pub section: Section,
     pub text: String,
     pub sources: Vec<SegmentId>,
 }
@@ -106,13 +76,31 @@ pub struct Notes {
     pub written_at: SystemTime,
     /// The user changed them since they were written.
     pub edited: bool,
-    /// Grouped by kind, in [`NoteKind::ALL`] order, then as written.
+    /// In the template's section order, then as written.
     pub items: Vec<Note>,
 }
 
 impl Notes {
-    pub fn of_kind(&self, kind: NoteKind) -> impl Iterator<Item = &Note> {
-        self.items.iter().filter(move |note| note.kind == kind)
+    /// Each section that has items, with its items, in order. The sections
+    /// are the ones the notes were written with, whatever the template
+    /// says now.
+    pub fn sections(&self) -> Vec<(&Section, Vec<&Note>)> {
+        let mut out: Vec<(&Section, Vec<&Note>)> = Vec::new();
+        for note in &self.items {
+            match out
+                .iter_mut()
+                .find(|(section, _)| **section == note.section)
+            {
+                Some((_, items)) => items.push(note),
+                None => out.push((&note.section, vec![note])),
+            }
+        }
+        out
+    }
+
+    /// The items that are tasks.
+    pub fn tasks(&self) -> impl Iterator<Item = &Note> {
+        self.items.iter().filter(|note| note.section.tasks)
     }
 }
 
@@ -280,6 +268,8 @@ pub enum NotesError {
     Provider(String),
     /// The model's reply was not notes.
     BadReply(String),
+    /// The reply was notes, but every section was empty.
+    NothingFound,
     /// A template could not be read or saved.
     Template(String),
     Store(StoreError),
@@ -293,6 +283,9 @@ impl fmt::Display for NotesError {
             Self::Cancelled => f.write_str("writing notes was cancelled"),
             Self::Provider(why) | Self::Template(why) => f.write_str(why),
             Self::BadReply(why) => write!(f, "the model's reply was not usable: {why}"),
+            Self::NothingFound => {
+                f.write_str("the model found nothing for this template's sections")
+            }
             Self::Store(error) => write!(f, "could not save the notes: {error}"),
         }
     }
@@ -306,19 +299,6 @@ impl From<StoreError> for NotesError {
     }
 }
 
-/// The rules every reply follows, whatever the user's prompt says: how to
-/// read the transcript and the shape of the answer. Sent as the system
-/// prompt; the expanded user prompt follows as its own message.
-pub(crate) const FORMAT: &str = "\
-You write notes for a meeting from its transcript.
-
-Each transcript line starts with its id in square brackets, then the time and the speaker. \
-\"Me\" is the person who recorded the meeting.
-
-Reply with JSON that has three lists: summary, decisions and actions. \
-Each item has its text, and sources: the ids of the transcript lines it is based on. \
-Use only ids that appear in the transcript. A list may be empty.";
-
 /// The placeholders a prompt may use, with what each becomes.
 pub const PLACEHOLDERS: [(&str, &str); 4] = [
     ("{{TITLE}}", "the meeting's title"),
@@ -326,27 +306,6 @@ pub const PLACEHOLDERS: [(&str, &str); 4] = [
     ("{{SPEAKERS}}", "the names of everyone who spoke"),
     ("{{TRANSCRIPT}}", "the transcript, one line per segment"),
 ];
-
-/// The JSON schema the reply must follow. Every field is required and no
-/// others are allowed, as Codex's structured output demands.
-pub(crate) fn schema() -> Value {
-    let item = json!({
-        "type": "object",
-        "properties": {
-            "text": { "type": "string" },
-            "sources": { "type": "array", "items": { "type": "integer" } }
-        },
-        "required": ["text", "sources"],
-        "additionalProperties": false
-    });
-    let list = json!({ "type": "array", "items": item });
-    json!({
-        "type": "object",
-        "properties": { "summary": list, "decisions": list, "actions": list },
-        "required": ["summary", "decisions", "actions"],
-        "additionalProperties": false
-    })
-}
 
 /// Fills a prompt's [`PLACEHOLDERS`] from the meeting. A prompt without
 /// `{{TRANSCRIPT}}` gets the transcript at the end, since notes need it.
@@ -394,16 +353,6 @@ fn transcript_lines(transcript: &Transcript<'_>) -> String {
     out
 }
 
-#[derive(Deserialize)]
-struct Wire {
-    #[serde(default)]
-    summary: Vec<WireItem>,
-    #[serde(default)]
-    decisions: Vec<WireItem>,
-    #[serde(default)]
-    actions: Vec<WireItem>,
-}
-
 /// An item as models write it. The schema asks for the full form, but a
 /// model that ignores it may write plain strings.
 #[derive(Deserialize)]
@@ -417,24 +366,30 @@ enum WireItem {
     Plain(String),
 }
 
-/// Turns the model's reply into notes. `known` holds the meeting's segment
-/// ids; any other source is dropped. Blank items are dropped too, and a
-/// reply with no notes at all is an error.
-pub fn parse_reply(reply: &str, known: &[SegmentId]) -> Result<Vec<NewNote>, NotesError> {
+/// Turns the model's reply into notes, in `layout`'s sections. `known` holds
+/// the meeting's segment ids; any other source is dropped. Keys the layout
+/// does not have are ignored, a missing one counts as an empty list, and
+/// blank items are dropped. A reply with no notes at all is an error.
+pub fn parse_reply(
+    reply: &str,
+    known: &[SegmentId],
+    layout: &Layout,
+) -> Result<Vec<NewNote>, NotesError> {
     // A model may wrap the JSON in a code fence or a sentence.
     let json = match (reply.find('{'), reply.rfind('}')) {
         (Some(start), Some(end)) if start < end => &reply[start..=end],
         _ => return Err(NotesError::BadReply("it contained no JSON".into())),
     };
-    let wire: Wire =
+    let mut wire: serde_json::Map<String, Value> =
         serde_json::from_str(json).map_err(|error| NotesError::BadReply(error.to_string()))?;
     let known: HashSet<SegmentId> = known.iter().copied().collect();
     let mut notes = Vec::new();
-    for (kind, items) in [
-        (NoteKind::Summary, wire.summary),
-        (NoteKind::Decision, wire.decisions),
-        (NoteKind::Action, wire.actions),
-    ] {
+    for (key, section) in layout.keyed() {
+        let items: Vec<WireItem> = match wire.remove(key) {
+            None => Vec::new(),
+            Some(list) => serde_json::from_value(list)
+                .map_err(|error| NotesError::BadReply(format!("{key}: {error}")))?,
+        };
         for item in items {
             let (text, sources) = match item {
                 WireItem::Full { text, sources } => (text, sources),
@@ -451,22 +406,31 @@ pub fn parse_reply(reply: &str, known: &[SegmentId]) -> Result<Vec<NewNote>, Not
                 }
             }
             notes.push(NewNote {
-                kind,
+                section: section.clone(),
                 text,
                 sources: ids,
             });
         }
     }
     if notes.is_empty() {
-        return Err(NotesError::BadReply("it held no notes".into()));
+        return Err(NotesError::NothingFound);
     }
     Ok(notes)
 }
 
-/// One line of text: no list markers, and no line breaks, since a note is
-/// edited in a one-line field.
+/// One line of Markdown: no list marker in front, since each note is a list
+/// item already, and no line breaks, since a note is edited in a one-line
+/// field. Emphasis such as `**Ada**` stays.
 fn clean(text: &str) -> String {
-    let text = text.trim().trim_start_matches(['-', '*', '•']).trim();
+    let mut text = text.trim();
+    // A checkbox too: a section decides whether its items are tasks, and a
+    // `[x]` left here would show as a ticked box in the summary.
+    while let Some(rest) = ["- ", "* ", "• ", "[ ] ", "[x] ", "[X] "]
+        .iter()
+        .find_map(|mark| text.strip_prefix(mark))
+    {
+        text = rest.trim_start();
+    }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -527,8 +491,10 @@ pub(crate) fn ask(
 }
 
 /// Writes notes for a `Ready` meeting and stores them, replacing any it
-/// had. `template` is recorded as the one `prompt` came from. Blocks until
-/// the model answers. `stop` abandons the work.
+/// had, in the sections `prompt` declares. A prompt whose sections are bad is
+/// refused before anything is sent. `template` is recorded as the one
+/// `prompt` came from. Blocks until the model answers. `stop` abandons the
+/// work.
 pub fn write(
     store: &Store,
     meeting: MeetingId,
@@ -544,13 +510,14 @@ pub fn write(
     if !loaded.segments.iter().any(|s| !s.dictation) {
         return Err(NotesError::NoTranscript);
     }
-    let request = expand(prompt, &loaded.transcript());
+    let layout = Layout::parse(prompt)?;
+    let request = expand(layout.prompt(), &loaded.transcript());
     let reply = ask(
         provider,
         &Ask {
-            system: FORMAT,
+            system: &layout.system(),
             message: &request,
-            schema: schema(),
+            schema: layout.schema(),
             timeout: NOTES_TIMEOUT,
             thinking: None,
             skip_config: false,
@@ -564,7 +531,7 @@ pub fn write(
         .filter(|s| !s.dictation)
         .map(|s| s.id)
         .collect();
-    let notes = parse_reply(&reply.text, &known)?;
+    let notes = parse_reply(&reply.text, &known, &layout)?;
     if stop.load(Ordering::Relaxed) {
         return Err(NotesError::Cancelled);
     }
@@ -681,29 +648,30 @@ mod tests {
 
     #[test]
     fn a_reply_becomes_notes_with_only_real_sources() {
+        let classic = Layout::parse("Notes, please.").unwrap();
         let reply = r#"```json
         {
-          "summary": [{"text": "  - Budget\n is fine. ", "sources": [42, 999, "42", "[41]"]}],
-          "decisions": [{"text": "Ship on Friday.", "sources": []}, {"text": "  ", "sources": [41]}],
-          "actions": ["Ada: send the budget"]
+          "summary": [{"text": "  - **Budget**\n is fine. ", "sources": [42, 999, "42", "[41]"]}],
+          "decisions": [{"text": "[x] Ship on Friday.", "sources": []}, {"text": "  ", "sources": [41]}],
+          "actions": ["- [ ] Ada: send the budget"]
         }
         ```"#;
-        let notes = parse_reply(reply, &ids(&[41, 42])).unwrap();
+        let notes = parse_reply(reply, &ids(&[41, 42]), &classic).unwrap();
         assert_eq!(
             notes,
             [
                 NewNote {
-                    kind: NoteKind::Summary,
-                    text: "Budget is fine.".into(),
+                    section: Section::new("Summary", false),
+                    text: "**Budget** is fine.".into(),
                     sources: ids(&[42, 41]),
                 },
                 NewNote {
-                    kind: NoteKind::Decision,
+                    section: Section::new("Decisions", false),
                     text: "Ship on Friday.".into(),
                     sources: vec![],
                 },
                 NewNote {
-                    kind: NoteKind::Action,
+                    section: Section::new("Action items", true),
                     text: "Ada: send the budget".into(),
                     sources: vec![],
                 },
@@ -711,16 +679,42 @@ mod tests {
         );
 
         let known = ids(&[1]);
-        for bad in [
-            "I cannot help with that.",
-            r#"{"summary": [], "decisions": [], "actions": []}"#,
-            r#"{"summary": "not a list"}"#,
-        ] {
+        for bad in ["I cannot help with that.", r#"{"summary": "not a list"}"#] {
             assert!(
-                matches!(parse_reply(bad, &known), Err(NotesError::BadReply(_))),
+                matches!(
+                    parse_reply(bad, &known, &classic),
+                    Err(NotesError::BadReply(_))
+                ),
                 "{bad}"
             );
         }
+        for empty in [r#"{"summary": [], "decisions": [], "actions": []}"#, "{}"] {
+            assert!(
+                matches!(
+                    parse_reply(empty, &known, &classic),
+                    Err(NotesError::NothingFound)
+                ),
+                "{empty}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_fills_the_sections_a_template_declares() {
+        let layout =
+            Layout::parse("## Outcome\nWhat was decided.\n## Next steps (tasks)\nWork.").unwrap();
+        // Extra keys are ignored, and a missing one is an empty list, since
+        // not every provider enforces the schema.
+        let reply =
+            r#"{"s2_next_steps": ["* Tom: run the migration"], "summary": ["Not asked for."]}"#;
+        assert_eq!(
+            parse_reply(reply, &ids(&[1]), &layout).unwrap(),
+            [NewNote {
+                section: Section::new("Next steps", true),
+                text: "Tom: run the migration".into(),
+                sources: vec![],
+            }]
+        );
     }
 
     #[test]

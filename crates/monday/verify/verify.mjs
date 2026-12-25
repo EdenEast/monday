@@ -50,7 +50,9 @@ const ollama = createServer(async (request, response) => {
   }
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
-  const { model, messages } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const { model, messages, format } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  // The template decides the sections; the first three get the summary, decisions and actions.
+  const [summary, decisions, actions] = format.required;
   const transcript = messages.find(({ role }) => role === "user").content;
   notesRequests.push({ model, transcript });
   await sleep(500);
@@ -63,11 +65,11 @@ const ollama = createServer(async (request, response) => {
   const pilot = source("pilot program");
   const kickoff = source("kickoff");
   const notes = /cardboard/i.test(transcript)
-    ? { summary: ["Warehouse inventory reviewed."], decisions: [], actions: ["Order cardboard boxes."] }
+    ? { [summary]: ["Warehouse inventory reviewed."], [decisions]: [], [actions]: ["Order cardboard boxes."] }
     : {
-      summary: [{ text: "The team reviewed the launch budget.", sources: [pilot, kickoff] }],
-      decisions: [{ text: "The pilot starts Monday.", sources: [pilot] }],
-      actions: ["Send the meeting notes."],
+      [summary]: [{ text: "The team reviewed the launch budget.", sources: [pilot, kickoff] }],
+      [decisions]: [{ text: "The pilot starts Monday.", sources: [pilot] }],
+      [actions]: ["Send the meeting notes."],
     };
   return reply({ message: { content: JSON.stringify(notes) } });
 });
@@ -380,16 +382,16 @@ await check("Ctrl+K does nothing while a dialog is open", async () => {
 });
 await check("note templates can be added, edited, restored, picked for a meeting and deleted", async () => {
   const templates = () => app.evaluate(`[...document.querySelectorAll(".template-list li span")].map((e) => e.textContent).join()`);
-  const builtIn = "General,1:1,Standup,Interview,Client call";
+  const builtIn = "General,1:1,Job interview,Design review";
   const listed = (names) => until(`the templates ${names}`, async () => (await templates()) === names);
   const promptOf = () => app.evaluate(`document.querySelector(".template-editor textarea")?.value ?? ""`);
-  const standup = path.join(data, "note-templates", "standup.md");
+  const oneOnOne = path.join(data, "note-templates", "one-on-one.md");
   await openSettings("Templates");
   await listed(builtIn);
 
   // A built-in prompt. Unsaved changes are not lost without asking.
-  await app.press("[aria-label='Edit Standup']");
-  await until("the prompt", async () => (await promptOf()).includes("this standup"));
+  await app.press("[aria-label='Edit 1:1']");
+  await until("the prompt", async () => (await promptOf()).includes("one-on-one conversation"));
   await app.type(".template-editor textarea", "Only blockers, please.");
   await app.shows("the transcript goes at the end", ".template-editor");
   await app.press(".template-editor .btn", "Cancel");
@@ -402,14 +404,14 @@ await check("note templates can be added, edited, restored, picked for a meeting
   await app.press("[role='alertdialog'] .btn", "Cancel");
   same(await promptOf(), "Only blockers, please.");
   await app.press(".template-editor .btn.primary", "Save");
-  await until("the prompt to be saved", () => fs.existsSync(standup));
-  same(fs.readFileSync(standup, "utf8"), "Only blockers, please.\n");
-  await app.press("[aria-label='Edit Standup']");
+  await until("the prompt to be saved", () => fs.existsSync(oneOnOne));
+  same(fs.readFileSync(oneOnOne, "utf8"), "Only blockers, please.\n");
+  await app.press("[aria-label='Edit 1:1']");
   await until("the saved prompt", async () => (await promptOf()).includes("Only blockers"));
   await app.press(".template-editor .btn", "Restore default");
-  same(fs.existsSync(standup), true);
+  same(fs.existsSync(oneOnOne), true);
   await app.press(".template-editor .btn.primary", "Save");
-  await until("the default to be restored", () => !fs.existsSync(standup));
+  await until("the default to be restored", () => !fs.existsSync(oneOnOne));
 
   // A new one, made the default and used for a meeting.
   await app.press(".settings .btn", "New template");
@@ -481,9 +483,10 @@ await check("the transcript panel docks on the right, resizes, and reopens at th
   same(await width(".main-col") > mainWidth, true);
 });
 await check("a note can open each of its transcript sources", async () => {
-  const summary = ".notes-content section:first-of-type";
+  // The summary's lines: its item, then Decisions, then Action items, each after a blank line and a heading.
+  const summary = ".summary-view .cm-line:first-child";
   same(await app.count(`${summary} .note-source`), 2);
-  await app.shows("No transcript reference", ".notes-content section:last-of-type");
+  same(await app.count(".summary-view .cm-line:last-child .note-source"), 0);
   await app.press(`${summary} .note-cite:first-child .note-source`);
   await app.shows("pilot program", ".line[data-active='true']");
   await app.press(`${summary} .note-cite:last-child .note-source`);
@@ -706,7 +709,7 @@ await check("the layout holds in a narrow window", () => narrow(async () => {
   await app.shows("The pilot starts Monday.", ".written");
   same(await app.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
   await app.shot(file("narrow.png"));
-  await app.press(".notes-content section:nth-of-type(2) .note-source");
+  await app.press(".summary-view .cm-line:nth-child(4) .note-source");
   await app.shows("pilot program", ".line[data-active='true']");
   same(await app.evaluate(`(() => {
     const row = document.activeElement;

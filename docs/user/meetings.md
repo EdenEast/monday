@@ -120,7 +120,7 @@ Connect a calendar in **Settings → Calendar**. This is desktop only. It can be
 ## Share and export
 
 - **Copy** puts a meeting's notes and transcript on the clipboard as plain text. Its **⋯** menu also has **Copy as Markdown**.
-- **Save as…**, in the same menu, writes a Markdown or plain text file. Desktop only.
+- **Save as…**, in the same menu, writes a Markdown or plain text file. Desktop only. In Markdown, tasks are checkboxes.
 - **Copy recap**, in the notes panel, copies just the notes.
 - **Settings → Storage** can save every finished meeting as Markdown into a folder you choose, such as an Obsidian vault. Desktop only.
 - On a phone, a meeting's **⋯** menu shares it through Android's share sheet, with or without the recording.

@@ -7,7 +7,7 @@ use monday_core::data_dir::DataDir;
 use monday_core::meeting::{
     MeetingId, MeetingState, Pause, SegmentId, Source, Span, SpeakerId, Track, Voice, Word,
 };
-use monday_core::notes::{Author, NewNote, NoteKind, ProviderKind, TemplateId};
+use monday_core::notes::{Author, NewNote, ProviderKind, Section, TemplateId};
 use monday_core::search::Query;
 use monday_core::store::{Place, Processed, Relabel, Store, StoreError, join_words};
 use monday_core::word_list::{NewRule, RuleKind};
@@ -463,8 +463,8 @@ fn search_finds_titles_first_then_lines_and_notes() {
         model: None,
     };
     let written = [
-        note(NoteKind::Summary, "Nothing new.", &[]),
-        note(NoteKind::Decision, "Keep the roadmap.", &[said.id]),
+        note(summary(), "Nothing new.", &[]),
+        note(decision(), "Keep the roadmap.", &[said.id]),
     ];
     store
         .replace_notes(noted, &author, None, at(3), &written)
@@ -738,16 +738,28 @@ fn many_connections_can_open_a_new_database_at_once() {
     }
 }
 
-fn note(kind: NoteKind, text: &str, sources: &[SegmentId]) -> NewNote {
+fn summary() -> Section {
+    Section::new("Summary", false)
+}
+
+fn decision() -> Section {
+    Section::new("Decisions", false)
+}
+
+fn action() -> Section {
+    Section::new("Action items", true)
+}
+
+fn note(section: Section, text: &str, sources: &[SegmentId]) -> NewNote {
     NewNote {
-        kind,
+        section,
         text: text.into(),
         sources: sources.to_vec(),
     }
 }
 
 #[test]
-fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
+fn notes_round_trip_in_their_sections_and_are_replaced_whole() {
     let (_dir, _data, store) = open();
     let id = store.create_meeting(at(1_000)).unwrap();
     assert_eq!(store.notes(id).unwrap(), None);
@@ -775,7 +787,7 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
         provider: ProviderKind::Ollama,
         model: Some("qwen3.5:2b".into()),
     };
-    // Out of order: an action before the summary.
+    // Kept in the order given, which is the template's.
     store
         .replace_notes(
             id,
@@ -783,9 +795,9 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
             Some(TemplateId::Own(7)),
             at(1_100),
             &[
-                note(NoteKind::Action, "Ada: send it.", &[budget]),
-                note(NoteKind::Summary, "They met.", &[budget, hello]),
-                note(NoteKind::Summary, "Budget is fine.", &[]),
+                note(action(), "Ada: send it.", &[budget]),
+                note(summary(), "They met.", &[budget, hello]),
+                note(summary(), "Budget is fine.", &[]),
             ],
         )
         .unwrap();
@@ -797,14 +809,14 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
     let items: Vec<_> = notes
         .items
         .iter()
-        .map(|n| (n.kind, n.text.as_str(), n.sources.clone()))
+        .map(|n| (n.section.clone(), n.text.as_str(), n.sources.clone()))
         .collect();
     assert_eq!(
         items,
         [
-            (NoteKind::Summary, "They met.", vec![hello, budget]),
-            (NoteKind::Summary, "Budget is fine.", vec![]),
-            (NoteKind::Action, "Ada: send it.", vec![budget]),
+            (action(), "Ada: send it.", vec![budget]),
+            (summary(), "They met.", vec![hello, budget]),
+            (summary(), "Budget is fine.", vec![]),
         ]
     );
 
@@ -820,7 +832,7 @@ fn notes_round_trip_grouped_by_kind_and_are_replaced_whole() {
             &codex,
             None,
             at(1_200),
-            &[note(NoteKind::Decision, "Ship.", &[])],
+            &[note(decision(), "Ship.", &[])],
         )
         .unwrap();
     let notes = store.notes(id).unwrap().unwrap();
@@ -856,8 +868,8 @@ fn editing_a_note_keeps_its_sources_and_blank_text_removes_it() {
             None,
             at(1_100),
             &[
-                note(NoteKind::Summary, "One.", &[line]),
-                note(NoteKind::Summary, "Two.", &[]),
+                note(summary(), "One.", &[line]),
+                note(summary(), "Two.", &[]),
             ],
         )
         .unwrap();
@@ -1127,15 +1139,11 @@ fn a_person_has_the_actions_that_name_them() {
         model: None,
     };
     let written = [
-        note(
-            NoteKind::Action,
-            "Priya to build labels.",
-            &[lines[2], lines[0]],
-        ),
-        note(NoteKind::Action, "Priya Shah sends the build.", &[]),
-        note(NoteKind::Action, "I'll send it.", &[lines[0]]),
-        note(NoteKind::Action, "Tom reviews it.", &[]),
-        note(NoteKind::Decision, "Priya owns labels.", &[]),
+        note(action(), "Priya to build labels.", &[lines[2], lines[0]]),
+        note(action(), "Priya Shah sends the build.", &[]),
+        note(action(), "I'll send it.", &[lines[0]]),
+        note(action(), "Tom reviews it.", &[]),
+        note(decision(), "Priya owns labels.", &[]),
     ];
     store
         .replace_notes(meeting, &author, None, at(2_000), &written)
@@ -1261,14 +1269,132 @@ fn search_finds_my_notes_as_they_change() {
     assert_eq!(search(&store, "launch"), []);
 }
 
+/// Takes note items back to the three kinds they had before templates
+/// declared sections, as those builds left them, and returns the schema
+/// version before the sections migration.
+fn age_note_sections(conn: &rusqlite::Connection) -> i64 {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE note_items_old (
+             id         INTEGER PRIMARY KEY,
+             meeting_id INTEGER NOT NULL REFERENCES notes(meeting_id) ON DELETE CASCADE,
+             kind       TEXT NOT NULL CHECK (kind IN ('summary', 'decision', 'action')),
+             position   INTEGER NOT NULL,
+             text       TEXT NOT NULL
+         ) STRICT;
+         INSERT INTO note_items_old (id, meeting_id, kind, position, text)
+             SELECT id, meeting_id,
+                 CASE WHEN tasks THEN 'action' WHEN heading = 'Decisions' THEN 'decision' ELSE 'summary' END,
+                 position, text
+             FROM note_items;
+         DROP TABLE note_items;
+         ALTER TABLE note_items_old RENAME TO note_items;
+         CREATE INDEX note_items_by_meeting ON note_items (meeting_id, position);
+         CREATE TRIGGER note_items_ai AFTER INSERT ON note_items BEGIN
+             INSERT INTO note_items_fts (rowid, text) VALUES (new.id, new.text);
+         END;
+         CREATE TRIGGER note_items_ad AFTER DELETE ON note_items BEGIN
+             INSERT INTO note_items_fts (note_items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+         END;
+         CREATE TRIGGER note_items_au AFTER UPDATE OF text ON note_items BEGIN
+             INSERT INTO note_items_fts (note_items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+             INSERT INTO note_items_fts (rowid, text) VALUES (new.id, new.text);
+         END;",
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", version - 1)
+        .unwrap();
+    version - 1
+}
+
+#[test]
+fn an_older_database_keeps_its_notes_as_sections() {
+    let (_dir, data, store) = open();
+    let id = store.create_meeting(at(1)).unwrap();
+    let line = store
+        .insert_segment(
+            id,
+            Source::Mic,
+            Span::between(secs(0.0), secs(1.0)),
+            "Budget.",
+            &[],
+        )
+        .unwrap()
+        .id;
+    let author = Author {
+        provider: ProviderKind::Ollama,
+        model: None,
+    };
+    store
+        .replace_notes(
+            id,
+            &author,
+            None,
+            at(2),
+            &[
+                note(summary(), "The budget is fine.", &[line]),
+                // Checkboxes a model wrote, which the migration drops.
+                note(decision(), "[x] Ship on Friday.", &[]),
+                note(action(), "[ ] Ada: send the budget.", &[line]),
+            ],
+        )
+        .unwrap();
+    drop(store);
+    let old = rusqlite::Connection::open(data.database()).unwrap();
+    age_note_sections(&old);
+    drop(old);
+
+    let store = Store::open(&data).unwrap();
+    let kept = store.notes(id).unwrap().unwrap();
+    let items: Vec<_> = kept
+        .items
+        .iter()
+        .map(|n| (n.section.clone(), n.text.as_str(), n.sources.clone()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (summary(), "The budget is fine.", vec![line]),
+            (decision(), "Ship on Friday.", vec![]),
+            (action(), "Ada: send the budget.", vec![line]),
+        ]
+    );
+    // Still searchable, and an edit is still indexed.
+    let found = |query| -> Vec<MeetingId> {
+        search(&store, query)
+            .into_iter()
+            .map(|(meeting, _)| meeting)
+            .collect()
+    };
+    assert_eq!(found("friday"), [id]);
+    store
+        .edit_note(kept.items[1].id, "Ship on Monday.")
+        .unwrap();
+    assert_eq!(found("friday"), []);
+    assert_eq!(found("monday"), [id]);
+    // Deleting the meeting still takes its items and sources.
+    store.delete_meeting(id).unwrap();
+    drop(store);
+    let conn = rusqlite::Connection::open(data.database()).unwrap();
+    let left: i64 = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM note_items) + (SELECT count(*) FROM note_sources)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
 /// Takes a database back to the schema before my notes (`typed` false) or
 /// before searching them (`typed` true), as those builds left it. The notes
 /// table keeps its newer form, which rebuilding it again leaves as it is.
 fn age_database(data: &DataDir, typed: bool) {
     let conn = rusqlite::Connection::open(data.database()).unwrap();
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
+    let version = age_note_sections(&conn);
     // Undo the migrations after the my notes ones first: the voice model
     // columns. The notes rebuild between them runs again harmlessly.
     conn.execute_batch(
@@ -1291,9 +1417,7 @@ fn age_database(data: &DataDir, typed: bool) {
 /// builds left it. The voice model columns came later, so they go too.
 fn age_notes(data: &DataDir) {
     let conn = rusqlite::Connection::open(data.database()).unwrap();
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
+    let version = age_note_sections(&conn);
     conn.pragma_update(None, "foreign_keys", false).unwrap();
     conn.execute_batch(
         "CREATE TABLE notes_old (
@@ -1339,7 +1463,7 @@ fn an_older_database_keeps_its_notes_and_takes_gemini_ones() {
             &ollama,
             Some(TemplateId::Own(7)),
             at(2),
-            &[note(NoteKind::Summary, "Budget is fine.", &[line])],
+            &[note(summary(), "Budget is fine.", &[line])],
         )
         .unwrap();
     store
@@ -1374,7 +1498,7 @@ fn an_older_database_keeps_its_notes_and_takes_gemini_ones() {
             &gemini,
             None,
             at(3),
-            &[note(NoteKind::Decision, "Ship.", &[line])],
+            &[note(decision(), "Ship.", &[line])],
         )
         .unwrap();
     assert_eq!(store.notes(id).unwrap().unwrap().author, gemini);

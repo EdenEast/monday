@@ -41,7 +41,7 @@ const rows = [
 const notes = {
   author: 'Ollama', template: 'default', edited: false,
   sections: [
-    { kind: 'decisions', heading: 'Decisions', items: [
+    { heading: 'Decisions', tasks: false, items: [
       { text: 'Run the Android beta on real phones.', sources: [1, 2, 4] }
     ] }
   ]

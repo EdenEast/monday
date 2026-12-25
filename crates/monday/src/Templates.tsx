@@ -131,7 +131,10 @@ export function TemplateEditor({ template, setDirty, close, cancel }: {
               <textarea ref={field} rows={12} value={prompt} autoFocus={template !== null}
                 onChange={({ currentTarget }) => editPrompt(currentTarget.value)} />
             </label>
-            <p>Notes always have a summary, decisions and action items. The prompt says what goes in each.</p>
+            <p>
+              Each <code>## Heading</code> line is a section of the summary. End a heading with <code>(tasks)</code> to make its
+              items tasks. Without headings, the summary has Summary, Decisions and Action items.
+            </p>
             <div className="placeholders" role="group" aria-label="Insert a placeholder">
               {saved.placeholders.map(({ text, meaning }) => (
                 <button key={text} type="button" className="btn" title={`Becomes ${meaning}`} onClick={() => insert(text)}>
@@ -139,7 +142,11 @@ export function TemplateEditor({ template, setDirty, close, cancel }: {
                 </button>
               ))}
             </div>
-            {!prompt.includes("{{TRANSCRIPT}}") && <p>Without {"{{TRANSCRIPT}}"}, the transcript goes at the end.</p>}
+            {!prompt.includes("{{TRANSCRIPT}}") && (
+              <p>
+                Without {"{{TRANSCRIPT}}"}, the transcript goes {/^## /m.test(prompt) ? "before the first section" : "at the end"}.
+              </p>
+            )}
           </>
         )}
         {problem !== undefined && <p className="setting-problem" role="alert">{problem}</p>}

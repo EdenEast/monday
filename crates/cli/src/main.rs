@@ -25,7 +25,7 @@ use monday_core::meeting::{
 };
 use monday_core::models::{self, CleanupModel, Pack, Progress, SpeechModel};
 use monday_core::notes::harness::{self, Harness};
-use monday_core::notes::{self, NoteKind, Provider, TemplateId};
+use monday_core::notes::{self, Provider, TemplateId};
 use monday_core::pipeline::{LocalModels, Models};
 use monday_core::redo::Redo;
 use monday_core::search::Query;
@@ -836,12 +836,9 @@ fn write_notes(
         written.author,
         started.elapsed().as_secs_f64()
     );
-    for kind in NoteKind::ALL {
-        let mut items = written.of_kind(kind).peekable();
-        if items.peek().is_none() {
-            continue;
-        }
-        println!("{}", kind.heading());
+    for (section, items) in written.sections() {
+        let tasks = if section.tasks { " (tasks)" } else { "" };
+        println!("{}{tasks}", section.heading);
         for note in items {
             let sources: Vec<String> = note.sources.iter().map(ToString::to_string).collect();
             println!("- {}  [{}]", note.text, sources.join(", "));

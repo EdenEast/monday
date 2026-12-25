@@ -214,7 +214,7 @@ Recording must be impossible to miss.
 ### The note
 
 - The title and "My notes" are text boxes that look like the page. They save as you type.
-- Written notes: Summary, Decisions, Next steps, each with a heading. Items are plain bullets, because nothing stores whether one is done. Each links to its line in the transcript.
+- Written notes use the same Markdown live preview as "My notes", read-only. Each section the template declares has a heading, except a first "Summary", which the panel already names. Items are bullets. Tasks show as checkboxes that cannot be ticked here, because Monday does not store whether one is done; Obsidian does. Each item links to its lines in the transcript.
 - Owners are coloured with their speaker colour. Due dates never wrap.
 - The written notes and "My notes" are separate. Writing notes again never touches "My notes".
 

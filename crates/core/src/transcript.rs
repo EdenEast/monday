@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::meeting::{Meeting, MeetingId, Pause, Segment, Speaker, Voice, format_utc};
-use crate::notes::{NoteKind, Notes};
+use crate::notes::Notes;
 use crate::store::{Store, StoreError};
 
 /// One row of a transcript: a line, or a mark where the recording paused.
@@ -322,27 +322,26 @@ fn render_notes(notes: &Notes, format: Format) -> String {
     out
 }
 
-/// Each kind of note under its own heading, with a blank line after each.
+/// Each section of the notes under its own heading, with a blank line after
+/// each. Items are Markdown already, so only headings, which the user wrote
+/// in a template, are escaped.
 fn render_sections(notes: &Notes, format: Format) -> String {
     let markdown = format == Format::Markdown;
     let mut out = String::new();
-    for kind in NoteKind::ALL {
-        let mut items = notes.of_kind(kind).peekable();
-        if items.peek().is_none() {
-            continue;
-        }
+    for (section, items) in notes.sections() {
         if markdown {
-            let _ = write!(out, "### {}\n\n", kind.heading());
+            let _ = write!(out, "### {}\n\n", escape(&section.heading));
         } else {
-            let _ = writeln!(out, "{}", kind.heading());
+            let _ = writeln!(out, "{}", section.heading);
         }
+        // Plain text has no checkboxes, so its tasks are list items too.
+        let mark = if markdown && section.tasks {
+            "- [ ] "
+        } else {
+            "- "
+        };
         for note in items {
-            let text = if markdown {
-                escape(&note.text)
-            } else {
-                note.text.clone()
-            };
-            let _ = writeln!(out, "- {text}");
+            let _ = writeln!(out, "{mark}{}", note.text);
         }
         out.push('\n');
     }
@@ -350,7 +349,7 @@ fn render_sections(notes: &Notes, format: Format) -> String {
 }
 
 /// Backslash-escapes the characters Markdown would read as formatting.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if r"\`*_[]<>#|~".contains(c) {
@@ -368,7 +367,7 @@ mod tests {
 
     use super::*;
     use crate::meeting::{MeetingState, NoteId, SegmentId, Span, SpeakerId};
-    use crate::notes::{Author, Note, ProviderKind};
+    use crate::notes::{Author, Note, ProviderKind, Section};
 
     const M1: MeetingId = MeetingId::new(1);
 
@@ -481,9 +480,9 @@ mod tests {
         }
 
         fn with_notes(mut self) -> Self {
-            let note = |id, kind, text: &str| Note {
+            let note = |id, section, text: &str| Note {
                 id: NoteId::new(id),
-                kind,
+                section,
                 text: text.into(),
                 sources: vec![SegmentId::new(2)],
             };
@@ -496,8 +495,12 @@ mod tests {
                 written_at: UNIX_EPOCH,
                 edited: true,
                 items: vec![
-                    note(1, NoteKind::Summary, "The *budget* is fine."),
-                    note(2, NoteKind::Action, "Ada: send the budget."),
+                    note(1, Section::new("Summary", false), "The *budget* is fine."),
+                    note(
+                        2,
+                        Section::new("Next *steps*", true),
+                        "Ada: send the budget.",
+                    ),
                 ],
             });
             self
@@ -520,11 +523,11 @@ mod tests {
                  \n\
                  ### Summary\n\
                  \n\
-                 - The \\*budget\\* is fine.\n\
+                 - The *budget* is fine.\n\
                  \n\
-                 ### Action items\n\
+                 ### Next \\*steps\\*\n\
                  \n\
-                 - Ada: send the budget.\n\
+                 - [ ] Ada: send the budget.\n\
                  \n\
                  ## Transcript\n\
                  \n\
@@ -543,7 +546,7 @@ mod tests {
                  Summary\n\
                  - The *budget* is fine.\n\
                  \n\
-                 Action items\n\
+                 Next *steps*\n\
                  - Ada: send the budget.\n\
                  \n\
                  Transcript\n\
@@ -560,7 +563,7 @@ mod tests {
         let markdown = fixture.transcript().render(Format::Markdown);
         assert!(
             markdown.contains(
-                "- Ada: send the budget.\n\
+                "- [ ] Ada: send the budget.\n\
                  \n\
                  ## My notes\n\
                  \n\
@@ -596,7 +599,7 @@ mod tests {
                  Summary\n\
                  - The *budget* is fine.\n\
                  \n\
-                 Action items\n\
+                 Next *steps*\n\
                  - Ada: send the budget.\n"
             )
         );
