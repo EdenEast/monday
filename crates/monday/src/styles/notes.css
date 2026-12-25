@@ -1,5 +1,25 @@
 /* ---------- written notes (V13 calm prose) ---------- */
-.written { display: grid; gap: 14px; }
+/* Metadata, then Summary, then My notes, each set off by a rule (#31). */
+.written { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--ln); }
+.note-doc:not(.prepare) .my-notes { padding-top: 18px; border-top: 1px solid var(--ln); }
+.notes-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.notes-head .btn, .transcript-model .btn { color: var(--t2); font-weight: 450; }
+.notes-outdated { font-size: 14px; color: var(--warn); }
+.jump-notes { align-self: flex-start; color: var(--ac); background: var(--acs); }
+.notes-template { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--t); }
+.notes-template .notes-select { max-width: 100%; height: 34px; }
+.notes-replace { color: var(--t); }
+.notes-warning { color: var(--warn); }
+.transcript-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ln);
+  font-size: 12.5px;
+  color: var(--t2);
+}
 .notes-select {
   height: 28px;
   max-width: 150px;
@@ -47,10 +67,10 @@
   flex-direction: column;
   gap: 20px;
 }
-.notes-content section h2 {
-  font: 600 19px/1.3 var(--sans);
+.notes-content section h3 {
+  font: 600 16px/1.5 var(--sans);
   color: var(--t);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 .notes-content p {
   font: var(--read-size)/var(--read-leading) var(--read-font);
@@ -104,9 +124,12 @@
 :root[data-colour-speaker-names="true"] .note-source-name {
   color: var(--speaker-name, inherit);
 }
+/* Underlined, so a timestamp reads as a link to its line. */
 .note-source-time {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--t2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .note-source:hover, .note-source.on {
   background: var(--acs);

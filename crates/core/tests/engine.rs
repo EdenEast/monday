@@ -754,6 +754,7 @@ fn redo(
             meeting,
             redo,
             part,
+            speech: None,
         })
         .unwrap();
     until(events, |e| {
@@ -888,6 +889,46 @@ fn a_ready_meeting_can_be_transcribed_again_keeping_its_speakers() {
         1,
         "not diarized again"
     );
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_meeting_remembers_the_speech_model_that_transcribed_it() {
+    let setup = setup();
+    square_wav(&setup.mic, 1, &[(0.5, 0.0), (1.0, 0.3), (6.5, 0.0)]);
+    square_wav(
+        &setup.system,
+        2,
+        &[(3.0, 0.0), (1.0, 0.5), (2.0, 0.0), (1.0, 0.5), (1.0, 0.0)],
+    );
+    let models = FakeModels::default();
+    let (engine, events) = Engine::start(config(&setup, models.clone())).unwrap();
+    let (meeting, _) = record(&engine, &events);
+    let recorded = engine.store().transcription(meeting).unwrap();
+    assert!(recorded.speech.is_some(), "{recorded:?}");
+    assert_eq!(recorded.again_at, None);
+
+    // Another model for the whole meeting, without changing the setting.
+    let other = SpeechModel::ParakeetV2;
+    assert_ne!(recorded.speech, Some(other));
+    engine
+        .send(Command::Redo {
+            meeting,
+            redo: Redo::Transcript,
+            part: None,
+            speech: Some(other),
+        })
+        .unwrap();
+    until(&events, |e| matches!(e, Event::Redone { .. }));
+    assert_eq!(models.speech_models.lock().unwrap().last(), Some(&other));
+    let again = engine.store().transcription(meeting).unwrap();
+    assert_eq!(again.speech, Some(other));
+    assert!(again.again_at.is_some());
+
+    // One stretch with the setting's model leaves a mix, so no one model.
+    let line = engine.store().transcript(meeting).unwrap()[0].span;
+    redo(&engine, &events, meeting, Redo::Transcript, Some(line));
+    assert_eq!(engine.store().transcription(meeting).unwrap().speech, None);
     engine.shutdown().unwrap();
 }
 
@@ -1047,6 +1088,7 @@ fn only_a_ready_meeting_can_be_processed_again() {
             meeting: MeetingId::new(99),
             redo: Redo::Transcript,
             part: None,
+            speech: None,
         })
         .unwrap();
     assert!(matches!(
@@ -1064,6 +1106,7 @@ fn only_a_ready_meeting_can_be_processed_again() {
             meeting,
             redo: Redo::Speakers,
             part: None,
+            speech: None,
         })
         .unwrap();
     assert!(matches!(

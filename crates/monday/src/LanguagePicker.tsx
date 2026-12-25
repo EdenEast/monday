@@ -1,14 +1,14 @@
 import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import type { CleanupModelInfo, LanguageModel } from "./bindings";
+import type { CleanupModelInfo, LanguageModel, Runner } from "./bindings";
 import { NotReady, checkHarnesses, keepsCopyNotice, readinessText, runnerName, runners, useHarnesses } from "./providers";
 
 type Run = (request: Promise<unknown>) => void;
 type Row = { id: string; name: string; tag?: string; disabled?: boolean };
 
 /** One picker for what runs the model and which model: the first on the left, its models on the right. */
-export function LanguagePicker({ language, follow, device, run, more, choose }: {
+export function LanguagePicker({ language, follow, device, run, more, choose, runners: allowed, off }: {
   language: LanguageModel | null;
   /** The mode has instructions, so a model that only tidies will not do. */
   follow: boolean;
@@ -17,8 +17,14 @@ export function LanguagePicker({ language, follow, device, run, more, choose }: 
   /** Opens the models to download. */
   more: () => void;
   choose: (language: LanguageModel) => void;
+  /** What may run the model. Every runner when left out. */
+  runners?: readonly Runner[];
+  /** Offers "Off" first, which uses no model. */
+  off?: () => void;
 }) {
-  const [view, setView] = useState(language?.runsOn ?? "device");
+  const shown = allowed ? runners.filter(({ id }) => allowed.includes(id)) : runners;
+  const [view, setView] = useState<Runner>(
+    language && shown.some(({ id }) => id === language.runsOn) ? language.runsOn : shown[0]?.id ?? "device");
   const [query, setQuery] = useState("");
   const { list: known, checking, failed } = useHarnesses(true);
   const harness = known.find(({ id }) => id === view);
@@ -46,7 +52,8 @@ export function LanguagePicker({ language, follow, device, run, more, choose }: 
   return (
     <div className="picker" role="group" aria-label="Choose a language model">
       <div className="rail" role="group" aria-label="Runs on">
-        {runners.map(({ id, name }) => {
+        {off && <button type="button" aria-pressed={language === null} onClick={off}>Off</button>}
+        {shown.map(({ id, name }) => {
           const readiness = known.find((other) => other.id === id)?.readiness;
           return (
             <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setQuery(""); }}>

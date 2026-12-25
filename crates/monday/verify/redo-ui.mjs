@@ -25,11 +25,15 @@ const rows = [
 let overview = {
   seq: 1, revision: 1, shown: 1, meetings: [meeting],
   tags: [], starting: false, recording: null, processing: [], redoing: [], import: null,
-  models: { ready: true, inUse: 'parakeet-v3', speech: [{ id: 'parakeet-v3', name: 'Parakeet', installed: true }], cleanup: [], download: null, failed: null },
+  models: { ready: true, inUse: 'parakeet-v3', cleanup: [], download: null, failed: null, speech: [
+    { id: 'parakeet-v3', name: 'Parakeet', languages: '25 European languages', installed: true },
+    { id: 'cohere-v2', name: 'Cohere Transcribe 2', languages: '14 languages', installed: true },
+    { id: 'whisper-base', name: 'Whisper Base', languages: '99 languages', installed: false },
+  ] },
   update: { version: '0.1.0', supported: true, status: { kind: 'upToDate' }, banner: false, canRestart: true },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, changeMode: shortcut, pause: shortcut, mark: shortcut, pasteLast: shortcut, command: shortcut, playbackSpeed: 100,
-    notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    notes: { language: null, ollamaUrl: null, ollamaTo: 'thisDevice', autoNotes: false, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandModel: null, commandRecipient: 'thisDevice', modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }] } }
@@ -45,10 +49,10 @@ export const api = {
   people: async () => ({everyone:[],similar:[],unnamed:0,unnamedMeetings:[]}),
   person: async () => [],
   overview: async () => overview,
-  detail: async () => ({ meeting: overview.meetings[0], givenTitle: 'Budget review', paused: 0, end: 30000, speakers, moments: [], rows, notes: null, myNotes: '', staleLines: 0 }),
+  detail: async () => ({ meeting: overview.meetings[0], givenTitle: 'Budget review', paused: 0, end: 30000, speakers, moments: [], rows, notes: null, myNotes: '', staleLines: 0, speechModel: 'parakeet-v3' }),
   select: async () => {},
   search: async () => ({ terms: [], meetings: [] }),
-  redo: async (meeting, redo, lines) => { calls.push(['redo', meeting, redo, lines]); },
+  redo: async (meeting, redo, lines, speech = null) => { calls.push(['redo', meeting, redo, lines, speech]); },
   seek: async (...args) => { calls.push(['seek', ...args]); },
   editSegment: async (segment, text) => { calls.push(['editSegment', segment, text]); },
   deleteMeeting: async (meeting) => { calls.push(['deleteMeeting', meeting]); },
@@ -80,12 +84,21 @@ try {
   };
   const dialog = page.getByRole("alertdialog");
 
-  // The whole meeting, after a confirmation that names the model.
+  // The whole meeting, after a confirmation that names the model that wrote it.
   await (await menu()).getByRole("menuitem", { name: "Transcribe again…" }).click();
-  assert.match(await dialog.innerText(), /with Parakeet/);
-  assert.match(await dialog.innerText(), /Speaker names are kept/);
+  assert.match(await dialog.innerText(), /Current transcript · Parakeet/);
+  assert.match(await dialog.innerText(), /Speaker names and My notes stay/);
   await dialog.getByRole("button", { name: "Transcribe again" }).click();
-  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", null]);
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", null, "parakeet-v3"]);
+
+  // Another voice model, for this meeting only, from the transcript panel. Only installed ones are offered.
+  await page.getByRole("complementary").getByRole("button", { name: "Transcribe again…" }).click();
+  await dialog.getByRole("button", { name: "Voice model: Parakeet" }).click();
+  assert.equal(await dialog.getByRole("button", { name: /Whisper Base/ }).count(), 0);
+  await dialog.getByRole("button", { name: /Cohere Transcribe 2/ }).click();
+  await dialog.getByRole("button", { name: "Transcribe again" }).click();
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", null, "cohere-v2"]);
+  assert.equal(await page.evaluate(() => window.redoTest.calls.some(([name]) => name === "changeSetting")), false);
 
   const lineMenu = async (at) => {
     await page.getByRole("button", { name: `Actions for the line at ${at}` }).click();
@@ -94,7 +107,7 @@ try {
 
   // One line, straight from its menu.
   await (await lineMenu("0:00:17")).getByRole("menuitem", { name: "Transcribe this line again" }).click();
-  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [13, 13]]);
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [13, 13], null]);
 
   // A stretch: from a line's menu, then the last line, in either order.
   await (await lineMenu("0:00:24")).getByRole("menuitem", { name: "Transcribe from here…" }).click();
@@ -108,7 +121,7 @@ try {
   assert.equal(await page.locator(".line[data-picked]").count(), 3);
   assert.equal(await page.getByRole("button", { name: "Choose the line at 0:00:00" }).getAttribute("aria-pressed"), "false");
   await bar.getByRole("button", { name: "Transcribe again" }).click();
-  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [12, 14]]);
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [12, 14], null]);
   await bar.waitFor({ state: "detached" });
   assert.equal((await calls()).some(([name]) => name === "seek"), false);
 
@@ -120,7 +133,7 @@ try {
   await page.getByRole("button", { name: "Choose the line at 0:00:07" }).click();
   await bar.getByText("3 lines").waitFor();
   await bar.getByRole("button", { name: "Transcribe again" }).click();
-  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [12, 14]]);
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "transcript", [12, 14], null]);
 
   // Detecting speakers from a line works the same way.
   await (await lineMenu("0:00:07")).getByRole("menuitem", { name: "Detect speakers from here…" }).click();
@@ -132,7 +145,7 @@ try {
     await page.screenshot({ path: process.env.MONDAY_REDO_SHOT, animations: "disabled" });
   }
   await speakersBar.getByRole("button", { name: "Detect speakers" }).click();
-  assert.deepEqual((await calls()).at(-1), ["redo", 1, "speakers", [12, 14]]);
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "speakers", [12, 14], null]);
   await speakersBar.waitFor({ state: "detached" });
 
   // Cancelling sends nothing.
@@ -164,7 +177,7 @@ try {
   await (await menu()).getByRole("menuitem", { name: "Detect speakers again…" }).click();
   assert.match(await dialog.innerText(), /keeps the name/);
   await dialog.getByRole("button", { name: "Detect speakers" }).click();
-  assert.deepEqual((await calls()).at(-1), ["redo", 1, "speakers", null]);
+  assert.deepEqual((await calls()).at(-1), ["redo", 1, "speakers", null, null]);
 
   // While it is done again, the header says so and the actions wait.
   await patch({ redoing: [{ meeting: 1, redo: "speakers", progress: 0.2 }] });

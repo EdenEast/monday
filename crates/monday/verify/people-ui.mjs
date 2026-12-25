@@ -22,7 +22,7 @@ let overview = {
   update: { version: '0.1.0', supported: true, status: { kind: 'upToDate' }, banner: false, canRestart: true },
   problems: [], notice: null, playhead: null, writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'external', record: shortcut, dictate: shortcut, changeMode: shortcut, pause: shortcut, mark: shortcut, pasteLast: shortcut, command: shortcut, playbackSpeed: 100,
-    notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    notes: { language: null, ollamaUrl: null, ollamaTo: 'thisDevice', autoNotes: false, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { commandModel: null, commandRecipient: 'thisDevice', modes: [{ mode: { id: 0, name: 'Everyday', way: 'exact', language: { runsOn: 'device', model: 's1-mini', thinking: null } }, everyday: true, apps: [], to: 'thisDevice' }] } }
@@ -72,7 +72,7 @@ export const api = {
   detail: async (id) => ({ meeting: meetings.find(m => m.id === id), givenTitle: null, paused: 0, end: 2400000,
     speakers: [{ id: 12, label: 'Speaker 1', name: 'Priya Shah', givenName: 'Priya Shah', examples: [] }],
     rows: [{ kind: 'line', id: 101, at: 859000, voice: { kind: 'remote', speaker: 12 }, name: 'Priya Shah', text: 'Recording works.', dictation: false }],
-    notes: null, moments: [], myNotes: '', staleLines: 0 }),
+    notes: null, moments: [], myNotes: '', staleLines: 0, speechModel: null }),
   search: async () => ({ terms: [], meetings: [] }),
   select: async (meeting) => { calls.push(['select', meeting]); patch({ shown: meeting }); },
   stopPlayback: async () => {},

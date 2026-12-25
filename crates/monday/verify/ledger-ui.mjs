@@ -21,7 +21,7 @@ let overview = {
   writingNotes: [], notesFailure: null, dictations: [], dictating: null,
   settings: { mobile: false, shortcuts: 'own', record: shortcut, pause: shortcut, mark: shortcut, dictate: shortcut, pasteLast: shortcut, command: shortcut, changeMode: shortcut,
     chimes: true, consentReminder: false, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 125, mic: 'Jabra Evolve2', output: 'Realtek Audio',
-    notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    notes: { language: null, ollamaUrl: null, ollamaTo: 'thisDevice', autoNotes: false, template: 'default', templates: [] },
     calendar: { choice: 'off', configured: false, sourceLabel: null, file: null, hasUrl: false, urlHost: null, status: null, updatedAt: null, error: null, urlError: null, sourceSeq: 0, linksSeq: 0 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
@@ -64,7 +64,7 @@ export const api = {
     givenTitle: null, paused: 0, end: 2468000,
     speakers: id === 1 ? speakers : [],
     rows: id === 1 ? rows : [{ kind: 'line', id: 10, at: 12000, voice: { kind: 'remote', speaker: null }, name: 'Others', text: 'Working on it.' }],
-    notes: id === 1 ? notes : null, moments: [], myNotes: '', staleLines: 0
+    notes: id === 1 ? notes : null, moments: [], myNotes: '', staleLines: 0, speechModel: null
   }),
   changeSetting: async (change) => {
     if (change.kind !== 'recordDictationInMeeting') throw new Error('Unexpected setting: ' + change.kind);
@@ -395,10 +395,11 @@ try {
   await page.getByRole("option", { name: "Weekly design crit" }).click();
   await page.getByText("Finding who said what", { exact: true }).waitFor();
   await page.getByText("62% · You can read now.", { exact: true }).waitFor();
-  await page.getByText("Notes are written after speakers are found.", { exact: true }).waitFor();
+  await page.getByText("The summary is written after speakers are found.", { exact: true }).waitFor();
 
   // 5b. Closing the current meeting shows the next meeting, with none selected.
-  await page.getByRole("button", { name: "Close meeting", exact: true }).click();
+  await page.getByRole("button", { name: "Meeting actions" }).click();
+  await page.getByRole("menuitem", { name: "Close meeting" }).click();
   await page.getByRole("heading", { name: "New meeting", exact: true }).waitFor();
   assert.equal(await page.getByRole("option", { selected: true }).count(), 0);
   await page.getByRole("option", { name: "Weekly design crit" }).click();
@@ -429,7 +430,8 @@ try {
 
   // 7. Phone layout: closing a meeting shows the next one, with the list a button away.
   await page.getByRole("button", { name: "Close Meetings" }).click();
-  await page.getByRole("button", { name: "Close meeting", exact: true }).click();
+  await page.getByRole("button", { name: "Meeting actions" }).click();
+  await page.getByRole("menuitem", { name: "Close meeting" }).click();
   await page.getByRole("heading", { name: "New meeting", exact: true }).waitFor();
   await showMeetings.click();
   await page.getByRole("option", { name: "Roadmap sync" }).waitFor();

@@ -8,6 +8,7 @@ The experimental Android app records the phone's microphone only, for meetings i
 
 - Choose **New** above the meeting list to prepare a meeting. Give it a title and write down what to bring.
 - Both move into the meeting when you start recording.
+- **Models for new meetings** shows the voice model that transcribes, and the language model that writes the summary. Change them here. See [Models](models.md#choose-a-model).
 - With a calendar connected, untitled meetings are named after the matching event. See [Calendar](#calendar).
 
 ## Record
@@ -53,7 +54,9 @@ Each line has a menu. From it you can:
 - Transcribe the line again.
 - Pick a stretch of lines to transcribe again, or to find speakers in again.
 
-The meeting's own menu transcribes the whole meeting again, or finds speakers again.
+To transcribe the whole meeting again, choose **Transcribe again…** above the transcript. It shows the voice model that transcribed the meeting. You can pick another one for this time. The meeting's own menu has it too, and can also find speakers again.
+
+Transcribing a line or a stretch again uses the voice model for new meetings.
 
 For names and terms the model always gets wrong, use [Words](dictation.md#words-and-snippets). They fix meetings and dictation.
 

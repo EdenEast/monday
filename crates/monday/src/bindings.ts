@@ -86,7 +86,23 @@ followsInstructions: boolean,
 /**
  * The modes that need it, by name. It is not deleted while there are any.
  */
-usedBy: Array<string>, };
+usedBy: Array<string>, 
+/**
+ * Command mode rewrites with it, so it is not deleted either.
+ */
+commandMode: boolean, 
+/**
+ * One short sentence: what it is good for.
+ */
+brief: string, 
+/**
+ * A few words each, on what sets it apart.
+ */
+tags: Array<string>, 
+/**
+ * Monday's default.
+ */
+recommended: boolean, };
 
 /**
  * How a dictation is tidied. Mirrors `monday_core::cleanup::Style`,
@@ -117,6 +133,10 @@ end: number, speakers: Array<Speaker>,
  * Marked moments on the meeting clock, in time order (#108).
  */
 moments: Array<Moment>, rows: Array<TranscriptRow>, notes: MeetingNotes | null, 
+/**
+ * The speech model that wrote the transcript, if known (#31).
+ */
+speechModel: SpeechModel | null, 
 /**
  * What the person typed, apart from the written notes.
  */
@@ -361,7 +381,11 @@ export type MeetingNotes = { author: string,
 /**
  * The template they were written with, if known. It may be deleted.
  */
-template: string | null, edited: boolean, sections: Array<NotesSection>, };
+template: string | null, edited: boolean, 
+/**
+ * The meeting was transcribed again after they were written.
+ */
+outdated: boolean, sections: Array<NotesSection>, };
 
 export type MeetingState = { "kind": "recording" } | { "kind": "interrupted" } | { "kind": "processing" } | { "kind": "ready" } | { "kind": "failed", error: string, };
 
@@ -470,16 +494,20 @@ export type NoteKind = "summary" | "decision" | "action";
  */
 export type NoteLink = { "kind": "sent", vault: string, path: string, } | { "kind": "waiting", vault: string, path: string, reason: string, };
 
-/**
- * Who writes meeting notes, or rewrites text in command mode.
- */
-export type NotesChoice = "off" | "ollama" | "claude" | "codex" | "gemini";
-
 export type NotesFailure = { meeting: number, error: string, };
 
 export type NotesSection = { kind: NoteKind, heading: string, items: Array<NoteItem>, };
 
-export type NotesSettings = { choice: NotesChoice, ollamaUrl: string | null, ollamaModel: string | null, autoNotes: boolean, recipient: string | null, 
+export type NotesSettings = { 
+/**
+ * The language model that writes notes for new meetings; `None` writes
+ * none.
+ */
+language: LanguageModel | null, ollamaUrl: string | null, 
+/**
+ * Who reads what Ollama is sent: this device, or another computer.
+ */
+ollamaTo: Recipient, autoNotes: boolean, 
 /**
  * The template used unless another is picked for a meeting.
  */
@@ -788,7 +816,7 @@ export type Runner = "device" | "ollama" | "claude" | "codex" | "gemini";
  * A preference the window may set directly. A new shortcut and the export
  * folder have their own commands, which check or ask for the value.
  */
-export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notes", choice: NotesChoice, } | { "kind": "ollamaUrl", url: string, } | { "kind": "ollamaModel", model: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandModel", language: LanguageModel | null, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "checkUpdates", on: boolean, } | { "kind": "releaseWindowMemory", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "saveMode", mode: DictationMode, } | { "kind": "deleteMode", id: number, } | { "kind": "giveApp", app: string, mode: number, } | { "kind": "takeApp", app: string, } | { "kind": "keepPickedMode", on: boolean, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
+export type SettingChange = { "kind": "mic", device: string | null, } | { "kind": "output", device: string | null, } | { "kind": "exportOff" } | { "kind": "calendar", choice: CalendarChoice, } | { "kind": "calendarFileOff" } | { "kind": "calendarUrl", url: string, } | { "kind": "obsidian", on: boolean, vault: string, folder: string, name: string, template: string | null, create: boolean, transcript: boolean, } | { "kind": "notesModel", language: LanguageModel | null, } | { "kind": "ollamaUrl", url: string, } | { "kind": "autoNotes", on: boolean, } | { "kind": "commandModel", language: LanguageModel | null, } | { "kind": "notesTemplate", template: string, } | { "kind": "defaultShortcut", which: ShortcutName, } | { "kind": "playbackSpeed", percent: number, } | { "kind": "chimes", on: boolean, } | { "kind": "consentReminder", on: boolean, } | { "kind": "checkUpdates", on: boolean, } | { "kind": "releaseWindowMemory", on: boolean, } | { "kind": "pasteWith", with: PasteWith, } | { "kind": "setPasteApp", app: string, with: PasteWith, } | { "kind": "removePasteApp", app: string, } | { "kind": "pasteSpace", on: boolean, } | { "kind": "pasteEnter", on: boolean, } | { "kind": "dictationOverlay", on: boolean, } | { "kind": "overlayAt", at: OverlayAt, } | { "kind": "unloadSpeechModel", minutes: number | null, } | { "kind": "speechModel", speech: SpeechModel, } | { "kind": "speechModelWhenReady", speech: SpeechModel, } | { "kind": "saveMode", mode: DictationMode, } | { "kind": "deleteMode", id: number, } | { "kind": "giveApp", app: string, mode: number, } | { "kind": "takeApp", app: string, } | { "kind": "keepPickedMode", on: boolean, } | { "kind": "recordDictationInMeeting", on: boolean, } | { "kind": "setupCompleted", done: boolean, };
 
 export type Settings = { mic: string | null, output: string | null, exportFolder: string | null, 
 /**
@@ -930,7 +958,19 @@ size: number, installed: boolean,
 /**
  * The modes that need it, by name. It is not deleted while there are any.
  */
-usedBy: Array<string>, };
+usedBy: Array<string>, 
+/**
+ * One short sentence: what it is good for.
+ */
+brief: string, 
+/**
+ * A few words each, on what sets it apart.
+ */
+tags: Array<string>, 
+/**
+ * Monday's default.
+ */
+recommended: boolean, };
 
 export type Tag = { name: string, 
 /**

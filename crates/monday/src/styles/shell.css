@@ -251,7 +251,12 @@
 .lead { font-size: 15.5px; line-height: 1.6; color: var(--t2); }
 .my-notes { display: grid; gap: 6px; margin-top: 4px; }
 .my-notes-head { display: flex; align-items: center; gap: 6px; min-height: 30px; }
-.my-notes-head .my-notes-edit { width: 28px; height: 28px; color: var(--t2); }
+.my-notes { scroll-margin-top: 8px; }
+.my-notes:focus { outline: none; }
+.my-notes-head .btn.my-notes-edit { color: var(--t2); font-weight: 450; }
+/* A saved note shows Markdown source only while it is edited, or when it is on. */
+.note-doc:not(.prepare) .my-notes:not(:has(.cm-focused, .my-notes-mode:focus)) .my-notes-mode:not([aria-pressed="true"]),
+.note-doc:not(.prepare) .my-notes:has(.cm-focused) .my-notes-edit { display: none; }
 .my-notes-head .my-notes-mode {
   height: 26px;
   padding: 0 8px;

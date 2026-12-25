@@ -1269,8 +1269,12 @@ fn age_database(data: &DataDir, typed: bool) {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
+    // Undo the migrations after the my notes ones first: the voice model
+    // columns. The notes rebuild between them runs again harmlessly.
     conn.execute_batch(
-        "DROP TABLE moments;
+        "ALTER TABLE meetings DROP COLUMN speech_model;
+         ALTER TABLE meetings DROP COLUMN transcribed_again_at_ms;
+         DROP TABLE moments;
          DROP TRIGGER my_notes_ai; DROP TRIGGER my_notes_ad; DROP TRIGGER my_notes_au;
          DROP TABLE my_notes_fts;",
     )
@@ -1279,12 +1283,12 @@ fn age_database(data: &DataDir, typed: bool) {
         conn.execute_batch("ALTER TABLE meetings DROP COLUMN my_notes;")
             .unwrap();
     }
-    conn.pragma_update(None, "user_version", version - if typed { 3 } else { 4 })
+    conn.pragma_update(None, "user_version", version - if typed { 4 } else { 5 })
         .unwrap();
 }
 
-/// Takes the notes table back to the CHECK that refused Gemini, one schema
-/// version earlier, as those builds left it.
+/// Takes the notes table back to the CHECK that refused Gemini, as those
+/// builds left it. The voice model columns came later, so they go too.
 fn age_notes(data: &DataDir) {
     let conn = rusqlite::Connection::open(data.database()).unwrap();
     let version: i64 = conn
@@ -1302,10 +1306,12 @@ fn age_notes(data: &DataDir) {
          ) STRICT;
          INSERT INTO notes_old SELECT * FROM notes;
          DROP TABLE notes;
-         ALTER TABLE notes_old RENAME TO notes;",
+         ALTER TABLE notes_old RENAME TO notes;
+         ALTER TABLE meetings DROP COLUMN speech_model;
+         ALTER TABLE meetings DROP COLUMN transcribed_again_at_ms;",
     )
     .unwrap();
-    conn.pragma_update(None, "user_version", version - 1)
+    conn.pragma_update(None, "user_version", version - 2)
         .unwrap();
 }
 

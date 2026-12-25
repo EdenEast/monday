@@ -6,11 +6,11 @@ import { api } from "./api";
 import { AppPicker, appKey } from "./AppPicker";
 import type { CleanupModelInfo, CleanupStyle, DictationMode, LanguageModel, ModeInfo, Overview, Pack, Runner, SettingChange, SpeechModel, Way } from "./bindings";
 import { Confirm } from "./Confirm";
-import { LanguagePicker } from "./LanguagePicker";
+import { ModelPair } from "./ModelPair";
 import { accounts, keepsCopyNotice, languageName, readinessText, useHarnesses } from "./providers";
 import { SettingsImportDialog, formatImportSummary, useSettingsTransfer } from "./SettingsTransfer";
 import { useShell } from "./shell";
-import { appName, fileSize, keyLabel, percent } from "./text";
+import { appName, fileSize, keyLabel, percent, recipientName } from "./text";
 
 type Run = (request: Promise<unknown>) => void;
 
@@ -42,9 +42,6 @@ const starters: readonly Starter[] = [
   { name: "Exact words", about: "Every word as you said it, “um” included.", mode: { way: "exact" } },
   { name: "My own instructions", about: "Tell a language model how to write it.", mode: { way: "instructions" } },
 ];
-
-/** The voice menu's last option, which opens Settings instead of choosing a model. */
-const moreModels = "more";
 
 /** Spokenly Cleanup 1 cannot be asked for lists or an email's layout. */
 const noLayout = ({ runsOn, model }: LanguageModel) => runsOn === "device" && model === "cleanup1";
@@ -100,6 +97,7 @@ export function ModesArea({ overview, run, home }: { overview: Overview; run: Ru
     return home(
       <div ref={list}>
         <ModeList overview={overview} add={() => setScreen({ at: "new" })} edit={(mode) => setScreen({ at: "edit", mode })} />
+        <CommandMode overview={overview} run={run} />
       </div>,
     );
   }
@@ -277,13 +275,11 @@ function ModeEditor({ initial, overview, run, back, leave }: {
   back: ReactNode;
   leave: () => void;
 }) {
-  const { openSettings } = useShell();
   const { models, settings } = overview;
   const { modes } = settings.dictation;
   const { draft, edit, save, discard } = useDraft(initial, modes.find(({ mode }) => mode.id === initial.id)?.mode, run);
   const [deleting, setDeleting] = useState(false);
   const [switched, setSwitched] = useState<string>();
-  const [picking, setPicking] = useState(false);
   const instructionsId = useId();
   const { way, style, language } = draft;
   const { list: known } = useHarnesses(way !== "exact" && language.runsOn !== "device" && language.runsOn !== "ollama");
@@ -300,7 +296,6 @@ function ModeEditor({ initial, overview, run, back, leave }: {
     edit({ way: to, language: fitting });
   }
 
-  const recordings = models.speech.find(({ id }) => id === models.inUse);
   const voice = models.speech.find(({ id }) => id === draft.voice);
   const onDevice = models.cleanup.find(({ id }) => language.runsOn === "device" && id === language.model);
 
@@ -318,6 +313,33 @@ function ModeEditor({ initial, overview, run, back, leave }: {
           if (draft.name.trim() === "") edit({ name: info?.mode.name ?? initial.name });
           else save();
         }} />
+
+      <section>
+        <h2>Models</h2>
+        <ModelPair models={models} run={run}
+          voice={{ value: draft.voice as SpeechModel | null, sameAsMeetings: true, choose: (voice: SpeechModel | null) => edit({ voice }) }}
+          language={{
+            value: language,
+            unused: way === "exact" ? "Not used for exact words" : undefined,
+            follow: way === "instructions",
+            choose: (to) => {
+              if (to === null) return;
+              edit({ language: to });
+              setSwitched(undefined);
+            },
+          }}>
+          {voice && !voice.installed && <MissingModel model={voice} overview={overview} run={run} />}
+          {way !== "exact" && <Destination runsOn={language.runsOn} elsewhere={info?.to === "anotherComputer"} />}
+          {way !== "exact" && onDevice && !onDevice.installed && <MissingModel model={onDevice} overview={overview} run={run} />}
+          {way !== "exact" && harness && harness.readiness.kind !== "ready" && (
+            <p className="mode-missing">
+              <TriangleExclamationPoint size={14} aria-hidden="true" />
+              <span>{harness.name}: {readinessText(harness.readiness).toLowerCase()}. Until that is fixed, Monday pastes your exact words.</span>
+            </p>
+          )}
+          {switched && <p className="mode-note" role="status">{switched}</p>}
+        </ModelPair>
+      </section>
 
       <section>
         <h2>Apps</h2>
@@ -378,61 +400,7 @@ function ModeEditor({ initial, overview, run, back, leave }: {
       </section>
 
       <section>
-        <h2>Models</h2>
         <div>
-          <div className="field">
-            <div>
-              <strong>Voice model</strong>
-              <small>{(voice ?? recordings)?.languages ? `${(voice ?? recordings)!.languages} · On this device` : "On this device"}</small>
-              {voice && !voice.installed && <MissingModel model={voice} overview={overview} run={run} />}
-            </div>
-            <select aria-label="Voice model" value={draft.voice ?? ""}
-              onChange={({ currentTarget: { value } }) => {
-                if (value === moreModels) openSettings("models");
-                else edit({ voice: value === "" ? null : value as SpeechModel });
-              }}>
-              <option value="">Same as recordings{recordings && ` (${recordings.name})`}</option>
-              {models.speech.filter(({ id, installed }) => installed || id === draft.voice)
-                .map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              <option value={moreModels}>Get more models…</option>
-            </select>
-          </div>
-          {way === "exact" ? (
-            <div className="field">
-              <div>
-                <strong>Language model</strong>
-                <small>Not used. Exact words go straight to your app.</small>
-              </div>
-            </div>
-          ) : (
-            <div className="field">
-              <div>
-                <strong>Language model</strong>
-                <Destination runsOn={language.runsOn} elsewhere={info?.to === "anotherComputer"} />
-                {onDevice && !onDevice.installed && <MissingModel model={onDevice} overview={overview} run={run} />}
-                {harness && harness.readiness.kind !== "ready" && (
-                  <p className="mode-missing">
-                    <TriangleExclamationPoint size={14} aria-hidden="true" />
-                    <span>{harness.name}: {readinessText(harness.readiness).toLowerCase()}. Until that is fixed, Monday pastes your exact words.</span>
-                  </p>
-                )}
-                {switched && <small role="status">{switched}</small>}
-              </div>
-              <button type="button" className="btn pickbtn" aria-expanded={picking}
-                aria-label={`Language model: ${nameOf(language)}`} onClick={() => setPicking(!picking)}>
-                <span>{nameOf(language)}</span> <ChevronDown size={14} aria-hidden="true" />
-              </button>
-              {picking && (
-                <LanguagePicker language={language} follow={way === "instructions"} device={models.cleanup} run={run}
-                  more={() => openSettings("models")}
-                  choose={(to) => {
-                    edit({ language: to });
-                    setSwitched(undefined);
-                    setPicking(false);
-                  }} />
-              )}
-            </div>
-          )}
           {way !== "exact" && (language.runsOn === "claude" || language.runsOn === "codex") && (
             <div className="field">
               <div>
@@ -461,6 +429,47 @@ function ModeEditor({ initial, overview, run, back, leave }: {
           : "Its name, instructions and models are forgotten."}
       </Confirm>
     </div>
+  );
+}
+
+/** Command mode (#82): the language model that rewrites selected text as a spoken instruction asks. */
+function CommandMode({ overview, run }: { overview: Overview; run: Run }) {
+  const { models, settings } = overview;
+  const { commandModel: chosen, commandRecipient: to } = settings.dictation;
+  const keys = keyLabel(settings.command.keys);
+  const choose = (language: LanguageModel | null) => run(send({ kind: "commandModel", language }));
+  return (
+    <section className="command-mode" aria-labelledby="command-mode">
+      <h2 id="command-mode">Command mode</h2>
+      <p className="mode-note">
+        Select text, {keys !== "" && settings.shortcuts !== "external" ? <>press <kbd>{keys}</kbd>, </> : ""}and say how to
+        change it. {chosen === null ? "Choose a language model to turn it on." : ""}
+      </p>
+      <ModelPair models={models} run={run}
+        language={{ value: chosen, follow: true, canTurnOff: true, choose }}>
+        {chosen !== null && (
+          <small className="dest">
+            {to === "thisDevice"
+              ? <><Lock size={13} aria-hidden="true" /> Your selected text stays on this device.</>
+              : <><Cloud size={13} aria-hidden="true" /> Your selected text is sent to {recipientName(to)}.</>}
+          </small>
+        )}
+      </ModelPair>
+      {chosen !== null && (chosen.runsOn === "claude" || chosen.runsOn === "codex") && (
+        <div className="field">
+          <div>
+            <strong>Thinking</strong>
+            <small>Lower is faster.</small>
+          </div>
+          <div className="seg" role="group" aria-label="Command mode thinking">
+            {thinkingLevels.map(({ id, name }) => (
+              <button key={id} type="button" aria-pressed={chosen.thinking === id}
+                onClick={() => choose({ ...chosen, thinking: id })}>{name}</button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

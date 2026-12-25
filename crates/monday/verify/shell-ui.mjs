@@ -26,7 +26,7 @@ let overview = {
   dictations: [{ id: 1, at: now - 60000, text: 'Please move the beta to the first week of March.', heard: null, mode: 0, app: null, unwritten: null, again: null, pasted: 'sent' }, { id: 2, at: now - 600000, text: 'Thanks, I will check.', heard: null, mode: 0, app: null, unwritten: null, again: null, pasted: 'windowChanged' }],
   settings: { mobile: false, shortcuts: 'own', record: shortcut('Ctrl+Alt+R'), pause: shortcut('Ctrl+Alt+P'), mark: shortcut('Ctrl+Alt+M'), dictate: shortcut('Ctrl+Alt+D'), pasteLast: shortcut('Ctrl+Alt+V'), command: shortcut('Ctrl+Alt+C'), changeMode: shortcut('Ctrl+Alt+S'),
     chimes: true, consentReminder: true, checkUpdates: true, releaseWindowMemory: false, playbackSpeed: 100, mic: 'Jabra Evolve2', output: 'Realtek Audio', exportFolder: null,
-    notes: { choice: 'off', ollamaUrl: null, ollamaModel: null, autoNotes: false, recipient: null, template: 'default', templates: [] },
+    notes: { language: null, ollamaUrl: null, ollamaTo: 'thisDevice', autoNotes: false, template: 'default', templates: [] },
     calendar: { choice: 'file', configured: true, sourceLabel: 'work.ics', file: 'work.ics', hasUrl: false, urlHost: null, status: null, updatedAt: now, error: null, urlError: null, sourceSeq: 1, linksSeq: 1 },
     obsidian: { on: false, vault: '', folder: '', name: '', template: null, createOnRecord: false, includeTranscript: false, error: null },
     dictation: { pasteWith: 'ctrlV', pasteApps: [], pasteSpace: true, pasteEnter: false, overlay: true, overlayAt: 'bottom',
@@ -76,7 +76,7 @@ export const api = {
       mi++;
     }
     return { meeting: overview.meetings.find(m => m.id === id), givenTitle: given[id] ?? null, paused: 0, end: 1420000,
-      speakers: id === 1 ? speakers : [], moments: meetingMoments, rows: merged, notes: id === 1 ? notes : null, myNotes: myNotes[id], staleLines: 0, obsidian: null };
+      speakers: id === 1 ? speakers : [], moments: meetingMoments, rows: merged, notes: id === 1 ? notes : null, myNotes: myNotes[id], staleLines: 0, speechModel: 'parakeet-v3', obsidian: null };
   },
   search: async (query) => ({ terms: [{ text: query, prefix: true }], meetings: [{ meeting: 1, hits: [{ segment: 2, at: 866000, snippet: 'Recording works on the emulator.' }, { segment: 32, at: 1286000, snippet: 'Recording works on the emulator.' }], notes: [] }] }),
   select: async (id) => {
@@ -419,70 +419,70 @@ try {
   await settings.getByRole("button", { name: "Check now" }).click();
   assert.ok(await page.evaluate(() => window.shellTest.calls.some((c) => c[0] === "checkForUpdates")), "Check now asks Rust to check");
 
-  // A language model says which modes use it, and only the others can be deleted.
+  // Models are managed here, not picked: each row says what uses it, and only the others can be deleted.
   await page.evaluate(() => {
     const { models } = window.shellTest.overview();
     const about = "When to pick this model.";
+    const file = { about, languages: "English", credit: "", brief: "What it is good for.", tags: ["Fast"], recommended: false };
+    const speech = [{ ...file, id: "parakeet-v3", name: "Parakeet", installed: true, usedBy: [], size: 670_000_000, recommended: true }];
     const cleanup = [["s1-mini", "S1-mini", true, ["Everyday", "Chat"]], ["qwen2b", "Qwen 3.5 2B", true, []], ["qwen4b", "Qwen 3.5 4B", false, []]]
-      .map(([id, name, installed, usedBy]) => ({ id, name, installed, usedBy, followsInstructions: id !== "s1-mini", about, languages: "English", credit: "", size: id === "qwen4b" ? 2_740_937_888 : 484_219_808 }));
-    window.shellTest.patch({ models: { ...models, cleanup } });
+      .map(([id, name, installed, usedBy]) => ({ ...file, id, name, installed, usedBy, commandMode: id === "s1-mini", followsInstructions: id !== "s1-mini", size: id === "qwen4b" ? 2_740_937_888 : 484_219_808 }));
+    window.shellTest.patch({ models: { ...models, speech, cleanup } });
   });
   await settings.getByRole("textbox", { name: "Search settings" }).fill("");
   await settings.getByRole("button", { name: "Models", exact: true }).click();
-  const row = (name) => settings.locator(".choice.model").filter({ hasText: name });
-  await row("S1-mini").getByText("Used by Everyday, Chat").waitFor();
-  assert.equal(await row("S1-mini").getByRole("button", { name: "Delete" }).count(), 0);
-  // Every model shows its size, in use or not.
+  const row = (name) => settings.locator(".model-row").filter({ hasText: name });
+  // Installed opens first, with what the models take up.
+  await settings.getByText("3 installed · 1.6 GB · 484 MB not in use").waitFor();
+  await row("S1-mini").getByText("In use").waitFor();
+  assert.equal(await row("S1-mini").getByRole("button", { name: /^Delete/ }).count(), 0);
+  // Opening a row says what it is for and what uses it.
+  await settings.getByRole("button", { name: /^S1-mini/ }).click();
+  assert.deepEqual(await settings.getByRole("list", { name: "Uses of S1-mini" }).getByRole("listitem").allInnerTexts(),
+    ["Dictation · Everyday", "Dictation · Chat", "Command mode"]);
   await row("S1-mini").getByText("484 MB", { exact: true }).waitFor();
+  await settings.getByRole("button", { name: /^Parakeet/ }).click();
+  assert.deepEqual(await settings.getByRole("list", { name: "Uses of Parakeet" }).getByRole("listitem").allInnerTexts(), ["Meetings"]);
+  // The catalogs list what can be downloaded.
+  await settings.getByRole("group", { name: "Model lists" }).getByRole("button", { name: /Language/ }).click();
   await row("Qwen 3.5 4B").getByText("2.7 GB", { exact: true }).waitFor();
-  await row("Qwen 3.5 4B").getByRole("button", { name: "Download", exact: true }).waitFor();
-  await row("Qwen 3.5 2B").getByRole("button", { name: "Delete" }).click();
+  await row("Qwen 3.5 4B").getByRole("button", { name: "Download Qwen 3.5 4B" }).waitFor();
+  await row("Qwen 3.5 2B").getByRole("button", { name: "Delete Qwen 3.5 2B" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
-  // A speech model is picked here by clicking its card. The modes pick the language models.
-  assert.equal(await row("Parakeet").getByRole("radio", { name: "Parakeet" }).isChecked(), true);
-  assert.equal(await row("Qwen 3.5 2B").getByRole("radio").count(), 0);
+  // Nothing on this page picks a model.
+  assert.equal(await settings.getByRole("radio").count(), 0);
   await shot(page, "desk-settings-models");
   await settings.getByRole("button", { name: "Performance", exact: true }).click();
   const releaseToggle = settings.getByRole("switch", { name: "Release window memory when closed" });
   assert.equal(await releaseToggle.getAttribute("aria-checked"), "false");
   await releaseToggle.click();
   assert.deepEqual((await calls(page, "changeSetting")).at(-1), ["changeSetting", { kind: "releaseWindowMemory", on: true }]);
-  // Gemini writes notes, and says that Antigravity keeps a copy of the transcript.
+  // Gemini writes the summary, and says that Antigravity keeps a copy of the transcript.
   const notesBefore = await page.evaluate(() => window.shellTest.overview().settings.notes);
-  await page.evaluate(() => {
-    const { settings } = window.shellTest.overview();
-    window.shellTest.patch({ settings: { ...settings, notes: { ...settings.notes, choice: "gemini", recipient: "Google" } } });
-  });
-  await settings.getByRole("button", { name: "Meeting notes", exact: true }).click();
-  assert.equal(await settings.getByRole("combobox", { name: "Default provider" }).inputValue(), "gemini");
-  await settings.getByText("Writing notes sends the transcript to Google, only when you ask.").waitFor();
-  await settings.getByText("Antigravity keeps a copy of the transcript on this computer. Monday cannot delete all of it.").waitFor();
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
-  await mode(page, "Meetings");
-  await page.getByRole("option", { name: /Roadmap sync/ }).click();
-  // The meeting can pick Gemini when another provider is the default.
   await page.evaluate(() => {
     const { settings } = window.shellTest.overview();
-    window.shellTest.patch({ settings: { ...settings, notes: { ...settings.notes, choice: "claude", recipient: "Anthropic" } } });
+    const language = { runsOn: "gemini", model: "gemini-helium-low", thinking: null };
+    window.shellTest.patch({ settings: { ...settings, notes: { ...settings.notes, language } } });
   });
+  await mode(page, "Meetings");
+  await page.getByRole("option", { name: /Roadmap sync/ }).click();
   const written = page.getByRole("region", { name: "Meeting notes" });
-  await written.getByRole("button", { name: "Send to Claude" }).waitFor();
-  await written.getByRole("combobox", { name: "Notes provider" }).selectOption("gemini");
-  await written.getByRole("button", { name: "Send to Gemini" }).click();
-  assert.deepEqual((await calls(page, "writeNotes")).at(-1)?.slice(1, 3), [1, "gemini"]);
-  await written.getByText(/Sends this transcript to Google\..*Antigravity keeps a copy of the transcript/).waitFor();
-  // Notes that were edited ask first, and the question carries the warning too.
+  // Notes that were edited say so before they are replaced.
   const editNotes = (edited) => page.evaluate((edited) => {
     window.shellTest.notes.edited = edited;
     window.shellTest.patch({ revision: window.shellTest.overview().revision + 1 });
   }, edited);
   await editNotes(true);
-  await written.getByText("edited").waitFor();
-  await written.getByRole("button", { name: "Send to Gemini" }).click();
-  const replace = page.getByRole("alertdialog");
-  await replace.getByText(/sends the transcript to Google\..*Antigravity keeps a copy of the transcript/).waitFor();
-  await replace.getByRole("button", { name: "Cancel" }).click();
+  await written.getByText("edited").first().waitFor();
+  await written.getByRole("button", { name: "Rewrite summary…" }).click();
+  const summary = page.getByRole("alertdialog");
+  await summary.getByText(/Sends the transcript .* to Google\..*Antigravity keeps a copy of the transcript/).waitFor();
+  await summary.getByText(/with your edits/).waitFor();
+  await summary.getByRole("button", { name: "Send to Gemini" }).click();
+  assert.deepEqual((await calls(page, "writeNotes")).at(-1)?.slice(1, 3),
+    [1, { runsOn: "gemini", model: "gemini-helium-low", thinking: null }]);
   await editNotes(false);
   await page.evaluate((notes) => {
     const { settings } = window.shellTest.overview();

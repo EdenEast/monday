@@ -147,6 +147,10 @@ const MOONSHINE_BASE: ModelFile = ModelFile {
 pub struct SpeechSpec {
     pub name: &'static str,
     pub languages: &'static str,
+    /// One short sentence: what it is good for.
+    pub brief: &'static str,
+    /// A few words each, on what sets it apart, such as "Fast".
+    pub tags: &'static [&'static str],
     /// One or two sentences on when to pick it.
     pub about: &'static str,
     /// In one folder of its own, which deleting the model removes.
@@ -172,6 +176,11 @@ pub enum SpeechModel {
     WhisperSmall,
     WhisperBase,
 }
+
+// The language lists that several speech models share.
+const EUROPEAN: &str = "25 European languages";
+const WHISPER: &str = "99 languages";
+const COHERE: &str = "14 languages";
 
 impl SpeechModel {
     /// Every model, in the order the app lists them.
@@ -209,79 +218,100 @@ impl SpeechModel {
     }
 
     pub fn spec(self) -> SpeechSpec {
-        const EUROPEAN: &str = "25 European languages";
-        const WHISPER: &str = "99 languages";
-        const COHERE: &str = "14 languages";
         match self {
             Self::ParakeetUltra => SpeechSpec {
                 name: "Parakeet Ultra",
                 languages: EUROPEAN,
+                brief: "Works best with clear speech in meetings and dictation.",
+                tags: &["Fast"],
                 about: "Moondream's fine-tune of Parakeet v3. Fast and accurate for clear speech. Monday's default.",
                 file: ULTRA,
             },
             Self::ParakeetV3 => SpeechSpec {
                 name: "Parakeet TDT v3",
                 languages: EUROPEAN,
+                brief: "Try it if Ultra mishears a speaker.",
+                tags: &[],
                 about: "NVIDIA's original multilingual Parakeet. Worth trying if Ultra mishears someone.",
                 file: V3,
             },
             Self::ParakeetV2 => SpeechSpec {
                 name: "Parakeet TDT v2",
                 languages: "English",
+                brief: "Useful when newer models mishear English speech.",
+                tags: &[],
                 about: "English only. Some find it steadier than v3 on English speech.",
                 file: V2,
             },
             Self::Orukeet => SpeechSpec {
                 name: "Orukeet",
                 languages: EUROPEAN,
+                brief: "An alternative to Parakeet, trained on different speech.",
+                tags: &[],
                 about: "A community fine-tune of Parakeet v3, trained on different data. Same speed.",
                 file: ORUKEET,
             },
             Self::CohereV2 => SpeechSpec {
                 name: "Cohere Transcribe 2",
                 languages: COHERE,
+                brief: "Catches more detail, but takes longer to transcribe.",
+                tags: &["High accuracy"],
                 about: "The most accurate here, but a large download and slower. Nine European languages, Arabic, Chinese, Japanese, Korean and Vietnamese.",
                 file: COHERE_V2,
             },
             Self::CohereV2Nano => SpeechSpec {
                 name: "Cohere Transcribe 2 Nano",
                 languages: COHERE,
+                brief: "The languages of Cohere Transcribe 2 in a smaller file.",
+                tags: &["Compact", "Fast"],
                 about: "Half the size of Parakeet and about as fast. The same languages as Cohere Transcribe 2.",
                 file: COHERE_V2_NANO,
             },
             Self::Parakeet110m => SpeechSpec {
                 name: "Parakeet 110M",
                 languages: "English",
+                brief: "Trades some accuracy for speed on English speech.",
+                tags: &["Fastest", "Compact"],
                 about: "A compact English model, and the fastest here. Makes more mistakes than the larger Parakeets.",
                 file: PARAKEET_110M,
             },
             Self::MoonshineBase => SpeechSpec {
                 name: "Moonshine Base",
                 languages: "English",
+                brief: "Transcribes English on older computers.",
+                tags: &["Smallest download"],
                 about: "The smallest download, for English on older computers. About as accurate as Parakeet 110M.",
                 file: MOONSHINE_BASE,
             },
             Self::WhisperLargeV3Turbo => SpeechSpec {
                 name: "Whisper Large v3 Turbo",
                 languages: WHISPER,
+                brief: "Knows more languages, but can be slow for live speech.",
+                tags: &["For imports"],
                 about: "Pick it to import recordings in a language the others do not know. Too slow for live use on most computers.",
                 file: WHISPER_LARGE_V3_TURBO,
             },
             Self::WhisperLargeV3 => SpeechSpec {
                 name: "Whisper Large v3",
                 languages: WHISPER,
+                brief: "Whisper’s most accurate model, for recorded audio.",
+                tags: &["Imports only", "High accuracy"],
                 about: "Whisper at its most accurate, and its slowest. For imports only.",
                 file: WHISPER_LARGE_V3,
             },
             Self::WhisperSmall => SpeechSpec {
                 name: "Whisper Small",
                 languages: WHISPER,
+                brief: "Transcribes English and other widely spoken languages.",
+                tags: &["Compact"],
                 about: "A small download for English and other widely spoken languages.",
                 file: WHISPER_SMALL,
             },
             Self::WhisperBase => SpeechSpec {
                 name: "Whisper Base",
                 languages: WHISPER,
+                brief: "Runs on older computers, with lower accuracy outside English.",
+                tags: &["Compact"],
                 about: "The smallest for languages other than English, for older computers. Makes many more mistakes outside English.",
                 file: WHISPER_BASE,
             },
@@ -383,6 +413,10 @@ pub enum CleanupPrompt {
 pub struct CleanupSpec {
     pub name: &'static str,
     pub languages: &'static str,
+    /// One short sentence: what it is good for.
+    pub brief: &'static str,
+    /// A few words each, on what sets it apart, such as "Fast".
+    pub tags: &'static [&'static str],
     /// One or two sentences on when to pick it.
     pub about: &'static str,
     pub prompt: CleanupPrompt,
@@ -421,6 +455,8 @@ impl CleanupModel {
             Self::S1Mini => CleanupSpec {
                 name: "S1-mini",
                 languages: "English",
+                brief: "Tidies English dictation.",
+                tags: &["Fast"],
                 about: "A small model by Superwhisper, made to tidy dictation. The fastest, and the best choice for English.",
                 prompt: CleanupPrompt::ControlLine,
                 file: ModelFile {
@@ -434,6 +470,8 @@ impl CleanupModel {
             Self::Cleanup1 => CleanupSpec {
                 name: "Spokenly Cleanup 1",
                 languages: "7 languages",
+                brief: "Tidies speech in several languages, without lists.",
+                tags: &["Fast"],
                 about: "Made to tidy dictation, and nearly as fast as S1-mini. The best choice for German, Spanish, French, Russian, Chinese and Japanese. Does not make lists or lay out emails.",
                 prompt: CleanupPrompt::Fields,
                 file: ModelFile {
@@ -447,6 +485,8 @@ impl CleanupModel {
             Self::Qwen2b => CleanupSpec {
                 name: "Qwen 3.5 2B",
                 languages: "Many languages",
+                brief: "Tidies dictation and follows your own instructions.",
+                tags: &["Custom instructions"],
                 about: "A general model by Alibaba Cloud. A middle choice for speed. In other languages it sometimes gives up, and you get the text as you said it.",
                 prompt: CleanupPrompt::Instructions,
                 file: ModelFile {
@@ -460,6 +500,8 @@ impl CleanupModel {
             Self::Qwen4b => CleanupSpec {
                 name: "Qwen 3.5 4B",
                 languages: "Many languages",
+                brief: "Knows more languages, and needs 3 GB of free memory.",
+                tags: &["Custom instructions"],
                 about: "The larger Qwen, for languages the smaller models do not know. Needs a fast processor and 3 GB of free memory.",
                 prompt: CleanupPrompt::Instructions,
                 file: ModelFile {

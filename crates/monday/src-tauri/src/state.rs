@@ -966,10 +966,26 @@ impl AppState {
             .collect()
     }
 
-    /// Deletes a downloaded model, unless a mode needs it.
+    /// Whether command mode rewrites with `pack`, a model on this device.
+    pub fn command_needs(&self, pack: Pack) -> bool {
+        self.settings
+            .command_model
+            .as_ref()
+            .and_then(crate::modes::LanguageModel::on_device)
+            .is_some_and(|cleanup| pack == Pack::Cleanup(cleanup))
+    }
+
+    /// Deletes a downloaded model, unless a mode or command mode needs it.
     pub fn delete_models(&mut self, pack: Pack) -> Option<Command> {
-        let modes = self.modes_needing(pack);
-        if modes.is_empty() {
+        let mut users: Vec<String> = self
+            .modes_needing(pack)
+            .into_iter()
+            .map(|mode| format!("the {mode} mode"))
+            .collect();
+        if self.command_needs(pack) {
+            users.push("command mode".to_owned());
+        }
+        if users.is_empty() {
             return Some(Command::DeleteModels(pack));
         }
         let name = match pack {
@@ -977,9 +993,8 @@ impl AppState {
             Pack::Cleanup(cleanup) => cleanup.name(),
         };
         self.problem(format!(
-            "{name} is used by the {} {}. Pick another model there before you delete it.",
-            modes.join(", "),
-            if modes.len() == 1 { "mode" } else { "modes" }
+            "{name} is used by {}. Pick another model there before you delete it.",
+            users.join(" and "),
         ));
         None
     }
@@ -1138,12 +1153,11 @@ impl AppState {
                 }
                 Err(error) => self.obsidian_error = Some(error),
             },
-            SettingsChange::Notes(choice) => new.notes = choice,
+            SettingsChange::NotesModel(language) => new.notes_model = language,
             SettingsChange::OllamaUrl(url) => {
                 new.ollama_url =
                     crate::settings::normalize_ollama_url(&url, crate::settings::MOBILE);
             }
-            SettingsChange::OllamaModel(model) => new.ollama_model = Some(model),
             SettingsChange::AutoNotes(on) => new.auto_notes = on,
             SettingsChange::CommandModel(language) => new.command_model = language,
             SettingsChange::NotesTemplate(id) => new.notes_template = id.to_string(),
@@ -1992,12 +2006,11 @@ mod tests {
         );
         assert_eq!(state.apply_settings(mic(), None, &path), []);
         state.apply_settings(
-            SettingsChange::Notes(crate::settings::NotesChoice::Ollama),
-            None,
-            &path,
-        );
-        state.apply_settings(
-            SettingsChange::OllamaModel("qwen3.5:2b".into()),
+            SettingsChange::NotesModel(Some(crate::modes::LanguageModel {
+                runs_on: crate::modes::Runner::Ollama,
+                model: "qwen3.5:2b".into(),
+                thinking: None,
+            })),
             None,
             &path,
         );

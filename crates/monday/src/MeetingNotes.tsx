@@ -1,16 +1,21 @@
-import { Check, Copy, Pause, Play } from "lucide-react";
+import { Check, Copy, Pause, Play, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api";
-import type { Detail, Hit, MeetingNotes as WrittenNotes, NotesChoice, Overview, Speaker, Term } from "./bindings";
-import { notesProviders, providerKeepsCopy, providerName, providerReady, providerRecipient } from "./notes";
-import { keepsCopyNotice } from "./providers";
+import type { Detail, Hit, LanguageModel, MeetingNotes as WrittenNotes, Overview, Speaker, Term } from "./bindings";
+import { ModelPair } from "./ModelPair";
+import { notesReady, notesRecipient, notesRunners } from "./notes";
+import { accounts, isAccount, keepsCopyNotice, runnerName } from "./providers";
 import type { SettingsTab } from "./SettingsDialog";
 import { Confirm } from "./Confirm";
 import { TemplateSelect } from "./Templates";
-import { clock, displayName, Highlight, Snippet, speakerNameColor } from "./text";
+import { clock, displayName, Highlight, recipientName, Snippet, speakerNameColor } from "./text";
 import type { Line } from "./TranscriptLine";
 
-/** The notes Monday wrote from the transcript, or how to have them written. */
+/**
+ * The summary Monday wrote from the transcript, and how to have it written
+ * again. The language model and template are picked for this meeting only,
+ * as it is written (#31).
+ */
 export function MeetingNotes({
   overview, detail, lineById, terms, currentId, playing, canWriteNotes, writing, error, openSource, openSettings, run,
 }: {
@@ -31,88 +36,105 @@ export function MeetingNotes({
 }) {
   const { meeting, notes } = detail;
   const settings = overview.settings.notes;
-  const mobile = overview.settings.mobile;
+  const [asking, setAsking] = useState(false);
+  const [language, setLanguage] = useState<LanguageModel | null>(settings.language);
   const [pickedTemplate, setPickedTemplate] = useState<string>();
-  const [pickedProvider, setPickedProvider] = useState<NotesChoice>();
-  const [rewriting, setRewriting] = useState(false);
   const listed = (id: string | null | undefined) => settings.templates.find((t) => t.id === id);
   const writtenWith = listed(notes?.template);
   const template = (listed(pickedTemplate) ?? writtenWith)?.id ?? settings.template;
-  const providerChoices: NotesChoice[] = notesProviders(mobile);
-  const choice: NotesChoice = pickedProvider !== undefined && providerChoices.includes(pickedProvider)
-    ? pickedProvider
-    : settings.choice;
-  const ready = providerReady(choice, settings);
-  const anyReady = providerChoices.some((candidate) => providerReady(candidate, settings));
-  const recipient = ready ? providerRecipient(choice, settings) : null;
-  const copyNotice = recipient !== null && providerKeepsCopy(choice) ? ` ${keepsCopyNotice("the transcript")}` : "";
-  const notesAction = recipient !== null ? `Send to ${providerName(choice)}` : notes ? "Rewrite notes" : "Write notes";
-  const writeNotes = () => run(api.writeNotes(meeting.id, choice, template));
+  const ready = notesReady(language, settings);
+  const to = notesRecipient(language, settings);
+  const keepsCopy = language !== null && isAccount(language.runsOn) && accounts[language.runsOn].keepsCopy;
+  const noServer = language?.runsOn === "ollama" && settings.ollamaUrl === null;
+  const action = noServer ? "Set up Ollama…"
+    : ready && to !== "thisDevice" ? `Send to ${runnerName(language.runsOn)}`
+    : notes ? "Rewrite summary" : "Create summary";
+
+  function ask() {
+    setLanguage(settings.language);
+    setPickedTemplate(undefined);
+    setAsking(true);
+  }
 
   return (
     <section className="written" aria-label="Meeting notes">
+      <div className="notes-head">
+        <h2>Summary</h2>
+        {writing ? (
+          <span className="notes-src" role="status">Writing the summary…</span>
+        ) : canWriteNotes && (
+          <button type="button" className="btn ghost sm" onClick={ask}>
+            <RefreshCw size={14} aria-hidden="true" /> {notes ? "Rewrite summary…" : "Create summary…"}
+          </button>
+        )}
+      </div>
+
+      {notes?.outdated && (
+        <p className="notes-outdated" role="status">
+          The transcript changed after this summary was written. Rewrite the summary to update it and its links to the transcript.
+        </p>
+      )}
       {notes ? (
         <NotesContent notes={notes} speakers={detail.speakers} terms={terms} lineById={lineById} currentId={currentId} playing={playing} openSource={openSource} />
       ) : !writing && (
         <p className="notes-empty">
           {meeting.state.kind === "processing"
-            ? "Notes are written after speakers are found."
-            : canWriteNotes && !ready
-              ? "Monday can turn this transcript into a summary, decisions and action items."
-              : "No meeting notes yet."}
+            ? "The summary is written after speakers are found."
+            : canWriteNotes
+              ? "No summary yet. Monday can write a summary, decisions and action items from the transcript."
+              : "No summary yet."}
         </p>
       )}
-
-      <div className="notes-tools">
+      {notes && (
         <div className="notes-tools-row">
-          {notes && (
-            <span className="notes-src">
-              Written by {notes.author}
-              {writtenWith !== undefined && ` · ${writtenWith.name}`}
-              {notes.edited ? " · edited" : ""}
-            </span>
-          )}
-          {notes && <CopyRecap meeting={meeting.id} run={run} />}
-          {writing ? (
-            <span className="notes-src" role="status">Writing notes…</span>
-          ) : canWriteNotes && (
-            anyReady ? (
-              <>
-                <select
-                  className="notes-select"
-                  aria-label="Notes provider"
-                  value={choice}
-                  onChange={({ currentTarget }) => setPickedProvider(currentTarget.value as NotesChoice)}
-                >
-                  {choice === "off" && <option value="off" disabled>Choose provider…</option>}
-                  <option value="ollama" disabled={!providerReady("ollama", settings)}>
-                    {settings.ollamaModel ? `Ollama (${settings.ollamaModel})` : "Ollama (not set up)"}
-                  </option>
-                  {providerChoices.filter((id) => id !== "ollama").map((id) => <option key={id} value={id}>{providerName(id)}</option>)}
-                </select>
-                <TemplateSelect className="notes-select" label="Notes template" settings={settings} value={template} choose={setPickedTemplate} />
-                <button type="button" className="btn ghost sm" disabled={!ready} onClick={() => notes?.edited ? setRewriting(true) : writeNotes()}>
-                  {notesAction}
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn ghost sm" onClick={() => openSettings("providers")}>Set up providers…</button>
-            )
-          )}
+          <span className="notes-src">
+            Written by {notes.author}
+            {writtenWith !== undefined && ` · ${writtenWith.name}`}
+            {notes.edited ? " · edited" : ""}
+          </span>
+          <CopyRecap meeting={meeting.id} run={run} />
         </div>
-        {canWriteNotes && ready && recipient !== null && (
-          <p>
-            Sends this transcript to {recipient}. Audio and your own notes are never sent.{copyNotice}
+      )}
+      {error !== undefined && <p className="notes-error" role="alert">Could not write the summary. {error}</p>}
+
+      <Confirm open={asking} setOpen={setAsking} title={notes ? "Rewrite summary" : "Create summary"} action={action}
+        tone="primary" disabled={writing || (!ready && !noServer)}
+        confirm={() => {
+          // Once this dialog has closed and given focus back.
+          if (noServer) requestAnimationFrame(() => openSettings("providers"));
+          else if (ready) run(api.writeNotes(meeting.id, language, template));
+        }}>
+        {notes && (
+          <p>Current summary · {notes.author}{writtenWith !== undefined && ` · ${writtenWith.name}`}{notes.edited && " · edited"}</p>
+        )}
+        <ModelPair models={overview.models} run={run}
+          language={{
+            value: language,
+            follow: true,
+            runners: notesRunners(overview.settings.mobile),
+            choose: (picked) => { if (picked) setLanguage(picked); },
+          }} />
+        <label className="notes-template">
+          Template
+          <TemplateSelect className="notes-select" label="Notes template" settings={settings} value={template} choose={setPickedTemplate} />
+        </label>
+        {notes && !noServer && (
+          <p className="notes-replace">
+            Replaces the summary, decisions and action items{notes.edited && ", with your edits"}. This can’t be undone. My notes stay as they are.
           </p>
         )}
-        {error !== undefined && <p className="notes-error" role="alert">Could not write notes. {error}</p>}
-      </div>
-
-      <Confirm open={rewriting} setOpen={setRewriting} title="Replace your edited notes?" action="Replace notes"
-        disabled={writing || !ready} confirm={writeNotes}>
-        Writing new notes replaces your edits. “My notes” stay as they are.
-        {recipient !== null && ` This sends the transcript to ${recipient}. Audio is never sent.`}
-        {copyNotice}
+        {language === null ? (
+          <p>Choose a language model to write the summary.</p>
+        ) : noServer ? (
+          <p className="notes-warning">Ollama needs a server address. Set it up, or choose another language model.</p>
+        ) : to !== "thisDevice" ? (
+          <p>
+            Sends the transcript and the template’s instructions to {recipientName(to)}. The template may include the
+            title, date and speaker names. Audio and My notes stay here.{keepsCopy && ` ${keepsCopyNotice("the transcript")}`}
+          </p>
+        ) : (
+          <p>Ollama runs on this device. Monday can’t tell whether this model sends meeting text elsewhere.</p>
+        )}
       </Confirm>
     </section>
   );
@@ -193,7 +215,8 @@ function NotesContent({ notes, speakers, terms, lineById, currentId, playing, op
         const plainSummary = isSummary && items.length === 1 && items[0].sources.length === 0;
         return (
           <section key={kind}>
-            {!plainSummary && <h2>{heading}</h2>}
+            {/* The summary's own heading is the section's. */}
+            {!isSummary && <h3>{heading}</h3>}
             {plainSummary ? (
               <p className="summary-lead"><Highlight text={items[0].text} terms={terms} /></p>
             ) : (

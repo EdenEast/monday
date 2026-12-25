@@ -47,7 +47,7 @@ use crate::meeting::{
 };
 use crate::models::SpeechModel;
 use crate::pipeline::{self, Models, ProcessError, SpeechPath};
-use crate::store::{self, NewLine, NewSegment, Relabel, Store, WordedSegment};
+use crate::store::{self, NewLine, NewSegment, Relabel, Store, Transcribed, WordedSegment};
 use crate::vad::SpeechChunk;
 
 /// Audio read either side of a stretch, so its edge words are whole.
@@ -105,6 +105,7 @@ pub fn redo(
         meeting,
         transcript: &transcript,
         stretch: &stretch,
+        whole: part.is_none(),
         cancel,
     };
     match redo {
@@ -122,6 +123,8 @@ struct Job<'a> {
     meeting: MeetingId,
     transcript: &'a [Segment],
     stretch: &'a Stretch,
+    /// The stretch is the whole meeting.
+    whole: bool,
     cancel: &'a AtomicBool,
 }
 
@@ -162,8 +165,12 @@ impl Job<'_> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err(ProcessError::Cancelled);
         }
+        let by = Transcribed {
+            speech,
+            whole: self.whole,
+        };
         self.store
-            .replace_lines(self.meeting, &self.stretch.replaced, &lines)?;
+            .replace_lines(self.meeting, &self.stretch.replaced, &lines, by)?;
         Ok(())
     }
 

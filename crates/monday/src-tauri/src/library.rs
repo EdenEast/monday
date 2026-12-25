@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use monday_core::data_dir::DataDir;
 use monday_core::meeting::{Meeting, MeetingId, Moment, Pause, Segment, Speaker, Track, Voice};
 use monday_core::notes::Notes;
-use monday_core::store::{Store, StoreError};
+use monday_core::store::{Store, StoreError, Transcription};
 use monday_core::transcript::{self, Format, Loaded};
 
 /// One meeting, fully loaded.
@@ -19,6 +19,9 @@ pub struct Detail {
     pub pauses: Vec<Pause>,
     pub moments: Vec<Moment>,
     pub notes: Option<Notes>,
+    /// Which speech model wrote the transcript, and when it was last
+    /// transcribed again.
+    pub transcription: Transcription,
     /// What the person typed.
     pub my_notes: String,
     /// Lines the word list would now write differently.
@@ -104,6 +107,7 @@ impl Library {
             pauses: self.store.pauses(id)?,
             moments: self.store.moments(id)?,
             notes: self.store.notes(id)?,
+            transcription: self.store.transcription(id)?,
             my_notes: self.store.my_notes(id)?,
             stale_lines: self.store.stale_lines(id)?,
             note: self.store.note_link(id)?,

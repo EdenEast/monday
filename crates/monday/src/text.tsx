@@ -1,4 +1,4 @@
-import type { LineVoice, MeetingItem, MeetingState, Models, Processing, Recipient, Redoing, Speaker, Term } from "./bindings";
+import type { LineVoice, MeetingItem, MeetingState, Models, Processing, Recipient, Redoing, Speaker, SpeechModel, Term } from "./bindings";
 
 /** Durations always read `h:mm:ss` (e.g. `0:15:03`), so they never look like a clock time. */
 export function clock(ms: number) {
@@ -135,13 +135,22 @@ export function appName(app: string) {
 
 /** Where words go to be written, so leaving this device is never a surprise. */
 export function sentTo(to: Recipient): string {
+  return to === "thisDevice" ? "On this device" : `Sent to ${recipientName(to)}`;
+}
+
+/** Who receives text sent away: "Anthropic", or "Ollama on another computer". */
+export function recipientName(to: Exclude<Recipient, "thisDevice">): string {
   switch (to) {
-    case "thisDevice": return "On this device";
-    case "anotherComputer": return "Sent to Ollama on another computer";
-    case "anthropic": return "Sent to Anthropic";
-    case "openAi": return "Sent to OpenAI";
-    case "google": return "Sent to Google";
+    case "anotherComputer": return "Ollama on another computer";
+    case "anthropic": return "Anthropic";
+    case "openAi": return "OpenAI";
+    case "google": return "Google";
   }
+}
+
+/** A speech model's name, or its id if this build does not list it. */
+export function speechName(models: Models, id: SpeechModel): string {
+  return models.speech.find((model) => model.id === id)?.name ?? id;
 }
 
 /** The speech model in use. */
