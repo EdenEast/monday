@@ -33,11 +33,19 @@ const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/icon.png");
 /// `xdg-desktop-portal` accepts `Registry.Register` when Stenna runs
 /// unsandboxed.
 pub fn ensure_host_desktop_entry(app_id: &str) -> io::Result<()> {
-    // Inside an AppImage, `current_exe` points into the ephemeral
-    // `/tmp/.mount_*` directory; use the stable `$APPIMAGE` path instead.
-    let exe = match std::env::var_os("APPIMAGE").filter(|value| !value.is_empty()) {
-        Some(appimage) => PathBuf::from(appimage),
-        None => std::env::current_exe()?,
+    let exe = std::env::current_exe()?;
+    // Inside our own AppImage (`current_exe` under `$APPDIR`), prefer the
+    // stable `$APPIMAGE` path over the ephemeral `/tmp/.mount_*` mount.
+    // Checking `$APPDIR` avoids picking up an inherited `$APPIMAGE` when
+    // Stenna is launched from a terminal or editor running as an AppImage.
+    let exe = match (
+        std::env::var_os("APPDIR").filter(|value| !value.is_empty()),
+        std::env::var_os("APPIMAGE").filter(|value| !value.is_empty()),
+    ) {
+        (Some(appdir), Some(appimage)) if exe.starts_with(Path::new(&appdir)) => {
+            PathBuf::from(appimage)
+        }
+        _ => exe,
     };
     let data_home = xdg_data_home().ok_or_else(|| {
         io::Error::new(
@@ -128,7 +136,7 @@ fn ensure_icon_in(app_id: &str, data_home: &Path, data_dirs: &[PathBuf]) -> io::
 }
 
 fn escape_desktop_exec(exe: &Path) -> String {
-    let raw = exe.to_string_lossy();
+    let raw = exe.to_string_lossy().replace('%', "%%");
     let needs_quotes = raw.is_empty()
         || raw.chars().any(|c| {
             matches!(
@@ -154,7 +162,7 @@ fn escape_desktop_exec(exe: &Path) -> String {
             )
         });
     if !needs_quotes {
-        return raw.into_owned();
+        return raw;
     }
     let mut escaped = String::with_capacity(raw.len() + 2);
     escaped.push('"');

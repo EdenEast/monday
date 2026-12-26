@@ -1,5 +1,5 @@
-//! Runs another program and collects what it prints: the `claude` and
-//! `codex` notes providers, and the `obsidian` command line.
+//! Runs host programs: the `claude`, `codex`, and `agy` providers, `obsidian`,
+//! and desktop helper tools (`xdg-open`, clipboard, and key-press tools).
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -48,12 +48,17 @@ impl fmt::Display for RunError {
 /// Wayland tools) link against the host system instead of the `AppImage`'s
 /// bundled libraries.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(target_os = "macos")]
-    command.env("PATH", macos::search_path());
-    #[cfg(target_os = "linux")]
-    linux::scrub_appimage(&mut command);
-    command
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let mut command = Command::new(program);
+        #[cfg(target_os = "macos")]
+        command.env("PATH", macos::search_path());
+        #[cfg(target_os = "linux")]
+        linux::scrub_appimage(&mut command);
+        command
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    Command::new(program)
 }
 
 /// Runs `program` with `args`, writing `input` to its stdin, in `folder`
@@ -227,7 +232,8 @@ mod linux {
     use std::path::Path;
     use std::process::Command;
 
-    const APPIMAGE_VARS: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+    // Tauri's linuxdeploy-plugin-gtk hook also forces `GTK_THEME`.
+    const APPIMAGE_VARS: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME"];
 
     const PATH_LIST_VARS: &[&str] = &[
         "LD_LIBRARY_PATH",
@@ -236,10 +242,14 @@ mod linux {
         "XDG_CONFIG_DIRS",
         "QT_PLUGIN_PATH",
         "GTK_PATH",
+        "GSETTINGS_SCHEMA_DIR",
+        "GI_TYPELIB_PATH",
         "PYTHONPATH",
         "PERLLIB",
         "GST_PLUGIN_PATH",
+        "GST_PLUGIN_PATH_1_0",
         "GST_PLUGIN_SYSTEM_PATH",
+        "GST_PLUGIN_SYSTEM_PATH_1_0",
         "GIO_EXTRA_MODULES",
     ];
 
@@ -269,7 +279,7 @@ mod linux {
         appdir: &Path,
         vars: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Vec<EnvEdit> {
-        if appdir.as_os_str().is_empty() || appdir.parent().is_none() {
+        if !appdir.is_absolute() || appdir.parent().is_none() {
             return Vec::new();
         }
         let mut edits = Vec::new();
@@ -366,10 +376,15 @@ mod tests {
                 "/tmp/.mount_Stenna123/usr/lib/gio/modules",
             ),
             (
+                "GSETTINGS_SCHEMA_DIR",
+                "/tmp/.mount_Stenna123/usr/share/glib-2.0/schemas:/usr/share/glib-2.0/schemas",
+            ),
+            (
                 "GDK_PIXBUF_MODULE_FILE",
                 "/tmp/.mount_Stenna123/usr/lib/gdk-pixbuf/loaders.cache",
             ),
             ("GTK_THEME", "Adwaita:dark"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
             ("HOME", "/home/user"),
         ]
         .into_iter()
@@ -389,7 +404,12 @@ mod tests {
                 ),
                 EnvEdit::Remove("PYTHONHOME".into()),
                 EnvEdit::Remove("GIO_MODULE_DIR".into()),
+                EnvEdit::Set(
+                    "GSETTINGS_SCHEMA_DIR".into(),
+                    "/usr/share/glib-2.0/schemas".into()
+                ),
                 EnvEdit::Remove("GDK_PIXBUF_MODULE_FILE".into()),
+                EnvEdit::Remove("GTK_THEME".into()),
             ]
         );
     }
