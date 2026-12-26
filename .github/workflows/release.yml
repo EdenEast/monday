@@ -162,15 +162,15 @@ jobs:
           merge-multiple: true
       - name: Sign and write latest.json
         env:
-          REF_TYPE: ${{ github.ref_type }}
+          IS_RELEASE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
           VERSION: ${{ needs.version.outputs.version }}
-          # Only a tag gets the release key.
-          KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # Only a tag push gets the release key.
+          KEY: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           tauri() { (cd crates/stenna && npx --no-install tauri "$@"); }
           dist="$GITHUB_WORKSPACE/dist"
-          if [ "$REF_TYPE" = tag ]; then
+          if [ "$IS_RELEASE" = true ]; then
             if [ -z "$KEY" ]; then
               echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is not set."
               exit 1
@@ -226,7 +226,7 @@ jobs:
   release:
     name: Draft the release
     needs: [version, windows, linux, updater]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

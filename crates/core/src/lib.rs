@@ -44,7 +44,7 @@ pub mod notes;
 pub mod obsidian;
 pub mod people;
 pub mod pipeline;
-mod process;
+pub mod process;
 pub mod redo;
 pub mod rewrite;
 

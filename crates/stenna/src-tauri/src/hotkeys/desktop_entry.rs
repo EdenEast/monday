@@ -33,7 +33,12 @@ const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/icon.png");
 /// `xdg-desktop-portal` accepts `Registry.Register` when Stenna runs
 /// unsandboxed.
 pub fn ensure_host_desktop_entry(app_id: &str) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
+    // Inside an AppImage, `current_exe` points into the ephemeral
+    // `/tmp/.mount_*` directory; use the stable `$APPIMAGE` path instead.
+    let exe = match std::env::var_os("APPIMAGE").filter(|value| !value.is_empty()) {
+        Some(appimage) => PathBuf::from(appimage),
+        None => std::env::current_exe()?,
+    };
     let data_home = xdg_data_home().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,

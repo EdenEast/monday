@@ -42,15 +42,18 @@ impl fmt::Display for RunError {
 }
 
 /// A command for `program`, which is looked for on the PATH.
-pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
+///
+/// On Linux inside an `AppImage`, strips the `AppImage`'s bundled library and
+/// runtime paths so host programs (such as `codex`, `claude`, `xdg-open`, and
+/// Wayland tools) link against the host system instead of the `AppImage`'s
+/// bundled libraries.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
     #[cfg(target_os = "macos")]
-    {
-        let mut command = Command::new(program);
-        command.env("PATH", macos::search_path());
-        command
-    }
-    #[cfg(not(target_os = "macos"))]
-    Command::new(program)
+    command.env("PATH", macos::search_path());
+    #[cfg(target_os = "linux")]
+    linux::scrub_appimage(&mut command);
+    command
 }
 
 /// Runs `program` with `args`, writing `input` to its stdin, in `folder`
@@ -214,6 +217,104 @@ mod macos {
     }
 }
 
+/// Inside an `AppImage`, `AppRun` injects bundled library and runtime paths into
+/// the environment. Host programs Stenna spawns must not inherit them, or they
+/// can fail to load mismatched host/bundled shared libraries (for example
+/// OpenSSL on newer Linux distributions).
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+    use std::process::Command;
+
+    const APPIMAGE_VARS: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+
+    const PATH_LIST_VARS: &[&str] = &[
+        "LD_LIBRARY_PATH",
+        "PATH",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_DIRS",
+        "QT_PLUGIN_PATH",
+        "GTK_PATH",
+        "PYTHONPATH",
+        "PERLLIB",
+        "GST_PLUGIN_PATH",
+        "GST_PLUGIN_SYSTEM_PATH",
+        "GIO_EXTRA_MODULES",
+    ];
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum EnvEdit {
+        Remove(OsString),
+        Set(OsString, OsString),
+    }
+
+    pub(super) fn scrub_appimage(command: &mut Command) {
+        let Some(appdir) = std::env::var_os("APPDIR").filter(|value| !value.is_empty()) else {
+            return;
+        };
+        for edit in plan_scrub(Path::new(&appdir), std::env::vars_os()) {
+            match edit {
+                EnvEdit::Remove(key) => {
+                    command.env_remove(key);
+                }
+                EnvEdit::Set(key, value) => {
+                    command.env(key, value);
+                }
+            }
+        }
+    }
+
+    pub(super) fn plan_scrub(
+        appdir: &Path,
+        vars: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Vec<EnvEdit> {
+        if appdir.as_os_str().is_empty() || appdir.parent().is_none() {
+            return Vec::new();
+        }
+        let mut edits = Vec::new();
+        for (key, value) in vars {
+            let key_str = key.to_str();
+            if key_str.is_some_and(|name| APPIMAGE_VARS.contains(&name)) {
+                edits.push(EnvEdit::Remove(key));
+                continue;
+            }
+            if key_str.is_some_and(|name| PATH_LIST_VARS.contains(&name)) {
+                if let Some(edit) = scrub_path_list(&key, &value, appdir) {
+                    edits.push(edit);
+                }
+                continue;
+            }
+            if Path::new(&value).starts_with(appdir) {
+                edits.push(EnvEdit::Remove(key));
+            }
+        }
+        edits
+    }
+
+    fn scrub_path_list(key: &OsStr, value: &OsStr, appdir: &Path) -> Option<EnvEdit> {
+        let mut kept = Vec::new();
+        let mut changed = false;
+        for entry in std::env::split_paths(value) {
+            if entry.starts_with(appdir) {
+                changed = true;
+            } else if !entry.as_os_str().is_empty() {
+                kept.push(entry);
+            }
+        }
+        if !changed {
+            return None;
+        }
+        if kept.is_empty() {
+            Some(EnvEdit::Remove(key.to_os_string()))
+        } else {
+            std::env::join_paths(kept)
+                .ok()
+                .map(|joined| EnvEdit::Set(key.to_os_string(), joined))
+        }
+    }
+}
+
 /// The folders of several PATHs as one, each folder once, where it is first.
 #[cfg(any(target_os = "macos", test))]
 fn joined(paths: &[&str]) -> String {
@@ -236,5 +337,74 @@ mod tests {
             joined(&["/opt/bin:/usr/bin\n", "/usr/bin:/bin", "", "/opt/bin:/late"]),
             "/opt/bin:/usr/bin:/bin:/late"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scrubs_appimage_paths_and_runtime_vars_while_keeping_host_env() {
+        use std::ffi::OsString;
+        use std::path::Path;
+
+        use super::linux::{EnvEdit, plan_scrub};
+
+        let appdir = Path::new("/tmp/.mount_Stenna123");
+        let vars = [
+            ("APPDIR", "/tmp/.mount_Stenna123"),
+            ("APPIMAGE", "/home/user/Applications/Stenna.AppImage"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_Stenna123/usr/lib"),
+            (
+                "PATH",
+                "/tmp/.mount_Stenna123/usr/bin:/usr/local/bin:/usr/bin",
+            ),
+            (
+                "XDG_DATA_DIRS",
+                "/tmp/.mount_Stenna123/usr/share:/usr/share:/tmp/.mount_Stenna1234/share",
+            ),
+            ("PYTHONHOME", "/tmp/.mount_Stenna123/usr"),
+            (
+                "GIO_MODULE_DIR",
+                "/tmp/.mount_Stenna123/usr/lib/gio/modules",
+            ),
+            (
+                "GDK_PIXBUF_MODULE_FILE",
+                "/tmp/.mount_Stenna123/usr/lib/gdk-pixbuf/loaders.cache",
+            ),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("HOME", "/home/user"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+
+        let edits = plan_scrub(appdir, vars);
+        assert_eq!(
+            edits,
+            vec![
+                EnvEdit::Remove("APPDIR".into()),
+                EnvEdit::Remove("APPIMAGE".into()),
+                EnvEdit::Remove("LD_LIBRARY_PATH".into()),
+                EnvEdit::Set("PATH".into(), "/usr/local/bin:/usr/bin".into()),
+                EnvEdit::Set(
+                    "XDG_DATA_DIRS".into(),
+                    "/usr/share:/tmp/.mount_Stenna1234/share".into()
+                ),
+                EnvEdit::Remove("PYTHONHOME".into()),
+                EnvEdit::Remove("GIO_MODULE_DIR".into()),
+                EnvEdit::Remove("GDK_PIXBUF_MODULE_FILE".into()),
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn refuses_to_scrub_root_appdir() {
+        use std::ffi::OsString;
+        use std::path::Path;
+
+        use super::linux::plan_scrub;
+
+        let vars = [("PATH", "/usr/bin")]
+            .into_iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        assert!(plan_scrub(Path::new("/"), vars).is_empty());
     }
 }
