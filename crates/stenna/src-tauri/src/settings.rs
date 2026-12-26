@@ -35,14 +35,8 @@ pub const DEFAULT_MARK_HOTKEY: &str = "Ctrl+Alt+M";
 pub const DEFAULT_DICTATE_HOTKEY: &str = "Ctrl+Alt+D";
 /// The command-mode shortcut until the user picks another (#82): E for edit.
 pub const DEFAULT_COMMAND_HOTKEY: &str = "Ctrl+Alt+E";
-/// The paste-last shortcut until the user picks another: Win+Alt+V, beside
-/// Windows' own Win+V for clipboard history. On a Mac that would be ⌥⌘V, which
-/// moves files in the Finder, so there it goes with the other shortcuts.
-pub const DEFAULT_PASTE_LAST_HOTKEY: &str = if cfg!(target_os = "macos") {
-    "Ctrl+Alt+V"
-} else {
-    "Alt+Super+V"
-};
+/// The paste-last shortcut until the user picks another.
+pub const DEFAULT_PASTE_LAST_HOTKEY: &str = "Ctrl+Alt+V";
 /// The change-mode shortcut until the user picks another: S for switch.
 pub const DEFAULT_CHANGE_MODE_HOTKEY: &str = "Ctrl+Alt+S";
 

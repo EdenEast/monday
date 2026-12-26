@@ -12,7 +12,7 @@ On Linux, how shortcuts work depends on your desktop. See [Linux](#linux).
 - `Ctrl+Alt+D`: dictate. Hold to talk, or tap for hands-free.
 - `Ctrl+Alt+S`: change dictation mode, while dictating.
 - `Ctrl+Alt+E`: command mode. Rewrite selected text.
-- `Win+Alt+V`: paste the last dictation again.
+- `Ctrl+Alt+V`: paste the last dictation again.
 - `Escape`: cancel a dictation. Stenna only takes `Escape` while you dictate.
 
 You can also cancel a dictation by clicking ✕ on the overlay.
