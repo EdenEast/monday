@@ -38,7 +38,6 @@ export const themeKey = { light: "lightTheme", dark: "darkTheme" } as const sati
 const defaults: AppearancePrefs = { mode: "system", ...ownLook, added: [], colourSpeakerNames: true };
 
 const STORAGE_KEY = "stenna.appearance.v3";
-const LEGACY_READING_KEY = "stenna.reading.v1";
 
 function parseMode(value: unknown): AppearanceMode | null {
   return value === "light" || value === "dark" || value === "system" ? value : null;
@@ -80,17 +79,9 @@ export function parseAppearancePrefs(saved: Record<string, unknown>): Partial<Ap
   return patch;
 }
 
-/** Loads the preferences. What is missing or broken gets its default. Older versions only give their mode. */
+/** Loads the preferences. What is missing or broken gets its default. */
 export function loadAppearancePrefs(): AppearancePrefs {
-  const saved = readObject(STORAGE_KEY);
-  const parsed = parseAppearancePrefs(saved);
-  return {
-    ...defaults,
-    ...parsed,
-    mode: parsed.mode
-      ?? parseMode(readObject(LEGACY_READING_KEY).theme)
-      ?? defaults.mode,
-  };
+  return { ...defaults, ...parseAppearancePrefs(readObject(STORAGE_KEY)) };
 }
 
 export function saveAppearancePrefs(prefs: AppearancePrefs): void {

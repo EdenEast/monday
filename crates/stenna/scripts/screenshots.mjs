@@ -22,8 +22,8 @@ const swap = (text, from, to) => {
   if (!text.includes(from)) throw new Error(`The shell check's data changed: no "${from}"`);
   return text.replace(from, to);
 };
-const desktopApi = swap(swap(mockApi, "notes: { choice: 'off', ollamaUrl: null, ollamaModel: null",
-  "notes: { choice: 'ollama', ollamaUrl: 'http://localhost:11434', ollamaModel: 'qwen3:8b'"),
+const desktopApi = swap(swap(swap(mockApi, "Next *steps*", "Next steps"), "notes: { language: null, ollamaUrl: null",
+  "notes: { language: { runsOn: 'ollama', model: 'qwen3:8b', thinking: null }, ollamaUrl: 'http://localhost:11434'"),
   "template: 'default', templates: []", "template: 'default', templates: [{ id: 'default', name: 'Default' }]");
 const phoneApi = swap(desktopApi, "mobile: false", "mobile: true");
 

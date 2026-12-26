@@ -1,5 +1,5 @@
 // Verifies the V13 design language: default Light/Dark/System Appearance mode,
-// legacy persisted theme migration, Recording/Paused/Processing states,
+// saved preferences, Recording/Paused/Processing states,
 // and responsive phone layout.
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -409,7 +409,7 @@ try {
   await page.getByRole("option", { name: "Roadmap sync" }).waitFor();
 
   assert.deepEqual(errors, []);
-  console.log("Design language UI passed: V13 light/dark/system themes, legacy preference migration, recording states, both dictation recording settings, and phone layout.");
+  console.log("Design language UI passed: V13 light/dark/system themes, saved preferences, recording states, both dictation recording settings, and phone layout.");
 } finally {
   await browser?.close();
   await server.close();

@@ -122,6 +122,9 @@ jobs:
       - uses: nicknovitski/nix-develop@9be7cfb4b10451d3390a75dc18ad0465bed4932a # v1.2.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Build scripts record absolute paths, so a cache from before the
+          # repository and crates/monday were renamed may not work.
+          key: stenna
           # Pull requests reuse main's cache without filling the 10 GB limit.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Without the `cleanup` feature, so llama.cpp is not compiled here.
@@ -150,8 +153,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/stenna/src-tauri -> ../../../target
-          # Build scripts record paths through this folder, so a cache from
-          # when it was crates/monday does not work here.
           key: stenna
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Tauri embeds the built page and fails to compile without its folder.
@@ -191,6 +192,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/stenna/src-tauri -> ../../../target
+          key: stenna
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: mkdir -p ../dist
       # Clippy also compiles stenna-core's Windows code, with every feature.
