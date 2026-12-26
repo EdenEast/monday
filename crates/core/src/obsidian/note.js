@@ -26,7 +26,7 @@
 
 "use strict";
 
-const KEY_PROP = "monday-note";
+const KEY_PROP = "stenna-note";
 const DATE_PROP = "date";
 const PEOPLE_PROP = "people";
 const EVENT_PROP = "calendar-event";
@@ -184,7 +184,7 @@ function dailyLink(config, day, format) {
   return `[[${folder ? `${folder}/${name}` : name}]]`;
 }
 
-// Pure: Monday's properties merged into frontmatter `fm` (an object, as
+// Pure: Stenna's properties merged into frontmatter `fm` (an object, as
 // processFrontMatter gives it). Never removes or rewrites a value the user
 // set, except adding people to the people list.
 function mergeProperties(fm, key, day, properties) {
@@ -226,9 +226,9 @@ function personKey(entry) {
 }
 
 // Pure: the first text of a new note. The template (already resolved by
-// `template:read … resolve`) with Monday's properties added to its
+// `template:read … resolve`) with Stenna's properties added to its
 // frontmatter, and a "## Notes" heading when the template body has none, so
-// the user has a place to write above Monday's blocks.
+// the user has a place to write above Stenna's blocks.
 function firstText(template, key, day, properties) {
   const { frontmatter, body } = splitFrontmatter(template);
   const lines = frontmatter === null ? [] : frontmatter.split("\n");
@@ -303,7 +303,7 @@ const TASK = /^(\s*[-*+] \[)(.)(\] )(.*)$/;
 // Pure: `next` with each open task ticked when `prev` had the same task
 // ticked. Tasks match on their text, trimmed and with whitespace collapsed.
 // Counted: two ticked "Send notes" tick at most two in `next`. Everything
-// else in `prev` is dropped: the block is Monday's.
+// else in `prev` is dropped: the block is Stenna's.
 function carryTicks(prev, next) {
   const ticked = new Map();
   for (const line of prev.split("\n")) {

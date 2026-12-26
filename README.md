@@ -1,24 +1,24 @@
 <p align="center">
-  <img src="crates/monday/src-tauri/icons/icon.svg" alt="" width="128" height="128">
+  <img src="crates/stenna/src-tauri/icons/icon.svg" alt="" width="128" height="128">
 </p>
 
-<h1 align="center">Monday</h1>
+<h1 align="center">Stenna</h1>
 
-Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
+Stenna records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
 
 Recording and speech recognition run on your own computer. Notes and dictation can use a model on your computer too, or one you choose elsewhere. See [what can leave your computer](docs/user/privacy-and-data.md#what-leaves-your-computer).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/EdenEast/monday/raw/media/screenshots/meeting-dark.png">
-  <img src="https://github.com/EdenEast/monday/raw/media/screenshots/meeting-light.png" alt="A meeting in Monday: notes with a summary, decisions and next steps, beside the transcript.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/EdenEast/stenna/raw/media/screenshots/meeting-dark.png">
+  <img src="https://github.com/EdenEast/stenna/raw/media/screenshots/meeting-light.png" alt="A meeting in Stenna: notes with a summary, decisions and next steps, beside the transcript.">
 </picture>
 
-## Why Monday
+## Why Stenna
 
 - **Private by default.** Speech recognition, speaker detection and dictation all run on your device. It downloads only the models, and checks daily for a new version, which you can turn off.
-- **Works with any call app.** Monday records your microphone and your computer's audio. Zoom, Teams, Meet or a phone call through your computer all work, with no bot joining the call.
+- **Works with any call app.** Stenna records your microphone and your computer's audio. Zoom, Teams, Meet or a phone call through your computer all work, with no bot joining the call.
 - **Knows who said what.** Your microphone is "Me". Other voices are told apart after the meeting, and you name them.
-- **Use the AI you already have.** Run language models locally through Ollama, or use your own Claude, Codex or Gemini subscription. Monday never holds an API key. See [what can leave your computer](docs/user/privacy-and-data.md#what-leaves-your-computer).
+- **Use the AI you already have.** Run language models locally through Ollama, or use your own Claude, Codex or Gemini subscription. Stenna never holds an API key. See [what can leave your computer](docs/user/privacy-and-data.md#what-leaves-your-computer).
 - **Built for reading.** A calm transcript layout, with dyslexia-friendly fonts and adjustable spacing.
 - **Open source.** MIT licensed.
 
@@ -38,7 +38,7 @@ Recording and speech recognition run on your own computer. Notes and dictation c
 
 ### Dictation
 
-<img src="https://github.com/EdenEast/monday/raw/media/screenshots/dictation.png" alt="Monday's Dictation screen, with recent dictations and a practice box.">
+<img src="https://github.com/EdenEast/stenna/raw/media/screenshots/dictation.png" alt="Stenna's Dictation screen, with recent dictations and a practice box.">
 
 - Hold a key, speak, and let go. The text is pasted where you are typing.
 - Modes per app, such as a casual style for chat and a formal one for email. Each mode can use a local model, Ollama, Claude, Codex or Gemini.
@@ -55,19 +55,19 @@ Recording and speech recognition run on your own computer. Notes and dictation c
 
 - **Windows:** fully supported.
 - **Linux:** Wayland with PipeWire. Tested on KDE Plasma.
-- **macOS (experimental):** Work in progress, and not supported yet. Not in the releases. See [Run on macOS](crates/monday/README.md#run-on-macos).
+- **macOS (experimental):** Work in progress, and not supported yet. Not in the releases. See [Run on macOS](crates/stenna/README.md#run-on-macos).
 - **Android (experimental):** Work in progress. The first release is desktop only. Android records in-person meetings with the phone's microphone.
 
 ## Quick start
 
-Download Monday from the [Releases page](https://github.com/EdenEast/monday/releases/latest):
+Download Stenna from the [Releases page](https://github.com/EdenEast/stenna/releases/latest):
 
-- **Windows:** `Monday_<version>_x64-setup.exe`. The installer is not signed yet, so SmartScreen may warn you. Choose **More info**, then **Run anyway**.
-- **Linux:** `Monday_<version>_amd64.AppImage`. It needs glibc 2.39 or newer, such as Ubuntu 24.04. Make it executable with `chmod +x`, then run it.
+- **Windows:** `Stenna_<version>_x64-setup.exe`. The installer is not signed yet, so SmartScreen may warn you. Choose **More info**, then **Run anyway**.
+- **Linux:** `Stenna_<version>_amd64.AppImage`. It needs glibc 2.39 or newer, such as Ubuntu 24.04. Make it executable with `chmod +x`, then run it.
 
 On first run, the setup guide offers to download the speech models. The default setup is about 850 MB.
 
-See [Install Monday](docs/user/install.md) for more detail.
+See [Install Stenna](docs/user/install.md) for more detail.
 
 ### Build from source
 
@@ -79,29 +79,29 @@ just installer
 
 Run the installer it writes to `target/release/bundle/nsis/`.
 
-To build and start Monday without installing it, on Windows or Linux:
+To build and start Stenna without installing it, on Windows or Linux:
 
 ```sh
 just run
 ```
 
-On Linux with Nix flakes, `nix run github:EdenEast/monday` builds and starts it.
+On Linux with Nix flakes, `nix run github:EdenEast/stenna` builds and starts it.
 
-See [Install Monday](docs/user/install.md) for Linux setup.
+See [Install Stenna](docs/user/install.md) for Linux setup.
 
 ## Learn more
 
-- [User guide](https://edeneast.github.io/monday/): meetings, notes, dictation, shortcuts and themes.
+- [User guide](https://edeneast.github.io/stenna/): meetings, notes, dictation, shortcuts and themes.
 - [Privacy and your data](docs/user/privacy-and-data.md): what leaves your computer, and where your data lives.
 - [Development](docs/dev/development.md): build, test and contribute.
-- [Architecture](docs/dev/ARCHITECTURE.md): how Monday works, and why.
+- [Architecture](docs/dev/ARCHITECTURE.md): how Stenna works, and why.
 
 ## Bugs and security
 
-Report bugs on [GitHub Issues](https://github.com/EdenEast/monday/issues). To report a security problem privately, see [SECURITY.md](SECURITY.md).
+Report bugs on [GitHub Issues](https://github.com/EdenEast/stenna/issues). To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-Monday is MIT licensed. See [LICENSE](LICENSE).
+Stenna is MIT licensed. See [LICENSE](LICENSE).
 
 The models are downloaded separately and keep their own licences. See [Models](docs/user/models.md#licences).

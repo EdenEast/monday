@@ -1,6 +1,6 @@
 [package]
-name = "monday-core"
-description = "Monday's engine: capture, transcription, diarization and storage. No UI or async runtime."
+name = "stenna-core"
+description = "Stenna's engine: capture, transcription, diarization and storage. No UI or async runtime."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -36,7 +36,7 @@ cleanup = ["dep:llama-cpp-2", "dep:tracing-core"]
 # Dictation cleanup with a local language model, through llama.cpp. Opt in
 # with the `cleanup` feature; it compiles llama.cpp from C++ source with CMake.
 llama-cpp-2 = { version = "=0.1.161", optional = true }
-# Bridges llama.cpp's tracing events into Monday's `log` backend at debug level.
+# Bridges llama.cpp's tracing events into Stenna's `log` backend at debug level.
 tracing-core = { version = "=0.1.37", optional = true }
 
 # Speech, diarization and VAD models in GGUF files, through transcribe.cpp (D8).
@@ -63,7 +63,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Syst
 cpal = { version = "=0.18.2", features = ["pipewire"] }
 
 # A tap on an output device that is also an input, and whether the user lets
-# Monday use the microphone. cpal uses the same versions.
+# Stenna use the microphone. cpal uses the same versions.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
 objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioApplication"] }

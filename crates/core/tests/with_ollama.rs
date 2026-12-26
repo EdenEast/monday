@@ -2,15 +2,15 @@
 //! Ignored by default. Run them with:
 //!
 //! ```sh
-//! cargo test -p monday-core --test with_ollama -- --ignored
+//! cargo test -p stenna-core --test with_ollama -- --ignored
 //! ```
 //!
-//! `MONDAY_TEST_OLLAMA_URL` points them at another Ollama.
+//! `STENNA_TEST_OLLAMA_URL` points them at another Ollama.
 
-use monday_core::notes::{DEFAULT_OLLAMA_URL, ollama};
+use stenna_core::notes::{DEFAULT_OLLAMA_URL, ollama};
 
 fn url() -> String {
-    std::env::var("MONDAY_TEST_OLLAMA_URL").unwrap_or_else(|_| DEFAULT_OLLAMA_URL.to_owned())
+    std::env::var("STENNA_TEST_OLLAMA_URL").unwrap_or_else(|_| DEFAULT_OLLAMA_URL.to_owned())
 }
 
 #[test]

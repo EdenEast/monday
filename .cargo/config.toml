@@ -29,7 +29,7 @@ rustflags = [
 [target.'cfg(target_os = "macos")']
 rustflags = [
     # Find transcribe.cpp's libraries in the program's own folder, or in
-    # Monday.app's Frameworks folder.
+    # Stenna.app's Frameworks folder.
     "-C", "link-arg=-Wl,-rpath,@executable_path",
     "-C", "link-arg=-Wl,-rpath,@executable_path/../Frameworks",
 ]

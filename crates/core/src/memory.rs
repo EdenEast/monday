@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn parses_linux_proc_status_and_reads_live_snapshot() {
         let sample = "\
-Name:\tmonday
+Name:\tstenna
 VmHWM:\t  102400 kB
 VmRSS:\t   51200 kB
 RssAnon:\t   30720 kB

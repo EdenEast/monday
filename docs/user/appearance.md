@@ -13,9 +13,9 @@ A theme never changes these.
 
 ## Layout
 
-On Linux Wayland, the title bar and task switcher use Monday's app icon.
+On Linux Wayland, the title bar and task switcher use Stenna's app icon.
 
-<img src="https://github.com/EdenEast/monday/raw/media/screenshots/phone.png" alt="A meeting on a phone, in the dark theme." width="260">
+<img src="https://github.com/EdenEast/stenna/raw/media/screenshots/phone.png" alt="A meeting on a phone, in the dark theme." width="260">
 
 - The buttons at the top corners hide the side panels.
 - Drag the right panel's edge to resize it. You can also focus the divider and use the arrow keys.
@@ -24,14 +24,14 @@ On Linux Wayland, the title bar and task switcher use Monday's app icon.
 
 ## Themes
 
-![A meeting in the dark theme.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-dark.png)
+![A meeting in the dark theme.](https://github.com/EdenEast/stenna/raw/media/screenshots/meeting-dark.png)
 
 **Settings → Appearance** picks light, dark or match system. It also sets an **Accent colour**, and whether to **Colour speaker names**.
 
 You choose a theme for light and a theme for dark. They can be the same theme or two different ones.
 
-- **Light theme** is used while Monday is light.
-- **Dark theme** is used while Monday is dark.
+- **Light theme** is used while Stenna is light.
+- **Dark theme** is used while Stenna is dark.
 - Each list shows only themes that have a version for it. A dark-only theme is not in the light list.
 - The lists start with Default only.
 - Choose **Browse** to see every built-in theme.
@@ -49,7 +49,7 @@ Your own themes are in the `themes` folder inside your [data folder](privacy-and
 
 1. Choose **Browse**, open a theme, and choose **Make a copy to edit**.
 2. Change `theme.css` in any text editor and save it.
-3. Go back to Monday. It reads the file again when you return to its window.
+3. Go back to Stenna. It reads the file again when you return to its window.
 
 A theme sets variables for light and dark. Leave out any you do not want to change:
 
@@ -58,9 +58,9 @@ A theme sets variables for light and dark. Leave out any you do not want to chan
 .theme-dark { --background-primary: #1b211e; --text-accent: #d4ec7a; }
 ```
 
-- [default.css](https://github.com/EdenEast/monday/blob/main/crates/monday/src/themes/default.css) lists every variable.
+- [default.css](https://github.com/EdenEast/stenna/blob/main/crates/stenna/src/themes/default.css) lists every variable.
 - The names follow Obsidian's, so you can paste colours from an Obsidian theme that sets them. A full Obsidian theme will not work unchanged.
-- A theme can hold any CSS. Monday's class names may change between versions, but the variables will not.
+- A theme can hold any CSS. Stenna's class names may change between versions, but the variables will not.
 - A `manifest.json` beside it may name the `author`.
 - A theme with the same name as a built-in one replaces it, except Default.
 
@@ -72,4 +72,4 @@ To change a variable in a snippet, set it under `.theme-light, .theme-dark`. A r
 
 ### If your CSS hides something
 
-On a computer, choose **Reset appearance** in the tray menu, or run `monday reset-appearance`. This works whether or not Monday is open. It turns your CSS off and keeps your files.
+On a computer, choose **Reset appearance** in the tray menu, or run `stenna reset-appearance`. This works whether or not Stenna is open. It turns your CSS off and keeps your files.

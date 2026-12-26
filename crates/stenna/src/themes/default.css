@@ -1,0 +1,57 @@
+/* Default. Stenna's own look.
+   Every variable a theme may set is here. The names follow Obsidian's where it
+   has one. A theme that leaves one out gets this value. */
+.theme-light {
+  --background-primary: #ffffff;
+  --background-secondary: #f6f6f6;
+  --background-modifier-hover: #eaeaea;
+  --background-modifier-active-hover: #eee9fc;
+  --background-modifier-border: #e3e3e3;
+  --background-modifier-border-hover: #8e8e8e;
+  --text-normal: #282828;
+  --text-muted: #666666;
+  --text-faint: #737373;
+  --text-accent: #6842c7;
+  --interactive-accent: #7149cb;
+  --interactive-accent-hover: #8158dc;
+  --text-on-accent: #ffffff;
+  --text-success: #2b6142;
+  --text-warning: #855608;
+  --recording: #ad3232;
+  --speaker-1: #4f5e00;
+  --speaker-2: #8a4b12;
+  --speaker-3: #1f5575;
+  --speaker-4: #99246b;
+  --speaker-5: #185e58;
+  --speaker-6: #2d6a3e;
+}
+
+.theme-dark {
+  --background-primary: #1e1e1e;
+  --background-secondary: #262626;
+  --background-modifier-hover: #333333;
+  --background-modifier-active-hover: #383246;
+  --background-modifier-border: #373737;
+  --background-modifier-border-hover: #777777;
+  --text-normal: #e0e0e0;
+  --text-muted: #aaaaaa;
+  --text-faint: #8f8f8f;
+  --text-accent: #b6a0ff;
+  --interactive-accent: #7149cb;
+  --interactive-accent-hover: #8158dc;
+  --text-on-accent: #ffffff;
+  --text-success: #8cc9a4;
+  --text-warning: #edbd68;
+  --recording: #fa918c;
+  --speaker-1: #c5dc6c;
+  --speaker-2: #e5b47c;
+  --speaker-3: #8fc4f0;
+  --speaker-4: #f0a0cf;
+  --speaker-5: #7fd1c8;
+  --speaker-6: #96d4a3;
+}
+
+body {
+  --font-interface: "Inter Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --radius-control: 6px;
+}

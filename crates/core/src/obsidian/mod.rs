@@ -1,10 +1,10 @@
 //! Meeting notes in the user's Obsidian vault (ARCHITECTURE D26).
 //!
 //! One note per meeting, or per calendar event. The user writes in it;
-//! Monday owns one marked block per recording at the bottom, and a few
-//! frontmatter properties. Monday never changes anything else in the note.
+//! Stenna owns one marked block per recording at the bottom, and a few
+//! frontmatter properties. Stenna never changes anything else in the note.
 //!
-//! The whole integration is one engine thread, `monday-obsidian`, next to
+//! The whole integration is one engine thread, `stenna-obsidian`, next to
 //! the notes and calendar threads. Callers see:
 //! - [`ObsidianSetup`], sent with `Command::UseObsidian` (settings, D17);
 //! - `Command::PrepNote` and `Command::SendToObsidian`;
@@ -43,7 +43,7 @@ pub(crate) use worker::{ObsidianRequest, run_obsidian};
 
 use crate::meeting::MeetingId;
 
-/// How Monday writes to Obsidian. `None` in `Command::UseObsidian` turns the
+/// How Stenna writes to Obsidian. `None` in `Command::UseObsidian` turns the
 /// integration off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObsidianSetup {
@@ -61,12 +61,12 @@ pub struct ObsidianSetup {
     /// Makes the note when a recording starts, if it has none yet.
     pub create_on_record: bool,
     /// Writes the transcript in each block, under the meeting's notes.
-    /// A change applies to the notes Monday already made, too.
+    /// A change applies to the notes Stenna already made, too.
     pub include_transcript: bool,
 }
 
 impl ObsidianSetup {
-    /// The CLI program Monday runs when none is configured. On Windows it
+    /// The CLI program Stenna runs when none is configured. On Windows it
     /// is `Obsidian.com`, the console twin of the app: Rust would otherwise
     /// pick `Obsidian.exe`, whose replies are not reliable.
     pub const PROGRAM: &str = if cfg!(windows) {
@@ -347,7 +347,7 @@ pub enum Subject {
     Setup,
 }
 
-/// Why Monday could not write to Obsidian. `Display` says what to do.
+/// Why Stenna could not write to Obsidian. `Display` says what to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObsidianError {
     /// The Obsidian integration is turned off in settings.
@@ -363,16 +363,16 @@ pub enum ObsidianError {
     VaultNotActive(String),
     /// Obsidian knows no vault by this name.
     VaultMissing(String),
-    /// Obsidian is older than Monday needs.
+    /// Obsidian is older than Stenna needs.
     TooOld(String),
     /// The note was deleted from the vault.
     NoteGone,
     /// The calendar event is no longer in the calendar.
     EventGone,
-    /// The user edited one of Monday's block markers, so Monday cannot tell
+    /// The user edited one of Stenna's block markers, so Stenna cannot tell
     /// where its block ends. Nothing was written.
     MarkersDamaged(String),
-    /// Any other refusal, as Obsidian or Monday worded it.
+    /// Any other refusal, as Obsidian or Stenna worded it.
     Refused(String),
 }
 
@@ -410,7 +410,7 @@ impl fmt::Display for ObsidianError {
                 let (major, minor, patch) = MIN_VERSION;
                 write!(
                     f,
-                    "Monday needs Obsidian {major}.{minor}.{patch} or newer; \
+                    "Stenna needs Obsidian {major}.{minor}.{patch} or newer; \
                      this is {version}. Update Obsidian."
                 )
             }
@@ -418,8 +418,8 @@ impl fmt::Display for ObsidianError {
             Self::EventGone => write!(f, "That event is no longer in the calendar."),
             Self::MarkersDamaged(path) => write!(
                 f,
-                "Monday's block in “{path}” was edited, so Monday left the note alone. \
-                 Delete the block to have Monday write it again."
+                "Stenna's block in “{path}” was edited, so Stenna left the note alone. \
+                 Delete the block to have Stenna write it again."
             ),
             Self::Refused(why) => write!(f, "Obsidian refused: {why}"),
         }

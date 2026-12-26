@@ -1,17 +1,17 @@
 ---
 layout: home
-title: Monday user guide
+title: Stenna user guide
 
 hero:
-  name: Monday
+  name: Stenna
   text: Your meetings, written down
-  tagline: Monday records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
+  tagline: Stenna records your meetings, transcribes them, and writes the notes. It also lets you dictate into any app.
   image:
     src: /icon.svg
     alt: ""
   actions:
     - theme: brand
-      text: Install Monday
+      text: Install Stenna
       link: /install
     - theme: alt
       text: Record a meeting
@@ -44,7 +44,7 @@ features:
     link: /privacy-and-data
 ---
 
-![A meeting in Monday: notes with a summary, decisions and next steps, beside the transcript.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-light.png){.light-only}
-![A meeting in Monday: notes with a summary, decisions and next steps, beside the transcript.](https://github.com/EdenEast/monday/raw/media/screenshots/meeting-dark.png){.dark-only}
+![A meeting in Stenna: notes with a summary, decisions and next steps, beside the transcript.](https://github.com/EdenEast/stenna/raw/media/screenshots/meeting-light.png){.light-only}
+![A meeting in Stenna: notes with a summary, decisions and next steps, beside the transcript.](https://github.com/EdenEast/stenna/raw/media/screenshots/meeting-dark.png){.dark-only}
 
 Recording and speech recognition run on your own computer. See [Privacy and your data](privacy-and-data.md) for what can leave it.

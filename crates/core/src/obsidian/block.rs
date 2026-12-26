@@ -1,12 +1,12 @@
-//! What Monday puts in a note: the payload `note.js` applies. Pure: store
+//! What Stenna puts in a note: the payload `note.js` applies. Pure: store
 //! data in, JSON-ready values out.
 //!
 //! One recording's block, between markers that carry the block's id:
 //!
 //! ```text
-//! <!-- monday:begin mn-3f9c0a7e1b2d4c58/42 -->
-//! ## Monday · recording at 14:02
-//! *Monday writes this block and rewrites it when the notes change. Write your own notes above it.*
+//! <!-- stenna:begin mn-3f9c0a7e1b2d4c58/42 -->
+//! ## Stenna · recording at 14:02
+//! *Stenna writes this block and rewrites it when the notes change. Write your own notes above it.*
 //!
 //! People: [[Ada Lovelace]], [[Bob]]
 //!
@@ -21,11 +21,11 @@
 //!
 //! > [!quote]- Transcript
 //! > **[0:00] Ada Lovelace:** Shall we start?
-//! <!-- monday:end mn-3f9c0a7e1b2d4c58/42 -->
+//! <!-- stenna:end mn-3f9c0a7e1b2d4c58/42 -->
 //! ```
 //!
 //! The transcript is left out when the user turned it off, and My notes,
-//! what the user typed in Monday, when there is none.
+//! what the user typed in Stenna, when there is none.
 //!
 //! Each section of the notes gets a `###` heading, and the items of a section
 //! that holds tasks are Obsidian tasks.
@@ -72,7 +72,7 @@ pub(super) enum Payload<'a> {
     Locate { key: &'a str, path_hint: &'a str },
 }
 
-/// Frontmatter Monday sets. `note.js` never removes or rewrites a value the
+/// Frontmatter Stenna sets. `note.js` never removes or rewrites a value the
 /// user set; it only adds people to the people list.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(super) struct Properties {
@@ -115,12 +115,12 @@ pub(super) fn render(
     include_transcript: bool,
 ) -> Block {
     let id = format!("{note_key}/{meeting}");
-    let begin = format!("<!-- monday:begin {id} -->");
-    let end = format!("<!-- monday:end {id} -->");
+    let begin = format!("<!-- stenna:begin {id} -->");
+    let end = format!("<!-- stenna:end {id} -->");
     let started = local(loaded.meeting.started_at).format("%H:%M");
     let mut body = format!(
-        "## Monday · recording at {started}\n\
-         *Monday writes this block and rewrites it when the notes change. \
+        "## Stenna · recording at {started}\n\
+         *Stenna writes this block and rewrites it when the notes change. \
          Write your own notes above it.*\n"
     );
     let named = named_speakers(loaded);
@@ -291,7 +291,7 @@ mod tests {
                     2,
                     5,
                     Voice::Remote(Some(ada)),
-                    "Yes. <!-- monday:end x -->",
+                    "Yes. <!-- stenna:end x -->",
                     false,
                 ),
                 line(3, 9, Voice::Me, "dictated aside", true),
@@ -340,14 +340,14 @@ mod tests {
     fn a_block_has_links_tasks_and_a_folded_transcript_between_its_markers() {
         let block = render(&loaded(), "mn-1", MeetingId::new(42), true);
         let started = local(start()).format("%H:%M");
-        assert_eq!(block.begin, "<!-- monday:begin mn-1/42 -->");
-        assert_eq!(block.end, "<!-- monday:end mn-1/42 -->");
+        assert_eq!(block.begin, "<!-- stenna:begin mn-1/42 -->");
+        assert_eq!(block.end, "<!-- stenna:end mn-1/42 -->");
         assert_eq!(
             block.text,
             format!(
-                "<!-- monday:begin mn-1/42 -->\n\
-                 ## Monday · recording at {started}\n\
-                 *Monday writes this block and rewrites it when the notes change. Write your own notes above it.*\n\
+                "<!-- stenna:begin mn-1/42 -->\n\
+                 ## Stenna · recording at {started}\n\
+                 *Stenna writes this block and rewrites it when the notes change. Write your own notes above it.*\n\
                  \n\
                  People: [[Ada Lovelace]]\n\
                  \n\
@@ -359,10 +359,10 @@ mod tests {
                  \n\
                  > [!quote]- Transcript\n\
                  > **[0:00] Me:** Shall we start?\n\
-                 > **[0:05] Ada Lovelace:** Yes. <!\u{2010}\u{2010} monday:end x \u{2010}\u{2010}>\n\
+                 > **[0:05] Ada Lovelace:** Yes. <!\u{2010}\u{2010} stenna:end x \u{2010}\u{2010}>\n\
                  > *[0:12] Paused for 1:00.*\n\
                  > **[0:20] Speaker 2:** Bye\n\
-                 <!-- monday:end mn-1/42 -->"
+                 <!-- stenna:end mn-1/42 -->"
             )
         );
     }
@@ -374,9 +374,9 @@ mod tests {
         assert_eq!(
             block.text,
             format!(
-                "<!-- monday:begin mn-1/42 -->\n\
-                 ## Monday · recording at {started}\n\
-                 *Monday writes this block and rewrites it when the notes change. Write your own notes above it.*\n\
+                "<!-- stenna:begin mn-1/42 -->\n\
+                 ## Stenna · recording at {started}\n\
+                 *Stenna writes this block and rewrites it when the notes change. Write your own notes above it.*\n\
                  \n\
                  People: [[Ada Lovelace]]\n\
                  \n\
@@ -385,7 +385,7 @@ mod tests {
                  \n\
                  ### Next \u{2010}\u{2010}\\> steps\n\
                  - [ ] Send Bob the draft\n\
-                 <!-- monday:end mn-1/42 -->"
+                 <!-- stenna:end mn-1/42 -->"
             )
         );
     }
@@ -393,14 +393,14 @@ mod tests {
     #[test]
     fn meeting_text_can_never_contain_a_marker() {
         let block = render(&loaded(), "mn-1", MeetingId::new(42), true);
-        assert_eq!(block.text.matches("monday:end mn-1/42").count(), 1);
+        assert_eq!(block.text.matches("stenna:end mn-1/42").count(), 1);
         assert_eq!(block.text.matches("<!--").count(), 2);
     }
 
     #[test]
     fn my_notes_stay_inside_their_callout() {
         let mut meeting = loaded();
-        meeting.my_notes = "# Ask\n\n- [ ] Launch <!-- monday:end mn-1/42 -->\n".into();
+        meeting.my_notes = "# Ask\n\n- [ ] Launch <!-- stenna:end mn-1/42 -->\n".into();
         let text = render(&meeting, "mn-1", MeetingId::new(42), true).text;
         assert!(
             text.contains(
@@ -409,7 +409,7 @@ mod tests {
                  > [!note] My notes\n\
                  > # Ask\n\
                  >\n\
-                 > - [ ] Launch <!\u{2010}\u{2010} monday:end mn-1/42 \u{2010}\u{2010}>\n\
+                 > - [ ] Launch <!\u{2010}\u{2010} stenna:end mn-1/42 \u{2010}\u{2010}>\n\
                  \n\
                  > [!quote]- Transcript\n"
             ),

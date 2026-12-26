@@ -1,4 +1,4 @@
-# `nix develop` (or direnv) for working on Monday, `nix develop .#android`
+# `nix develop` (or direnv) for working on Stenna, `nix develop .#android`
 # for the Android app, and `nix develop .#macos` to check the macOS code. The
 # justfile's Android recipes and `just macos-check` enter theirs themselves.
 {inputs, ...}: {
@@ -28,7 +28,7 @@
         buildInputs = deps.core ++ deps.app ++ runtimeLibs;
 
         LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibs;
-        inherit (deps.env) MONDAY_KDOTOOL CMAKE_GENERATOR;
+        inherit (deps.env) STENNA_KDOTOOL CMAKE_GENERATOR;
 
         # GTK's file picker aborts when it cannot find its settings schema.
         shellHook = ''
@@ -49,7 +49,7 @@
             pkgs.cargo-zigbuild
             pkgs.zig
           ];
-          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL;
+          inherit (default) LD_LIBRARY_PATH STENNA_KDOTOOL;
         };
 
       # The desktop shell plus the Android SDK, NDK and emulator. Build
@@ -98,7 +98,7 @@
           JAVA_HOME = pkgs.jdk17.home;
           # `inputsFrom` passes packages on, not variables: the Tauri CLI
           # still needs liblzma.
-          inherit (default) LD_LIBRARY_PATH MONDAY_KDOTOOL CMAKE_GENERATOR;
+          inherit (default) LD_LIBRARY_PATH STENNA_KDOTOOL CMAKE_GENERATOR;
         };
     };
   };

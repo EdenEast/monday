@@ -23,7 +23,7 @@ use icalendar::{
     Calendar, CalendarDateTime, Component as _, DatePerhapsTime, EventLike as _, EventStatus, Tz,
 };
 
-/// Largest `.ics` file or response Monday will read (10 MiB).
+/// Largest `.ics` file or response Stenna will read (10 MiB).
 const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// How long an HTTPS calendar fetch may take before failing.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,7 +39,7 @@ const MAX_RRULE_STEPS: usize = 100_000;
 /// Explicit manual refreshes bypass this backoff.
 const FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 
-/// Where Monday reads calendar events from.
+/// Where Stenna reads calendar events from.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub enum CalendarSource {
     #[default]

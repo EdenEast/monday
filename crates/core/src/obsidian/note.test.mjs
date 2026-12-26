@@ -1,6 +1,6 @@
 // node --test crates/core/src/obsidian/note.test.mjs   (or: just test-obsidian-js)
 //
-// Behaviour of the script Monday runs inside Obsidian. `apply` is driven
+// Behaviour of the script Stenna runs inside Obsidian. `apply` is driven
 // through a small in-memory stand-in for Obsidian's `app`, so these tests
 // check what ends up in the note, not how the script gets there.
 import { test } from "node:test";
@@ -14,9 +14,9 @@ const note = createRequire(import.meta.url)("./note.js");
 import { bodyOf, fakeApp, parseFm } from "./fake-app.mjs";
 
 const block = (id, body) => ({
-  begin: `<!-- monday:begin ${id} -->`,
-  end: `<!-- monday:end ${id} -->`,
-  text: `<!-- monday:begin ${id} -->\n${body}\n<!-- monday:end ${id} -->`,
+  begin: `<!-- stenna:begin ${id} -->`,
+  end: `<!-- stenna:end ${id} -->`,
+  text: `<!-- stenna:begin ${id} -->\n${body}\n<!-- stenna:end ${id} -->`,
 });
 const props = (over = {}) => ({ day: "2026-12-18", people: [], calendar_event: null, ...over });
 const upsertPayload = (b, over = {}) => ({
@@ -27,7 +27,7 @@ const upsertPayload = (b, over = {}) => ({
   block: b,
   ...over,
 });
-const keyed = (body, extra = "") => `---\nmonday-note: "mn-1"\n${extra}---\n${body}`;
+const keyed = (body, extra = "") => `---\nstenna-note: "mn-1"\n${extra}---\n${body}`;
 
 // ---------- create ----------
 
@@ -45,7 +45,7 @@ test("create makes the note with the key, date link, people and a place to write
     app.files.get("calendar/meetings/2026-12-18 1400 Standup.md"),
     [
       "---",
-      'monday-note: "mn-1"',
+      'stenna-note: "mn-1"',
       'date: "[[calendar/daily/2026-12-18]]"',
       "people:",
       '  - "[[Ada Lovelace]]"',
@@ -66,7 +66,7 @@ test("create keeps the template's frontmatter and body, and adds no heading when
   await note(app, { op: "create", key: "mn-1", path: "m.md", template, properties: props() });
   assert.equal(
     app.files.get("m.md"),
-    '---\ntags: meeting\ndate: 2026-12-18\nmonday-note: "mn-1"\n---\n# Standup\n\n## Agenda\n- \n',
+    '---\ntags: meeting\ndate: 2026-12-18\nstenna-note: "mn-1"\n---\n# Standup\n\n## Agenda\n- \n',
   );
 });
 
@@ -130,14 +130,14 @@ test("upsert appends the block after the user's text, one blank line between", a
   assert.equal(r.ok, true);
   assert.equal(
     bodyOf(app.files.get(path)),
-    "## Notes\nmy notes\n\n<!-- monday:begin mn-1/7 -->\n- [ ] Send Bob the draft\n<!-- monday:end mn-1/7 -->\n",
+    "## Notes\nmy notes\n\n<!-- stenna:begin mn-1/7 -->\n- [ ] Send Bob the draft\n<!-- stenna:end mn-1/7 -->\n",
   );
 });
 
 test("upsert replaces only its own block; text above, between and below stays byte for byte", async () => {
   const path = "calendar/meetings/Standup.md";
   const before = "my notes $& \\theta\n\n";
-  const other = "<!-- monday:begin mn-1/8 -->\nother recording\n<!-- monday:end mn-1/8 -->\n";
+  const other = "<!-- stenna:begin mn-1/8 -->\nother recording\n<!-- stenna:end mn-1/8 -->\n";
   const after = "\nwritten below by the user\n";
   const old = block("mn-1/7", "old summary").text;
   const app = fakeApp({ [path]: keyed(before + old + "\n\n" + other + after) });
@@ -152,7 +152,7 @@ test("a second recording's block goes after the first", async () => {
   await note(app, upsertPayload(block("mn-1/9", "second")));
   const body = bodyOf(app.files.get(path));
   assert.ok(body.indexOf("first") < body.indexOf("second"));
-  assert.equal(body.split("monday:begin").length - 1, 2);
+  assert.equal(body.split("stenna:begin").length - 1, 2);
 });
 
 test("upsert run twice leaves one block (a retry after a lost reply)", async () => {
@@ -178,7 +178,7 @@ test("ticked tasks stay ticked when the block is rewritten; removed tasks are dr
 test("upsert merges people and keeps the user's properties", async () => {
   const path = "calendar/meetings/Standup.md";
   const app = fakeApp({
-    [path]: '---\nmonday-note: "mn-1"\ndate: "[[2026-01-01]]"\npeople:\n  - "[[ada lovelace|Ada]]"\n  - "Carol"\n---\nnotes\n',
+    [path]: '---\nstenna-note: "mn-1"\ndate: "[[2026-01-01]]"\npeople:\n  - "[[ada lovelace|Ada]]"\n  - "Carol"\n---\nnotes\n',
   });
   await note(app, upsertPayload(block("mn-1/7", "x"), { properties: props({ people: ["Ada Lovelace", "Bob"] }) }));
   const fm = parseFm(app.files.get(path));
@@ -201,7 +201,7 @@ test("upsert reports note-gone when no note carries the key", async () => {
 
 test("a damaged marker refuses the write and changes nothing, frontmatter included", async () => {
   const path = "calendar/meetings/Standup.md";
-  const damaged = keyed("notes\n<!-- monday:begin mn-1/7 -->\nhalf a block, end marker deleted\n");
+  const damaged = keyed("notes\n<!-- stenna:begin mn-1/7 -->\nhalf a block, end marker deleted\n");
   const app = fakeApp({ [path]: damaged });
   const r = await note(app, upsertPayload(block("mn-1/7", "x"), { properties: props({ people: ["Bob"] }) }));
   assert.equal(r.error, "markers-damaged");
@@ -234,7 +234,7 @@ test("dailyLink uses the vault's folder and format, with the core plugin's defau
 });
 
 test("keyOf reads quoted and bare keys, and ignores notes without frontmatter", () => {
-  assert.equal(note.keyOf('---\nmonday-note: "mn-1"\n---\n'), "mn-1");
-  assert.equal(note.keyOf("---\nmonday-note: mn-2\n---\n"), "mn-2");
-  assert.equal(note.keyOf("monday-note: mn-3\n"), null);
+  assert.equal(note.keyOf('---\nstenna-note: "mn-1"\n---\n'), "mn-1");
+  assert.equal(note.keyOf("---\nstenna-note: mn-2\n---\n"), "mn-2");
+  assert.equal(note.keyOf("stenna-note: mn-3\n"), null);
 });

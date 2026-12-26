@@ -108,7 +108,7 @@ impl Models for LocalModels {
         not(any(target_os = "android", target_os = "ios"))
     )))]
     fn cleaner(&self, _model: CleanupModel) -> Result<Box<dyn Cleaner>, BoxError> {
-        Err("this build of Monday cannot clean up dictations".into())
+        Err("this build of Stenna cannot clean up dictations".into())
     }
 }
 

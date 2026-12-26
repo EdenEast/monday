@@ -5,127 +5,127 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPoli
 default:
     @just --list
 
-# Test the script Monday runs inside Obsidian (needs node)
+# Test the script Stenna runs inside Obsidian (needs node)
 test-obsidian-js:
     node --test crates/core/src/obsidian/note.test.mjs
 
-# Build Monday
+# Build Stenna
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 build:
     npm install --no-audit --no-fund
     npm run tauri -- build --no-bundle -- --locked
 
-# Build Monday
+# Build Stenna
 [macos]
 build:
-    cd crates/monday && npm install --no-audit --no-fund && npm run tauri -- build --bundles app -- --locked
+    cd crates/stenna && npm install --no-audit --no-fund && npm run tauri -- build --bundles app -- --locked
 
-# Build Monday and run it on your meetings
+# Build Stenna and run it on your meetings
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 run: build
-    ../../target/release/monday
+    ../../target/release/stenna
 
-# Build Monday and run it on your meetings
+# Build Stenna and run it on your meetings
 [macos]
 run: build
-    open target/release/bundle/macos/Monday.app
+    open target/release/bundle/macos/Stenna.app
 
 # Build the Windows installer, in target/release/bundle/nsis/
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 installer: build
     ./scripts/vc-runtime.ps1
     npm run tauri -- bundle --config src-tauri/tauri.installer.conf.json
 
 # Build the Linux AppImage, in target/release/bundle/appimage/
 [linux]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 appimage: build
     npm run tauri -- bundle --bundles appimage --config src-tauri/tauri.appimage.conf.json
 
-# Build Monday in debug mode (pass `--no-default-features` to skip llama.cpp)
+# Build Stenna in debug mode (pass `--no-default-features` to skip llama.cpp)
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 build-debug *args:
     npm install --no-audit --no-fund
     npm run tauri -- build --debug --no-bundle -- --locked {{ args }}
 
-# Build Monday in debug mode (pass `--no-default-features` to skip llama.cpp)
+# Build Stenna in debug mode (pass `--no-default-features` to skip llama.cpp)
 [macos]
 build-debug *args:
-    cd crates/monday && npm install --no-audit --no-fund && npm run tauri -- build --debug --bundles app -- --locked {{ args }}
+    cd crates/stenna && npm install --no-audit --no-fund && npm run tauri -- build --debug --bundles app -- --locked {{ args }}
 
-# Build Monday in debug mode and run it on your meetings
+# Build Stenna in debug mode and run it on your meetings
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 run-debug *args: (build-debug args)
-    ../../target/debug/monday
+    ../../target/debug/stenna
 
-# Build Monday in debug mode without llama.cpp (faster local iteration)
+# Build Stenna in debug mode without llama.cpp (faster local iteration)
 build-debug-fast: (build-debug "--no-default-features")
 
-# Build and run Monday in debug mode without llama.cpp
+# Build and run Stenna in debug mode without llama.cpp
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 run-debug-fast: build-debug-fast
-    ../../target/debug/monday
+    ../../target/debug/stenna
 
-# Build and run Monday in debug mode without llama.cpp
+# Build and run Stenna in debug mode without llama.cpp
 [macos]
 run-debug-fast: build-debug-fast
-    open target/debug/bundle/macos/Monday.app
+    open target/debug/bundle/macos/Stenna.app
 
-# Build Monday in debug mode and run it on your meetings
+# Build Stenna in debug mode and run it on your meetings
 [macos]
 run-debug *args: (build-debug args)
-    open target/debug/bundle/macos/Monday.app
+    open target/debug/bundle/macos/Stenna.app
 
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 debug: run-debug
 
-# Run Monday in debug mode and open the quick setup guide (saves choices)
+# Run Stenna in debug mode and open the quick setup guide (saves choices)
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 welcome: build-debug
-    ../../target/debug/monday --welcome
+    ../../target/debug/stenna --welcome
 
-# Run Monday in debug mode and open the quick setup guide (saves choices)
+# Run Stenna in debug mode and open the quick setup guide (saves choices)
 [macos]
 welcome: build-debug
-    open -n target/debug/bundle/macos/Monday.app --args --welcome
+    open -n target/debug/bundle/macos/Stenna.app --args --welcome
 
-# Run Monday in debug mode and preview the quick setup guide without saving changes
+# Run Stenna in debug mode and preview the quick setup guide without saving changes
 [linux]
 [windows]
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 welcome-preview: build-debug
-    ../../target/debug/monday --welcome-preview
+    ../../target/debug/stenna --welcome-preview
 
-# Run Monday in debug mode and preview the quick setup guide without saving changes
+# Run Stenna in debug mode and preview the quick setup guide without saving changes
 [macos]
 welcome-preview: build-debug
-    open -n target/debug/bundle/macos/Monday.app --args --welcome-preview
+    open -n target/debug/bundle/macos/Stenna.app --args --welcome-preview
 
-# Run Monday in debug mode against a fresh temporary data folder and isolated WebView profile
+# Run Stenna in debug mode against a fresh temporary data folder and isolated WebView profile
 [windows]
 welcome-clean: build-debug
-    $dir = Join-Path (Get-Location) ("target/tmp-welcome-" + [guid]::NewGuid().ToString("N").Substring(0, 8)); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $env:MONDAY_DATA_DIR = $dir; $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"; ./target/debug/monday.exe
+    $dir = Join-Path (Get-Location) ("target/tmp-welcome-" + [guid]::NewGuid().ToString("N").Substring(0, 8)); New-Item -ItemType Directory -Force -Path $dir | Out-Null; $env:STENNA_DATA_DIR = $dir; $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"; ./target/debug/stenna.exe
 
 [linux]
 welcome-clean: build-debug
-    dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && MONDAY_DATA_DIR="$dir" ./target/debug/monday
+    dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && STENNA_DATA_DIR="$dir" ./target/debug/stenna
 
 [macos]
 welcome-clean: build-debug
-    dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && open -n --env MONDAY_DATA_DIR="$dir" target/debug/bundle/macos/Monday.app
+    dir="$(mktemp -d "${PWD}/target/tmp-welcome-XXXXXX")" && open -n --env STENNA_DATA_DIR="$dir" target/debug/bundle/macos/Stenna.app
 
 # Serve the user guide website, reloading as you edit (needs node)
 [working-directory: 'docs']
@@ -134,7 +134,7 @@ docs:
     npm run dev -- --open
 
 # Take the README and docs screenshots, into target/screenshots
-[working-directory: 'crates/monday']
+[working-directory: 'crates/stenna']
 screenshots:
     npm install --no-audit --no-fund
     node scripts/screenshots.mjs
@@ -178,22 +178,22 @@ macos-check:
             nix develop .#macos --command \
             cargo-zigbuild clippy --locked --target aarch64-apple-darwin "$@"
     }
-    check -p monday-cli -p monday-core --all-features
+    check -p stenna-cli -p stenna-core --all-features
     # Tauri embeds the built page.
-    [ -d crates/monday/dist ] || (cd crates/monday && npm install --no-audit --no-fund && npm run build)
-    check --manifest-path crates/monday/src-tauri/Cargo.toml
+    [ -d crates/stenna/dist ] || (cd crates/stenna && npm install --no-audit --no-fund && npm run build)
+    check --manifest-path crates/stenna/src-tauri/Cargo.toml
 
 # Android tooling comes from the flake's `android` shell.
 android := "nix develop .#android --command"
-# Where `monday-cli` goes on the device.
-android_dir := "/data/local/tmp/monday"
+# Where `stenna-cli` goes on the device.
+android_dir := "/data/local/tmp/stenna"
 
-# Build monday-cli for Android: abi is x86_64 (emulator) or arm64-v8a (phone)
+# Build stenna-cli for Android: abi is x86_64 (emulator) or arm64-v8a (phone)
 [unix]
 android-cli abi="x86_64":
-    {{ android }} cargo ndk -t {{ abi }} -P 26 build --release -p monday-cli
+    {{ android }} cargo ndk -t {{ abi }} -P 26 build --release -p stenna-cli
 
-# Build monday-cli and copy it to the connected device or emulator
+# Build stenna-cli and copy it to the connected device or emulator
 [unix]
 android-push abi="x86_64": (android-cli abi)
     #!/usr/bin/env bash
@@ -205,16 +205,16 @@ android-push abi="x86_64": (android-cli abi)
     esac
     {{ android }} sh -c '
         adb shell mkdir -p {{ android_dir }}/data
-        adb push target/'"$triple"'/release/monday-cli {{ android_dir }}/
+        adb push target/'"$triple"'/release/stenna-cli {{ android_dir }}/
         adb push target/'"$triple"'/release/transcribe-libs/*.so {{ android_dir }}/
     '
 
-# Run the pushed monday-cli on the device, with its data in the device folder
+# Run the pushed stenna-cli on the device, with its data in the device folder
 [unix]
 android-run *args:
-    {{ android }} adb shell "cd {{ android_dir }} && LD_LIBRARY_PATH=. ./monday-cli --data-dir data {{ args }}"
+    {{ android }} adb shell "cd {{ android_dir }} && LD_LIBRARY_PATH=. ./stenna-cli --data-dir data {{ args }}"
 
-# Build the Android app as a debug APK, "Monday Debug" (app.monday.debug), which installs beside the release app: abi is arm64-v8a (phone) or x86_64 (emulator)
+# Build the Android app as a debug APK, "Stenna Debug" (app.stenna.debug), which installs beside the release app: abi is arm64-v8a (phone) or x86_64 (emulator)
 [unix]
 android-apk abi="arm64-v8a":
     #!/usr/bin/env bash
@@ -226,8 +226,8 @@ android-apk abi="arm64-v8a":
     esac
     # Clear stale libraries from other ABIs; Gradle's BuildTask copies the
     # shared transcribe.cpp libraries from transcribe-libs/ into jniLibs/<abi>/.
-    rm -rf crates/monday/src-tauri/gen/android/app/src/main/jniLibs
-    cd crates/monday
+    rm -rf crates/stenna/src-tauri/gen/android/app/src/main/jniLibs
+    cd crates/stenna
     # Gradle packs into the old APK in place and keeps its dead space.
     rm -rf src-tauri/gen/android/app/build/outputs/apk
     npm install --no-audit --no-fund
@@ -239,21 +239,21 @@ android-apk abi="arm64-v8a":
     # Named by ABI, so the phone's and the emulator's APKs can sit side by side.
     cd ../..
     mkdir -p target/android-apk
-    apk=target/android-apk/monday-{{ abi }}-debug.apk
-    cp crates/monday/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$apk"
+    apk=target/android-apk/stenna-{{ abi }}-debug.apk
+    cp crates/stenna/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$apk"
     echo "$PWD/$apk"
 
 # Install the debug APK on the connected device or emulator (set ANDROID_SERIAL to pick one)
 [unix]
 android-install abi="arm64-v8a":
-    {{ android }} adb install -r target/android-apk/monday-{{ abi }}-debug.apk
+    {{ android }} adb install -r target/android-apk/stenna-{{ abi }}-debug.apk
 
 # Create a local Android signing keystore outside the repo (idempotent): kind is release or debug
 [unix]
 android-keystore kind="release":
     #!/usr/bin/env bash
     set -euo pipefail
-    dir="${XDG_CONFIG_HOME:-$HOME/.config}/monday"
+    dir="${XDG_CONFIG_HOME:-$HOME/.config}/stenna"
     case "{{ kind }}" in
         release) name=android-release.jks; props="$dir/android-keystore.properties" ;;
         # Optional: shared so debug builds from any machine update each other.
@@ -274,14 +274,14 @@ android-keystore kind="release":
     {{ android }} keytool -genkeypair -v \
         -keystore "$keystore" \
         -storetype PKCS12 \
-        -alias monday \
+        -alias stenna \
         -keyalg RSA \
         -keysize 4096 \
         -validity 10000 \
         -storepass "$password" \
         -keypass "$password" \
-        -dname "CN=Monday, O=Monday"
-    printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=monday\nkeyPassword=%s\n' \
+        -dname "CN=Stenna, O=Stenna"
+    printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=stenna\nkeyPassword=%s\n' \
         "$name" "$password" "$password" > "$props"
     chmod 600 "$keystore" "$props"
     echo "Created {{ kind }} keystore at $keystore"
@@ -297,8 +297,8 @@ android-release abi="arm64-v8a":
         arm64-v8a) target=aarch64 ;;
         *) echo "unknown abi: {{ abi }}" >&2; exit 1 ;;
     esac
-    rm -rf crates/monday/src-tauri/gen/android/app/src/main/jniLibs
-    cd crates/monday
+    rm -rf crates/stenna/src-tauri/gen/android/app/src/main/jniLibs
+    cd crates/stenna
     rm -rf src-tauri/gen/android/app/build/outputs/apk
     npm install --no-audit --no-fund
     CARGO_PROFILE_RELEASE_STRIP=symbols \
@@ -306,15 +306,15 @@ android-release abi="arm64-v8a":
         npm run tauri -- android build --apk --target "$target"
     cd ../..
     mkdir -p target/android-apk
-    apk=target/android-apk/monday-{{ abi }}-release.apk
-    cp crates/monday/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
+    apk=target/android-apk/stenna-{{ abi }}-release.apk
+    cp crates/stenna/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
     {{ android }} sh -c '"$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$1"' -- "$apk"
     ls -lh "$apk"
 
 # Install the release-signed APK on the connected device or emulator (set ANDROID_SERIAL to pick one)
 [unix]
 android-install-release abi="arm64-v8a":
-    {{ android }} adb install -r target/android-apk/monday-{{ abi }}-release.apk
+    {{ android }} adb install -r target/android-apk/stenna-{{ abi }}-release.apk
 
 # Start a headless emulator, creating its virtual device on first use
 [unix]
@@ -322,25 +322,25 @@ android-emulator:
     #!/usr/bin/env bash
     set -euo pipefail
     {{ android }} sh -c '
-        if ! avdmanager list avd -c 2>/dev/null | grep -qx monday; then
-            echo no | avdmanager create avd -n monday -d pixel_7 \
+        if ! avdmanager list avd -c 2>/dev/null | grep -qx stenna; then
+            echo no | avdmanager create avd -n stenna -d pixel_7 \
                 -k "system-images;android-36;default;x86_64"
-            sed -i "s/^hw.ramSize=.*/hw.ramSize=4096/" ~/.android/avd/monday.avd/config.ini
+            sed -i "s/^hw.ramSize=.*/hw.ramSize=4096/" ~/.android/avd/stenna.avd/config.ini
         fi
-        exec emulator -avd monday -no-window -no-audio -no-boot-anim -no-snapshot \
+        exec emulator -avd stenna -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -partition-size 8192 -cores 4
     '
 
-# Cleanup Monday's build directories
+# Cleanup Stenna's build directories
 [unix]
 cleanup:
     if [ -d ./target ]; then rm -rf ./target; fi
-    if [ -d ./crates/monday/node_modules ]; then rm -rf ./crates/monday/node_modules; fi
-    if [ -d ./crates/monday/src-tauri/target ]; then rm -rf ./crates/monday/src-tauri/target; fi
+    if [ -d ./crates/stenna/node_modules ]; then rm -rf ./crates/stenna/node_modules; fi
+    if [ -d ./crates/stenna/src-tauri/target ]; then rm -rf ./crates/stenna/src-tauri/target; fi
 
-# Cleanup Monday's build directories
+# Cleanup Stenna's build directories
 [windows]
 cleanup:
     if (Test-Path -LiteralPath ./target -PathType Container) { Remove-Item -LiteralPath ./target -Force -Recurse -ErrorAction Stop }
-    if (Test-Path -LiteralPath ./crates/monday/node_modules -PathType Container) { Remove-Item -LiteralPath ./crates/monday/node_modules -Force -Recurse -ErrorAction Stop }
-    if (Test-Path -LiteralPath ./crates/monday/src-tauri/target -PathType Container) { Remove-Item -LiteralPath ./crates/monday/src-tauri/target -Force -Recurse -ErrorAction Stop }
+    if (Test-Path -LiteralPath ./crates/stenna/node_modules -PathType Container) { Remove-Item -LiteralPath ./crates/stenna/node_modules -Force -Recurse -ErrorAction Stop }
+    if (Test-Path -LiteralPath ./crates/stenna/src-tauri/target -PathType Container) { Remove-Item -LiteralPath ./crates/stenna/src-tauri/target -Force -Recurse -ErrorAction Stop }

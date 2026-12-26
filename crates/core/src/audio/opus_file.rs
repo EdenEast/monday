@@ -97,7 +97,7 @@ impl OpusWriter {
         head.extend_from_slice(&0i16.to_le_bytes()); // output gain
         head.push(0); // mapping family: mono or stereo
         ogg.write_packet(head, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
-        let vendor = b"monday";
+        let vendor = b"stenna";
         let mut tags = Vec::new();
         tags.extend_from_slice(b"OpusTags");
         tags.extend_from_slice(&u32::try_from(vendor.len()).unwrap_or(0).to_le_bytes());

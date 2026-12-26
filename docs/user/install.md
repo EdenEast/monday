@@ -1,19 +1,19 @@
-# Install Monday
+# Install Stenna
 
-The first Monday release is for Windows and Linux (Wayland). macOS and the Android app are experimental and still in development.
+The first Stenna release is for Windows and Linux (Wayland). macOS and the Android app are experimental and still in development.
 
-Download Monday from the [Releases page](https://github.com/EdenEast/monday/releases/latest). You can also build it from this repository.
+Download Stenna from the [Releases page](https://github.com/EdenEast/stenna/releases/latest). You can also build it from this repository.
 
 ## Windows
 
 ### Download the installer
 
-1. Download `Monday_<version>_x64-setup.exe` from the [Releases page](https://github.com/EdenEast/monday/releases/latest).
-2. Run it. It installs for your user only, in `%LOCALAPPDATA%\Programs\Monday`, and does not need administrator rights.
+1. Download `Stenna_<version>_x64-setup.exe` from the [Releases page](https://github.com/EdenEast/stenna/releases/latest).
+2. Run it. It installs for your user only, in `%LOCALAPPDATA%\Programs\Stenna`, and does not need administrator rights.
 
 The installer is not signed yet, so Windows SmartScreen may warn you. Choose **More info**, then **Run anyway**.
 
-Monday needs 64-bit Windows.
+Stenna needs 64-bit Windows.
 
 ### What you need to build it
 
@@ -35,7 +35,7 @@ just installer
 
 The first build takes a while. It compiles the speech engine and downloads the installer tools.
 
-The installer is written to `target/release/bundle/nsis/Monday_<version>_x64-setup.exe`. Run it to install Monday, as with the downloaded installer.
+The installer is written to `target/release/bundle/nsis/Stenna_<version>_x64-setup.exe`. Run it to install Stenna, as with the downloaded installer.
 
 ### Or run it without installing
 
@@ -43,7 +43,7 @@ The installer is written to `target/release/bundle/nsis/Monday_<version>_x64-set
 just run
 ```
 
-This builds Monday and starts it straight away.
+This builds Stenna and starts it straight away.
 
 ## Linux
 
@@ -53,12 +53,12 @@ Linux support needs Wayland and PipeWire. X11 is not supported.
 
 The AppImage runs on 64-bit (x86_64) Linux with glibc 2.39 or newer. That means Ubuntu 24.04, Debian 13, Fedora 40, or newer.
 
-1. Download `Monday_<version>_amd64.AppImage` from the [Releases page](https://github.com/EdenEast/monday/releases/latest).
+1. Download `Stenna_<version>_amd64.AppImage` from the [Releases page](https://github.com/EdenEast/stenna/releases/latest).
 2. Make it executable, then run it:
 
    ```sh
-   chmod +x Monday_*_amd64.AppImage
-   ./Monday_*_amd64.AppImage
+   chmod +x Stenna_*_amd64.AppImage
+   ./Stenna_*_amd64.AppImage
    ```
 
 Keep it in a folder you can write to, such as `~/Applications`, so it can update itself.
@@ -69,23 +69,23 @@ On NixOS, use [Nix](#with-nix) instead.
 
 ### With Nix
 
-If you use [Nix](https://nixos.org) with flakes, you can run Monday without building it by hand:
+If you use [Nix](https://nixos.org) with flakes, you can run Stenna without building it by hand:
 
 ```sh
-nix run github:EdenEast/monday
+nix run github:EdenEast/stenna
 ```
 
 To keep it installed:
 
 ```sh
-nix profile add github:EdenEast/monday
+nix profile add github:EdenEast/stenna
 ```
 
 On older versions of Nix, and on Lix, the command is `nix profile install`.
 
-On NixOS or with Home Manager, add the repository as a flake input. Then add its `packages.<system>.default` to your packages, or use its overlay, which adds `monday`.
+On NixOS or with Home Manager, add the repository as a flake input. Then add its `packages.<system>.default` to your packages, or use its overlay, which adds `stenna`.
 
-The first build takes a while, since Monday is built from source.
+The first build takes a while, since Stenna is built from source.
 
 ### What you need to build it yourself
 
@@ -107,15 +107,15 @@ just run
 
 ### Things to know on Linux
 
-- **Tray icon.** Your desktop needs a tray host. GNOME needs an AppIndicator extension. Without a tray, run `monday` again to open the window.
+- **Tray icon.** Your desktop needs a tray host. GNOME needs an AppIndicator extension. Without a tray, run `stenna` again to open the window.
 - **Shortcuts.** See [Shortcuts](shortcuts.md#linux) for how they work on each desktop.
-- **Computer audio.** Monday records what plays on the chosen output through PipeWire. Under plain ALSA it can only record the microphone.
+- **Computer audio.** Stenna records what plays on the chosen output through PipeWire. Under plain ALSA it can only record the microphone.
 
 ## macOS (experimental)
 
 macOS support is experimental and a work in progress. It is not supported yet, so expect problems.
 
-There is no download for Macs yet. Build Monday yourself.
+There is no download for Macs yet. Build Stenna yourself.
 
 ### What you need
 
@@ -131,15 +131,15 @@ From the repository root:
 just run
 ```
 
-This builds `Monday.app` in `target/release/bundle/macos` and opens it.
+This builds `Stenna.app` in `target/release/bundle/macos` and opens it.
 
 ### Things to know on a Mac
 
-- **Permissions.** macOS asks for each one the first time Monday needs it. They are in **System Settings → Privacy & Security**.
+- **Permissions.** macOS asks for each one the first time Stenna needs it. They are in **System Settings → Privacy & Security**.
   - **Microphone**, for your voice.
-  - **Screen & System Audio Recording**, for what others say in a call. If this is off, that track is silent, and Monday cannot tell.
+  - **Screen & System Audio Recording**, for what others say in a call. If this is off, that track is silent, and Stenna cannot tell.
   - **Accessibility**, to paste dictation. See [Dictation on a Mac](dictation.md#on-a-mac).
-- **After each build**, macOS may forget the Accessibility permission even though its switch is on. Remove Monday from the list and add it again.
+- **After each build**, macOS may forget the Accessibility permission even though its switch is on. Remove Stenna from the list and add it again.
 - **The app only runs on the Mac that built it.** It is not signed for other Macs.
 
 ## Android (experimental)
@@ -148,33 +148,33 @@ The Android app is a work in progress. It records in-person meetings with the ph
 
 On first launch it asks for the microphone and notifications. A notification shows while it records or processes, so Android keeps it running in the background.
 
-See [Android](https://github.com/EdenEast/monday/blob/main/docs/dev/development.md#android) in the developer guide to build it.
+See [Android](https://github.com/EdenEast/stenna/blob/main/docs/dev/development.md#android) in the developer guide to build it.
 
 ## First run
 
-Monday opens a short setup guide. It helps you choose a voice model and check your microphone. On a computer, you can also try dictation.
+Stenna opens a short setup guide. It helps you choose a voice model and check your microphone. On a computer, you can also try dictation.
 
-1. Choose **Download & open Monday** at the end. On a computer you can also choose **Download now** while you try dictation. The default speech setup is about 850 MB.
+1. Choose **Download & open Stenna** at the end. On a computer you can also choose **Download now** while you try dictation. The default speech setup is about 850 MB.
 2. Each file is checked against a pinned checksum. An interrupted download picks up where it stopped.
 3. On a computer, choose the output to record in **Settings → Recording**.
 
-You can also choose **Skip setup**, and download models later in **Settings → Models**. Monday cannot record until they are downloaded. If the models are still missing the next time Monday starts, it downloads the default speech model on its own.
+You can also choose **Skip setup**, and download models later in **Settings → Models**. Stenna cannot record until they are downloaded. If the models are still missing the next time Stenna starts, it downloads the default speech model on its own.
 
-Monday downloads models, and checks for a new version of itself once a day. It downloads nothing else unless you ask.
+Stenna downloads models, and checks for a new version of itself once a day. It downloads nothing else unless you ask.
 
-On a computer, Monday then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit. To use less memory while Monday sits in the tray, turn on **Release window memory when closed** in **Settings → Performance**.
+On a computer, Stenna then lives in the system tray. Closing the window does not stop a recording. Click the tray icon to bring the window back, or choose **Quit** from the tray menu to exit. To use less memory while Stenna sits in the tray, turn on **Release window memory when closed** in **Settings → Performance**.
 
 ## Updates
 
-Monday can update itself if you installed it with the Windows installer, or run it as a Linux AppImage. A copy you built and run with `just run`, and any copy on a Mac, cannot. Build it again instead.
+Stenna can update itself if you installed it with the Windows installer, or run it as a Linux AppImage. A copy you built and run with `just run`, and any copy on a Mac, cannot. Build it again instead.
 
-Once a day, Monday checks GitHub for a new version. When there is one, a bar at the top of the window says so:
+Once a day, Stenna checks GitHub for a new version. When there is one, a bar at the top of the window says so:
 
 1. Choose **Update** to download it. Or choose **Later** to hide the bar until a newer version comes out.
-2. Monday checks that the download really comes from Monday's releases.
-3. When the download is done, choose **Restart now**. Monday installs the new version and restarts.
+2. Stenna checks that the download really comes from Stenna's releases.
+3. When the download is done, choose **Restart now**. Stenna installs the new version and restarts.
 
-Monday never restarts on its own. **Restart now** works only when Monday is not recording, dictating, or working on a meeting. While Monday installs, it does not start a recording or a dictation.
+Stenna never restarts on its own. **Restart now** works only when Stenna is not recording, dictating, or working on a meeting. While Stenna installs, it does not start a recording or a dictation.
 
 In **Settings → Updates** you can:
 
@@ -186,6 +186,6 @@ If an update fails, the bar says why. **Try again** downloads it again, and **Do
 
 ## Uninstall
 
-On Windows, uninstall Monday from Windows Settings.
+On Windows, uninstall Stenna from Windows Settings.
 
 Your meetings, recordings, models and settings stay in your data folder. Delete it yourself if you no longer want them. See [Your data](privacy-and-data.md#where-your-data-lives).

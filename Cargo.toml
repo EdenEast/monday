@@ -9,7 +9,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-monday-core = { path = "crates/core" }
+stenna-core = { path = "crates/core" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

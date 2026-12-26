@@ -1,0 +1,6 @@
+/node_modules/
+/dist/
+# Tauri regenerates the schemas. The Android project in gen/android is kept:
+# it holds Stenna's Kotlin (ARCHITECTURE D6), and ignores its own build output.
+/src-tauri/gen/schemas/
+/src-tauri/bindings/

@@ -628,7 +628,7 @@ impl Engine {
         let thread_obsidian = obsidian.clone();
         let thread_config = config.clone();
         let thread = thread::Builder::new()
-            .name("monday-engine".into())
+            .name("stenna-engine".into())
             .spawn(move || {
                 let mut engine = EngineThread::new(
                     thread_config,
@@ -905,7 +905,7 @@ impl EngineThread {
             let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
             let obsidian = obsidian.clone();
             thread::Builder::new()
-                .name("monday-notes".into())
+                .name("stenna-notes".into())
                 .spawn(move || run_notes(&config, &notes_queue, &events, &cancel, &obsidian))
                 .map_err(|error| log::error!("could not start the notes thread: {error}"))
                 .ok()
@@ -914,7 +914,7 @@ impl EngineThread {
             let (source, events, cancel) =
                 (config.calendar.clone(), events.clone(), cancel.clone());
             thread::Builder::new()
-                .name("monday-calendar".into())
+                .name("stenna-calendar".into())
                 .spawn(move || run_calendar(source, &calendar_queue, &events, &cancel))
                 .map_err(|error| log::error!("could not start the calendar thread: {error}"))
                 .ok()
@@ -923,7 +923,7 @@ impl EngineThread {
             let (config, events, cancel) = (config.clone(), events.clone(), cancel.clone());
             let calendar = CalendarLookup(calendar.clone());
             thread::Builder::new()
-                .name("monday-obsidian".into())
+                .name("stenna-obsidian".into())
                 .spawn(move || {
                     obsidian::run_obsidian(
                         &config.data_dir,
@@ -947,7 +947,7 @@ impl EngineThread {
                 obsidian: obsidian.clone(),
             };
             thread::Builder::new()
-                .name("monday-processor".into())
+                .name("stenna-processor".into())
                 .spawn(move || run_processor(&config, &queue, &events, &cancel, &later))
                 .map_err(|error| log::error!("could not start the processor: {error}"))
                 .ok()
@@ -1313,7 +1313,7 @@ impl EngineThread {
         let events = self.events.clone();
         let models = self.config.models.clone();
         let spawned = thread::Builder::new()
-            .name("monday-rewrite".into())
+            .name("stenna-rewrite".into())
             .spawn(move || {
                 let started = Instant::now();
                 let outcome = match writer {

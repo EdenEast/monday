@@ -123,7 +123,7 @@ impl NewRule {
             }
         }
         if heard.is_empty() {
-            return Err("add what Monday hears, with at least one letter or number".into());
+            return Err("add what Stenna hears, with at least one letter or number".into());
         }
         Ok(Self {
             kind: self.kind,

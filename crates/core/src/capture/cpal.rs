@@ -12,7 +12,7 @@
 //!   changes, and does not follow it. The stream is rebuilt on the current
 //!   device after a short debounce, with that device's format.
 //! - On macOS cpal reports neither a new default device nor, for a device
-//!   Monday taps itself, one that goes away. Nor does a microphone the user
+//!   Stenna taps itself, one that goes away. Nor does a microphone the user
 //!   refuses give an error, only silence. So there the capture looks every
 //!   second (see [`LOOK_EVERY`] and [`stale`]).
 //! - A missing device is retried every second; the track gets silence
@@ -545,7 +545,7 @@ fn open(
     })
 }
 
-/// Why macOS keeps the microphone from Monday, if it does. Without this the
+/// Why macOS keeps the microphone from Stenna, if it does. Without this the
 /// stream would open and record silence. While macOS has not asked the user
 /// yet, opening the stream is what makes it ask.
 #[cfg(target_os = "macos")]
@@ -556,8 +556,8 @@ fn microphone_allowed() -> Result<(), String> {
     let permission = unsafe { AVAudioApplication::sharedInstance().recordPermission() };
     if permission == AVAudioApplicationRecordPermission::Denied {
         return Err(
-            "macOS does not let Monday use it. Allow Monday in System Settings → \
-                    Privacy & Security → Microphone, then start Monday again"
+            "macOS does not let Stenna use it. Allow Stenna in System Settings → \
+                    Privacy & Security → Microphone, then start Stenna again"
                 .into(),
         );
     }

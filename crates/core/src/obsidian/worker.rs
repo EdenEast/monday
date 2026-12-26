@@ -1,4 +1,4 @@
-//! The `monday-obsidian` thread: the one actor that talks to Obsidian, and
+//! The `stenna-obsidian` thread: the one actor that talks to Obsidian, and
 //! the one writer of the `vault_notes` and `vault_blocks` tables.
 //!
 //! One thread handles every request in turn, so "Prep note clicked while
@@ -133,14 +133,14 @@ struct Worker<'a> {
     calendar: &'a CalendarLookup,
     cancel: &'a AtomicBool,
     /// Where script and payload files go for `eval`. Obsidian must be able
-    /// to read them, so they are in Monday's data folder.
+    /// to read them, so they are in Stenna's data folder.
     scratch: PathBuf,
     payloads: u64,
 }
 
 impl From<StoreError> for ObsidianError {
     fn from(error: StoreError) -> Self {
-        Self::Refused(format!("Monday's database: {error}"))
+        Self::Refused(format!("Stenna's database: {error}"))
     }
 }
 
@@ -224,7 +224,7 @@ impl Worker<'_> {
     }
 
     /// Send to Obsidian: makes the meeting's note if it has none, writes
-    /// its block even if Monday thinks it is there (the user may have
+    /// its block even if Stenna thinks it is there (the user may have
     /// deleted it), and opens the note.
     fn send(&mut self, setup: &ObsidianSetup, meeting: MeetingId) -> Result<String, ObsidianError> {
         for _ in 0..2 {
@@ -388,7 +388,7 @@ impl Worker<'_> {
 
     /// The note, created in the vault and at its current path. Creates it
     /// if its row is not marked created (idempotent), else locates it.
-    /// `NoteGone`: the user deleted it, and Monday has forgotten it.
+    /// `NoteGone`: the user deleted it, and Stenna has forgotten it.
     fn ready_note(
         &mut self,
         setup: &ObsidianSetup,
@@ -465,7 +465,7 @@ impl Worker<'_> {
     }
 
     /// Renders the meeting's block and writes it if it differs from what
-    /// Monday last wrote, or if `force`. Meetings still recording or
+    /// Stenna last wrote, or if `force`. Meetings still recording or
     /// processing are skipped: their block is written when they are ready.
     fn sync_block(
         &mut self,
@@ -616,7 +616,7 @@ impl Worker<'_> {
     fn apply(&mut self, cli: &Cli<'_>, payload: &Payload<'_>) -> Result<Applied, ObsidianError> {
         let scratch_error = |error: std::io::Error| {
             ObsidianError::Refused(format!(
-                "Monday could not write its temporary files: {error}"
+                "Stenna could not write its temporary files: {error}"
             ))
         };
         std::fs::create_dir_all(&self.scratch).map_err(scratch_error)?;
@@ -663,7 +663,7 @@ fn parse_reply(json: &str) -> Result<Applied, ObsidianError> {
         (false, _, Some("note-gone")) => Err(ObsidianError::NoteGone),
         (false, _, Some("markers-damaged")) => Err(ObsidianError::MarkersDamaged(detail)),
         (false, _, Some("owned-by-other")) => Err(ObsidianError::Refused(format!(
-            "The note already belongs to another Monday note ({detail}), so Monday left it alone."
+            "The note already belongs to another Stenna note ({detail}), so Stenna left it alone."
         ))),
         (_, _, error) => Err(unexpected(&format!(
             "{} {detail}",
@@ -673,7 +673,7 @@ fn parse_reply(json: &str) -> Result<Applied, ObsidianError> {
 }
 
 fn unexpected(what: &str) -> ObsidianError {
-    ObsidianError::Refused(format!("Monday's script in Obsidian failed: {what}"))
+    ObsidianError::Refused(format!("Stenna's script in Obsidian failed: {what}"))
 }
 
 fn vault_of(note: &VaultNote) -> Result<VaultName, ObsidianError> {

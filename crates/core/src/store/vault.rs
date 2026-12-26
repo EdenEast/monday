@@ -1,4 +1,4 @@
-//! Which Obsidian note each meeting's block lives in, and what Monday last
+//! Which Obsidian note each meeting's block lives in, and what Stenna last
 //! wrote there. Also which calendar event a meeting was recorded for.
 //!
 //! Desired vs applied, by comparison: nothing says "owed". A block needs
@@ -22,11 +22,11 @@ use crate::obsidian::NoteLink;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VaultNote {
     pub id: i64,
-    /// The hidden id in the note's `monday-note` property.
+    /// The hidden id in the note's `stenna-note` property.
     pub key: String,
     /// The vault's name, fixed when the note was made.
     pub vault: String,
-    /// Where Monday last saw the note: a hint, since the key finds it.
+    /// Where Stenna last saw the note: a hint, since the key finds it.
     pub path: String,
     /// The local date the note is for, `YYYY-MM-DD`.
     pub day: String,

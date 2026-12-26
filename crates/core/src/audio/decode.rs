@@ -3,7 +3,7 @@
 //!
 //! Symphonia reads every container and every codec but Opus, which it has no
 //! decoder for. An Ogg Opus file goes through [`opus_file`] instead, the
-//! libopus reader Monday's own tracks use.
+//! libopus reader Stenna's own tracks use.
 //!
 //! Samples come out at the file's own rate and channels, block by block, so
 //! a long file never needs to fit in memory. Each block says how far through

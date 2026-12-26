@@ -1,4 +1,4 @@
-//! Monday's core: capture, transcription, diarization, storage, and the
+//! Stenna's core: capture, transcription, diarization, storage, and the
 //! engine that drives them.
 //!
 //! The core never depends on a UI library or an async runtime (ARCHITECTURE

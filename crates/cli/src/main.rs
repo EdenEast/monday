@@ -1,4 +1,4 @@
-//! `monday-cli`: a headless dev tool over `monday-core`. It runs the real
+//! `stenna-cli`: a headless dev tool over `stenna-core`. It runs the real
 //! pipeline from a terminal, so models and the pipeline can be measured
 //! without the UI.
 
@@ -12,30 +12,30 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use monday_core::audio::timeline::frames_to_duration;
-use monday_core::audio::wav::Wav;
-use monday_core::audio::{opus_file, playback};
-use monday_core::capture::cpal::{self, CpalSource};
-use monday_core::capture::replay::{Pace, ReplaySource};
-use monday_core::cleanup::{Style, Task};
-use monday_core::data_dir::DataDir;
-use monday_core::diarize::{self, Diarizer, Sortformer};
-use monday_core::meeting::{
+use stenna_core::audio::timeline::frames_to_duration;
+use stenna_core::audio::wav::Wav;
+use stenna_core::audio::{opus_file, playback};
+use stenna_core::capture::cpal::{self, CpalSource};
+use stenna_core::capture::replay::{Pace, ReplaySource};
+use stenna_core::cleanup::{Style, Task};
+use stenna_core::data_dir::DataDir;
+use stenna_core::diarize::{self, Diarizer, Sortformer};
+use stenna_core::meeting::{
     MeetingId, MeetingState, Segment, SegmentId, Span, Voice, format_local,
 };
-use monday_core::models::{self, CleanupModel, Pack, Progress, SpeechModel};
-use monday_core::notes::harness::{self, Harness};
-use monday_core::notes::{self, Provider, TemplateId};
-use monday_core::pipeline::{LocalModels, Models};
-use monday_core::redo::Redo;
-use monday_core::search::Query;
-use monday_core::store::{Place, Store, WordedSegment};
-use monday_core::transcript::{Format, Loaded, voice_name};
-use monday_core::vad;
-use monday_core::{Command, Config, Engine, Event};
+use stenna_core::models::{self, CleanupModel, Pack, Progress, SpeechModel};
+use stenna_core::notes::harness::{self, Harness};
+use stenna_core::notes::{self, Provider, TemplateId};
+use stenna_core::pipeline::{LocalModels, Models};
+use stenna_core::redo::Redo;
+use stenna_core::search::Query;
+use stenna_core::store::{Place, Store, WordedSegment};
+use stenna_core::transcript::{Format, Loaded, voice_name};
+use stenna_core::vad;
+use stenna_core::{Command, Config, Engine, Event};
 
 const USAGE: &str = "\
-Usage: monday-cli [--data-dir DIR] [--speech MODEL] <command>
+Usage: stenna-cli [--data-dir DIR] [--speech MODEL] <command>
 
 --speech picks the speech model: parakeet-ultra (the default), parakeet-v3,
 parakeet-v2, orukeet, cohere-v2, cohere-v2-nano, parakeet-110m,
@@ -124,18 +124,18 @@ Commands:
                           loopback device while recording
   help                    Show this message
 
-The data folder defaults to ~/.local/share/monday on Linux and
-%LOCALAPPDATA%\\monday on Windows. MONDAY_DATA_DIR or --data-dir overrides it.
-MONDAY_LOG sets the log level (default warn).";
+The data folder defaults to ~/.local/share/stenna on Linux and
+%LOCALAPPDATA%\\stenna on Windows. STENNA_DATA_DIR or --data-dir overrides it.
+STENNA_LOG sets the log level (default warn).";
 
-type Result<T = ()> = std::result::Result<T, monday_core::BoxError>;
+type Result<T = ()> = std::result::Result<T, stenna_core::BoxError>;
 
 fn main() -> ExitCode {
     logger::init();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let root = take_value(&mut args, "--data-dir")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("MONDAY_DATA_DIR").map(PathBuf::from))
+        .or_else(|| std::env::var_os("STENNA_DATA_DIR").map(PathBuf::from))
         .or_else(DataDir::default_root);
     let Some(root) = root else {
         eprintln!("error: no data folder; pass --data-dir");
@@ -312,7 +312,7 @@ fn record(data_dir: &DataDir, speech: SpeechModel, args: &[&str]) -> Result {
     let missing = engine.missing_models(speech.into());
     if !missing.is_empty() {
         return Err(format!(
-            "{} model file(s) missing; run `monday-cli models download` first",
+            "{} model file(s) missing; run `stenna-cli models download` first",
             missing.len()
         )
         .into());
@@ -387,7 +387,7 @@ fn record(data_dir: &DataDir, speech: SpeechModel, args: &[&str]) -> Result {
 fn import(data_dir: &DataDir, speech: SpeechModel, file: &Path) -> Result {
     let (engine, events) = Engine::start(engine_config(data_dir, speech))?;
     if !engine.missing_models(speech.into()).is_empty() {
-        return Err("models missing; run `monday-cli models download` first".into());
+        return Err("models missing; run `stenna-cli models download` first".into());
     }
     engine.send(Command::ImportFile(file.to_owned()))?;
     eprintln!("Importing {}. Press Enter to cancel.", file.display());
@@ -508,10 +508,10 @@ fn transcribe(data_dir: &DataDir, speech: SpeechModel, path: &Path, diarize: boo
         dir: data_dir.models(),
     };
     if !models.missing(speech.into()).is_empty() {
-        return Err("models missing; run `monday-cli models download` first".into());
+        return Err("models missing; run `stenna-cli models download` first".into());
     }
     let audio = Wav::read(path)?.mono(vad::RATE);
-    let mut chunker = models.vad(monday_core::meeting::Source::System)?;
+    let mut chunker = models.vad(stenna_core::meeting::Source::System)?;
     let mut chunks = chunker.feed(&audio)?;
     chunks.extend(chunker.flush()?);
     let mut transcriber = models.transcriber(speech)?;
@@ -562,7 +562,7 @@ fn transcribe(data_dir: &DataDir, speech: SpeechModel, path: &Path, diarize: boo
         let turns = diarize::merge_turns(diarizer.flush()?);
         for relabel in diarize::attach(&segments, &turns) {
             match relabel {
-                monday_core::store::Relabel::Whole { segment, speaker } => {
+                stenna_core::store::Relabel::Whole { segment, speaker } => {
                     let found = &segments[usize::try_from(segment.get())?];
                     println!(
                         "[{}] {}: {}",
@@ -571,13 +571,13 @@ fn transcribe(data_dir: &DataDir, speech: SpeechModel, path: &Path, diarize: boo
                         found.text
                     );
                 }
-                monday_core::store::Relabel::Split { pieces, .. } => {
+                stenna_core::store::Relabel::Split { pieces, .. } => {
                     for (speaker, words) in pieces {
                         println!(
                             "[{}] {}: {}",
                             clock(words[0].span.start),
                             speaker_label(speaker),
-                            monday_core::store::join_words(&words)
+                            stenna_core::store::join_words(&words)
                         );
                     }
                 }
@@ -775,7 +775,7 @@ fn rewrite(provider_name: &str, args: &[&str]) -> Result {
     }
     let started = Instant::now();
     eprintln!("Rewriting with {}…", provider.kind().name());
-    let rewritten = monday_core::rewrite::rewrite(
+    let rewritten = stenna_core::rewrite::rewrite(
         &provider,
         &selection,
         &instruction.join(" "),
@@ -1021,7 +1021,7 @@ fn write(provider_name: &str, args: &[&str], task: &Task) -> Result {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (provider, text) = provider(provider_name, &args)?;
     let started = Instant::now();
-    let written = monday_core::cleanup::provider::write(
+    let written = stenna_core::cleanup::provider::write(
         &provider,
         thinking,
         task,
@@ -1051,7 +1051,7 @@ fn cleanup(data_dir: &DataDir, text: &str, model: CleanupModel, task: &Task) -> 
     if !models.missing(model.into()).is_empty() {
         let id = model.id();
         return Err(
-            format!("{model} is missing; run `monday-cli models download {id}` first").into(),
+            format!("{model} is missing; run `stenna-cli models download {id}` first").into(),
         );
     }
     let started = Instant::now();

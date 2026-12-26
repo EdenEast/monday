@@ -12,7 +12,7 @@ on:
       - docs/.vitepress/**
       - docs/package.json
       - docs/package-lock.json
-      - crates/monday/src-tauri/icons/icon.svg
+      - crates/stenna/src-tauri/icons/icon.svg
       - .github/workflows/docs.yml
   push:
     branches: [main]

@@ -34,7 +34,7 @@ const ONE_ON_ONE_PROMPT: &str = include_str!("templates/one-on-one.md");
 const INTERVIEW_PROMPT: &str = include_str!("templates/interview.md");
 const DESIGN_REVIEW_PROMPT: &str = include_str!("templates/design-review.md");
 
-/// A template that comes with Monday.
+/// A template that comes with Stenna.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum BuiltIn {
     #[default]

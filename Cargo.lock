@@ -858,45 +858,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "monday-cli"
-version = "0.1.0"
-dependencies = [
- "log",
- "monday-core",
-]
-
-[[package]]
-name = "monday-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "cpal",
- "dirs",
- "hound",
- "icalendar",
- "llama-cpp-2",
- "log",
- "objc2",
- "objc2-avf-audio",
- "objc2-core-audio",
- "objc2-core-foundation",
- "objc2-foundation",
- "ogg",
- "opus",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "symphonia",
- "tempfile",
- "tracing-core",
- "transcribe-cpp",
- "ureq",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1539,6 +1500,45 @@ checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "stenna-cli"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "stenna-core",
+]
+
+[[package]]
+name = "stenna-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "cpal",
+ "dirs",
+ "hound",
+ "icalendar",
+ "llama-cpp-2",
+ "log",
+ "objc2",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "ogg",
+ "opus",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "symphonia",
+ "tempfile",
+ "tracing-core",
+ "transcribe-cpp",
+ "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-//! Dictations written by a [`Provider`] rather than a model Monday runs:
+//! Dictations written by a [`Provider`] rather than a model Stenna runs:
 //! Ollama, or the user's own `claude`, `codex` or `agy` command.
 
 use std::fmt::Write as _;

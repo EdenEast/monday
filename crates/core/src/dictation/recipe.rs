@@ -33,7 +33,7 @@ impl Writing {
 /// The language model that writes a dictation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Writer {
-    /// A downloaded model, run by Monday.
+    /// A downloaded model, run by Stenna.
     Device(CleanupModel),
     Provider {
         provider: Provider,

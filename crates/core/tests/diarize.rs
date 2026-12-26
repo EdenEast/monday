@@ -3,9 +3,9 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use monday_core::diarize::{Turn, attach, merge_turns};
-use monday_core::meeting::{SegmentId, Span, Word};
-use monday_core::store::{Relabel, WordedSegment};
+use stenna_core::diarize::{Turn, attach, merge_turns};
+use stenna_core::meeting::{SegmentId, Span, Word};
+use stenna_core::store::{Relabel, WordedSegment};
 
 fn span(a: f64, b: f64) -> Span {
     Span::between(Duration::from_secs_f64(a), Duration::from_secs_f64(b))

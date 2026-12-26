@@ -9,7 +9,7 @@
 //! [`CleanupModel::spec`].
 //!
 //! Every file is pinned by URL, size and SHA-256. Downloading is the only
-//! network call Monday makes, and it sends no user data.
+//! network call Stenna makes, and it sends no user data.
 //!
 //! A download writes `<file>.part`, resuming it with an HTTP range request
 //! when a previous attempt was cut off. The part is renamed to its final
@@ -142,7 +142,7 @@ const MOONSHINE_BASE: ModelFile = ModelFile {
     credit: "Moonshine Base by Useful Sensors, GGUF by transcribe.cpp (MIT)",
 };
 
-/// Everything Monday knows about a speech model.
+/// Everything Stenna knows about a speech model.
 #[derive(Debug, Clone, Copy)]
 pub struct SpeechSpec {
     pub name: &'static str,
@@ -157,7 +157,7 @@ pub struct SpeechSpec {
     pub file: ModelFile,
 }
 
-/// A speech-to-text model Monday can download and run.
+/// A speech-to-text model Stenna can download and run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SpeechModel {
@@ -224,7 +224,7 @@ impl SpeechModel {
                 languages: EUROPEAN,
                 brief: "Works best with clear speech in meetings and dictation.",
                 tags: &["Fast"],
-                about: "Moondream's fine-tune of Parakeet v3. Fast and accurate for clear speech. Monday's default.",
+                about: "Moondream's fine-tune of Parakeet v3. Fast and accurate for clear speech. Stenna's default.",
                 file: ULTRA,
             },
             Self::ParakeetV3 => SpeechSpec {
@@ -358,7 +358,7 @@ impl FromStr for SpeechModel {
     }
 }
 
-/// Moves Ultra out of `asr`, where Monday kept its only speech model before
+/// Moves Ultra out of `asr`, where Stenna kept its only speech model before
 /// there was a choice, into `speech/parakeet-ultra` beside the others. A
 /// rename, so nothing downloads again. Does nothing once moved, or on a new
 /// install. Call it before checking which models are installed.
@@ -408,7 +408,7 @@ pub enum CleanupPrompt {
     Fields,
 }
 
-/// Everything Monday knows about a cleanup model.
+/// Everything Stenna knows about a cleanup model.
 #[derive(Debug, Clone, Copy)]
 pub struct CleanupSpec {
     pub name: &'static str,
@@ -665,7 +665,7 @@ impl ModelFile {
     }
 }
 
-/// The files `pack` needs that are not installed yet. Monday can run it
+/// The files `pack` needs that are not installed yet. Stenna can run it
 /// once none are missing.
 pub fn missing(models: &Path, pack: Pack) -> Vec<ModelFile> {
     pack.files()

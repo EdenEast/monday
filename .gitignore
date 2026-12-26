@@ -83,9 +83,9 @@ Temporary Items
 .apdisk
 
 
-# ---> Monday
+# ---> Stenna
 # Models and audio are large; keep them out of git. The app keeps its own
-# data in a per-user directory, but dev runs of monday-cli read local files.
+# data in a per-user directory, but dev runs of stenna-cli read local files.
 *.onnx
 *.wav
 *.opus
