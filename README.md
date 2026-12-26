@@ -32,7 +32,7 @@ Recording and speech recognition run on your own computer. Notes and dictation c
 - Name speakers, merge them, and fix lines by hand.
 - Play back from any line, at adjustable speeds.
 - Search every transcript and note, with tags and filters.
-- A summary, decisions and action items, linked to the lines they came from. Written by Ollama, Claude or Codex.
+- A summary, decisions and action items, linked to the lines they came from. Written by Ollama, Claude, Codex or Gemini.
 - Your own notes beside the transcript.
 - Calendar matching, export to Markdown, and notes in your Obsidian vault.
 

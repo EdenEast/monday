@@ -470,7 +470,7 @@ mod desktop {
         } else {
             "xdg-open"
         };
-        let mut child = std::process::Command::new(opener)
+        let mut child = stenna_core::process::command(opener)
             .arg(RELEASES_URL)
             .spawn()?;
         thread::Builder::new()

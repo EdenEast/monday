@@ -582,7 +582,7 @@ mod platform {
 mod platform {
     use std::env;
     use std::io::{self, Read, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -754,7 +754,7 @@ mod platform {
     }
 
     fn read_clipboard() -> Option<String> {
-        let output = Command::new("wl-paste")
+        let output = stenna_core::process::command("wl-paste")
             .args(["--no-newline", "--type", "text/plain"])
             .stderr(Stdio::null())
             .output()
@@ -769,14 +769,18 @@ mod platform {
     /// Puts `text` on the clipboard, or clears it.
     fn copy(text: Option<&str>) -> io::Result<()> {
         let Some(text) = text else {
-            let status = Command::new("wl-copy").arg("--clear").status()?;
+            let status = stenna_core::process::command("wl-copy")
+                .arg("--clear")
+                .status()?;
             return if status.success() {
                 Ok(())
             } else {
                 Err(io::Error::other(format!("wl-copy --clear: {status}")))
             };
         };
-        let mut child = Command::new("wl-copy").stdin(Stdio::piped()).spawn()?;
+        let mut child = stenna_core::process::command("wl-copy")
+            .stdin(Stdio::piped())
+            .spawn()?;
         child
             .stdin
             .take()
@@ -828,7 +832,11 @@ mod platform {
     }
 
     fn run(tool: &str, args: &[&str]) -> Result<(), Failure> {
-        match Command::new(tool).args(args).stderr(Stdio::null()).status() {
+        match stenna_core::process::command(tool)
+            .args(args)
+            .stderr(Stdio::null())
+            .status()
+        {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => {
                 log::warn!("{tool} could not press the keys: {status}");
@@ -843,7 +851,7 @@ mod platform {
     }
 
     fn run_output(tool: &str, args: &[&str]) -> Option<String> {
-        let mut child = Command::new(tool)
+        let mut child = stenna_core::process::command(tool)
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

@@ -140,7 +140,7 @@ pub fn open(folder: &Path) -> io::Result<()> {
         "xdg-open"
     };
     fs::create_dir_all(folder)?;
-    let mut child = std::process::Command::new(FILE_MANAGER)
+    let mut child = stenna_core::process::command(FILE_MANAGER)
         .arg(folder)
         .spawn()?;
     std::thread::Builder::new()
